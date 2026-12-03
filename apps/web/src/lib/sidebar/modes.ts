@@ -265,7 +265,7 @@ export const WIKI_MODE: SidebarMode = {
 		// the record resolves to it, so only the person adds one.
 		{
 			id: 'things',
-			label: 'Things',
+			label: 'Objects',
 			icon: 'mynaui:box',
 			glyph: 'things',
 			href: '/wiki/things',

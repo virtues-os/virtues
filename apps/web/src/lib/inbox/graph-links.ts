@@ -16,11 +16,11 @@ function taskLinks(it: InboxItem): TaskLink[] {
 	const t = it.task;
 	if (!t) return [];
 	const homes: TaskLink[] = [];
-	if (t.thread_id) homes.push({ kind: 'thread', id: t.thread_id });
+	if (t.project_id) homes.push({ kind: 'project', id: t.project_id });
 	if (t.person_id) homes.push({ kind: 'person', id: t.person_id });
 	if (t.place_id) homes.push({ kind: 'place', id: t.place_id });
 	if (t.org_id) homes.push({ kind: 'org', id: t.org_id });
-	if (t.thing_id) homes.push({ kind: 'thing', id: t.thing_id });
+	if (t.object_id) homes.push({ kind: 'object', id: t.object_id });
 	return [...homes, ...(t.also_about ?? [])];
 }
 

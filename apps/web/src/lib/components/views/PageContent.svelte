@@ -91,10 +91,10 @@
 
 	// On the desktop the top bar (the projects, the page's actions, and find
 	// when it docks there) is the end of the tab's action toolbar. On the
-	// phone the page's actions go to the shell's top bar, and the threads it
+	// phone the page's actions go to the shell's top bar, and the projects it
 	// is in take the bar's title slot beside the menu button.
 	const toolbar = usePageActions(() => (pageData ? topbar : null), { phone: true });
-	const phoneTitle = usePhoneTitle(() => (pageData && pageId ? pageThreads : null));
+	const phoneTitle = usePhoneTitle(() => (pageData && pageId ? pageProjects : null));
 
 	// A page opens in the reading column chat's messages use, so a page and a
 	// chat start their text at one edge when you switch tabs. The page bar
@@ -879,7 +879,7 @@
 	/>
 {/snippet}
 
-{#snippet pageThreads()}
+{#snippet pageProjects()}
 	{#if pageId}
 		<PageProjects url={`/page/${pageId}`} bar />
 	{/if}
@@ -1454,7 +1454,7 @@
 	}
 
 	/* Page Icon Button */
-	/* The icon is a paper tile, as a thread's is: beside the title, or with a
+	/* The icon is a paper tile, as a project's is: beside the title, or with a
 	   cover half over the cover's bottom edge, ringed in the page's ground. */
 	.page-icon-btn {
 		display: flex;

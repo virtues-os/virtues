@@ -1,14 +1,14 @@
-//! Notes: what your server noticed about your tasks and threads while you
-//! can still act on it. The Threads door's Insights view lists them, a
-//! thread's or task's preview shows the ones about it, and home's notes line
+//! Notes: what your server noticed about your tasks and projects while you
+//! can still act on it. The Projects door's Insights view lists them, a
+//! project's or task's preview shows the ones about it, and home's notes line
 //! shows them in turn.
 //!
 //! A note is worked out each time it is read, from the owner's tasks,
-//! threads and calendar, so it leaves on its own once its condition clears
+//! projects and calendar, so it leaves on its own once its condition clears
 //! or its moment passes. Its key names the condition, so "Not now"
 //! (`app_note_dismissals`) sets aside that condition only; a changed one is a
 //! new note. "Fewer like this" (`app_note_mutes`) stops a kind of note for the
-//! threads it names. What happened to a note is kept in `app_note_events` for
+//! projects it names. What happened to a note is kept in `app_note_events` for
 //! its page. Every rule here needs no model to find. The sentence is fixed
 //! wording for now. The owner reads them as "insights", so that is the word
 //! in every sentence they see.
@@ -19,10 +19,10 @@
 //!
 //! The rules:
 //!
-//! - Two calendar events in the coming week, filed in different threads,
+//! - Two calendar events in the coming week, filed in different projects,
 //!   overlap.
-//! - An open task in a thread is due within the next three days, from
-//!   tomorrow, and no calendar time is set aside for that thread before the
+//! - An open task in a project is due within the next three days, from
+//!   tomorrow, and no calendar time is set aside for that project before the
 //!   end of its day. On the day itself it is not raised: by then there is
 //!   little time left to set aside, and a note on the day reads as an alarm.
 
@@ -50,10 +50,10 @@ pub struct Note {
     pub kind: &'static str,
     /// The note, in one sentence.
     pub text: String,
-    /// The note in a few words, for a row in a list. The thread and the time
+    /// The note in a few words, for a row in a list. The project and the time
     /// sit beside it there, so the title leaves them out.
     pub title: String,
-    /// What it is about, as routes (`/thread/…`, `/task/…`); the first is
+    /// What it is about, as routes (`/project/…`, `/task/…`); the first is
     /// the one it is listed under.
     pub subjects: Vec<String>,
     /// The first subject's name, for the line under the sentence.
@@ -91,7 +91,7 @@ pub struct NoteDetail {
     pub raised_at: Option<DateTime<Utc>>,
     /// What happened to it, oldest first.
     pub history: Vec<NoteHistory>,
-    /// "Fewer like this" is on for its kind and threads.
+    /// "Fewer like this" is on for its kind and projects.
     pub is_muted: bool,
     /// The "Fewer like this" choice, in words.
     pub mute_label: String,
@@ -113,10 +113,10 @@ pub struct NoteEvent {
     pub title: String,
     pub started_at: DateTime<Utc>,
     pub ended_at: DateTime<Utc>,
-    pub thread_id: String,
-    pub thread_name: String,
-    pub thread_icon: Option<String>,
-    pub thread_color: Option<String>,
+    pub project_id: String,
+    pub project_name: String,
+    pub project_icon: Option<String>,
+    pub project_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -124,8 +124,8 @@ pub struct NoteTask {
     pub id: String,
     pub title: String,
     pub due_on: NaiveDate,
-    pub thread_id: String,
-    pub thread_name: String,
+    pub project_id: String,
+    pub project_name: String,
 }
 
 pub async fn notes(pool: &PgPool) -> Result<Vec<Note>> {
@@ -219,13 +219,13 @@ async fn every_note(pool: &PgPool, now: DateTime<Utc>) -> Result<Seen> {
     Ok(Seen { notes, dismissed: dismissed.into_iter().collect(), muted: muted.into_iter().collect(), tz, zone })
 }
 
-/// The kind of note and the threads it names, which "Fewer like this" keys
-/// on: a clash by its two threads in sorted order, a task with no time set
-/// aside by its thread.
+/// The kind of note and the projects it names, which "Fewer like this" keys
+/// on: a clash by its two projects in sorted order, a task with no time set
+/// aside by its project.
 fn mute_scope(note: &Note) -> (String, String) {
-    let mut threads: Vec<&str> = note.subjects.iter().filter_map(|s| s.strip_prefix("/thread/")).collect();
-    threads.sort_unstable();
-    (note.kind.to_string(), threads.join(":"))
+    let mut projects: Vec<&str> = note.subjects.iter().filter_map(|s| s.strip_prefix("/project/")).collect();
+    projects.sort_unstable();
+    (note.kind.to_string(), projects.join(":"))
 }
 
 async fn find(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<(Note, Seen)> {
@@ -261,10 +261,10 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
         let ids: Vec<String> = parts.map(str::to_string).collect();
         let events: Vec<NoteEvent> = sqlx::query_as(
             "SELECT DISTINCT ON (e.id) e.id, e.title, e.started_at, e.ended_at,
-                    t.id AS thread_id, t.name AS thread_name, t.icon AS thread_icon, t.accent_color AS thread_color
+                    t.id AS project_id, t.name AS project_name, t.icon AS project_icon, t.accent_color AS project_color
              FROM data_calendar_event e
-             JOIN app_thread_items i ON i.url = '/record/calendar_event/' || e.id
-             JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL
+             JOIN app_project_items i ON i.url = '/record/calendar_event/' || e.id
+             JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL
              WHERE e.id = ANY($1)
              ORDER BY e.id, i.added_at",
         )
@@ -286,12 +286,12 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
         let mute_label = match events.as_slice() {
             [first, second] => format!(
                 "Don't raise clashes between {} and {}",
-                first.thread_name, second.thread_name
+                first.project_name, second.project_name
             ),
-            _ => "Don't raise clashes between these two threads".into(),
+            _ => "Don't raise clashes between these two projects".into(),
         };
         return Ok(NoteDetail {
-            why: "Two entries on your calendar overlap, and they belong to different threads.".into(),
+            why: "Two entries on your calendar overlap, and they belong to different projects.".into(),
             kind_label: "A calendar clash",
             found_by: "A rule that compares your calendar entries. The sentence is fixed wording.",
             note,
@@ -309,22 +309,22 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
     }
     let task_id = parts.next().unwrap_or_default().to_string();
     let task: Option<NoteTask> = sqlx::query_as(
-        "SELECT t.id, t.title, t.due_on, th.id AS thread_id, th.name AS thread_name
-         FROM app_tasks t JOIN app_threads th ON th.id = t.thread_id
+        "SELECT t.id, t.title, t.due_on, th.id AS project_id, th.name AS project_name
+         FROM app_tasks t JOIN app_projects th ON th.id = t.project_id
          WHERE t.id = $1 AND t.due_on IS NOT NULL",
     )
     .bind(&task_id)
     .fetch_optional(pool)
     .await?;
-    let thread = task.as_ref().map_or("its thread".to_string(), |t| t.thread_name.clone());
-    let why = format!("It is due soon, and nothing on your calendar is filed in {thread} between now and then.");
+    let project = task.as_ref().map_or("its project".to_string(), |t| t.project_name.clone());
+    let why = format!("It is due soon, and nothing on your calendar is filed in {project} between now and then.");
     let remedy = format!(
-        "Put time for {thread} on your calendar before then and file it in that thread, and this insight leaves."
+        "Put time for {project} on your calendar before then and file it in that project, and this insight leaves."
     );
     Ok(NoteDetail {
         why,
         kind_label: "No time set aside",
-        found_by: "A rule that compares a task's day with the calendar entries in its thread. The sentence is fixed wording.",
+        found_by: "A rule that compares a task's day with the calendar entries in its project. The sentence is fixed wording.",
         note,
         is_dismissed,
         events: Vec::new(),
@@ -334,7 +334,7 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
         raised_at,
         history,
         is_muted,
-        mute_label: format!("Don't raise these for {thread}"),
+        mute_label: format!("Don't raise these for {project}"),
         time_zone: seen.zone,
     })
 }
@@ -380,9 +380,9 @@ pub async fn restore(pool: &PgPool, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// "Fewer like this": stop raising this kind of note for the threads it
+/// "Fewer like this": stop raising this kind of note for the projects it
 /// names, or start again. The note itself has to still hold, since its
-/// threads come from it.
+/// projects come from it.
 pub async fn set_muted(pool: &PgPool, key: &str, muted: bool) -> Result<()> {
     set_muted_at(pool, key, muted, Utc::now()).await
 }
@@ -424,16 +424,16 @@ type ClashRow = (String, String, String, String, DateTime<Utc>, String, String, 
 async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -> Result<Vec<Note>> {
     let rows: Vec<ClashRow> = sqlx::query_as(
         "WITH filed AS (
-             SELECT i.thread_id, t.name AS thread_name, e.id, e.title, e.started_at, e.ended_at
-             FROM app_thread_items i
-             JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
+             SELECT i.project_id, t.name AS project_name, e.id, e.title, e.started_at, e.ended_at
+             FROM app_project_items i
+             JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
              JOIN data_calendar_event e ON i.url = '/record/calendar_event/' || e.id
              WHERE e.ended_at > $1 AND e.started_at < $2 AND NOT e.is_all_day
          )
-         SELECT a.thread_id, a.thread_name, a.id, a.title, a.started_at,
-                b.thread_id, b.thread_name, b.id, b.title, b.started_at
+         SELECT a.project_id, a.project_name, a.id, a.title, a.started_at,
+                b.project_id, b.project_name, b.id, b.title, b.started_at
          FROM filed a
-         JOIN filed b ON a.id < b.id AND a.thread_id <> b.thread_id
+         JOIN filed b ON a.id < b.id AND a.project_id <> b.project_id
                      AND a.started_at < b.ended_at AND b.started_at < a.ended_at
          ORDER BY LEAST(a.started_at, b.started_at)",
     )
@@ -446,7 +446,7 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
         .into_iter()
         .map(|row| {
             // The event that starts first leads the sentence and lists the note.
-            let (a_thread, a_name, a_id, a_title, a_start, b_thread, b_name, b_id, b_title, b_start) =
+            let (a_project, a_name, a_id, a_title, a_start, b_project, b_name, b_id, b_title, b_start) =
                 if row.9 < row.4 { (row.5, row.6, row.7, row.8, row.9, row.0, row.1, row.2, row.3, row.4) } else { row };
             // The overlap begins when the later of the two starts.
             let start = a_start.max(b_start);
@@ -456,7 +456,7 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
                 kind: "clash",
                 text: format!("{a_title} for {a_name} and {b_title} for {b_name} overlap on {}.", at_label(start, tz)),
                 title: format!("{a_title} overlaps {b_title}"),
-                subjects: vec![format!("/thread/{a_thread}"), format!("/thread/{b_thread}")],
+                subjects: vec![format!("/project/{a_project}"), format!("/project/{b_project}")],
                 about: a_name,
                 when: at_label(start, tz),
                 action: "See the day".into(),
@@ -469,9 +469,9 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
 
 async fn unplanned(pool: &PgPool, now: DateTime<Utc>, today: NaiveDate, zone: &str) -> Result<Vec<Note>> {
     let rows: Vec<(String, String, NaiveDate, String, String)> = sqlx::query_as(
-        "SELECT t.id, t.title, t.due_on, t.thread_id, th.name
+        "SELECT t.id, t.title, t.due_on, t.project_id, th.name
          FROM app_tasks t
-         JOIN app_threads th ON th.id = t.thread_id AND th.deleted_at IS NULL AND th.archived_at IS NULL
+         JOIN app_projects th ON th.id = t.project_id AND th.deleted_at IS NULL AND th.archived_at IS NULL
          WHERE t.status IN ('open', 'active')
            AND t.due_on BETWEEN $1 AND $2
          ORDER BY t.due_on, t.sort_order",
@@ -482,16 +482,16 @@ async fn unplanned(pool: &PgPool, now: DateTime<Utc>, today: NaiveDate, zone: &s
     .await?;
 
     let mut out = Vec::new();
-    for (id, title, due, thread_id, thread_name) in rows {
+    for (id, title, due, project_id, project_name) in rows {
         let (_, end_of_day) = day_bounds(due, Some(zone));
         let set_aside: bool = sqlx::query_scalar(
             "SELECT EXISTS (
-                 SELECT 1 FROM app_thread_items i
+                 SELECT 1 FROM app_project_items i
                  JOIN data_calendar_event e ON i.url = '/record/calendar_event/' || e.id
-                 WHERE i.thread_id = $1 AND e.ended_at > $2 AND e.started_at < $3 AND NOT e.is_all_day
+                 WHERE i.project_id = $1 AND e.ended_at > $2 AND e.started_at < $3 AND NOT e.is_all_day
              )",
         )
-        .bind(&thread_id)
+        .bind(&project_id)
         .bind(now)
         .bind(end_of_day)
         .fetch_one(pool)
@@ -503,9 +503,9 @@ async fn unplanned(pool: &PgPool, now: DateTime<Utc>, today: NaiveDate, zone: &s
         out.push(Note {
             key: format!("unplanned:{id}:{due}"),
             kind: "unplanned",
-            text: format!("{title} is due {day}, and no time is set aside for {thread_name} before then."),
+            text: format!("{title} is due {day}, and no time is set aside for {project_name} before then."),
             title: format!("{title} has no time set aside"),
-            subjects: vec![format!("/task/{id}"), format!("/thread/{thread_id}")],
+            subjects: vec![format!("/task/{id}"), format!("/project/{project_id}")],
             about: title,
             when: format!("By {}", day),
             action: "Open the task".into(),
@@ -524,7 +524,7 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
-    async fn event(pool: &PgPool, id: &str, title: &str, start: &str, end: &str, thread: &str) {
+    async fn event(pool: &PgPool, id: &str, title: &str, start: &str, end: &str, project: &str) {
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)
              VALUES ($1, $2, $3, $4, 'stream_' || $1, 'google_calendar', 'google')",
@@ -536,21 +536,21 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ($1, '/record/calendar_event/' || $2)")
-            .bind(thread)
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ($1, '/record/calendar_event/' || $2)")
+            .bind(project)
             .bind(id)
             .execute(pool)
             .await
             .unwrap();
     }
 
-    /// Overlapping events in two threads make one note about both, a task
+    /// Overlapping events in two projects make one note about both, a task
     /// due soon with nothing set aside makes another, and "Not now" sets a
     /// note aside until its condition changes.
     #[sqlx::test(migrations = "./migrations")]
     async fn notes_come_from_clashes_and_unplanned_tasks(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_threads (id, name) VALUES ('nb_hall', 'Repaint the hallway'), ('nb_trip', 'Plan the trip'), ('nb_tax', 'Tax paperwork')",
+            "INSERT INTO app_projects (id, name) VALUES ('nb_hall', 'Repaint the hallway'), ('nb_trip', 'Plan the trip'), ('nb_tax', 'Tax paperwork')",
         )
         .execute(&pool)
         .await
@@ -561,9 +561,9 @@ mod tests {
         event(&pool, "ev_call", "Call with the agent", "2030-01-12T12:00:00Z", "2030-01-12T12:30:00Z", "nb_trip").await;
         event(&pool, "ev_later", "Pack", "2030-01-12T15:00:00Z", "2030-01-12T16:00:00Z", "nb_trip").await;
 
-        let task = |title: &str, thread: &str, due: &str| crate::api::tasks::NewTask {
+        let task = |title: &str, project: &str, due: &str| crate::api::tasks::NewTask {
             title: title.into(),
-            thread_id: Some(thread.into()),
+            project_id: Some(project.into()),
             due_on: Some(due.parse().unwrap()),
             ..Default::default()
         };
@@ -588,10 +588,10 @@ mod tests {
         assert_eq!(record_raised_at(&pool, now).await.unwrap(), found.len() as u64);
         assert_eq!(record_raised_at(&pool, now).await.unwrap(), 0);
         let clash = found.iter().find(|n| n.kind == "clash").expect("a clash");
-        assert_eq!(clash.subjects, ["/thread/nb_hall", "/thread/nb_trip"]);
+        assert_eq!(clash.subjects, ["/project/nb_hall", "/project/nb_trip"]);
         assert_eq!(clash.action_route, "/day/day_2030-01-12");
         assert!(clash.text.contains("Second coat") && clash.text.contains("Call with the agent"), "{}", clash.text);
-        assert!(!clash.title.contains(" for "), "the title leaves the threads to the row: {}", clash.title);
+        assert!(!clash.title.contains(" for "), "the title leaves the projects to the row: {}", clash.title);
 
         // Receipts are due tomorrow with nothing set aside for Tax paperwork.
         // Buy tape has the second coat set aside before its day, the ferry is
@@ -610,15 +610,15 @@ mod tests {
         assert!(notes_at(&pool, now).await.unwrap().iter().any(|n| n.kind == "clash"));
         assert!(set_aside_at(&pool, now).await.unwrap().is_empty());
 
-        // Its page has both events, in order, with their threads, and still
+        // Its page has both events, in order, with their projects, and still
         // opens once it is set aside.
         dismiss(&pool, &clash.key).await.unwrap();
         let detail = note_at(&pool, &clash.key, now).await.unwrap();
         assert!(detail.is_dismissed);
         assert_eq!(detail.events.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Second coat", "Call with the agent"]);
-        assert_eq!(detail.events[1].thread_name, "Plan the trip");
+        assert_eq!(detail.events[1].project_name, "Plan the trip");
         let task_note = note_at(&pool, &unplanned[0].key, now).await.unwrap();
-        assert_eq!(task_note.task.as_ref().map(|t| t.thread_name.as_str()), Some("Tax paperwork"));
+        assert_eq!(task_note.task.as_ref().map(|t| t.project_name.as_str()), Some("Tax paperwork"));
         restore(&pool, &clash.key).await.unwrap();
 
         // Its history: raised on the first read, then set aside and brought
@@ -631,7 +631,7 @@ mod tests {
         assert!(detail.remedy.starts_with("If Call with the agent started on Saturday at 1:00 PM, when Second coat ends"), "{}", detail.remedy);
         assert_eq!(detail.mute_label, "Don't raise clashes between Repaint the hallway and Plan the trip");
 
-        // "Fewer like this" hides clashes between these two threads; the page
+        // "Fewer like this" hides clashes between these two projects; the page
         // still opens and can turn it off.
         set_muted_at(&pool, &clash.key, true, now).await.unwrap();
         assert!(notes_at(&pool, now).await.unwrap().iter().all(|n| n.kind != "clash"));
@@ -651,7 +651,7 @@ mod tests {
     /// names no zone.
     #[sqlx::test(migrations = "./migrations")]
     async fn raised_is_recorded_by_writes_and_the_zone_is_real(pool: PgPool) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_a', 'Garden plan'), ('nb_b', 'Book club')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_a', 'Garden plan'), ('nb_b', 'Book club')")
             .execute(&pool)
             .await
             .unwrap();

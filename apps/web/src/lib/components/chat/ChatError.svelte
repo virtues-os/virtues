@@ -63,8 +63,8 @@
 		// this chat (Try again rejoins it); or there is no AI to answer with.
 		if (has(/turn_in_progress/)) return "in_progress";
 		if (has(/AI is not connected/)) return "not_connected";
-		// An admin turn without the app's signature. The box's sentence says
-		// whether to update the app.
+		// A route that needs the app's signature refused this one. The box's
+		// sentence says whether to update the app.
 		if (has(/owner_proof_required/)) return "owner_proof";
 		// The person's ChatGPT plan refused the call (api/chatgpt_plan): an
 		// ended sign-in, the plan's usage limit, or work the plan can't take.

@@ -120,25 +120,26 @@ pub struct Conversation {
     pub earlier: Option<Neighbor>,
     pub later: Option<Neighbor>,
     pub links: Vec<Link>,
-    /// The threads it, or one of its exchanges, is filed in.
-    pub threads: Vec<InThread>,
+    /// The projects it, or one of its exchanges, is filed in.
+    #[serde(rename = "threads")]
+    pub projects: Vec<InProject>,
 }
 
-/// A thread a conversation is filed in, for the page's "In" row.
+/// A project a conversation is filed in, for the page's "In" row.
 #[derive(Debug, Serialize, PartialEq)]
-pub struct InThread {
+pub struct InProject {
     pub id: String,
     pub name: String,
     /// Why the model filed it there; None when you did.
     pub reason: Option<String>,
 }
 
-/// The threads holding the session at `route` (`/conversation/<id>`,
+/// The projects holding the session at `route` (`/conversation/<id>`,
 /// `/browsing/<id>`), or any of its exchanges.
-pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThread>> {
+pub(crate) async fn in_projects(pool: &PgPool, route: &str) -> Result<Vec<InProject>> {
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_thread_items i \
-         JOIN app_threads t ON t.id = i.thread_id AND t.deleted_at IS NULL \
+        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_project_items i \
+         JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL \
          WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
          ORDER BY t.id, i.added_by = 'model'",
     )
@@ -147,7 +148,7 @@ pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThrea
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        out.push(InThread { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
+        out.push(InProject { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -163,6 +164,13 @@ pub struct ConversationRow {
     pub ended_at: DateTime<Utc>,
     pub timezone: String,
     pub is_group: bool,
+    /// Why your server linked this conversation to the subject whose list it
+    /// is on, when it is there for being about them (`sessionize::about`).
+    /// None when they took part in it.
+    pub reason: Option<String>,
+    /// Where it opens: the conversation page, or the day's page for a
+    /// conversation your phone recorded, which has no page of its own.
+    pub route: String,
 }
 
 /// The conversation a message belongs to, for "Part of" on its card.
@@ -309,6 +317,8 @@ pub async fn get_conversation(pool: &PgPool, id: &str) -> Result<Conversation> {
     match kind {
         Kind::Messages => message_conversation(pool, id).await,
         Kind::Email | Kind::AiChat => thread_conversation(pool, kind, id).await,
+        // `resolve` never finds one: a recorded conversation opens on its day.
+        Kind::Audio => Err(not_found()),
     }
 }
 
@@ -442,7 +452,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
-    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
+    let projects = in_projects(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: "messages",
@@ -462,7 +472,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
         how: how.unwrap_or_else(|| "Messages".to_string()),
         with,
         exchanges,
-        threads,
+        projects,
         earlier,
         later,
         links,
@@ -548,7 +558,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
     let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
 
-    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
+    let projects = in_projects(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: if kind == Kind::Email { "email" } else { "ai_chat" },
@@ -568,7 +578,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
         how,
         with,
         exchanges,
-        threads,
+        projects,
         earlier,
         later,
         links: Vec::new(),
@@ -607,7 +617,7 @@ fn read_attachments(value: Option<&serde_json::Value>) -> Vec<Attachment> {
 async fn people(pool: &PgPool, ids: &[String], exchanges: &[Exchange]) -> Result<Vec<Person>> {
     if !ids.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, ''), id) AS name \
+            "SELECT id, COALESCE(NULLIF(name, ''), id) AS name \
              FROM wiki_people WHERE id = ANY($1) ORDER BY 2",
         )
         .bind(ids)
@@ -891,25 +901,48 @@ fn around(msgs: &[crate::sessionize::messages::Msg], hit: &str) -> String {
 }
 
 /// A person's conversations, newest first, `limit` at a time, before `before`.
-pub async fn for_person(
+/// A subject's conversations, newest first: the message and email
+/// conversations a person took part in, and every conversation your server
+/// linked as being about the subject, with its reason. `before` pages back.
+pub async fn for_subject(
     pool: &PgPool,
-    person_id: &str,
+    subject_id: &str,
     before: Option<DateTime<Utc>>,
     limit: i64,
 ) -> Result<Vec<ConversationRow>> {
     let rows = sqlx::query(
         "SELECT * FROM ( \
-           SELECT id, title, summary, started_at, ended_at, is_group_message FROM data_message_session \
-           WHERE $1 = ANY(participant_ids) AND is_conversation \
-           UNION ALL \
-           SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false FROM data_email_session \
-           WHERE $1 = ANY(participant_ids) \
+           SELECT DISTINCT ON (id) * FROM ( \
+             SELECT id, title, summary, started_at, ended_at, is_group_message AS is_group, NULL::text AS reason, \
+                    'messages'::text AS kind \
+               FROM data_message_session WHERE $1 = ANY(participant_ids) AND is_conversation \
+             UNION ALL \
+             SELECT id, COALESCE(title, subject), summary, started_at, ended_at, false, NULL, 'email' FROM data_email_session \
+               WHERE $1 = ANY(participant_ids) \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, s.is_group_message, r.reason, 'messages' \
+               FROM wiki_refs r JOIN data_message_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_message_session' \
+             UNION ALL \
+             SELECT s.id, COALESCE(s.title, s.subject), s.summary, s.started_at, s.ended_at, false, r.reason, 'email' \
+               FROM wiki_refs r JOIN data_email_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_email_session' \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, false, r.reason, 'ai_chat' \
+               FROM wiki_refs r JOIN data_ai_chat_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_ai_chat_session' \
+             UNION ALL \
+             SELECT s.id, s.title, s.summary, s.started_at, s.ended_at, false, r.reason, 'audio' \
+               FROM wiki_refs r JOIN data_audio_session s ON s.id = r.source_id \
+              WHERE r.entity_id = $1 AND r.role = $4 AND r.source_table = 'data_audio_session' \
+           ) both_ways ORDER BY id, reason NULLS LAST \
          ) c WHERE ($2::timestamptz IS NULL OR started_at < $2) \
          ORDER BY started_at DESC LIMIT $3",
     )
-    .bind(person_id)
+    .bind(subject_id)
     .bind(before)
     .bind(limit.clamp(1, 100))
+    .bind(crate::sessionize::about::ROLE)
     .fetch_all(pool)
     .await?;
     let mut zones = Zones::default();
@@ -917,17 +950,50 @@ pub async fn for_person(
     for r in rows {
         let at: DateTime<Utc> = r.try_get("started_at")?;
         let title: Option<String> = r.try_get("title")?;
+        let id: String = r.try_get("id")?;
+        let kind: String = r.try_get("kind")?;
+        let tz = zones.of(pool, at).await?;
+        let route = if kind == "audio" {
+            let day = at.with_timezone(&tz).date_naive();
+            crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+        } else {
+            format!("/conversation/{id}")
+        };
         out.push(ConversationRow {
-            id: r.try_get("id")?,
+            id,
             label: zones.label(pool, title.as_deref(), at).await?,
             summary: r.try_get("summary")?,
             started_at: at,
             ended_at: r.try_get("ended_at")?,
-            timezone: zones.of(pool, at).await?.name().to_string(),
-            is_group: r.try_get("is_group_message")?,
+            timezone: tz.name().to_string(),
+            is_group: r.try_get("is_group")?,
+            reason: r.try_get("reason")?,
+            route,
         });
     }
     Ok(out)
+}
+
+/// Remove your server's link from a conversation to a subject. The next read
+/// of the conversation does not link it again. A conversation id a re-cut
+/// replaced is followed to its heir.
+pub async fn remove_about(pool: &PgPool, conversation_id: &str, subject_id: &str) -> Result<()> {
+    // A recorded conversation is not found through a source conversation, so
+    // it is looked up by its own id when the others do not have it.
+    let (kind, id) = match resolve(pool, conversation_id).await {
+        Ok(found) => found,
+        Err(Error::NotFound(_)) => {
+            let mut conn = pool.acquire().await?;
+            let id = find(&mut conn, Kind::Audio, conversation_id).await?.ok_or_else(not_found)?;
+            (Kind::Audio, id)
+        }
+        Err(e) => return Err(e),
+    };
+    if crate::sessionize::about::remove(pool, subject_id, kind.table(), &id).await? {
+        Ok(())
+    } else {
+        Err(Error::NotFound("Your server has no link from that conversation to that page.".into()))
+    }
 }
 
 #[cfg(test)]
@@ -1119,7 +1185,7 @@ mod db_tests {
         assert!(reply.quoted.as_deref().is_some_and(|q| q.starts_with("On Tue")), "the quote is kept, apart");
 
         assert_eq!(part_of(&pool, "e2").await.unwrap().map(|p| p.id), Some(id.clone()));
-        let rows = for_person(&pool, "person_david", None, 10).await.unwrap();
+        let rows = for_subject(&pool, "person_david", None, 10).await.unwrap();
         assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec![id.as_str()]);
         assert_eq!(labels(&pool, &[id.clone()]).await.unwrap(), vec![(id.clone(), "The lease".to_string())]);
 
@@ -1160,9 +1226,9 @@ mod db_tests {
         cut(&pool).await;
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
-        // You filed the morning in a thread, and one of its exchanges too.
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
+        // You filed the morning in a project, and one of its exchanges too.
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
             .bind(format!("/conversation/{morning}"))
             .execute(&pool)
             .await
@@ -1185,8 +1251,8 @@ mod db_tests {
         assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
         let merged = get_conversation(&pool, &morning).await.unwrap();
         assert_eq!(merged.id, night);
-        let url: String = sqlx::query_scalar("SELECT url FROM app_thread_items").fetch_one(&pool).await.unwrap();
-        assert_eq!(url, format!("/conversation/{night}"), "the thread item moved with the merge");
-        assert_eq!(merged.threads, vec![InThread { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
+        let url: String = sqlx::query_scalar("SELECT url FROM app_project_items").fetch_one(&pool).await.unwrap();
+        assert_eq!(url, format!("/conversation/{night}"), "the project item moved with the merge");
+        assert_eq!(merged.projects, vec![InProject { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }
 }

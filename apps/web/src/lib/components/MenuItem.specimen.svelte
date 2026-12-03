@@ -9,7 +9,7 @@
 	<MenuItem icon="mynaui:pencil" label="Rename" shortcut="↵" />
 	<MenuItem icon="mynaui:copy" label="Duplicate" shortcut="⌘D" />
 	<MenuItem icon="mynaui:move-horizontal" label="Full width" role="menuitemcheckbox" {checked} onclick={() => (checked = !checked)} />
-	<MenuItem icon="mynaui:archive" label="Move to thread" submenu />
+	<MenuItem icon="mynaui:archive" label="Move to project" submenu />
 	<MenuItem label="Export" description="A Markdown file with the page's text" />
 	<MenuItem icon="mynaui:inbox" label="Send to inbox" disabled />
 	<MenuItem icon="mynaui:trash" label="Delete" destructive />

@@ -1,227 +1,92 @@
 # Backgrounds plan
 
-The picture behind home becomes a setting. You pick a style, a collection in
-it, or one picture, and the app shows it in Light and Dark. Today there is one
-picture, the lake, and the code names it in four places.
+Status: slices 1 to 5 are built and the three image styles are published.
+Slice 6, night versions of the paintings, is not built, and two decisions are
+open. The model, the starter set, the renderers and how to add a style are in
+[build/backgrounds.md](../build/backgrounds.md); the manual page is
+[docs/use/backgrounds.md](../../docs/use/backgrounds.md), and what leaves the
+server is in [privacy-boundary.md](../build/privacy-boundary.md).
 
-This plan replaces decision 8 of
-[visual-direction-plan.md](visual-direction-plan.md) ("a bundled set of about
-eight"). The ink print in page headers stays in that plan.
+The picture behind home is a setting. You pick a style, a collection in it,
+or one picture, and the app shows it in Light and Dark. This plan replaced
+decision 8 of [visual-direction-plan.md](visual-direction-plan.md).
 
-## What exists today
+## Decisions
 
-Checked against the code on 2026-11-20.
-
-- **One picture.** `static/scenes/lake.{avif,webp,jpg}`. On a computer it is
-  the window's picture (`routes/(app)/+layout.svelte`, `.window-scene`), and
-  home draws no paper over it. On a phone, home draws it itself
-  (`ChatView.svelte`, `.home-scene`). Onboarding and the Materials specimen
-  each name it again.
-- **Dark is the same picture dimmed** through `--window-scene-filter` in
-  `themes.css`. `--window-scene-mask` fades its top edge.
-- **A setting stored on the server already has a home.** `ui_preferences` on
-  the assistant profile, written through `updateUiPreferences()` in
-  `lib/api/client.ts`. Glass is stored per browser (`stores/glass.svelte.ts`),
-  which is the wrong place for this, because the phone and the computer
-  should show the same picture.
-- **The paintings exist outside the repo.** Two sets, both 1792×768, made in
-  Figma in November 2026, each with a `prompts.txt`:
-  - The muted set: 8 collections (beach, countryside, desert, forest,
-    gardens, lakes and rivers, mountains, US national parks) × 12 pictures.
-    The in-app WebP files have the top faded to transparent.
-  - The original set: 13 collections (the 8 above plus arctic, skies, space,
-    travel, tropics) × about 12 pictures, as JPEG.
-  - Each set has four folders: `new-chat-light`, `new-chat-dark`,
-    `day-page-light`, `day-page-dark`. **The light and dark folders hold
-    different places**, so no picture has a dark version yet.
-- **The day page has its own picture**, unrelated to this plan: "Paint this
-  day" makes a painting of a place the page names (`api/day_picture.rs`,
-  `DayFigure.svelte`).
-
-## The model
-
-A picture has an address with three parts, and the app picks the file from
-two more:
-
-```
-picture = style › collection › name      what you pick
-file    = picture × theme                what the app draws
-```
-
-- **Style** is a renderer and an art direction: image, video loop, shader, or
-  drawn on a canvas (dots, ASCII). Every collection in a style uses its
-  renderer.
-- **Collection** is a curated set inside a style: Forest, Space, and later
-  Deep-sea animals or Slow noise.
-- **Picture** is one entry in the style's manifest. For an image style it is
-  a pair of files. For a shader it is a set of parameters.
-- **Theme** (Light or Dark) is never something you pick in the background
-  picker. It follows the app's appearance. A picture must have both, or the
-  renderer must derive one, the way the lake is dimmed today.
-
-The setting is one path, and it can stop at any depth:
-
-| Setting | What you see |
-|---|---|
-| `plain` | No picture. The desk only. |
-| `watercolors` | A picture from any collection in the style, changing daily |
-| `watercolors/forest` | A picture from Forest, changing daily |
-| `watercolors/forest/birch-grove` | That picture, always |
-
-When the setting points at something that is not installed or no longer
-exists, the app falls back to the lake.
-
-**Daily rotation.** A rotating setting changes picture at local midnight and
-keeps it for the day. The order is shuffled once per pool and does not repeat
-until every picture has shown. A picture that changes on every new chat would
-feel like a slot machine; one that belongs to the day matches how the rest of
-the app thinks about time. (Proposed, not confirmed.)
-
-**Keep this one.** On home, an action turns the day's rotating picture into a
-fixed setting.
-
-### The home control
-
-Proposed 2026-11-20: in the bottom right corner of a new tab or new
-chat, a small glass button with an icon that suggests appearance. Clicking it
-opens a popover with:
-
-- **Left and right arrows** that step to the previous and next picture.
-- **Appearance:** Light, Dark, System, and Follow the day.
-- **A small collection picker** that swipes sideways through the collections
-  of the current style.
-
-Settings › Appearance keeps the full picker (styles, collections, pictures,
-Plain). The popover is the quick way in from where the picture is.
-
-Built in slice 3 as proposed. The first and third points below are still
-open decisions (see the end of this plan):
-
-- Under a rotating setting, the arrows change the picture for the rest of
-  today (`ui_preferences.background_today`), and rotation resumes the next
-  day. Under one picture they change the setting to its neighbor in the
-  collection. "Keep this picture" is in the same popover.
-- Choosing a collection in the swiper sets the setting to that collection,
-  rotating.
-- **Follow the day** is a fourth theme choice, `day`, beside `oxford`,
-  `asgard` and `system`. It is Light from sunrise to sunset and Dark
-  otherwise. Sun times come from today's forecast on the server
-  (`GET /api/weather/current`, made for its last known location), cached as
-  `virtues-sun` so `app.html` paints the right theme on the first frame, and
-  fall back to 07:00 and 19:00.
-- The button is the same glass as the header's corner buttons (`.lq`), with
-  the Myna image icon. On the phone it stands above the docked composer.
-
-### Decisions made 2026-11-20
+Made 2026-11-20:
 
 - **Both painting sets ship, as two styles.** The muted set is Watercolors
   (`watercolors`) and the original set is Oil paintings (`oil-paintings`).
 - **Light and dark are paired now, night versions later.** Each collection's
-  12 light pictures are matched with its 12 dark ones by curation. Later, each
-  light painting gets a night version of the same place.
-- **Only home, for now.** The day page keeps its own picture, and the
-  `day-page-*` folders are not used. The `new-chat-*` folders are the home pictures, which on a computer is
-  also the window's picture.
-- **The lake is not a choice.** It stays as what home shows until a
-  background is chosen, and as the fallback when a chosen style is missing.
+  light pictures are matched with its dark ones by curation, because the
+  light and dark source folders show different places.
+- **Only home, for now.** The day page keeps its own picture ("Paint this
+  day", `api/day_picture.rs`).
 - **The levels are called Style › Collection.** "Theme" keeps meaning Light
-  and Dark.
+  and Dark, and it is never picked in the background picker.
+- **The lake is not a choice.** It was the default and the fallback.
 
-## Assets
+Changed in the code on 2026-12-01 (`c948792aa`):
 
-The paintings are about 400 MB as made and 200 MB as the app uses them, so
-they stay out of git.
+- The lake is deleted. The default and the fallback are Watercolors, changing
+  daily, drawn from a starter set the app ships.
+- The window shows a picture only along its bottom edge. Oil paintings and
+  Photographs fill the window, so the pickers no longer offer them
+  (`isOffered` in `lib/backgrounds/builtin.ts`). The catalog still lists
+  them.
 
-`tools/backgrounds/build.py` (built 2026-11-20) reads a source folder laid out
-as today's sets are (`<set>/new-chat-<theme>/<collection>/<name>.<ext>`) and
-the set's `prompts.txt`, and writes into an output folder:
+## What is built
 
-- `manifest.json` for the style: each collection with its title from the
-  prompts file, and each picture with an id (its light name) and, for each
-  theme, the source name, title, file paths, average luminance, a focus box
-  and which edge fades to transparent. The luminance lets glass and the
-  header text adjust over a bright picture. The focus box is the middle of
-  the picture's edge energy, a rough guide for cropping on a phone.
-- AVIF at 1792 and 896 wide (WebP was dropped on 2026-11-21). A rerun only re-encodes a picture whose
-  source is newer.
-- `review.html`, each picture's light version over its dark one.
+1. **The asset tool and the pairs.** `tools/backgrounds/build.py` writes a
+   style's `manifest.json`, AVIF at 1792 and 896 wide, and `review.html`.
+   The pairs are tracked in `tools/backgrounds/pairs/<style>.tsv`; the tool
+   proposes them from titles and prompts, and after that the file wins.
+2. **One component and the setting.** `GET /api/backgrounds` and
+   `/api/backgrounds/files/<style>/…` (`virtues-core/src/api/backgrounds.rs`),
+   `lib/backgrounds/resolve.ts`, `lib/stores/background.svelte.ts`
+   (`ui_preferences.background`) and `components/Background.svelte`.
+3. **The pickers.** `components/backgrounds/BackgroundControl.svelte` on home
+   and `BackgroundPicker.svelte` in Settings › Appearance, and Follow the day
+   in `lib/utils/theme.ts` and `app.html`.
+4. **Delivery.** `tools/backgrounds/package.py` writes `catalog.json` and one
+   `<style>-<sha12>.tar` per style. virtues-api serves both to a subscriber's
+   key and logs nothing (`services/virtues-api/src/routes/backgrounds.rs`).
+   The server caches the catalog for a day, downloads a style when it is
+   picked, checks its size and sha256, and swaps it in
+   (`api/backgrounds.rs`, `downloads.rs`). `VIRTUES_BACKGROUNDS_SOURCE`
+   points a server at a self-hosted copy.
+5. **A second renderer.** Dots and ASCII (see "Moving styles").
 
-The pairs live in `tools/backgrounds/pairs/<style>.tsv`, tracked. The tool
-proposes pairs for a collection that has none, from the words of each
-picture's title, file name and prompt (TF-IDF and an optimal matching), and
-writes them there. After that the file wins, and the tool refuses a file that
-does not use every picture exactly once. The proposals are rough: pictures
-marked "(earlier)" in the prompts file have no prompt, and words cannot see a
-composition.
+Published: Watercolors and Oil paintings on 2026-11-20, and Photographs on
+2026-11-21. Archives are AVIF only: 40.8 MB, 36.8 MB and 29.2 MB. Photographs
+is a single-version pack of free Unsplash photographs with Unsplash+ left
+out, so Dark dims the Light picture, and each title names the subject and the
+photographer, the credit Unsplash asks for. The sources stay outside the
+repo: the paintings are about 400 MB as made.
 
-The styles are built into folders outside the repo. A style's id is part of every stored
-setting that names it, so renaming one after release breaks those settings.
+Not yet tried: a download through the live API with a real subscriber key.
 
-What the measurement showed:
+## The home control
 
-- The muted set fades to transparent at the **top** in both themes, so it
-  needs no extra mask under the header. The original set is painted edge to
-  edge and still needs `--window-scene-mask`.
-- Light pictures are far brighter than dark ones in both sets, as expected,
-  and the original light set is brighter than the muted one, which matters
-  for glass density over it.
+Built as proposed on 2026-11-20. A glass button in the bottom right corner of
+home opens a popover; on the phone it is in the chat's ⋯ menu. The popover
+has:
 
-## Delivery
+- **Arrows** to the picture before and after. Under a rotating setting they
+  change the picture for the rest of today
+  (`ui_preferences.background_today`), and rotation resumes the next day.
+  Under one picture they change the setting to its neighbor in the
+  collection. "Keep this picture" turns today's picture into a fixed setting.
+- **A collection picker** that swipes sideways. Choosing a collection sets
+  the setting to that collection, rotating.
+- **Appearance:** Light, Dark, System and Follow the day. Follow the day is a
+  fourth theme choice, `day`: Light from sunrise to sunset and Dark
+  otherwise. Sun times come from today's forecast on the server
+  (`GET /api/weather/current`, for its last known location), are cached as
+  `virtues-sun` so `app.html` paints the right theme on the first frame, and
+  fall back to 07:00 and 19:00.
 
-The lake stays bundled in `static/scenes/` as the default and the fallback.
-Every other style is a versioned archive that the box downloads once when you
-pick the style, installs into its state root (`/var/lib/virtues/backgrounds`),
-and serves to its own apps. The apps never fetch a picture from anywhere but
-the box. Built in slice 4; the manual page is
-[docs/use/backgrounds.md](../../docs/use/backgrounds.md) and the entry is in
-[privacy-boundary.md](../build/privacy-boundary.md).
-
-- `tools/backgrounds/package.py` writes `catalog.json` and one
-  `<style>-<sha12>.tar` per style. The catalog carries each style's size,
-  sha256 and a small preview per appearance.
-- The archives live in the same object storage as the map files, under
-  `backgrounds/`. `deploy/maps/prune.sh` deletes only eight-digit build
-  folders, so it leaves them alone. virtues-api serves them at
-  `/v1/backgrounds/catalog.json` and `/v1/backgrounds/<archive>` to a
-  subscriber's key and logs nothing
-  (`services/virtues-api/src/routes/backgrounds.rs`).
-- The box (`virtues-core/src/api/backgrounds.rs`) caches the catalog for a
-  day (a failed fetch waits an hour before the next), never makes a listing
-  wait for it, lists styles it does not have as `available`, and on
-  `POST /api/backgrounds/install/<style>` downloads the archive, checks its
-  size and sha256, unpacks it with no links into a staging folder, checks the
-  manifest and swaps it in. A style it downloaded whose archive the catalog
-  has replaced is updated the same way, the old copy serving until the swap.
-  A picker follows a download through `GET /api/backgrounds/downloads`.
-  `VIRTUES_BACKGROUNDS_SOURCE` points a box at a
-  self-hosted copy of the same layout. Download and unpack are shared with
-  the map files (`virtues-core/src/downloads.rs`).
-
-Published 2026-11-20: both archives and `catalog.json` are in storage under
-`backgrounds/`, and virtues-api serves the route. Without a key both routes
-answer 401. A download through the live API with a real subscriber key has
-not been tried yet. Servers get the download with the next release that
-carries slice 4.
-
-To publish a new or rebuilt style: run `package.py` over every style, upload
-the new archives, then `catalog.json` last. An archive no catalog names any
-more can be deleted after a day, once servers have refreshed their catalog.
-
-Archives are AVIF only since 2026-11-21, which cut Watercolors to 40.8 MB
-and Oil paintings to 36.8 MB, down from 113.5 and 95.0. The older archives
-were deleted from storage the same day.
-
-Photographs (`photographs`) was published on 2026-11-21: 189 free Unsplash
-photographs (Unsplash+ photos left out) in five
-collections, Animals, National parks, Nature, Sea and Space, two per subject
-and three in the last three. It is a single-version pack, so Dark dims the
-Light picture. Each picture's title names its subject and photographer, the
-credit Unsplash asks for. The archive is 29.2 MB; the other two archives did
-not change. The source photos and the list of picks
-are kept outside the repo.
-
-How a style is added, built in or downloaded, and what a renderer must do,
-is in [agents/build/backgrounds.md](../build/backgrounds.md).
+Settings › Appearance keeps the full picker, with Plain first.
 
 ## Moving styles
 
@@ -234,85 +99,31 @@ Shaders, loops and drawn styles have three costs an image does not:
 - A moving style pauses when the window is hidden and drops its frame rate
   when nothing on screen is changing.
 
-Dots, the first, was built in slice 5. It ships in the app (`lib/backgrounds/builtin.ts`), so it
-needs no download, and its pictures are parameters, not files: three
-collections (Current, Swell, Rain) of two pictures each. The resolver's
-types split `ImageStyle` and `DotsStyle`, and the store lists built-in
-styles before the server's. `components/backgrounds/DotsField.svelte`
-draws at most 20 frames a second in the theme's ink, stops while the
-window is hidden, and holds one frame under Reduce motion; the pickers'
-thumbnails are stills of the same drawing (`lib/backgrounds/dots.ts`). It
-does not yet lower its frame rate when nothing else on screen moves.
+Dots (`dots`) and ASCII (`ascii`) are built into the app
+(`lib/backgrounds/builtin.ts`), so they need no download, and their pictures
+are parameters. Each scene is a function of time alone (`dots.ts`,
+`ascii.ts`), so a frame needs no state from the one before. Both draw through
+`components/backgrounds/DrawnField.svelte`, which caps drawing at 20 frames a
+second, drops to 10 when the window is not focused, stops while it is hidden,
+and shows one frame under Reduce motion. An aquarium scene for ASCII was
+added and reverted on 2026-12-01.
 
-ASCII (`ascii`), the second, was built on 2026-11-21 from a lab of
-eighteen scenes: Sharks and Whale in Sea, and Moon in Night. A scene gives
-each cell of a monospace grid an ink level, and the level picks a character
-from a ramp; faint levels stay blank, so only the subject and a little of
-its water or sky show. Each scene is a function of time alone
-(`lib/backgrounds/ascii.ts`), so a frame needs no state from the one before,
-and a frame is one `fillText` per row. Both renderers now draw through one
-canvas component, `components/backgrounds/DrawnField.svelte`, which keeps the
-frame cap, the pause while hidden and the still frame in one place.
+## What is left
 
-## What every style keeps to
-
-- **A picture that belongs to the day,** behind the place where you start a
-  chat.
-- **Plain at the top of the picker,** so nothing sits behind a chart if you
-  don't want it to.
-- **Nothing to unlock, earn or collect.** No "new" marks on styles, no count
-  of pictures seen.
-- **Pictures come from your own server.** Styles install on the box and the
-  apps fetch only from it. The manual says what the box downloads and from
-  where.
-
-## Order of work
-
-Each slice replaces the old way in the same change.
-
-1. **The asset tool and the pairs.** Built 2026-11-20 for both painting
-   styles. The proposed pairs were reviewed and kept.
-2. **One component and the setting.** Built 2026-11-20:
-   - The server lists installed styles at `GET /api/backgrounds` and serves
-     their pictures at `GET /api/backgrounds/files/<style>/…`
-     (`api/backgrounds.rs`, routes in `server/api/settings.rs`). Styles live
-     in `/var/lib/virtues/backgrounds` on a server and `.background-state/`
-     in a dev checkout, which can be a symlink to the build tool's output.
-   - `lib/backgrounds/resolve.ts` turns the setting into today's picture;
-     `lib/stores/background.svelte.ts` holds the setting
-     (`ui_preferences.background`, cached in localStorage with the day's
-     picture so the first frame does not flash the lake);
-     `components/Background.svelte` draws it and replaces the four places
-     that named the lake. Only the lake is dimmed in Dark now; a style's
-     picture has its own dark version.
-   - The default stays the lake until a picker exists to change it.
-3. **The pickers.** Built 2026-11-20:
-   - `components/backgrounds/BackgroundControl.svelte` on home: the arrows,
-     the four theme choices and the collection swiper.
-   - `components/backgrounds/BackgroundPicker.svelte` under Theme in
-     Settings › Appearance: Plain and each style, then the
-     collections of the chosen style, then its pictures, with "Changes
-     daily" first in each row.
-   - Follow the day in `lib/utils/theme.ts`, `app.html`, the theme cards and
-     the settings agent's list of themes.
-   - Each style's manifest carries its name in the pickers (`title`, from
-     `build.py --title`): Watercolors, Oil paintings and Photographs.
-4. **Delivery.** Built 2026-11-20 (see Delivery above): the packaging tool,
-   the virtues-api route, the box's catalog, download and install, the
-   download state on the Settings cards, the manual page and the privacy
-   boundary entry. Tested end to end against a local copy of the catalog.
-   Archives uploaded and the API route deployed on 2026-11-20.
-5. **A second renderer.** Built 2026-11-20: Dots (see Moving styles).
-6. **Night versions** of the paintings, replacing the curated pairs.
+- **Slice 6: night versions** of the paintings, each light painting getting a
+  night version of the same place, replacing the curated pairs.
+- A video loop needs a file route that streams with `Range`
+  ([build/backgrounds.md](../build/backgrounds.md)).
 
 ## Open decisions
 
-1. Daily rotation, as proposed above, or a different change point.
-2. What the home control's arrows do under a rotating setting, and how
-   Follow the day finds sunrise and sunset (both built as proposed above).
+1. Daily rotation, built as proposed: a rotating setting changes at local
+   midnight and keeps its picture for the day. Not confirmed by the owner.
+2. What the arrows do under a rotating setting, and how Follow the day finds
+   sunrise and sunset. Both are built as proposed and not confirmed.
 
 ## When this plan is done
 
-Delete it when slices 5 and 6 ship. What stays is the manual page on
-backgrounds, the privacy boundary entry, and a paragraph under Materials in
-[design.md](../build/design.md) replacing the one that names the lake.
+Delete it when slice 6 ships or is dropped. What stays is
+[build/backgrounds.md](../build/backgrounds.md), the manual page and the
+privacy boundary entry.

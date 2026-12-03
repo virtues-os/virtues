@@ -10,11 +10,11 @@
 	 * A row is a ring, the title, the icons of what else the task is about,
 	 * its home, and its due day. The home's name opens the home. Pointing at
 	 * a row tells the page (`onHover`), a click picks it (`onPick`: the
-	 * Threads door's Tasks view shows it in its preview) or, where nothing
+	 * Projects door's Tasks view shows it in its preview) or, where nothing
 	 * picks, opens the task's page; Enter and a double-click open the page.
 	 * Notes and history are on the task's page.
 	 *
-	 * One list, three places. The Threads door shows every task; a thread's
+	 * One list, three places. The Projects door shows every task; a project's
 	 * page shows the tasks whose home it is and the ones also about it
 	 * (`projectId`); a thing's page the same for a thing (`thingId`). A new
 	 * task opens the New task dialog, with that home when the list has one. A
@@ -28,7 +28,7 @@
 	import { thingsStore } from "$lib/stores/things.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { newTaskDialog } from "$lib/stores/newTask.svelte";
-	import { newThreadDialog } from "$lib/stores/newThread.svelte";
+	import { newProjectDialog } from "$lib/stores/newProject.svelte";
 	import { dialogStore } from "$lib/stores/dialog.svelte";
 	import { notesStore } from "$lib/stores/notes.svelte";
 	import Icon from "$lib/components/Icon.svelte";
@@ -63,11 +63,11 @@
 		active: boolean;
 		/** The page's route. `?task=<id>` in it picks that task. */
 		route: string;
-		/** Only this thread's tasks, and new ones start there. */
+		/** Only this project's tasks, and new ones start there. */
 		projectId?: string | null;
 		/** Only this thing's tasks, and new ones start there. */
 		thingId?: string | null;
-		/** No New task: an ended thread takes no new tasks. */
+		/** No New task: an ended project takes no new tasks. */
 		readonly?: boolean;
 		/** The page has its own New task button. */
 		hideNew?: boolean;
@@ -81,16 +81,16 @@
 		/** Two lines a row, the title alone on the first: for a narrow list beside a reader. */
 		stacked?: boolean;
 		/** To-dos under their due day, or under their home with its glyph. */
-		groupBy?: "day" | "thread";
+		groupBy?: "day" | "project";
 		/** J, K, Enter, X and C. Off where the page has its own keys. */
 		keys?: boolean;
 		/** Only tasks whose title holds this text. */
 		find?: string;
-		/** Titles in the serif at a thread page's row height, with a smaller, quieter ring: its tasks lead the same table as its files. */
+		/** Titles in the serif at a project page's row height, with a smaller, quieter ring: its tasks lead the same table as its files. */
 		serif?: boolean;
 		/**
 		 * Finished tasks: behind the Done fold, listed under the open ones, or
-		 * left out. A thread's page leaves them out until its view options
+		 * left out. A project's page leaves them out until its view options
 		 * ask for them.
 		 */
 		finished?: "fold" | "shown" | "hidden";
@@ -99,12 +99,12 @@
 	} = $props();
 
 	const needle = $derived(find.trim().toLowerCase());
-	/** On a thread's or thing's page: the tasks it is home to, and the ones also about it. */
+	/** On a project's or thing's page: the tasks it is home to, and the ones also about it. */
 	function inScope(t: Task): boolean {
 		if (needle && !t.title.toLowerCase().includes(needle)) return false;
-		const also = (kind: "thread" | "thing", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
-		if (projectId) return t.thread_id === projectId || also("thread", projectId);
-		if (thingId) return t.thing_id === thingId || also("thing", thingId);
+		const also = (kind: "project" | "object", id: string) => (t.also_about ?? []).some((l) => l.kind === kind && l.id === id);
+		if (projectId) return t.project_id === projectId || also("project", projectId);
+		if (thingId) return t.object_id === thingId || also("object", thingId);
 		return true;
 	}
 
@@ -139,9 +139,9 @@
 					b.created_at.localeCompare(a.created_at),
 			);
 	});
-	type TodoGroup = { id: string; label: string | null; thread?: ProjectSummary; tasks: Task[] };
+	type TodoGroup = { id: string; label: string | null; project?: ProjectSummary; tasks: Task[] };
 	const todoGroups = $derived.by<TodoGroup[]>(() => {
-		if (groupBy === "thread") return byHome(todos);
+		if (groupBy === "project") return byHome(todos);
 		const scopedList = !!projectId || !!thingId;
 		if (scopedList && todos.length <= GROUP_FROM) return [{ id: "all", label: null as string | null, tasks: todos }];
 		const now = new Date();
@@ -164,25 +164,25 @@
 		...(doneOpen || finished === "shown" ? closed.map((t) => t.id) : []),
 	]);
 
-	const threadsById = $derived.by(() => {
+	const projectsById = $derived.by(() => {
 		const byId = new Map<string, ProjectSummary>();
 		for (const p of [...projectStore.projects, ...projectStore.archived]) byId.set(p.id, p);
 		return byId;
 	});
 
 	/**
-	 * The task's home for its row, left out on that home's own page. A thread
+	 * The task's home for its row, left out on that home's own page. A project
 	 * wears its own glyph and color, as it does in the week and the sidebar.
 	 */
-	function rowHome(t: Task): { url: string; icon: string; name: string; thread: ProjectSummary | null } | null {
-		if (projectId && t.thread_id === projectId) return null;
-		if (thingId && t.thing_id === thingId) return null;
+	function rowHome(t: Task): { url: string; icon: string; name: string; project: ProjectSummary | null } | null {
+		if (projectId && t.project_id === projectId) return null;
+		if (thingId && t.object_id === thingId) return null;
 		// Grouped by home, the heading already names it.
-		if (groupBy === "thread") return null;
+		if (groupBy === "project") return null;
 		const home = homeOf(t);
 		if (!home) return null;
-		const thread = home.kind === "thread" ? (threadsById.get(home.id) ?? null) : null;
-		return { url: subjectUrl(home), icon: subjectIcon(home.kind), name: thread?.name ?? subjectName(home), thread };
+		const project = home.kind === "project" ? (projectsById.get(home.id) ?? null) : null;
+		return { url: subjectUrl(home), icon: subjectIcon(home.kind), name: project?.name ?? subjectName(home), project };
 	}
 
 	/** The home's name opens the home, beside the list. */
@@ -232,7 +232,7 @@
 
 	/**
 	 * To-dos under their home: each home in the order of its soonest task,
-	 * then the tasks with no home. A thread's heading wears its glyph.
+	 * then the tasks with no home. A project's heading wears its glyph.
 	 */
 	function byHome(list: Task[]): TodoGroup[] {
 		const groups = new Map<string, TodoGroup>();
@@ -246,14 +246,14 @@
 			const id = `${home.kind}:${home.id}`;
 			let g = groups.get(id);
 			if (!g) {
-				const thread = home.kind === "thread" ? threadsById.get(home.id) : undefined;
-				g = { id, label: thread?.name || subjectName(home), thread, tasks: [] };
+				const project = home.kind === "project" ? projectsById.get(home.id) : undefined;
+				g = { id, label: project?.name || subjectName(home), project, tasks: [] };
 				groups.set(id, g);
 			}
 			g.tasks.push(t);
 		}
 		const out = [...groups.values()];
-		if (none.length) out.push({ id: "none", label: "No thread", tasks: none });
+		if (none.length) out.push({ id: "none", label: "No project", tasks: none });
 		return out;
 	}
 
@@ -279,7 +279,7 @@
 
 	function newTask() {
 		newTaskDialog.open({
-			home: projectId ? { kind: "thread", id: projectId } : thingId ? { kind: "thing", id: thingId } : null,
+			home: projectId ? { kind: "project", id: projectId } : thingId ? { kind: "object", id: thingId } : null,
 		});
 	}
 
@@ -319,7 +319,7 @@
 
 	function onKeydown(e: KeyboardEvent) {
 		if (!active || !keys || e.defaultPrevented || typing(e.target) || e.altKey) return;
-		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
+		if (newTaskDialog.isOpen || newProjectDialog.isOpen || dialogStore.pending) return;
 		// Enter and x on a focused button or link are that control's.
 		if ((e.key === "Enter" || e.key === "x") && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
 		const mod = e.metaKey || e.ctrlKey;
@@ -402,8 +402,8 @@
 	{:else}
 	{#each todoGroups as group (group.id)}
 		{#if group.label}
-			<h3 class="group-label" class:home-label={!!group.thread}>
-				{#if group.thread}<ProjectGlyph project={group.thread} size={14} tinted />{/if}
+			<h3 class="group-label" class:home-label={!!group.project}>
+				{#if group.project}<ProjectGlyph project={group.project} size={14} tinted />{/if}
 				{group.label}
 			</h3>
 		{/if}
@@ -480,8 +480,8 @@
 				onclick={(e) => openHome(home.url, home.name, e)}
 				ondblclick={(e) => e.stopPropagation()}
 			>
-				{#if home.thread}
-					<ProjectGlyph project={home.thread} size={14} tinted />
+				{#if home.project}
+					<ProjectGlyph project={home.project} size={14} tinted />
 				{:else}
 					<Icon icon={home.icon} width="14" />
 				{/if}
@@ -699,7 +699,7 @@
 	.fold:hover {
 		color: var(--color-foreground);
 	}
-	/* On a thread's page: its rows' height and type, with a quieter ring. */
+	/* On a project's page: its rows' height and type, with a quieter ring. */
 	.task-list.serif .row {
 		height: 36px;
 	}

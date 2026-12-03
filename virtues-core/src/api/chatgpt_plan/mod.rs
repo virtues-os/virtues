@@ -1,7 +1,7 @@
 //! Use your ChatGPT plan: the second kind of bring-your-own credential.
 //!
 //! A person who pays for ChatGPT signs in with OpenAI, and while they are
-//! signed in every text job (chat, day pages, thread suggestions, the rest of
+//! signed in every text job (chat, day pages, project suggestions, the rest of
 //! the Lite, Standard and Deep slots) is answered by their plan's models and
 //! counts against their plan's limits. Image generation and audio cannot use a
 //! plan (OpenAI lists both as unsupported on this route), so they take the

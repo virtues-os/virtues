@@ -29,7 +29,7 @@ pub mod http_client;
 pub mod image_reading;
 pub mod ids;
 pub mod inference_report;
-pub mod install_manifest;
+pub use virtues_helpers::install_manifest;
 pub mod maps;
 pub mod maintenance;
 pub mod middleware;
@@ -38,10 +38,14 @@ pub mod bookmark_facts;
 pub mod bookmark_media;
 pub mod browse;
 pub mod browser;
-pub mod box_env;
+pub use virtues_helpers::box_env;
 pub mod box_files;
 pub mod net_check;
-pub mod observe;
+// TODO(2026-12-02): migrate the core's callers of `crate::observe`,
+// `crate::transcript`, `crate::box_env` and `crate::install_manifest` to
+// `virtues_helpers::`, then drop these re-exports. Some of those files hold
+// the projects rename's uncommitted edits.
+pub use virtues_helpers::observe;
 pub mod outbox;
 pub mod paths;
 pub mod peer_addr;
@@ -57,11 +61,10 @@ pub mod server;
 pub mod service;
 pub mod setup;
 pub mod storage;
-pub mod thread_pass;
 pub mod timezone;
 pub mod virtues_api;
 pub mod tools;
-pub mod transcript;
+pub use virtues_helpers::transcript;
 pub mod types;
 
 // Re-export main types

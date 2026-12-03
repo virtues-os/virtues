@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/stipple.js in the design folder).
+// Ported from the dot labs chart kit (charts/stipple.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -18,8 +18,12 @@
      30 minutes or an hour, and the readout says so.
    - This is the drawing without tiles: Web Mercator fitted to the places with one scale for both axes, north up, on
      a faint ground of dots 13px apart, with any water as a halftone band, a scale bar, and each pool named beside it
-     where there is room. In the app with map files, ShowMap.svelte lays the same dots on the box's atlas
-     (charts/entries/stipple.json says how), and the dot layout, the pools and the label rule here port to it.
+     in the 11px label sans where there is room. In the app with map files, ShowMap.svelte lays the same dots on the
+     box's atlas (charts/entries/stipple.json says how), and the dot layout, the pools and the label rule here port
+     to it.
+   - At rest the readout says what a dot stands for and how much time the map holds, and how much of it went to the
+     largest pool: "One dot 10 minutes  about 414 hours, 302 of them at home". The title names the period, so the
+     readout does not repeat it. A narrow column drops the "One dot" label first, then the largest pool.
    - Pools that touch are read as one, up to the size of the largest single pool, so a query grouped by a small grid
      still reads as places. Rest on a pool, or tab to the map and use the left and right arrow keys to go from west
      to east: the other pools dim, a ring grows around it, and the readout gives its name and its time in words,
@@ -50,7 +54,7 @@ const RU = 1.8;                /* px of radius per square root of a dot, unless 
 const EARTH = 6378137;
 const MIN_MPP = 2;             /* the closest the fit zooms: 2 m to a pixel */
 const WATER_HW = 3.8, WATER_STEP = 2.3, WATER_R = 0.62;
-const LABEL_FONT = 9.5;
+const LABEL_H = kit.LABEL_PX + 1;   /* a name's box, for placing it clear of the others */
 const TAU = Math.PI * 2;
 const D2R = Math.PI / 180;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -95,8 +99,23 @@ function aboutTime(min) {
   return `about ${kit.formatNumber(Math.round(h))} hours`;
 }
 const unitWords = (u) => (u < 60 ? `${u} minutes` : u === 60 ? 'an hour' : u < 1440 ? `${u / 60} hours` : 'a day');
-const capital = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const UNNAMED = 'A place without a name';
+/* "at home", "at the boatyard", "at Larkfield Mill": a common word and a leading "The" go lower case mid-sentence. */
+function atPlace(label) {
+  if (/^(home|work|school)$/i.test(label)) return `at ${label.toLowerCase()}`;
+  if (/^the\s/i.test(label)) return `at the ${label.slice(4)}`;
+  return `at ${label}`;
+}
+/* The readout's sentence at rest: the time in all, and how much of it the largest pool took. Hours that round to
+   whole numbers say "302 of them at home"; a shorter stretch says the pool's own time, "40 minutes at home". */
+function restWords(total, top) {
+  const all = aboutTime(total).replace(/^about /, '');
+  if (!top || !top.label) return { all, share: '' };
+  const share = total >= 600 && top.minutes >= 90
+    ? `${kit.formatNumber(Math.round(top.minutes / 60))} of them ${atPlace(top.label)}`
+    : `${aboutTime(top.minutes).replace(/^about /, '')} ${atPlace(top.label)}`;
+  return { all, share };
+}
 
 /* ---------- the model ---------- */
 
@@ -339,8 +358,8 @@ export function mount(el, output, options = {}) {
      scale bar and the plot's edge, largest pool first. A name with no clear side is left to the readout. */
   function placeLabels() {
     const b = G.b;
-    measure.font = `${LABEL_FONT}px ${tokens.mono}`;
-    const h = 10, placed = [];
+    measure.font = kit.labelFont(tokens);
+    const h = LABEL_H, placed = [];
     const scaleBox = { x0: b.left + 4, y0: b.bottom - 24, x1: b.left + 22 + G.scale.px + 44, y1: b.bottom };
     const DIRS = [[1, 0, 0], [-1, 0, 0.6], [0, -1, 1.2], [0, 1, 1.4], [0.71, -0.71, 1.8], [-0.71, -0.71, 2], [0.71, 0.71, 2.2], [-0.71, 0.71, 2.4]];
     const order = G.pools.filter((p) => p.label).sort((a, b2) => b2.minutes - a.minutes);
@@ -411,7 +430,7 @@ export function mount(el, output, options = {}) {
     ctx.fillRect(sx, sy, G.scale.px, 1);
     ctx.fillRect(sx, sy - 3, 1, 4);
     ctx.fillRect(sx + G.scale.px - 1, sy - 3, 1, 4);
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -452,7 +471,7 @@ export function mount(el, output, options = {}) {
 
     /* the names, on a halo of the page so the ground never runs through them */
     ctx.save();
-    ctx.font = `${LABEL_FONT}px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
@@ -463,9 +482,9 @@ export function mount(el, output, options = {}) {
       const a = labelAlpha(pool) * (hover !== null && hover !== l.pool ? kit.lerp(1, 0.55, dim.x) : 1);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
-      ctx.strokeText(l.text, l.x0, l.y1 - 1.5);
+      ctx.strokeText(l.text, l.x0, l.y1 - 2.5);
       ctx.fillStyle = hover === l.pool ? T.ink : T.muted;
-      ctx.fillText(l.text, l.x0, l.y1 - 1.5);
+      ctx.fillText(l.text, l.x0, l.y1 - 2.5);
     }
     ctx.restore();
     ctx.restore();
@@ -484,12 +503,12 @@ export function mount(el, output, options = {}) {
     if (!M.drawn.length) { kit.setReadout(parts.readout, []); return; }
     if (hover === null || !G || !G.pools[hover]) {
       /* the full line, or in a narrow column the same facts in fewer words */
-      const all = M.period ? `${aboutTime(M.total)} ${M.period}` : aboutTime(M.total);
-      const forms = [
-        (M.period ? [{ when: capital(M.period) }] : []).concat([{ swatch: DOT_SWATCH, label: 'One dot', value: unitWords(M.unit) }, { label: 'In all', value: aboutTime(M.total) }]),
-        [{ swatch: DOT_SWATCH, label: 'One dot', value: unitWords(M.unit) }, { label: '', value: all }],
-        [{ swatch: DOT_SWATCH, label: '', value: unitWords(M.unit) }, { label: '', value: all }],
-      ];
+      const pools = G ? G.pools : M.drawn;
+      const top = pools.length > 1 ? pools.reduce((a, p) => (p.minutes > a.minutes ? p : a), pools[0]) : null;
+      const { all, share } = restWords(M.total, top);
+      const dot = (label) => ({ swatch: DOT_SWATCH, label, value: unitWords(M.unit) });
+      const sum = (withShare) => ({ label: 'about', value: withShare && share ? `${all}, ${share}` : all });
+      const forms = [[dot('One dot'), sum(true)], [dot(''), sum(true)], [dot('One dot'), sum(false)], [dot(''), sum(false)]];
       kit.setReadout(parts.readout, forms.find(fits) || forms[forms.length - 1]);
       return;
     }
@@ -629,7 +648,7 @@ export function mount(el, output, options = {}) {
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });
-  /* the names are measured in the mono, so they are placed again once the page's fonts arrive */
+  /* the names are measured in the label sans, so they are placed again once the page's fonts arrive */
   const fonts = typeof document !== 'undefined' && document.fonts && document.fonts.addEventListener ? document.fonts : null;
   const onFonts = () => { if (G) { G.labels = placeLabels(); draw(); } };
   if (fonts) fonts.addEventListener('loadingdone', onFonts);

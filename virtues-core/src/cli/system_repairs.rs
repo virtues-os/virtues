@@ -599,7 +599,7 @@ fn console_socket(_data_dir: &std::path::Path) -> Outcome {
     use std::path::Path;
     use std::process::Command;
 
-    let group = crate::console_socket::CONSOLE_GROUP;
+    let group = crate::paths::CONSOLE_GROUP;
     let mut done: Vec<String> = Vec::new();
     let ran = |cmd: &mut Command| cmd.output().map_or(false, |o| o.status.success());
 

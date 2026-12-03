@@ -1,7 +1,7 @@
 //! Photo favorites: describing each picture so it can be found by what is in it.
 //!
 //! The phone sends a favorite's date, place and picture
-//! (`skills/ios_ingest/photos.rs`). This pass shows the picture to the Omni
+//! (`skills/ios-ingest/src/photos.rs`). This pass shows the picture to the Omni
 //! slot and writes an extraction record, which joins the row's embed text, so
 //! a photo is found the way a person remembers one: "the red boat at the
 //! lake". The record and the model call are `image_reading`'s, shared with

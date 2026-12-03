@@ -252,7 +252,7 @@ impl PageLayout {
                 return Err(Error::InvalidInput(format!("a masthead names at most {MAX_SUBJECTS} subjects")));
             }
             if let Some(bad) = m.subjects.iter().find(|s| s.len() > MAX_SUBJECT_CHARS || !virtues_document::contract::is_route(s)) {
-                return Err(Error::InvalidInput(format!("a masthead subject is an app route like /thread/…, not \"{bad}\"")));
+                return Err(Error::InvalidInput(format!("a masthead subject is an app route like /project/…, not \"{bad}\"")));
             }
             let mut seen = std::collections::HashSet::new();
             if let Some(twice) = m.subjects.iter().find(|s| !seen.insert(s.as_str())) {
@@ -319,16 +319,17 @@ pub struct PageSummary {
     /// The page's first line of text after its title, as plain text. Empty
     /// for a page with no text yet.
     pub excerpt: String,
-    /// The open threads that hold this page, oldest membership first. A page
+    /// The open projects that hold this page, oldest membership first. A page
     /// can be in several.
-    pub threads: Vec<PageThread>,
+    #[serde(rename = "threads")]
+    pub projects: Vec<PageProject>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
-/// A thread a page belongs to, as the Pages list names it.
+/// A project a page belongs to, as the Pages list names it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PageThread {
+pub struct PageProject {
     pub id: String,
     pub name: String,
 }
@@ -343,7 +344,7 @@ struct PageSummaryRow {
     icon_color: Option<String>,
     cover_url: Option<String>,
     tags: Option<serde_json::Value>,
-    threads: sqlx::types::Json<Vec<PageThread>>,
+    projects: sqlx::types::Json<Vec<PageProject>>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -387,7 +388,7 @@ pub struct CreatePageRequest {
     #[serde(default)]
     pub content: String,
     #[serde(rename = "threadId")]
-    pub thread_id: Option<String>,  // Adds the new page to this thread (not stored on the page)
+    pub project_id: Option<String>,  // Adds the new page to this project (not stored on the page)
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub cover_url: Option<String>,
@@ -451,13 +452,13 @@ pub struct RefSearchResult {
     /// The line a menu shows under the name, by kind: how you know a person
     /// (your bond, their relationship, else their first email), a place's
     /// address or category, an organization's relationship or type, and the
-    /// thread a page or chat is in. None when the kind has nothing to say.
+    /// project a page or chat is in. None when the kind has nothing to say.
     pub detail: Option<String>,
     /// A person's picture as stored, usually a box path into the media store.
     pub picture: Option<String>,
     /// When the row was written; the composer's `@` panel shows and filters by it.
     pub created_at: Timestamp,
-    /// When the row last changed; the page's `@` menu shows it for a thread
+    /// When the row last changed; the page's `@` menu shows it for a project
     /// or chat, which have no other line to show.
     pub updated_at: Timestamp,
 }
@@ -466,7 +467,7 @@ pub struct RefSearchResult {
 #[derive(Debug, Clone, Default)]
 pub struct RefSearchFilter {
     /// Keep only these entity types (`person`, `place`, `org`, `file`,
-    /// `page`, `chat`, `thread`). `None` keeps every type.
+    /// `page`, `chat`, `project`). `None` keeps every type.
     pub kinds: Option<Vec<String>>,
     /// Keep only rows created at or after this instant.
     pub created_after: Option<chrono::DateTime<chrono::Utc>>,
@@ -702,11 +703,11 @@ pub async fn list_pages(
                COALESCE((
                    SELECT json_agg(json_build_object('id', s.id, 'name', s.name)
                                    ORDER BY i.added_at)
-                   FROM app_thread_items i
-                   JOIN app_threads s ON s.id = i.thread_id
+                   FROM app_project_items i
+                   JOIN app_projects s ON s.id = i.project_id
                    WHERE i.url = '/page/' || p.id
                      AND s.deleted_at IS NULL AND s.archived_at IS NULL
-               ), '[]'::json) AS threads,
+               ), '[]'::json) AS projects,
                p.created_at, p.updated_at
         FROM app_pages p
         WHERE {LISTED_PAGES}
@@ -730,7 +731,7 @@ pub async fn list_pages(
             icon_color: r.icon_color,
             cover_url: r.cover_url,
             tags: r.tags,
-            threads: r.threads.0,
+            projects: r.projects.0,
             created_at: r.created_at,
             updated_at: r.updated_at,
         })
@@ -885,7 +886,7 @@ async fn create_page_reporting_if(pool: &PgPool, req: CreatePageRequest, block_p
 /// empty document writes its own into it. Markdown the converter refuses
 /// creates nothing.
 ///
-/// If thread_id is provided, the page is added to that project.
+/// If project_id is provided, the page is added to that project.
 pub async fn create_page_as(
     pool: &PgPool,
     req: CreatePageRequest,
@@ -930,16 +931,16 @@ pub async fn create_page_as(
     .map_err(|e| Error::Database(format!("Failed to create page: {}", e)))?;
 
     // Auto-add the page as a member of the Project it was created in.
-    if let Some(thread_id) = &req.thread_id {
+    if let Some(project_id) = &req.project_id {
         let url = format!("/page/{}", page.id);
-        if let Err(e) = crate::api::threads::add_thread_item(
+        if let Err(e) = crate::api::projects::add_project_item(
             pool,
-            thread_id,
-            crate::api::threads::AddThreadItemRequest { url },
+            project_id,
+            crate::api::projects::AddProjectItemRequest { url },
         )
         .await
         {
-            tracing::warn!("Failed to auto-add page to project {}: {}", thread_id, e);
+            tracing::warn!("Failed to auto-add page to project {}: {}", project_id, e);
             // Don't fail page creation if auto-add fails
         }
     }
@@ -1100,7 +1101,7 @@ fn get_entity_url(entity_type: &str, id: &str) -> String {
         "page" => format!("/page/{}", id),
         "source" => format!("/source/{}", id),
         "chat" => format!("/chat/{}", id),
-        "thread" => format!("/thread/{}", id),
+        "project" => format!("/project/{}", id),
         "file" => format!("/drive/{}", id),
         _ => format!("/{}/{}", entity_type, id),
     }
@@ -1144,38 +1145,36 @@ pub async fn search_refs(
         r#"
         SELECT id, name, entity_type, icon, mime_type, detail, picture, created_at, updated_at, relevance
         FROM (
-        -- Aliases are the whole point of 0037: "a mention resolves iff its
-        -- normalized surface matches EXACTLY ONE entity, by canonical name,
-        -- nickname, or an alias a human put here". The column shipped and this
-        -- navigator never read it, so linking "Sarah" once resolved nothing —
-        -- the decision had a home and no door. An exact alias hit ranks with a
-        -- prefix hit: it is not a fuzzy match, it is a name you declared.
+        -- An exact alias that holds everywhere (`wiki_aliases`) ranks with a
+        -- prefix hit: it is not a fuzzy match, it is a name the subject goes
+        -- by. An alias scoped to one person is left out; nothing here says who
+        -- the conversation is with.
         SELECT id, name, 'person' as entity_type, 'ri:user-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(bond, ''), NULLIF(relationship_category, ''), emails->>0) as detail,
                picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_people
-        WHERE name ILIKE $1 OR nickname ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'place' as entity_type, 'ri:map-pin-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(address, ''), NULLIF(category, '')) as detail,
                NULL as picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_places
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_places.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'org' as entity_type, 'ri:building-line' as icon,
                NULL as mime_type,
                COALESCE(NULLIF(relationship_type, ''), NULLIF(organization_type, '')) as detail,
                NULL as picture, created_at, updated_at,
-               CASE WHEN name ILIKE $2 OR jsonb_exists(aliases, $4)
+               CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_orgs
-        WHERE name ILIKE $1 OR jsonb_exists(aliases, $4)
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_orgs.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, filename as name, 'file' as entity_type, 'ri:file-line' as icon,
                mime_type, NULL as detail, NULL as picture, created_at, updated_at,
@@ -1185,8 +1184,8 @@ pub async fn search_refs(
         UNION ALL
         SELECT p.id, p.title as name, 'page' as entity_type, 'ri:file-text-line' as icon,
                NULL as mime_type,
-               (SELECT s.name FROM app_thread_items i
-                JOIN app_threads s ON s.id = i.thread_id
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
                 WHERE i.url = '/page/' || p.id
                   AND s.deleted_at IS NULL AND s.archived_at IS NULL
                 ORDER BY i.added_at LIMIT 1) as detail,
@@ -1201,8 +1200,8 @@ pub async fn search_refs(
         SELECT c.id, c.title as name, 'chat' as entity_type,
                CASE WHEN c.icon LIKE 'ri:%' THEN c.icon ELSE 'ri:chat-3-line' END as icon,
                NULL as mime_type,
-               (SELECT s.name FROM app_thread_items i
-                JOIN app_threads s ON s.id = i.thread_id
+               (SELECT s.name FROM app_project_items i
+                JOIN app_projects s ON s.id = i.project_id
                 WHERE i.url = '/chat/' || c.id
                   AND s.deleted_at IS NULL AND s.archived_at IS NULL
                 ORDER BY i.added_at LIMIT 1) as detail,
@@ -1211,11 +1210,11 @@ pub async fn search_refs(
         FROM app_chats c
         WHERE c.title ILIKE $1 AND c.title <> '' AND c.deleted_at IS NULL
         UNION ALL
-        SELECT id, name, 'thread' as entity_type,
+        SELECT id, name, 'project' as entity_type,
                CASE WHEN icon LIKE 'ri:%' THEN icon ELSE 'ri:folder-line' END as icon,
                NULL as mime_type, NULL as detail, NULL as picture, created_at, updated_at,
                CASE WHEN name ILIKE $2 THEN 0 ELSE 1 END as relevance
-        FROM app_threads
+        FROM app_projects
         WHERE name ILIKE $1 AND deleted_at IS NULL
         ) refs
         WHERE ($5::text[] IS NULL OR entity_type = ANY($5))
@@ -2221,7 +2220,7 @@ mod tests {
             CreatePageRequest {
                 title: "Notes".into(),
                 content: content.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -2279,7 +2278,7 @@ mod tests {
             label: Some("Insight report".into()),
             byline: Some("Written by your server".into()),
             records_through: Some("2030-01-08".parse().unwrap()),
-            subjects: vec!["/thread/nb_hall".into()],
+            subjects: vec!["/project/nb_hall".into()],
             abstract_text: Some("A short abstract.".into()),
             hidden: false,
         };
@@ -2451,7 +2450,7 @@ mod tests {
         CreatePageRequest {
             title: "Trip".into(),
             content: content.into(),
-            thread_id: None,
+            project_id: None,
             icon: None,
             icon_color: None,
             cover_url: None,

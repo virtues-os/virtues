@@ -367,7 +367,8 @@ them, so a row lands every 34px.
 | `--radius-full` | a pill: a badge, a chip, a toggle's track |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
-16px radius, which is off this scale.
+16px radius, which is off this scale. On a computer, while it is one row,
+its ends are round (a 26px radius, half its height).
 
 ```specimen Radius
 ```
@@ -560,29 +561,35 @@ sideways when it toggles. Closing shrinks the width and the height together.
 
 Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
 `--control-h`. The ∴ is a control (`--chrome-tab-h`), 2px taller than a row,
-and stands 16px above the doors, the same 16px as from the doors to Threads.
+and stands 16px above the doors, the same 16px as from the doors to Projects.
 
 The sidebar is one list (`HomePanel`):
 
-1. **Doors**: New chat, Threads, Pages, Skills, Wiki, Storage
-   (`DOORS` in `lib/stores/sidebarDoors.svelte.ts`). Every door opens a page;
-   none lists its contents. A door can be reordered and hidden on the desktop
-   (drag, Alt and an arrow, or Move up and Move down in its menu), saved on
-   the profile as `sidebar_doors`. Customize sidebar lists every door with a
-   check beside the shown ones, and Reset to default. The last shown door
-   cannot be hidden. The phone reads the same arrangement and cannot change
-   it.
-2. **Pinned**: what you chose to keep with Pin, from a row's or a tab's
+1. **Doors**: New, Search, Inbox, Wiki (`DOORS` in
+   `lib/stores/sidebarDoors.svelte.ts`). New opens its menu, Search opens
+   the palette and shows its key command under the pointer, and the Inbox
+   and the Wiki open their front pages; none lists its contents. Tasks,
+   Pages and Bookmarks have no door: the Inbox has the Table, Calendar and
+   Map, the Recents row opens every chat and page, and the Wiki lists
+   Bookmarks. A door can be reordered and hidden on the desktop (drag, Alt
+   and an arrow, or Move up and Move down in its menu), saved on the profile
+   as `sidebar_doors`. Customize sidebar lists every door with a check
+   beside the shown ones, and Reset to default. The last shown door cannot
+   be hidden. The phone's bar keeps its own places (Chat, Inbox, Tasks,
+   Pages, Wiki) and drops Inbox or Wiki when its door is hidden.
+2. **Projects**: every active project, in the owner's order. A project is a
+   tile tinted 16% in its own color, holding its glyph. One opens at a time
+   to show what is in it, newest first. A project row takes a dropped row or
+   tab, which files it there. Projects move by drag or by Alt and an arrow.
+   The row opens the Projects page.
+3. **Pinned**: what you chose to keep with Pin, from a row's or a tab's
    menu, in the order you pinned it (`lib/stores/pins.svelte.ts`). Each row
    wears its kind's glyph. Alt and an arrow move a pin. Hidden while empty.
-3. **Threads**: every active thread, in the owner's order. A thread is a
-   tile tinted 16% in its own color, holding its glyph. One opens at a time
-   to show what is in it, newest first. A thread row takes a dropped row or
-   tab, which files it there. Threads move by drag or by Alt and an arrow.
-4. **Recent**: chats in no thread and pages you opened or changed, newest
+4. **Recents**: chats in no project and pages you opened or changed, newest
    first, leaving out anything pinned (`lib/sidebar/recents.svelte.ts`).
-   It shows as many as fit, up to ten, then "See all". A filter in the
-   group's heading narrows it to one kind and is remembered.
+   It shows as many as fit, up to ten. The row opens all of them
+   (`/recents`, or the chats or pages list while the filter is on). A filter
+   in the row narrows it to one kind and is remembered.
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
@@ -591,9 +598,16 @@ nothing in it is not drawn.
 badges, no rules. Type and spacing make the structure. Nothing in the sidebar
 may be more prominent than the page.
 
-**Hover fills the icon.** Under the pointer and on the active row the line
-glyph becomes its solid version (`SOLID_GLYPHS` and `fillable` in
-`AtlasIcon`) and the ink comes up. There is no hover fill on a sidebar row.
+**Hover fills the icon, and the row in the open sidebar.** Under the pointer
+and on the active row the line glyph becomes its solid version
+(`SOLID_GLYPHS` and `fillable` in `AtlasIcon`) and the ink comes up. In the
+open sidebar the row under the pointer also takes `--hover-bg`, an item and
+a section head alike (owner, 2026-12-02). The rail takes no fill: a box
+behind a lone icon looked boxy there.
+
+**A section head is a row.** Projects, Pinned and Recents are the height,
+corner and type size of the rows under them, in quieter ink. A head whose
+group has a page opens it from the row and folds from its chevron.
 
 ### Tabs
 
@@ -671,7 +685,7 @@ built at runtime is not bundled. The icons named by code the first paint
 loads come with it; the rest load just after it, and one drawn sooner holds
 its space, empty, until it arrives (`Icon.svelte`). Older Remix and Phosphor names are mapped in
 `lib/legacyIcons.ts`. Brand marks come from Simple Icons. The icons a person
-picks for a page, chat or thread come from Lucide (`lib/lucide.ts`,
+picks for a page, chat or project come from Lucide (`lib/lucide.ts`,
 `IconPicker`).
 
 **Line icons render at 1.25px of ink.** `AtlasIcon` derives its stroke from
@@ -769,7 +783,7 @@ gap is open work.
 | `Input`, `Textarea` | Text fields with label, help and validation. | 34px, 44px on touch; 14px text, 16px on touch. 12 and 3 files, beside about 100 raw fields. | Kept; the raw fields move onto them. |
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
-| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Five older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker, ThreadsView). | Move the five onto it. |
+| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Five older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker, ProjectsView). | Move the five onto it. |
 | `Chip` | A small label or filter. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a link in the accent, or a label on the fill. Used by Bookmarks. Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. | `MenuItem` in 11 files; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |
@@ -949,8 +963,9 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   went back to the action toolbar under each tab.
 - **A status capsule** in the header for the server's state. Beside the ∴ it
   read as a second mark.
-- **Sidebar hover fills and a pointer-following glow.** The icon filling in
-  replaced both.
+- **A pointer-following glow in the sidebar, and a hover fill in the rail.**
+  The icon filling in replaced both. The open sidebar's rows took a hover
+  fill again on 2026-12-02.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.

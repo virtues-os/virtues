@@ -17,7 +17,7 @@
 	import SubjectBacklinks from "./SubjectBacklinks.svelte";
 	import NotesRail from "./NotesRail.svelte";
 	import EntityRecordsSection from "./EntityRecordsSection.svelte";
-	import PersonConversations from "./PersonConversations.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import AliasEditor from "./AliasEditor.svelte";
 	import Button from "$lib/components/Button.svelte";
@@ -236,11 +236,11 @@
 
 	const addresses = $derived((page.emails ?? []).map((e) => e.trim().toLowerCase()));
 	const theirs = (r: InboxRule) =>
-		r.kind === "email" && !r.thread_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
+		r.kind === "email" && !r.project_id && (r.person_id === page.id || (!!r.sender && addresses.includes(r.sender)));
 	const bringRules = $derived((rules ?? []).filter((r) => r.bring && theirs(r)));
 	const keepRules = $derived((rules ?? []).filter((r) => !r.bring && theirs(r)));
 	/** "Don't bring mail waiting on a reply": none of their mail comes unless you bring it. */
-	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.thread_id && !r.person_id && !r.sender));
+	const keepAll = $derived((rules ?? []).some((r) => !r.bring && r.kind === "email" && !r.project_id && !r.person_id && !r.sender));
 
 	async function loadRules(id: string) {
 		try {
@@ -303,9 +303,6 @@
 				<input bind:this={pictureInput} type="file" accept="image/*" hidden onchange={onPicturePicked} />
 				<div class="person-heading">
 					<h1 class="person-title" data-page-heading>{page.name}</h1>
-					{#if page.nickname && page.nickname !== page.name}
-						<p class="person-subtitle">"{page.nickname}"</p>
-					{/if}
 					<div class="person-meta">
 						<span class="meta-badge">{relationship}</span>
 						{#if lifespan}
@@ -405,8 +402,8 @@
 				/>
 			</section>
 
-			<!-- Their message conversations, read whole on their own pages -->
-			<PersonConversations personId={page.id} />
+			<!-- Their conversations, and the ones your server linked as being about them -->
+			<SubjectConversations kind="person" subjectId={page.id} />
 
 			<!-- The record: every data point that references this person -->
 			<section class="section" id="the-record">
@@ -629,12 +626,6 @@
 		color: var(--color-foreground);
 		margin: 0;
 		line-height: 1.3;
-	}
-
-	.person-subtitle {
-		font-size: 1rem;
-		color: var(--color-foreground-muted);
-		margin: 0.25rem 0 0;
 	}
 
 	.person-meta {

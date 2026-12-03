@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * A thing or a thread pressed while the calendar is beside the List,
+	 * A thing or a project pressed while the calendar is beside the List,
 	 * opened beside what you pressed so the calendar stays in view. A task
 	 * leads with its title, then one sentence for when it is and how long it
-	 * takes, then its thread, with Done and Remove time. A thread shows its
+	 * takes, then its project, with Done and Remove time. A project shows its
 	 * tasks in your Inbox. Open shows the full page on the right,
 	 * where Escape brings the calendar back.
 	 */
@@ -22,34 +22,34 @@
 	let {
 		anchor,
 		item = null,
-		thread = null,
+		project = null,
 		tasks = [],
 		minutes,
 		rangeWord,
-		threadOf,
+		projectOf,
 		nameOf,
 		onOpen,
 		onDone,
 		onPickItem,
-		onThread,
+		onProject,
 		onClose,
 	}: {
-		/** What was pressed: a List row, a thread's heading or a calendar block. */
+		/** What was pressed: a List row, a project's heading or a calendar block. */
 		anchor: HTMLElement;
 		item?: InboxItem | null;
-		thread?: ProjectSummary | null;
-		/** The thread's things in your Inbox. */
+		project?: ProjectSummary | null;
+		/** The project's things in your Inbox. */
 		tasks?: InboxItem[];
-		/** The thread's time on the calendar in the range shown, in minutes. */
+		/** The project's time on the calendar in the range shown, in minutes. */
 		minutes?: number;
-		/** "day", "week" or "month", for the thread's time. */
+		/** "day", "week" or "month", for the project's time. */
 		rangeWord: string;
-		threadOf: (it: InboxItem) => ProjectSummary | null;
+		projectOf: (it: InboxItem) => ProjectSummary | null;
 		nameOf: (p: ProjectSummary) => string;
 		onOpen: () => void;
 		onDone: (it: InboxItem) => void;
 		onPickItem: (key: string) => void;
-		onThread: (id: string) => void;
+		onProject: (id: string) => void;
 		onClose: () => void;
 	} = $props();
 
@@ -68,7 +68,7 @@
 		if (!anchor.isConnected) onClose();
 	});
 
-	const home = $derived(item ? threadOf(item) : null);
+	const home = $derived(item ? projectOf(item) : null);
 	const task = $derived(item?.task ?? null);
 
 	async function removeTime() {
@@ -89,7 +89,7 @@
 </script>
 
 <FloatingContent {anchor} options={{ placement: 'right-start', offset: 8, flip: true, shift: true, padding: 12 }} class="popover">
-	<div class="card" bind:this={card} role="dialog" aria-label={item?.title ?? (thread ? nameOf(thread) : '')}>
+	<div class="card" bind:this={card} role="dialog" aria-label={item?.title ?? (project ? nameOf(project) : '')}>
 		{#if item}
 			<h3 class="title">{item.title}</h3>
 			{#if task}
@@ -98,7 +98,7 @@
 				<p class="when">{item.meta}</p>
 			{/if}
 			{#if home}
-				<button type="button" class="home" style:--edge={projectColor(home)} onclick={() => onThread(home.id)}>
+				<button type="button" class="home" style:--edge={projectColor(home)} onclick={() => onProject(home.id)}>
 					<ProjectGlyph project={home} size={14} tinted />
 					<span>{nameOf(home)}</span>
 				</button>
@@ -112,10 +112,10 @@
 					<span class="end"><TextAction quiet onclick={removeTime}>Remove plan</TextAction></span>
 				{/if}
 			</div>
-		{:else if thread}
+		{:else if project}
 			<div class="thead">
-				<ProjectGlyph project={thread} size={18} tinted />
-				<h3 class="title">{nameOf(thread)}</h3>
+				<ProjectGlyph project={project} size={18} tinted />
+				<h3 class="title">{nameOf(project)}</h3>
 			</div>
 			{#if minutes}<p class="when">{durationLabel(minutes)} on the calendar this {rangeWord}.</p>{/if}
 			{#if tasks.length}
@@ -123,7 +123,7 @@
 					{#each tasks as it (it.key)}
 						<li>
 							<button type="button" class="task" onclick={() => onPickItem(it.key)}>
-								<span class="edge" style:background={projectColor(thread)}></span>
+								<span class="edge" style:background={projectColor(project)}></span>
 								<span class="tname">{it.title}</span>
 								{#if it.task && taskWhen(it.task)}<span class="due">{taskWhen(it.task)}</span>{/if}
 							</button>
@@ -131,10 +131,10 @@
 					{/each}
 				</ul>
 			{:else}
-				<p class="meta">Nothing from this thread is in your Inbox.</p>
+				<p class="meta">Nothing from this project is in your Inbox.</p>
 			{/if}
 			<div class="acts">
-				<Button variant="secondary" onclick={onOpen}>Open thread</Button>
+				<Button variant="secondary" onclick={onOpen}>Open project</Button>
 			</div>
 		{/if}
 	</div>
@@ -150,7 +150,7 @@
 		padding: 16px;
 		box-sizing: border-box;
 	}
-	/* The thread wears the same left edge its blocks do on the calendar. */
+	/* The project wears the same left edge its blocks do on the calendar. */
 	.home {
 		display: inline-flex;
 		align-items: center;

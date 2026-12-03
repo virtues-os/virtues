@@ -7,7 +7,7 @@
 //!   records/<table>.jsonl   one JSON object per line, one file per kind of
 //!                           record: everything sources collected (`data_*`),
 //!                           what the server wrote from it (`wiki_*`), and
-//!                           your chats, pages, threads, tasks, the
+//!                           your chats, pages, projects, tasks, the
 //!                           assistant's notes, annotations, file records and
 //!                           your profile
 //!   pages/<title>-<id>.md   each page as Markdown
@@ -37,8 +37,8 @@ const APP_TABLES: &[&str] = &[
     "app_chat_messages",
     "app_pages",
     "app_page_versions",
-    "app_threads",
-    "app_thread_items",
+    "app_projects",
+    "app_project_items",
     "app_tasks",
     "app_task_events",
     "app_task_links",
@@ -75,7 +75,7 @@ const README: &str = "Your Virtues export\n\
 \n\
 records/  One file per kind of record, one JSON object per line: what your\n\
           sources collected (data_*), what your server wrote from it (wiki_*),\n\
-          and your chats, pages, threads, tasks, the assistant's notes,\n\
+          and your chats, pages, projects, tasks, the assistant's notes,\n\
           annotations, file records and profile.\n\
 pages/    Each page as Markdown.\n\
 files/    Your recordings, photos, documents and the raw streams your\n\

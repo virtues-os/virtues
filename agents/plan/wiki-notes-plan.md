@@ -1,11 +1,12 @@
 # Wiki notes and merge
 
+**Status:** Gated on the prerequisite below. Only the people merge is built.
+
 **What is left of the wiki consolidation.** The rest shipped and is recorded in
 [wiki-consolidation.md](../record/wiki-consolidation.md); the note rules are in
 [wiki-editor.md](../build/wiki-editor.md). This plan is the note writer, the
-two columns it needs, and entity merge. The attention side of notes — what
-automated passes may *not* write as one — is
-[attention-plan.md](attention-plan.md) §Noting; not repeated here.
+two columns it needs, and merge. What automated passes may not write as a note
+is [attention-plan.md](attention-plan.md) §Noting.
 
 ## Prerequisite: show that notes are useful
 
@@ -68,11 +69,13 @@ Claim the number with `make migration` first.
 
 ## Merge
 
-Duplicate entities — one sender under two addresses — sort low but stay
-duplicated. Merge is the one wiki operation that can corrupt stored data, so it
-gets its own design pass: rewrite rows in `wiki_refs` under its
-`NULLS NOT DISTINCT` unique index, union `emails`/`phones`/`handles`/`aliases`,
-re-point articles, notes, pins and project items, and soft-delete the loser as
-merged-into rather than dropping it. The self person can never be the loser.
-Candidates can arrive through [narrative-resolution-plan.md](narrative-resolution-plan.md)'s
-queue (`answer_shape = 'merge'`); the operation itself is here.
+**People merge is built:** `api::entities::merge_people`, offered as "Same
+as…?" on the person page. The absorbed row is deleted and its id kept in
+`metadata.merged_from`, so an old link opens the survivor. The owner's own
+person is never the one absorbed. [identity-plan.md](identity-plan.md)
+supersedes this section for people.
+
+Not built: a merge for places, organizations and objects. It has to rewrite
+rows in `wiki_refs` under its `NULLS NOT DISTINCT` unique index and re-point
+articles, notes, pins and project items. Candidates could arrive as a question in the Inbox. The queue once planned
+for them is archived ([narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)).

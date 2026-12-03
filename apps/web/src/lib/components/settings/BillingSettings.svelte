@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
 	 * Settings · Billing: the balance at the top with how it is reached,
-	 * then the subscription, auto top-up and invoices. What AI has
-	 * cost is a page of its own under Models and spending; the balance links
-	 * to it.
+	 * then the subscription, auto top-up and invoices. In a server's first 30
+	 * days a note under the balance says why AI costs more that month. What
+	 * AI has cost is a page of its own under Models and spending; the balance
+	 * links to it.
 	 *
 	 * The subscription has four states. Subscribed: the plan and Stripe.
 	 * Linked with no subscription: Subscribe, never Connect, because
@@ -25,7 +26,7 @@
 	import { openExternal } from '$lib/tauri/bridge';
 	import { formatMicrosUSD } from '$lib/utils/currency';
 	import { formatDate } from '$lib/utils/dateUtils';
-	import { balanceRows, type WalletUsage } from '$lib/settings/balance';
+	import { balanceRows, inFirstMonth, type WalletUsage } from '$lib/settings/balance';
 	import {
 		getBillingLinkStatus,
 		startBillingLink,
@@ -255,13 +256,21 @@
 
 	// ─── Auto top-up ───────────────────────────────────────────────────────
 	type AutoTopupState = { enabled: boolean; failures_24h: number; disabled_at: string | null };
+	type LocalState = {
+		auto_topup: AutoTopupState;
+		byo?: { configured: boolean };
+		/** Absent from servers older than the first-month note. */
+		server_created_at?: string;
+	};
 	let autoTopup = $state<AutoTopupState | null>(null);
+	let local = $state<LocalState | null>(null);
 	let localError = $state<string | null>(null);
 
 	async function loadLocal() {
 		localError = null;
 		try {
-			autoTopup = (await getBillingState<{ auto_topup: AutoTopupState }>()).auto_topup;
+			local = await getBillingState<LocalState>();
+			autoTopup = local.auto_topup;
 		} catch (e) {
 			localError = e instanceof ApiError ? e.message : 'Could not read your server’s wallet settings.';
 		}
@@ -331,6 +340,11 @@
 			.join(' '),
 	);
 
+	// The first month reads and summarizes the history you connected, once.
+	// Calls on your own AI key never reach the balance, so the note would be
+	// about someone else's bill.
+	const firstMonth = $derived(!!local && !local.byo?.configured && inFirstMonth(local.server_created_at));
+
 	function openCost() {
 		windowShellStore.navigate('/virtues/assistant/spending/cost', { label: 'Settings · What AI has cost' });
 	}
@@ -358,6 +372,12 @@
 			{/if}
 			<button type="button" class="link" onclick={openCost}>What AI has cost</button>
 		</p>
+		{#if firstMonth}
+			<p class="note note-info">
+				AI usually costs $10 to $20 more in your first month. Your server is reading and summarizing the history you
+				connected, which it does once. After that it only reads what's new.
+			</p>
+		{/if}
 	</div>
 {:else if usageError && (isSubscribed || standingUnknown)}
 	<div id="setting-balance" data-setting="balance">
@@ -618,6 +638,14 @@
 		border-radius: var(--radius-md);
 		border: 1px solid transparent;
 		max-width: 60ch;
+	}
+	.balance .note {
+		margin: 4px 0 0;
+	}
+	.note-info {
+		color: var(--color-foreground-muted);
+		border-color: var(--color-border);
+		background: var(--color-surface);
 	}
 	.note-error {
 		color: var(--color-error);

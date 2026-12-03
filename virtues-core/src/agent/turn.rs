@@ -224,11 +224,11 @@ pub(super) fn stopped(call: &ToolCall) -> ToolExecutionResult {
 }
 
 /// Whether a tool result asks the person to act (binding a page, allowing a
-/// sudo write) before the turn can go on.
+/// deletion) before the turn can go on.
 pub(super) fn needs_user(result: &ToolExecutionResult) -> bool {
     result.result.as_ref().is_ok_and(|r| {
         let flag = |k: &str| r.data.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-        // `awaiting_owner`: a sudo write waiting for Allow (`tools::sudo_gate`).
+        // `awaiting_owner`: a deletion waiting for Allow (`tools::delete_data`).
         // `ends_turn`: a next-step card (`show` choices), whose answer is the
         // owner's next message. A step after it only repeats the reply.
         flag("needs_binding") || flag("awaiting_owner") || flag("ends_turn")

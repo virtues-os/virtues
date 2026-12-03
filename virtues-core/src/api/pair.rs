@@ -791,9 +791,9 @@ pub struct ConsumeRequest {
     pub label: Option<String>,                        // auto-generated if absent
     pub device_info: Option<Value>,                   // arbitrary JSON describing the device
     /// The data source this collector represents (`"mac"`, `"ios"`, …, from
-    /// `actions/sources.toml`). REQUIRED for a collector to receive its
-    /// per-device ingest action fan-out — `app_device.source_id` is set from
-    /// this so `reconcile_templates` matches the source's webhook templates.
+    /// `skills/sources.toml`). REQUIRED for a collector to receive its
+    /// per-device ingest skill fan-out — `app_device.source_id` is set from
+    /// this so `reconcile_templates` matches the source's webhook skills.
     /// `kind="desktop_app"` is ambiguous, so collectors MUST declare `source`
     /// explicitly; `mobile_app` defaults to `"ios"`. Absent/`"__device__"` → no
     /// fan-out (correct for a non-collector device).

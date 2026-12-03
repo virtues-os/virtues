@@ -4,7 +4,7 @@
  */
 
 import { kindOfLink, type MediaKind } from '$lib/document/media-kind';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 import { decoded } from '$lib/utils/urlUtils';
 
 // Route bases to entity types (for URLs like /person/slug)
@@ -12,13 +12,13 @@ const ROUTE_TO_TYPE: Record<string, string> = {
 	'/person': 'person',
 	'/place': 'place',
 	'/org': 'org',
-	'/thing': 'thing',
+	'/object': 'object',
 	'/day': 'day',
 	'/year': 'year',
 	'/drive': 'file',
 	'/page': 'page',
 	'/chat': 'chat',
-	'/thread': 'thread',
+	'/project': 'project',
 	'/sources': 'source',
 	'/source': 'source',
 	'/record': 'record',
@@ -31,10 +31,10 @@ const TYPE_TO_ICON: Record<string, string> = {
 	person: 'mynaui:user',
 	place: 'mynaui:map-pin',
 	org: 'mynaui:building',
-	thing: 'mynaui:box',
+	object: 'mynaui:box',
 	page: 'mynaui:file-text',
 	chat: 'mynaui:message',
-	thread: THREAD_ICON,
+	project: PROJECT_ICON,
 	file: 'mynaui:file',
 	day: 'mynaui:calendar',
 	year: 'mynaui:calendar',

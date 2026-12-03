@@ -1,5 +1,5 @@
 //! Runs of browsing as `/browsing/<id>` shows them: the pages in order, when,
-//! the most visited sites, and the threads holding it. Cut by
+//! the most visited sites, and the projects holding it. Cut by
 //! `sessionize::browsing`; no model reads them. See
 //! `agents/plan/sessions-plan.md`, slice 8.
 
@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-use crate::api::conversations::{fixed_label, in_threads, InThread, Neighbor};
+use crate::api::conversations::{fixed_label, in_projects, InProject, Neighbor};
 use crate::error::{Error, Result};
 use crate::sessionize::browsing::ONTOLOGY;
 use crate::sessionize::messages::zone_at;
@@ -40,7 +40,8 @@ pub struct Browsing {
     pub pages: Vec<Page>,
     pub earlier: Option<Neighbor>,
     pub later: Option<Neighbor>,
-    pub threads: Vec<InThread>,
+    #[serde(rename = "threads")]
+    pub projects: Vec<InProject>,
 }
 
 /// What a run is called while you have not named it.
@@ -147,7 +148,7 @@ pub async fn get_browsing(pool: &PgPool, id: &str) -> Result<Browsing> {
         pages,
         earlier: neighbor(pool, started_at, true).await?,
         later: neighbor(pool, started_at, false).await?,
-        threads: in_threads(pool, &format!("/browsing/{id}")).await?,
+        projects: in_projects(pool, &format!("/browsing/{id}")).await?,
         id,
     })
 }

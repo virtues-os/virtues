@@ -74,7 +74,7 @@ pub const CATEGORY_ORDER: &[(&str, &str)] = &[
     ("wiki_reference", "WIKI REFERENCES"),
     ("wiki", "WIKI NARRATIVE"),
     ("tasks", "TASKS"),
-    ("threads", "THREADS"),
+    ("projects", "PROJECTS"),
     ("chats", "CHATS WITH VIRTUES"),
 ];
 
@@ -437,40 +437,40 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // The task list, read here; written only through create_task and
     // update_task so every change reaches the task's history.
     m.insert("app_tasks", TableMetadata {
-        description: "The owner's to-do list. status open, active (being worked), done or dismissed; due_on is the deadline day, planned_at the planned start. Its home, one at most: thread_id (app_threads), else person_id, place_id, org_id or thing_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it",
+        description: "The owner's to-do list. status open, active (being worked), done or dismissed; due_on is the deadline day, planned_at the planned start. Its home, one at most: project_id (app_projects), else person_id, place_id, org_id or object_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it",
         category: "tasks",
-        key_columns: &["title", "notes", "status", "due_on", "planned_at", "thread_id", "person_id", "place_id", "org_id", "thing_id", "recur_every", "recur_unit", "closed_at"],
+        key_columns: &["title", "notes", "status", "due_on", "planned_at", "project_id", "person_id", "place_id", "org_id", "object_id", "recur_every", "recur_unit", "closed_at"],
         join_hint: None,
         note: Some("not closed: status IN ('open','active')"),
     });
     m.insert("app_task_links", TableMetadata {
         description: "What else a task is about: one target per row",
         category: "tasks",
-        key_columns: &["task_id", "thread_id", "person_id", "place_id", "org_id", "thing_id"],
+        key_columns: &["task_id", "project_id", "person_id", "place_id", "org_id", "object_id"],
         join_hint: None,
         note: None,
     });
-    // Threads and chats with Virtues. The reader login can see only some of
+    // Projects and chats with Virtues. The reader login can see only some of
     // a chat's columns (`server/faces.rs`), so key_columns stays inside
     // that grant, and a test checks every key column against it.
-    m.insert("app_threads", TableMetadata {
-        description: "The owner's threads: things happening in their life that they follow. A thread holds tasks, chats, pages and records (app_thread_items). instructions is its brief, the sentence that says what belongs in it; current_status is one to three sentences on where it stands, written by the owner or the server (current_status_by you or server). state is active, background (open, out of the way), finished or archived (put away without finishing); archived_at is when an ended one ended, finished or archived. months holds the server's paragraph per closed month, keyed YYYY-MM. app_thread_time holds spans of time spent in the app on the thread",
-        category: "threads",
-        key_columns: &["name", "instructions", "current_status", "current_status_by", "state", "archived_at", "thing_id"],
-        join_hint: Some("its items: app_thread_items WHERE thread_id = app_threads.id; its tasks: app_tasks.thread_id; its chats: app_chats.thread_id"),
+    m.insert("app_projects", TableMetadata {
+        description: "The owner's projects: things happening in their life that they follow. A project holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; current_status is one to three sentences on where it stands, written by the owner or the server (current_status_by you or server). state is backlog (not started), active, finished or archived (put away without finishing); archived_at is when an ended one ended, finished or archived. months holds the server's paragraph per closed month, keyed YYYY-MM. app_project_time holds spans of time spent in the app on the project",
+        category: "projects",
+        key_columns: &["name", "instructions", "current_status", "current_status_by", "state", "archived_at"],
+        join_hint: Some("its items: app_project_items WHERE project_id = app_projects.id; its tasks: app_tasks.project_id; its chats: app_chats.project_id"),
         note: Some("open: archived_at IS NULL AND deleted_at IS NULL"),
     });
-    m.insert("app_thread_items", TableMetadata {
-        description: "What is filed in a thread, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, /record/<table>/<id>). role library grounds the thread's chats, manuscript is the owner's own draft, pin is a link only; added_by magnet means the server filed it",
-        category: "threads",
-        key_columns: &["thread_id", "url", "role", "added_by", "added_at"],
+    m.insert("app_project_items", TableMetadata {
+        description: "What is filed in a project, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, /record/<table>/<id>). role library grounds the project's chats, manuscript is the owner's own draft, pin is a link only; added_by magnet means the server filed it",
+        category: "projects",
+        key_columns: &["project_id", "url", "role", "added_by", "added_at"],
         join_hint: None,
         note: Some("url names the item, e.g. /page/<id>"),
     });
     m.insert("app_chats", TableMetadata {
         description: "The owner's chats with the Virtues assistant, one row each. Chats in other AI apps are data_content_conversation",
         category: "chats",
-        key_columns: &["title", "thread_id", "created_at"],
+        key_columns: &["title", "project_id", "created_at"],
         join_hint: Some("JOIN app_chat_messages m ON m.chat_id = app_chats.id"),
         note: Some("filter deleted_at IS NULL"),
     });
@@ -513,12 +513,12 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: Some("id is 'year_YYYY'; the days of a year are wiki_days filtered by EXTRACT(YEAR FROM date)"),
         note: Some("id is 'year_YYYY'"),
     });
-    m.insert("wiki_things", TableMetadata {
-        description: "Things: nouns in the owner's life that are not a person, place or organization, named by the owner (a pet, the car, the house). Threads and tasks can sit under one",
+    m.insert("wiki_objects", TableMetadata {
+        description: "Things: nouns in the owner's life that are not a person, place or organization, named by the owner (a pet, the car, the house). Tasks can sit under one",
         category: "wiki",
         key_columns: &["title", "summary", "started_at", "ended_at"],
-        join_hint: Some("a thing's tasks: app_tasks WHERE thing_id = wiki_things.id; dates are optional and often absent"),
-        note: Some("named by the owner; app_tasks.thing_id joins here"),
+        join_hint: Some("a thing's tasks: app_tasks WHERE object_id = wiki_objects.id; dates are optional and often absent"),
+        note: Some("named by the owner; app_tasks.object_id joins here"),
     });
 
     // ============================================================================
@@ -527,7 +527,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     m.insert("wiki_people", TableMetadata {
         description: "The people in the owner's life, resolved to one row each",
         category: "wiki_entity",
-        key_columns: &["name", "emails", "phones", "relationship_category", "nickname", "bond", "birthday", "died_on"],
+        key_columns: &["name", "emails", "phones", "relationship_category", "bond", "birthday", "died_on"],
         join_hint: None,
         note: None,
     });
@@ -544,6 +544,13 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         key_columns: &["name", "organization_type", "relationship_type", "role_title", "started_at", "ended_at"],
         join_hint: None,
         note: None,
+    });
+    m.insert("wiki_aliases", TableMetadata {
+        description: "Other words a person, place or organization answers to, such as a nickname or initials. A row with with_person_id holds only in conversations with that person, and one without it holds everywhere. made_by is you, contacts, answer or earlier",
+        category: "wiki_entity",
+        key_columns: &["entity_type", "entity_id", "alias", "with_person_id"],
+        join_hint: Some("JOIN wiki_people ON wiki_aliases.entity_id = wiki_people.id"),
+        note: Some("lower(alias) = lower('…'); with_person_id set: only in conversations with that person"),
     });
 
     // ============================================================================
@@ -593,11 +600,11 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // WIKI TABLES - References
     // ============================================================================
     m.insert("wiki_refs", TableMetadata {
-        description: "Junction table linking entities (people, places, orgs) to ontology records. Use for 'everything about entity X' queries.",
+        description: "Junction table linking entities (people, places, orgs, objects) to ontology records. Use for 'everything about entity X' queries.",
         category: "wiki_reference",
-        key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at"],
+        key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,
-        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant"),
+        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant, about. about: what a data_*_session conversation is about, with a reason; not contact, so leave it out of contact counts"),
     });
 
     m
@@ -654,14 +661,15 @@ mod tests {
     }
 
     /// The block sits in every turn. The budget is the size of the prose
-    /// list it replaced plus the columns, and a line for each table added
-    /// since (photos, listening, purchases, threads, chats) — if it grows
-    /// past this, something is being rendered that belongs in `get_schema`.
+    /// list it replaced plus the columns, a line for each table added since
+    /// (photos, listening, purchases, projects, chats, aliases) and the
+    /// `about` role on `wiki_refs` — if it grows past this, something is
+    /// being rendered that belongs in `get_schema`.
     #[test]
     fn prompt_block_stays_within_budget() {
         let block = prompt_block();
         assert!(
-            block.len() < 6_000,
+            block.len() < 6_300,
             "prompt block is {} bytes; descriptions or join hints leaking in?",
             block.len()
         );

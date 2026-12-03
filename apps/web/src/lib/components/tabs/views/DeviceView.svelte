@@ -29,7 +29,7 @@
 	import { isTauri, isMacOS } from "$lib/utils/platform";
 	import { BUILD, buildLabel } from "$lib/build";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
-	import { lightPendingSetting } from "$lib/settings/light";
+	import { scrollToPendingSetting } from "$lib/settings/scroll";
 	import {
 		collectorOf,
 		deviceName,
@@ -106,7 +106,7 @@
 		upd = await appUpdateState();
 	}
 
-	onMount(() => lightPendingSetting());
+	onMount(() => scrollToPendingSetting());
 
 	// Which device this is arrives with the device list, after mount.
 	$effect(() => {

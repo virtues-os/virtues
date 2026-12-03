@@ -163,6 +163,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
             WHERE occurred_at IS NOT NULL
               AND occurred_at >= $1
               AND occurred_at < $2
+              AND role IS DISTINCT FROM 'about'
               AND entity_id IS DISTINCT FROM $3
             GROUP BY entity_id
             "#,

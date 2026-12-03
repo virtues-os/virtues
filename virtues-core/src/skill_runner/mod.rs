@@ -466,7 +466,7 @@ pub const STILL_RUNNING: &str = "previous run still active";
 /// Whether a run was started by something said near the owner's phone and
 /// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
 /// there may have said it, so such a run may only read and add rows to its
-/// own tables: it runs no program, makes no pass over each thread, and
+/// own tables: it runs no program, makes no pass over each project, and
 /// starts no other skill when it ends.
 pub(crate) fn said_aloud(trigger: &str, payload: Option<&serde_json::Value>) -> bool {
     trigger == "message" && payload.and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true)
@@ -713,24 +713,12 @@ async fn execute_prepared_inner(
     // The records the gate handed the run, when its rows name them in a
     // `source` column. The run's tools may only cite these.
     let mut run_sources: Option<Vec<String>> = None;
-    // `each: thread`: one pass of the prompt per thread the gate returns. A
-    // run started for one thread names it in its payload and skips the gate.
-    let each_thread = action.config.get("each").and_then(|v| v.as_str()) == Some("thread");
-    let asked_thread = payload
-        .as_ref()
-        .filter(|_| each_thread)
-        .and_then(|p| p.get("thread_id"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let mut threads: Vec<String> = asked_thread.iter().cloned().collect();
-    // A program is not held to adding rows, and a pass over each thread has
-    // its own tools, so speech starts neither.
-    if said && (has_command || each_thread) {
-        let why = if has_command { "runs a program" } else { "runs once for each thread" };
-        let msg = format!("This skill {why}, and a request said aloud may only start a skill that reads and adds rows. Nothing ran.");
+    // A program is not held to adding rows, so speech does not start one.
+    if said && has_command {
+        let msg = "This skill runs a program, and a request said aloud may only start a skill that reads and adds rows. Nothing ran.".to_string();
         return fail(&deps, &run_id, &skill_id, msg).await;
     }
-    if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty() && asked_thread.is_none()) {
+    if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty()) {
         match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
             Err(e) => {
                 let msg = e.to_string();
@@ -760,13 +748,6 @@ async fn execute_prepared_inner(
                 }
                 maybe_archive_on_until(&deps.db, &action).await;
                 return SkillRunResult { run_id: Some(run_id), status: SkillRunStatus::Success, summary, error: None };
-            }
-            Ok(result) if each_thread => {
-                threads = result
-                    .rows
-                    .iter()
-                    .filter_map(|r| r.get("thread_id").and_then(|v| v.as_str()).map(str::to_string))
-                    .collect();
             }
             Ok(result) => {
                 if result.total > 0 {
@@ -839,23 +820,18 @@ async fn execute_prepared_inner(
             (a, b) => a.or(b).map(str::to_string),
         };
         let ctx = joined.as_deref();
-        let passes = if each_thread {
-            run_each_thread(&deps, &action, prompt, ctx, &run_id, &threads).await
-        } else {
-            crate::agent::skill_runner::run_agent_loop(
-                &deps.db,
-                &deps.yjs,
-                &action,
-                prompt,
-                ctx,
-                &run_id,
-                message.as_deref(),
-                None,
-                said,
-                run_sources.clone(),
-            )
-            .await
-        };
+        let passes = crate::agent::skill_runner::run_agent_loop(
+            &deps.db,
+            &deps.yjs,
+            &action,
+            prompt,
+            ctx,
+            &run_id,
+            message.as_deref(),
+            said,
+            run_sources.clone(),
+        )
+        .await;
         match passes {
             Ok(agent_result) => {
                 let steps = agent_result.steps as i64;
@@ -971,95 +947,6 @@ async fn execute_prepared_inner(
         summary,
         error: None,
     }
-}
-
-/// `each: thread`: one pass of the prompt per thread, in order, each given
-/// the thread's evidence (`crate::thread_pass::open`) and allowed to write to
-/// that thread only. A thread is marked looked at after its pass, a failed
-/// one too, so it is tried the next day and not on every tick. The skill's
-/// `$ per run` limit caps each pass, and its daily limit is checked before
-/// each one, so the threads after it wait for the next day.
-///
-/// The passes add up to one result. A pass that ends "Nothing to do." adds no
-/// line, so a morning where nothing needed doing is a quiet run.
-async fn run_each_thread(
-    deps: &RunnerDeps,
-    action: &Skill,
-    prompt: &str,
-    ctx: Option<&str>,
-    run_id: &str,
-    threads: &[String],
-) -> Result<crate::agent::skill_runner::AgentLoopResult> {
-    let limits = limits::Limits::from_config(&action.config);
-    let mut total = crate::agent::skill_runner::AgentLoopResult {
-        skill_id: action.id.clone(),
-        steps: 0,
-        message: None,
-        cost_micros: 0,
-        budget_stopped: None,
-        step_stopped: None,
-        error: None,
-        pages_written: 0,
-    };
-    let mut lines: Vec<String> = Vec::new();
-    let mut failures: Vec<String> = Vec::new();
-    for thread_id in threads {
-        if let Some(cap) = limits.max_llm_cost_per_day_micros {
-            if limits::spend_micros_last_day(&deps.db, &action.id).await? >= cap {
-                lines.push("Its daily limit was reached, so the other threads wait for tomorrow.".into());
-                break;
-            }
-        }
-        let Some((name, message)) = crate::thread_pass::open(&deps.db, thread_id).await? else {
-            continue;
-        };
-        let pass = crate::agent::skill_runner::run_agent_loop(
-            &deps.db,
-            &deps.yjs,
-            action,
-            prompt,
-            ctx,
-            run_id,
-            Some(&message),
-            Some(thread_id),
-            false,
-            None,
-        )
-        .await;
-        crate::thread_pass::close(&deps.db, thread_id).await?;
-        let pass = match pass {
-            Ok(pass) => pass,
-            Err(e) => {
-                failures.push(format!("{name}: {e}"));
-                continue;
-            }
-        };
-        total.steps += pass.steps;
-        total.cost_micros += pass.cost_micros;
-        total.pages_written += pass.pages_written;
-        if let Some(e) = pass.error {
-            failures.push(format!("{name}: {e}"));
-        } else if pass.budget_stopped.is_some() {
-            lines.push(format!("{name}: stopped at its limit for one pass."));
-        } else if let Some(reply) = pass.message.map(|m| m.trim().to_string()).filter(|m| !is_nothing_to_do(m)) {
-            lines.push(format!("{name}: {reply}"));
-        }
-    }
-    // The run failed only when every pass did; otherwise the failures are
-    // part of what it reports.
-    if !failures.is_empty() && lines.is_empty() && failures.len() == threads.len() {
-        total.error = Some(failures.join("\n"));
-    } else {
-        lines.extend(failures);
-    }
-    total.message = (!lines.is_empty()).then(|| lines.join("\n"));
-    Ok(total)
-}
-
-/// Whether a pass's reply says it did nothing, as the thread pass's prompt
-/// asks it to.
-fn is_nothing_to_do(reply: &str) -> bool {
-    reply.trim_end_matches('.').eq_ignore_ascii_case("nothing to do")
 }
 
 /// How an agent pass is recorded on its run row.
@@ -2410,18 +2297,16 @@ mod tests {
     }
 
     /// Speech starts a run that may only read and add. A program is not
-    /// held to that, and neither is a pass over each thread, so a run marked
-    /// as said aloud fails before either starts. The program here would
-    /// write a file if it ran.
+    /// held to that, so a run marked as said aloud fails before it starts.
+    /// The program here would write a file if it ran.
     #[sqlx::test]
-    async fn speech_does_not_start_a_program_or_a_pass_over_each_thread(pool: sqlx::PgPool) {
+    async fn speech_does_not_start_a_program(pool: sqlx::PgPool) {
         let deps = RunnerDeps { db: pool.clone(), yjs: YjsState::new(pool.clone()) };
         let ran = std::env::temp_dir().join(format!("virtues-said-{}", uuid::Uuid::new_v4()));
         let command = serde_json::json!(["/bin/sh", "-c", format!("touch {}", ran.display())]).to_string();
         sqlx::query(
             "INSERT INTO app_skills (id, name, owner, agent, command, triggers, config) VALUES \
-               ('with_program', 'With a program', 'user', 'Log it.', $1, '[\"manual\",\"message\"]', '{}'), \
-               ('each_thread', 'Each thread', 'user', 'Look at the thread.', NULL, '[\"manual\",\"message\"]', '{\"each\":\"thread\"}')",
+               ('with_program', 'With a program', 'user', 'Log it.', $1, '[\"manual\",\"message\"]', '{}')",
         )
         .bind(&command)
         .execute(&pool)
@@ -2429,14 +2314,12 @@ mod tests {
         .unwrap();
 
         let said = serde_json::json!({ "message": "log two glasses of water", "said": true });
-        for (id, why) in [("with_program", "runs a program"), ("each_thread", "runs once for each thread")] {
-            let run = run_skill(&deps, id, "message", Some(&said)).await.unwrap();
-            assert_eq!(run.status, SkillRunStatus::Failed, "{id}");
-            assert!(run.error.as_deref().unwrap_or_default().contains(why), "{id}: {:?}", run.error);
-        }
+        let run = run_skill(&deps, "with_program", "message", Some(&said)).await.unwrap();
+        assert_eq!(run.status, SkillRunStatus::Failed);
+        assert!(run.error.as_deref().unwrap_or_default().contains("runs a program"), "{:?}", run.error);
         assert!(!ran.exists(), "the program ran");
 
-        // Neither is offered to the skill that hears requests.
+        // It is not offered to the skill that hears requests.
         let can_listen = crate::tools::heard::listeners(&pool).await.unwrap();
         assert!(can_listen.is_empty(), "{can_listen:?}");
     }
@@ -2727,118 +2610,95 @@ mod skill_stderr_tests {
         assert!(parse_skill_line(r#"[1,2,3]"#).is_none());
     }
 
-    /// The thread pass's gate, as it ships, picks a thread once a day, only
-    /// when something in it changed or it has been quiet for three days, and
-    /// never when suggestions are off. It runs on the reader login, so this
-    /// also proves the login may read what it names.
+    /// The per-conversation gate, as it ships, starts a run exactly when the
+    /// background pass has a conversation to read (`summaries::due_now`): one
+    /// quiet for an hour and worth a call, never read or grown since a read
+    /// three hours ago, not failed in the last day, and from the last two
+    /// weeks unless it failed before. It runs on the reader login, so this
+    /// also proves the login may read the three session tables. Every line is
+    /// invented.
     #[sqlx::test]
-    async fn the_thread_pass_gate_picks_due_threads(pool: PgPool) {
+    async fn the_conversation_gate_passes_exactly_when_a_conversation_is_due(pool: PgPool) {
+        use crate::sessionize::{summaries, Kind};
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("thread-pass/SKILL.md")).unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
-        let due = |pool: PgPool, gate: String| async move {
-            let r = run_sql::run(&pool, &gate, None, None).await.unwrap();
-            r.rows.iter().filter_map(|row| row.get("thread_id").and_then(|v| v.as_str()).map(str::to_string)).collect::<Vec<_>>()
+        assert!(!gate_reads_new_rows(Some(&gate)), "a scheduled gate reads the tables themselves");
+
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, source_provider) \
+             VALUES ('ms_a', 'ms_a', now() - interval '3 hours', now() - interval '2 hours', 3, \
+                     E'Nick: Can you send me the slides by Friday?\nYou: Sure\nNick: Thanks', false, 'imessage')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_email_session (id, conversation_id, subject, is_automated, started_at, ended_at, member_count, content, source_provider) \
+             VALUES ('es_a', 'es_a', 'Draft', true, now() - interval '3 hours', now() - interval '2 hours', 2, \
+                     'David Okafor: Could you review the draft before the meeting?', 'gmail')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_ai_chat_session (id, conversation_id, started_at, ended_at, member_count, content, source_provider) \
+             VALUES ('cs_a', 'cs_a', now() - interval '3 hours', now() - interval '2 hours', 1, 'You: What is a good bread for toast?', 'claude')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let step = |change: &'static str, expected: bool, why: &'static str| {
+            let pool = pool.clone();
+            let gate = gate.clone();
+            async move {
+                if !change.is_empty() {
+                    sqlx::query(change).execute(&pool).await.unwrap();
+                }
+                let passes = run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0;
+                let mut due = false;
+                for kind in Kind::READ {
+                    due |= !summaries::due_now(&pool, kind).await.unwrap().is_empty();
+                }
+                assert_eq!(passes, due, "the gate and the pass disagree: {why}");
+                assert_eq!(passes, expected, "{why}");
+            }
         };
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_sp', 'Spanish lessons')").execute(&pool).await.unwrap();
-        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "never looked at");
-
-        sqlx::query("UPDATE app_threads SET last_looked_at = now()").execute(&pool).await.unwrap();
-        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "looked at today");
-
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '1 day'").execute(&pool).await.unwrap();
-        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "nothing changed since yesterday");
-
-        sqlx::query("INSERT INTO app_tasks (id, title, thread_id, origin) VALUES ('task_1', 'Book the next block', 'nb_sp', 'owner')")
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "a task changed");
-
-        sqlx::query("UPDATE app_threads SET last_looked_at = now() - interval '4 days'").execute(&pool).await.unwrap();
-        sqlx::query("UPDATE app_tasks SET updated_at = now() - interval '5 days'").execute(&pool).await.unwrap();
-        assert_eq!(due(pool.clone(), gate.clone()).await, ["nb_sp"], "quiet for four days");
-
-        sqlx::query("UPDATE app_threads SET is_suggesting = false").execute(&pool).await.unwrap();
-        assert!(due(pool.clone(), gate.clone()).await.is_empty(), "suggestions off on the thread");
-        sqlx::query("UPDATE app_threads SET is_suggesting = true").execute(&pool).await.unwrap();
-        sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
-        assert!(due(pool.clone(), gate).await.is_empty(), "suggestions off for the owner");
+        step("", false, "one voice, an automated thread and a one-sided chat").await;
+        step("UPDATE data_message_session SET is_conversation = true", true, "a conversation quiet for two hours").await;
+        step("UPDATE data_message_session SET summarized_at = now()", false, "read since its last turn").await;
+        step("UPDATE data_message_session SET ended_at = now() - interval '90 minutes', summarized_at = now() - interval '4 hours'", true, "grew after a read four hours ago").await;
+        step("UPDATE data_message_session SET summarized_at = now() - interval '2 hours'", false, "grew, but was read two hours ago").await;
+        step("UPDATE data_message_session SET ended_at = now() - interval '20 minutes', summarized_at = NULL", false, "still going").await;
+        step("UPDATE data_message_session SET started_at = now() - interval '21 days', ended_at = now() - interval '20 days'", false, "ended weeks ago").await;
+        step("UPDATE data_message_session SET summary_tried_at = now() - interval '2 days'", true, "failed before, so due whatever its age").await;
+        step("UPDATE data_message_session SET summary_tried_at = now() - interval '2 hours'", false, "failed in the last day").await;
+        step("UPDATE data_email_session SET is_automated = false", true, "an email thread a person wrote").await;
+        step("UPDATE data_email_session SET summarized_at = now()", false, "the thread is read").await;
+        step("UPDATE data_ai_chat_session SET member_count = 2, content = E'You: What is a good bread for toast?\nClaude: Sourdough'", true, "a chat with an answer").await;
+        step("UPDATE data_ai_chat_session SET summarized_at = now()", false, "the chat is read").await;
+        step(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
+             VALUES ('aud_a', now() - interval '3 hours', now() - interval '2 hours', 1, 3, 'A memo about the garden', 'stream_ios_microphone', 'ios')",
+            false,
+            "one voice is a memo",
+        )
+        .await;
+        step("UPDATE data_audio_session SET speaker_mode = 2", true, "a recorded conversation between two people").await;
+        step("UPDATE data_audio_session SET summarized_at = now()", false, "the recording is read").await;
     }
 
-    /// The semantic resolution gate, as it ships, keeps only phone transcripts
+    /// The spoken requests gate, as it ships, keeps only phone transcripts
     /// with the name or a reminder phrase, or whose recording before ends
     /// mid-sentence after one, and hands the prompt the end of the recording
     /// before. A recording after a finished request is left out. It
     /// runs on the reader login, so this also proves the login may read the
     /// transcripts. Every line is invented.
     #[sqlx::test]
-    async fn the_written_gate_keeps_conversations_that_may_hold_a_task(pool: PgPool) {
+    async fn the_spoken_requests_gate_keeps_only_requests(pool: PgPool) {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution-written/SKILL.md")).unwrap();
-        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
-        assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
-        let watch = crate::skill_templates::watch_in(&crate::skill_templates::key_value(&text, "trigger").unwrap()).expect("a data trigger");
-        assert_eq!(watch.tables().collect::<Vec<_>>(), ["data_message_session", "data_email_session"]);
-
-        // Every line is invented.
-        let messages = [
-            ("ms_a", 120, true, "Nick: Can you send me the slides by Friday?\nYou: Sure"),
-            ("ms_b", 120, false, "Your code is 482913. Please do not share it."),
-            ("ms_c", 120, true, "Nick: Great game last night\nYou: It was"),
-            ("ms_d", 10, true, "Nick: Can you call me later?"),
-        ];
-        for (id, ended_minutes_ago, conversation, content) in messages {
-            sqlx::query(
-                "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, source_provider) \
-                 VALUES ($1, $1, now() - make_interval(mins => $2 + 30), now() - make_interval(mins => $2), 2, $3, $4, 'imessage')",
-            )
-            .bind(id)
-            .bind(ended_minutes_ago)
-            .bind(content)
-            .bind(conversation)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        for (id, automated, content) in [
-            ("es_a", false, "David Okafor: Could you review the draft before the meeting?"),
-            ("es_b", true, "Weekly news: please read our latest update."),
-        ] {
-            sqlx::query(
-                "INSERT INTO data_email_session (id, conversation_id, subject, is_automated, started_at, ended_at, member_count, content, source_provider) \
-                 VALUES ($1, $1, 'Draft', $2, now() - interval '3 hours', now() - interval '2 hours', 2, $3, 'gmail')",
-            )
-            .bind(id)
-            .bind(automated)
-            .bind(content)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-
-        let now = chrono::Utc::now();
-        let batch = crate::scheduler::watch::Batch {
-            range: Some((now - chrono::Duration::hours(5), now)),
-            ..crate::scheduler::watch::Batch::empty(watch)
-        };
-        let r = run_sql::run(&pool, &gate, Some(&batch.cte().unwrap()), None).await.unwrap();
-        let mut sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
-        sources.sort();
-        assert_eq!(
-            sources,
-            ["/record/email_session/es_a", "/record/message_session/ms_a"],
-            "ms_b has one voice, ms_c holds no request, ms_d went quiet less than an hour ago, es_b is automated"
-        );
-        let a = r.rows.iter().find(|row| row["source"] == "/record/email_session/es_a").unwrap();
-        assert_eq!(a["title"], "Draft");
-        assert!(crate::tools::tasks_record_exists_for_test(&pool, "/record/message_session/ms_a").await, "a suggestion can rest on the route the gate writes");
-    }
-
-    #[sqlx::test]
-    async fn the_semantic_resolution_gate_keeps_only_requests(pool: PgPool) {
-        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
-        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-requests/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
 
@@ -2919,12 +2779,5 @@ mod skill_stderr_tests {
         assert!(gate_reads_new_rows(Some("SELECT text FROM new_rows WHERE text ~* 'remind me'")));
         assert!(!gate_reads_new_rows(Some("SELECT 1")));
         assert!(!gate_reads_new_rows(None));
-    }
-
-    #[test]
-    fn a_pass_that_did_nothing_adds_no_line() {
-        assert!(is_nothing_to_do("Nothing to do."));
-        assert!(is_nothing_to_do("nothing to do"));
-        assert!(!is_nothing_to_do("Wrote a status on Spanish lessons."));
     }
 }

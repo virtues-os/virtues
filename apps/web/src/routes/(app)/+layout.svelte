@@ -14,7 +14,7 @@
 	import Background from "$lib/components/Background.svelte";
 	import DialogHost from "$lib/components/DialogHost.svelte";
 	import { newTaskDialog } from "$lib/stores/newTask.svelte";
-	import { newThreadDialog } from "$lib/stores/newThread.svelte";
+	import { newProjectDialog } from "$lib/stores/newProject.svelte";
 	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
 	import IconPicker from "$lib/components/IconPicker.svelte";
@@ -37,7 +37,7 @@
 	import { sidebarState } from "$lib/stores/sidebarState.svelte";
 	import { pageDisplay } from "$lib/stores/pageDisplay.svelte";
 	import Icon from "$lib/components/Icon.svelte";
-	import { startThreadTime } from "$lib/threads/timeTracker.svelte";
+	import { startProjectTime } from "$lib/projects/timeTracker.svelte";
 	import { onMount, onDestroy } from "svelte";
 	import { markStartup } from "$lib/perf/startup";
 	import { createAIContext } from "@ai-sdk/svelte";
@@ -61,7 +61,7 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
-	import { threadState } from "$lib/api/client";
+	import { projectState } from "$lib/api/client";
 	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
@@ -156,15 +156,15 @@
 	// Track initialization state
 	let initialized = $state(false);
 
-	// Whether the New task or New thread dialog has opened yet: each loads
+	// Whether the New task or New project dialog has opened yet: each loads
 	// on its first open (see the markup below).
 	let taskDialogUsed = $state(false);
-	let threadDialogUsed = $state(false);
+	let projectDialogUsed = $state(false);
 	$effect(() => {
 		if (newTaskDialog.isOpen) taskDialogUsed = true;
 	});
 	$effect(() => {
-		if (newThreadDialog.isOpen) threadDialogUsed = true;
+		if (newProjectDialog.isOpen) projectDialogUsed = true;
 	});
 
 	// THE APP OPENING (2026-09-23). Armed by Setup's close just before
@@ -192,8 +192,8 @@
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
 
-	// Time spent on a thread's tabs, for its week (`lib/threads/timeTracker`).
-	onMount(() => startThreadTime());
+	// Time spent on a project's tabs, for its week (`lib/projects/timeTracker`).
+	onMount(() => startProjectTime());
 
 	// Glass catches the light where the pointer is: the glass under it keeps
 	// the pointer's place in --lq-x and --lq-y, which its glint is drawn at
@@ -296,18 +296,18 @@
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘9 open the threads in the sidebar, top to bottom: the first
-		// active thread is 1. Holding ⌘ shows each thread's number there.
+		// ⌘1-⌘9 open the projects in the sidebar, top to bottom: the first
+		// active project is 1. Holding ⌘ shows each project's number there.
 		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention.
 		shortcuts.register(
 			...Array.from({ length: 9 }, (_, i) => ({
-				id: `thread.open-${i + 1}`,
+				id: `project.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
-				label: `Open thread ${i + 1}`,
+				label: `Open project ${i + 1}`,
 				group: "Window",
 				run: () => {
-					const thread = projectStore.projects.filter((p) => threadState(p) === "active")[i];
-					if (thread) openProject(thread);
+					const project = projectStore.projects.filter((p) => projectState(p) === "active")[i];
+					if (project) openProject(project);
 				},
 			})),
 			{
@@ -534,7 +534,7 @@
 
 <!-- Global confirm/prompt dialogs (replaces window.confirm/prompt) -->
 <DialogHost />
-<!-- The New task and New thread dialogs load the first time one opens, so
+<!-- The New task and New project dialogs load the first time one opens, so
      neither is in the window's first paint. Each stays mounted after that,
      so it can play its closing animation. -->
 {#if taskDialogUsed}
@@ -542,9 +542,9 @@
 		<NewTaskDialog />
 	{/await}
 {/if}
-{#if threadDialogUsed}
-	{#await import("$lib/components/threads/NewThreadDialog.svelte") then { default: NewThreadDialog }}
-		<NewThreadDialog />
+{#if projectDialogUsed}
+	{#await import("$lib/components/projects/NewProjectDialog.svelte") then { default: NewProjectDialog }}
+		<NewProjectDialog />
 	{/await}
 {/if}
 

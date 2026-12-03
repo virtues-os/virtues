@@ -27,28 +27,28 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tasks/:id/events", get(list_events_handler))
         .route("/api/tasks/:id/reminders", post(add_reminder_handler))
         .route("/api/tasks/:id/reminders/:reminder_id", delete(remove_reminder_handler))
-        // TODO(2026-11-28): move to the thread routes in library.rs, which
+        // TODO(2026-11-28): move to the project routes in library.rs, which
         // another session had open when this was added.
-        .route("/api/threads/time", post(record_thread_time_handler))
-        .route("/api/threads/:id/previews", get(thread_previews_handler))
+        .route("/api/projects/time", post(record_project_time_handler))
+        .route("/api/projects/:id/previews", get(project_previews_handler))
 }
 
-/// GET /api/threads/:id/previews — the first words of each thing in the
-/// thread, keyed by its url (`api::threads::thread_previews`).
-async fn thread_previews_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::threads::thread_previews(state.db.pool(), &id).await)
+/// GET /api/projects/:id/previews — the first words of each thing in the
+/// project, keyed by its url (`api::projects::project_previews`).
+async fn project_previews_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::projects::project_previews(state.db.pool(), &id).await)
 }
 
-/// POST /api/threads/time — spans of time spent in the app on threads'
-/// tabs, which the week counts as time spent (`api::thread_week::record_time`).
-async fn record_thread_time_handler(
+/// POST /api/projects/time — spans of time spent in the app on projects'
+/// tabs, which the week counts as time spent (`api::project_week::record_time`).
+async fn record_project_time_handler(
     State(state): State<AppState>,
-    Json(request): Json<crate::api::thread_week::RecordTimeRequest>,
+    Json(request): Json<crate::api::project_week::RecordTimeRequest>,
 ) -> Response {
-    api_response(crate::api::thread_week::record_time(state.db.pool(), request).await.map(|stored| serde_json::json!({ "stored": stored })))
+    api_response(crate::api::project_week::record_time(state.db.pool(), request).await.map(|stored| serde_json::json!({ "stored": stored })))
 }
 
-/// GET /api/tasks?status=open|closed|all&assignee=&thread_id=
+/// GET /api/tasks?status=open|closed|all&assignee=&project_id=
 async fn list_tasks_handler(
     State(state): State<AppState>,
     Query(filter): Query<ListFilter>,

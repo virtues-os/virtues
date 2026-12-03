@@ -67,11 +67,11 @@
 		<Slider value={pageBackground.percent} label={title('page-background')} onchange={(v) => pageBackground.set(v)} />
 	</SettingRow>
 
-	<SettingRow id="heading-font" label={title('heading-font')} help="The typeface for titles and headings in pages, chats and threads.">
+	<SettingRow id="heading-font" label={title('heading-font')} help="The typeface for titles and headings in pages, chats and projects.">
 		<Segmented id="heading-font-choice" label={title('heading-font')} value={pageDisplay.headingFont} options={HEADING_FONTS} onchange={(v) => pageDisplay.setHeadingFont(v)} />
 	</SettingRow>
 
-	<SettingRow id="reading-font" label={title('reading-font')} help="The typeface for the text you read and write in pages, chats and threads.">
+	<SettingRow id="reading-font" label={title('reading-font')} help="The typeface for the text you read and write in pages, chats and projects.">
 		<Segmented id="reading-font-choice" label={title('reading-font')} value={pageDisplay.fontMode} options={FONTS} onchange={(v) => pageDisplay.setFontMode(v)} />
 	</SettingRow>
 

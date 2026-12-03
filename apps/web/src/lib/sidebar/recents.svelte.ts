@@ -8,9 +8,9 @@
  * when you last opened it (the visits log). A skill has no edit time of
  * its own that is yours, so only opening it counts.
  *
- * In the sidebar, chats filed in a thread and active threads are left out:
- * the Threads section shows them, and the same row twice costs two of
- * Recent's ten places. Ended threads are left out because they are put away.
+ * In the sidebar, chats filed in a project and active projects are left out:
+ * the Projects section shows them, and the same row twice costs two of
+ * Recent's ten places. Ended projects are left out because they are put away.
  */
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
@@ -22,7 +22,7 @@ import { isUntitled, untitled } from '$lib/refs/identity.svelte';
 import { type Skill, type PageSummary, type ProjectSummary } from '$lib/api/client';
 import { pageOf } from '$lib/skills/kind';
 
-export type RecentKind = 'chat' | 'page' | 'thread' | 'skill';
+export type RecentKind = 'chat' | 'page' | 'project' | 'skill';
 
 interface RecentBase {
 	/** The thing's route, which is also its key. */
@@ -36,14 +36,14 @@ interface RecentBase {
 export type RecentRow =
 	| (RecentBase & { kind: 'chat'; session: ChatSession })
 	| (RecentBase & { kind: 'page'; page: PageSummary })
-	| (RecentBase & { kind: 'thread'; project: ProjectSummary })
+	| (RecentBase & { kind: 'project'; project: ProjectSummary })
 	| (RecentBase & { kind: 'skill'; skill: Skill });
 
 /** The noun for each kind, for the filter and the row's tooltip. */
 export const RECENT_KIND_LABEL: Record<RecentKind, string> = {
 	chat: 'Chat',
 	page: 'Page',
-	thread: 'Thread',
+	project: 'Project',
 	skill: 'Site',
 };
 
@@ -70,15 +70,15 @@ export function loadRecentSources() {
 
 /**
  * Every recent thing, newest first. Not capped. The sidebar's Recent
- * (`sidebar`) lists chats that are in no thread and pages, and leaves out
- * threads, which have their own section, and anything pinned, which shows
+ * (`sidebar`) lists chats that are in no project and pages, and leaves out
+ * projects, which have their own section, and anything pinned, which shows
  * under Pinned. Search and the menus want them all.
  */
 export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {
 	const rows: RecentRow[] = [];
 
 	for (const session of chatSessions.sessions) {
-		if (sidebar && session.thread_id) continue;
+		if (sidebar && session.project_id) continue;
 		const id = session.conversation_id;
 		rows.push({
 			kind: 'chat',
@@ -104,10 +104,10 @@ export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): Rec
 	for (const project of projectStore.projects) {
 		if (sidebar || project.archived_at) continue;
 		rows.push({
-			kind: 'thread',
-			url: `/thread/${project.id}`,
-			...named(project.name, 'thread'),
-			ts: Math.max(stamp(project.updated_at), visits.lastVisit('thread', project.id)),
+			kind: 'project',
+			url: `/project/${project.id}`,
+			...named(project.name, 'project'),
+			ts: Math.max(stamp(project.updated_at), visits.lastVisit('project', project.id)),
 			project,
 		});
 	}

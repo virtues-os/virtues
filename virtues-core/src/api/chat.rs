@@ -212,10 +212,10 @@ pub struct ChatRequest {
     /// Optional client-generated message ID for idempotency
     #[serde(rename = "messageId")]
     pub message_id: Option<String>,
-    /// The thread this chat lives in. Stored on the chat and inlined into
+    /// The project this chat lives in. Stored on the chat and inlined into
     /// the system prompt as a salience lens (name + memo + member URLs).
     #[serde(rename = "threadId", default)]
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     /// Optional active page context for AI page editing
     #[serde(rename = "activePage")]
     pub active_page: Option<ActivePageContext>,
@@ -237,7 +237,7 @@ pub struct ChatRequest {
     pub agent_mode: String,
     /// Retrieval scope for project chats: "open" (default — whole graph,
     /// project items up-weighted) or "scoped" (grounded — items only).
-    /// Ignored without a thread_id.
+    /// Ignored without a project_id.
     #[serde(rename = "chatMode", default = "default_chat_mode")]
     pub chat_mode: String,
     /// A temporary ("ghost") chat: nothing about it is written to the box.
@@ -947,7 +947,7 @@ async fn build_system_prompt(
     active_page: Option<&ActivePage>,
     timezone: Option<&str>,
     mode: &ChatMode,
-    thread_id: Option<&str>,
+    project_id: Option<&str>,
 ) -> SystemPrompt {
     use crate::api::assistant_profile::get_assistant_name;
     use crate::api::profile::get_display_name;
@@ -1001,7 +1001,7 @@ async fn build_system_prompt(
         active_page,
         timezone,
         mode,
-        thread_id,
+        project_id,
         &assistant_name,
         &user_name,
     )
@@ -1054,8 +1054,8 @@ async fn assemble_turn_request(
     history: &History,
 ) -> TurnRequest {
     let mut system =
-        build_system_prompt(pool, Some(chat_id), active_page, timezone, mode, history.thread_id.as_deref()).await;
-    if scoped && history.thread_id.is_some() {
+        build_system_prompt(pool, Some(chat_id), active_page, timezone, mode, history.project_id.as_deref()).await;
+    if scoped && history.project_id.is_some() {
         system.stable.push_str(SCOPED_CHAT_LINE);
         let at = system.blocks.iter().position(|b| b.in_tail).unwrap_or(system.blocks.len());
         system.blocks.insert(
@@ -1254,7 +1254,7 @@ async fn build_system_prompt_blocks(
     active_page: Option<&ActivePage>,
     timezone: Option<&str>,
     mode: &ChatMode,
-    thread_id: Option<&str>,
+    project_id: Option<&str>,
     assistant_name: &str,
     user_name: &str,
 ) -> (String, String, Vec<crate::agent::prompt_blocks::RenderedBlock>) {
@@ -1311,7 +1311,7 @@ async fn build_system_prompt_blocks(
             }),
         },
         // The computed present — as-of time, place, today's spine, calendar,
-        // recent people (with entity ids), live threads, last night's sleep,
+        // recent people (with entity ids), live projects, last night's sleep,
         // narrated recent days, connected sources. Deterministic, SQL-only,
         // budgeted by fixed caps; every line derives from one quarter-hour
         // instant. Held for the chat (`held_per_chat`): it moves with every
@@ -1348,7 +1348,7 @@ async fn build_system_prompt_blocks(
         Block {
             meta: BlockMeta { tag: "active_project", author: Author::Ui, mood: Mood::Declarative, rung: 45, cadence: Cadence::Session },
             body: Box::pin(async move {
-                match thread_id {
+                match project_id {
                     Some(id) => build_project_context(pool, id).await,
                     None => None,
                 }
@@ -1557,11 +1557,11 @@ const MAX_PROJECT_ITEMS_INLINED: usize = 100;
 
 /// Build a context block for the active Project (room) the chat lives in.
 /// Returns None if the Project can't be loaded.
-async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String> {
-    let detail = match crate::api::threads::get_thread(pool, thread_id).await {
+async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String> {
+    let detail = match crate::api::projects::get_project(pool, project_id).await {
         Ok(d) => d,
         Err(e) => {
-            tracing::warn!("[chat] failed to load active project {}: {}", thread_id, e);
+            tracing::warn!("[chat] failed to load active project {}: {}", project_id, e);
             return None;
         }
     };
@@ -1569,10 +1569,10 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
     let mut out = String::new();
     out.push_str(&format!(
         "\n\n<active_project name=\"{}\">",
-        escape_attr(&detail.thread.name),
+        escape_attr(&detail.project.name),
     ));
 
-    if let Some(instr) = detail.thread.instructions.as_deref() {
+    if let Some(instr) = detail.project.instructions.as_deref() {
         if !instr.is_empty() {
             out.push_str(&format!(
                 "\n  <instructions>{}</instructions>",
@@ -1581,10 +1581,10 @@ async fn build_project_context(pool: &PgPool, thread_id: &str) -> Option<String>
         }
     }
 
-    if let (Some(on), Some(span)) = (detail.thread.target_on, detail.thread.target_span.as_deref()) {
+    if let (Some(on), Some(span)) = (detail.project.target_on, detail.project.target_span.as_deref()) {
         out.push_str(&format!(
             "\n  <target>{}</target>",
-            escape_attr(&crate::api::threads::target_words(on, span))
+            escape_attr(&crate::api::projects::target_words(on, span))
         ));
     }
 
@@ -1658,8 +1658,7 @@ pub async fn chat_handler(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    user: AuthUser,
-    headers: axum::http::HeaderMap,
+    _user: AuthUser,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     // One turn, one key. Nothing persists a turn id — a turn is a request, not
@@ -1679,8 +1678,6 @@ pub async fn chat_handler(
         State(cancel_state),
         State(live_turns),
         State(ghost_permissions),
-        user,
-        headers,
         Json(request),
     )
     .instrument(span)
@@ -1693,8 +1690,6 @@ async fn chat_handler_inner(
     State(cancel_state): State<ChatCancellationState>,
     State(live_turns): State<LiveTurns>,
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
-    user: AuthUser,
-    headers: axum::http::HeaderMap,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     // Where the time before the first model call goes, one log line per turn
@@ -1711,17 +1706,6 @@ async fn chat_handler_inner(
     // The turn's mode, decided once. Some chats are a mode by id (the
     // interview, the getting-started room), whatever the client sent.
     let mode = ChatMode::resolve(&pool, &request.chat_id, &request.agent_mode).await;
-
-    // An admin turn runs root commands, so it needs the app's owner proof
-    // (`api::owner_proof`), or any program on a paired Mac could start one
-    // through the app's loopback port.
-    if mode.is_sudo() {
-        match crate::api::owner_proof::proven(&pool, &user, "POST", "/api/chat", &headers).await {
-            Ok(true) => {}
-            Ok(false) => return admin_refused(&request.agent_mode),
-            Err(failed) => return failed,
-        }
-    }
 
     if let Some(refusal) = reject_if_unready(&pool, &request, &live_turns, &cancel_state).await {
         return refusal;
@@ -1853,7 +1837,7 @@ async fn chat_handler_inner(
         request,
         mode,
         model,
-        history.thread_id,
+        history.project_id,
         api_messages,
         msg_id,
         checkpoint_event,
@@ -1891,22 +1875,6 @@ fn local_refused() -> Response {
             error: "Local mode was removed".to_string(),
             details: Some("Start a new chat to talk to your assistant.".to_string()),
         }),
-    )
-        .into_response()
-}
-
-/// The refusal for an admin turn without a valid owner proof, in the shape
-/// the chat view reads (`ChatError.svelte`). An app from before admin was an
-/// skill asks for `sudo`, and it cannot sign, so it is told to update.
-fn admin_refused(agent_mode: &str) -> Response {
-    let details = if agent_mode == "sudo" {
-        "Update the Virtues app to use admin. This version can't sign the check your server asks for."
-    } else {
-        crate::api::owner_proof::REFUSED
-    };
-    (
-        StatusCode::FORBIDDEN,
-        Json(ChatError { error: "owner_proof_required".to_string(), details: Some(details.to_string()) }),
     )
         .into_response()
 }
@@ -2009,7 +1977,7 @@ fn chat_title(messages: &[UIMessage]) -> String {
 pub(crate) async fn store_user_turn(pool: &PgPool, request: &ChatRequest) {
     if !request.temporary && ensure_chat_row(pool, request).await {
         if let Err(e) =
-            crate::api::threads::set_chat_thread(pool, &request.chat_id, request.thread_id.as_deref()).await
+            crate::api::projects::set_chat_project(pool, &request.chat_id, request.project_id.as_deref()).await
         {
             tracing::warn!("Failed to set chat project: {}", e);
         }
@@ -2179,7 +2147,7 @@ async fn compact_if_critical(pool: &PgPool, chat_id: &str, model: &str) -> Optio
 struct History {
     conversation_summary: Option<String>,
     summary_up_to_index: i64,
-    thread_id: Option<String>,
+    project_id: Option<String>,
     messages: Vec<ChatMessage>,
 }
 
@@ -2192,7 +2160,7 @@ async fn load_history(pool: &PgPool, request: &ChatRequest) -> Result<History, R
         return Ok(History {
             conversation_summary: None,
             summary_up_to_index: 0,
-            thread_id: request.thread_id.clone(),
+            project_id: request.project_id.clone(),
             messages: ghost_history(&request.messages),
         });
     }
@@ -2202,19 +2170,19 @@ async fn load_history(pool: &PgPool, request: &ChatRequest) -> Result<History, R
 /// A saved chat's row and transcript. Err is the response to send.
 async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Response> {
     // The room is read from the persisted row (single source of truth) so the
-    // active-thread context always matches the binding, even if a stale
+    // active-project context always matches the binding, even if a stale
     // client sends a different per-message threadId; the create path has
-    // already bound a new chat from request.thread_id, so the row is current.
+    // already bound a new chat from request.project_id, so the row is current.
     //
-    // `thread_id` decodes as `Option<String>` on purpose: the column is
+    // `project_id` decodes as `Option<String>` on purpose: the column is
     // nullable (and the FK is ON DELETE SET NULL), so an unbound chat
     // legitimately reads NULL. A failed read is a 500, never a None: None
     // reads as "not in a project", so a swallowed error would silently unscope
     // a scoped chat — retrieval stops being hard-filtered and the answer
     // contract is dropped.
-    let (conversation_summary, summary_up_to_index, thread_id) =
+    let (conversation_summary, summary_up_to_index, project_id) =
         match sqlx::query_as::<_, (Option<String>, i64, Option<String>)>(
-            "SELECT conversation_summary, summary_up_to_index, thread_id FROM app_chats WHERE id = $1",
+            "SELECT conversation_summary, summary_up_to_index, project_id FROM app_chats WHERE id = $1",
         )
         .bind(chat_id)
         .fetch_one(pool)
@@ -2235,7 +2203,7 @@ async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Res
         }
     };
 
-    Ok(History { conversation_summary, summary_up_to_index, thread_id, messages })
+    Ok(History { conversation_summary, summary_up_to_index, project_id, messages })
 }
 
 /// Drive the turn's stream in its own task, pushing each line to the live
@@ -2332,7 +2300,7 @@ fn create_agent_stream(
     model: String,
     // The chat's project as the handler resolved it — from the row, not the
     // request — so the tools search the same project the prompt describes.
-    thread_id: Option<String>,
+    project_id: Option<String>,
     api_messages: Vec<serde_json::Value>,
     msg_id: String,
     // Emitted first when this turn compacted the chat before it started.
@@ -2383,7 +2351,7 @@ fn create_agent_stream(
         let context = ToolContext {
             page_id: request.active_page.as_ref().and_then(|p| p.page_id.clone()),
             user_id: None,
-            thread_id,
+            project_id,
             scope_mode: if request.chat_mode == "scoped" {
                 crate::search::ScopeMode::Exclusive
             } else {
@@ -2396,7 +2364,6 @@ fn create_agent_stream(
             worker_budget: Some(worker_budget),
             temporary,
             ghost_permissions: Some(ghost_permissions.clone()),
-            sudo: mode.is_sudo(),
             own_skill: mode.skill_name().map(str::to_string),
             skill_run_id: None,
             timezone: request.timezone.clone(),
@@ -2829,7 +2796,7 @@ mod tests {
     /// reorder slice (rules last, per the formula doc) flips this assertion
     /// on purpose, and nothing reorders by accident.
     /// A chat's system prompt holds still while the record moves under it.
-    /// A page edited between turns reorders "Live threads", and grok serves
+    /// A page edited between turns reorders "Live projects", and grok serves
     /// nothing from cache past a changed byte, so the present is held for the
     /// chat. Without a chat nothing is held and the edit shows at once.
     #[sqlx::test]
@@ -3051,8 +3018,8 @@ mod live_project {
         let pool = PgPool::connect(&url).await.expect("dev database");
 
         let id: Option<String> = sqlx::query_scalar(
-            "SELECT thread_id FROM app_thread_items
-             GROUP BY thread_id ORDER BY count(*) DESC LIMIT 1",
+            "SELECT project_id FROM app_project_items
+             GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
         )
         .fetch_optional(&pool)
         .await
@@ -3082,19 +3049,19 @@ mod live_project {
 mod project_target {
     use sqlx::PgPool;
 
-    /// A chat in a thread is told what the thread aims for, and a thread
+    /// A chat in a project is told what the project aims for, and a project
     /// with no target says nothing about one.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_block_carries_the_target(pool: PgPool) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_race', 'City marathon')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_race', 'City marathon')")
             .execute(&pool)
             .await
-            .expect("seed a thread");
+            .expect("seed a project");
         let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
         // The preamble names the tag, so look for a closed one.
         assert!(!block.contains("</target>"), "{block}");
 
-        sqlx::query("UPDATE app_threads SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
+        sqlx::query("UPDATE app_projects SET target_on = '2027-04-12', target_span = 'week' WHERE id = 'nb_race'")
             .execute(&pool)
             .await
             .expect("set a target");
@@ -3119,8 +3086,8 @@ mod live_prompt_audit {
         let pool = PgPool::connect(&url).await.expect("dev database");
 
         let project: Option<String> = sqlx::query_scalar(
-            "SELECT thread_id FROM app_thread_items
-             GROUP BY thread_id ORDER BY count(*) DESC LIMIT 1",
+            "SELECT project_id FROM app_project_items
+             GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
         )
         .fetch_optional(&pool)
         .await
@@ -3601,12 +3568,12 @@ mod persist_turn_tests {
     async fn a_temporary_turn_writes_only_its_ai_call(pool: PgPool) {
         let (message, usage) = recorded_turn("Off the record.");
         assert!(message.is_some(), "the turn said something; only `temporary` keeps it out");
-        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "sudo", true, message, usage, &[], false, None).await;
+        persist_turn(&pool, "chat_ghost", "anthropic/claude-x", "chat", true, message, usage, &[], false, None).await;
 
         assert_eq!(count(&pool, MESSAGES, "chat_ghost").await, 0);
         assert_eq!(count(&pool, USAGE, "chat_ghost").await, 0);
         assert_eq!(count(&pool, "SELECT count(*) FROM app_chats WHERE id = $1", "chat_ghost").await, 0);
-        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'sudo'")
+        let cost: i64 = sqlx::query_scalar("SELECT cost_micros::bigint FROM app_ai_calls WHERE feature = 'chat'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -3685,7 +3652,7 @@ mod active_page_tests {
             pages::CreatePageRequest {
                 title: "Trip".into(),
                 content: markdown.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,

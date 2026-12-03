@@ -40,7 +40,7 @@ use sqlx::PgPool;
 // TOML schema
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// One `[[source]]` entry in `actions/sources.toml`. Catalog tile.
+/// One `[[source]]` entry in `skills/sources.toml`. Catalog tile.
 #[derive(Debug, Deserialize, Clone)]
 pub struct Source {
     /// Stable id used as `credentials.key` (kind `source`) and as `[[action]].source.id`.
@@ -325,16 +325,16 @@ fn default_true() -> bool {
 // Two inputs:
 //   - sources.toml — single file, holds only [[source]] rows. Baked at compile
 //     time as a fallback so the binary is self-contained when shipped without
-//     the actions tree. The dev-loop source of truth is the on-disk file;
+//     the skills tree. The dev-loop source of truth is the on-disk file;
 //     `cargo build` re-bakes it on every recompile.
-//   - actions/<name>/manifest.toml — globbed at first access. Each is a
-//     standalone Template document. Folder name supplies `id_prefix` when the
-//     manifest doesn't set it explicitly.
+//   - skill folders — each folder's SKILL.md, read at first access from the
+//     shipped root and the state root (see the module docs). The folder's
+//     name is the skill's `dir`.
 //
 // The loader runs once via OnceLock; subsequent calls hit the cache.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Compile-time fallback for the source catalog — used when `actions/sources.toml`
+/// Compile-time fallback for the source catalog — used when `skills/sources.toml`
 /// can't be read at runtime (binary shipped without the tree, tests, etc.).
 const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 
@@ -345,22 +345,26 @@ const SOURCES_TOML: &str = include_str!("../../../skills/sources.toml");
 ///    location. This is the production path; without it a binary-only deploy
 ///    would have no actions at all (the tree is *not* baked into the binary).
 /// 2. The well-known install location (`/usr/local/share/virtues/skills`,
-///    mirroring where the installer drops `web/`) — used only if it exists, so
-///    dev builds fall through to (3).
+///    mirroring where the installer drops `web/`) — used only if it exists,
+///    and never in a test build. A Mac that runs a server is also where the
+///    tests run, and a test must check the `SKILL.md` files in the checkout
+///    it was built from, not the copies the last release installed.
+///    `make dev` sets `VIRTUES_SKILLS_DIR` to the checkout for the same
+///    reason.
 /// 3. In a debug build, the in-tree `skills/` relative to this crate
 ///    (`paths::dev_checkout`), so `cargo run`/tests work regardless of the
 ///    user's CWD. A release build names (2) even when it is missing.
 ///
 /// Only the installer writes here. Everything else is in the state root
 /// ([`state_root`]), and a folder there with a shipped folder's name is read
-/// as unshipped, which is what keeps `sudo` and the other shipped-only grants
-/// to the skills that shipped.
+/// as unshipped, which is what keeps the shipped-only grants to the skills
+/// that shipped.
 pub fn shipped_root() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("VIRTUES_SKILLS_DIR").filter(|d| !d.is_empty()) {
         return std::path::PathBuf::from(dir);
     }
     let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
-    if installed.is_dir() {
+    if crate::paths::uses_installed(&installed) {
         return installed;
     }
     crate::paths::dev_checkout(ACTIONS_DIR_FROM_CORE).unwrap_or(installed)
@@ -395,7 +399,7 @@ pub fn shipped_root() -> std::path::PathBuf {
 /// box that has never authored anything, and falling back to a source path
 /// there would write skills somewhere production never reads.
 pub fn state_root() -> std::path::PathBuf {
-    crate::paths::state_path("VIRTUES_SKILL_STATE_DIR", "skills", DEV_SKILL_STATE_DIR_FROM_CORE)
+    crate::paths::state_path("VIRTUES_SKILL_STATE_DIR", "skills")
 }
 
 /// Resolve a `dir` (as recorded on an `app_skills` row) to its folder on
@@ -453,10 +457,6 @@ fn write_atomic(path: &std::path::Path, text: &str) -> Result<()> {
 /// convention (`InstallConfig::skills_dir`), which it also writes as
 /// `VIRTUES_SKILLS_DIR`.
 const WELL_KNOWN_SKILLS_DIR: &str = "/usr/local/share/virtues/skills";
-/// Dev-only skill state, relative to virtues-core. Deliberately NOT
-/// `skills/user/` — that lives inside the shipped tree, which is the mixing
-/// this split exists to undo. Gitignored.
-const DEV_SKILL_STATE_DIR_FROM_CORE: &str = "../.skill-state";
 
 /// The shipped skills directory, relative to virtues-core. Resolved by
 /// `paths::dev_checkout` in a debug build so `cargo run` works regardless of
@@ -472,12 +472,12 @@ fn catalog_lock() -> &'static RwLock<ParsedTemplates> {
     CATALOG.get_or_init(|| RwLock::new(load_catalog()))
 }
 
-/// Force a re-read of `actions/sources.toml` and every
-/// `actions/*/manifest.toml`. Subsequent `lookup_source` /
-/// `list_sources_sorted` / `reconcile_templates` calls see the new data.
+/// Force a re-read of `skills/sources.toml` and every skill folder's
+/// `SKILL.md`. Subsequent `lookup_source` / `list_sources_sorted` /
+/// `reconcile_templates` calls see the new data.
 ///
-/// Called by the `/api/admin/reconcile` handler after a user (or LLM) edits
-/// a manifest on disk.
+/// Called by the `/api/admin/reconcile` handler after a skill file changes
+/// on disk.
 /// Serializes every reload+reconcile pass (chat setups, admin endpoint, git
 /// import). Reconcile is global and non-transactional; concurrent passes can
 /// interleave GC with upserts. One mutex, one writer at a time.
@@ -1082,8 +1082,8 @@ pub fn chat_skills() -> Vec<ChatSkill> {
     out.sort_by(|a, b| (!a.shipped, &a.name).cmp(&(!b.shipped, &b.name)));
     // `/name` and the wire carry only the name, which resolves to the shipped
     // skill, so an unshipped one with a shipped one's name would show in the
-    // menu as itself and start the shipped one (a pack's `admin` would open
-    // the root shell). It is left out instead.
+    // menu as itself and start the shipped one (a pack's `deep-research`
+    // would run the shipped prompt). It is left out instead.
     let shipped: std::collections::HashSet<String> =
         out.iter().filter(|a| a.shipped).map(|a| a.name.clone()).collect();
     out.retain(|a| {
@@ -2281,7 +2281,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         assert_eq!(edit_shipped(text, Some(&over), back.as_object().unwrap(), &folder, "morning-note").unwrap(), None);
 
         // An override that reaches for the tools is not applied.
-        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: sudo\n---\n").unwrap();
+        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: shell\n---\n").unwrap();
         assert_eq!(scan_root(shipped.path(), true, Some(overrides.path()))[0].agent.as_deref(), Some("Write the note."));
     }
 
@@ -2341,7 +2341,7 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
         sqlx::query(
             "UPDATE app_skills SET config = '{\"limits\": {\"max_llm_cost\": 5}, \"chat_id\": \"chat_x\"}'::jsonb, \
-             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'thread-pass'",
+             agent = 'Changed in the row.', enabled = FALSE, memory = 'Kept.' WHERE id = 'meet-yourself'",
         )
         .execute(&pool)
         .await
@@ -2349,13 +2349,13 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         reconcile_templates(&pool).await.expect("reconcile");
 
         let (config, agent, enabled, memory): (serde_json::Value, Option<String>, bool, Option<String>) = sqlx::query_as(
-            "SELECT config, agent, enabled, memory FROM app_skills WHERE id = 'thread-pass'",
+            "SELECT config, agent, enabled, memory FROM app_skills WHERE id = 'meet-yourself'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
         assert_eq!(config["model_slot"], "standard");
-        assert_eq!(config["limits"]["max_llm_cost"], 0.05, "the file's limit");
+        assert_eq!(config["limits"]["max_llm_cost"], 0.4, "the file's limit");
         assert_eq!(config["chat_id"], "chat_x", "the box's own keys stay");
         assert_ne!(agent.as_deref(), Some("Changed in the row."), "the prompt is the file's");
         assert!(!enabled, "on/off is the box's");

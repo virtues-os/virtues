@@ -5,7 +5,7 @@
 > hardware and finding the design by running into its limits. This document
 > explains why the flow works the way it does; [onboarding.md](../build/onboarding.md) is what
 > is built, [linking-plan.md](../archive/linking-plan.md) is the account step in detail,
-> and [onboarding-plan.md](../archive/onboarding-plan.md) is the build order.
+> and `onboarding-plan.md` (removed 2026-12-01, in git history) is the build order.
 >
 > Intended to be stable. If a change contradicts something here, the change is
 > probably wrong, or this document needs an explicit revision rather than an

@@ -2,9 +2,11 @@
 //!
 //! Returns the box's view of the money flow: whether auto-top-up is enabled,
 //! whether the circuit breaker has tripped, whether a BYO provider key is
-//! configured (and which provider). Does NOT include wallet balance, monthly
-//! cap, or daily-cap progress — those live in virtues-api and are read via
-//! its own endpoints. The UI assembles the full Billing view from both.
+//! configured (and which provider), and when this server was set up, which
+//! Billing uses to explain the higher AI cost of the first month. Does NOT
+//! include wallet balance, monthly cap, or daily-cap progress — those live
+//! in virtues-api and are read via its own endpoints. The UI assembles the
+//! full Billing view from both.
 //!
 //! Also exposes `POST /api/billing/auto-topup` for the user to flip auto-
 //! top-up on/off. Enabling also clears the breaker counter — by re-enabling,
@@ -32,6 +34,10 @@ use crate::middleware::auth::AuthUser;
 pub struct BillingState {
     pub auto_topup: AutoTopupState,
     pub byo: ByoState,
+    /// When the owner profile row was written. The first migration writes it,
+    /// so it is when this server's database was created. A restored dump keeps
+    /// the original date.
+    pub server_created_at: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,8 +85,9 @@ pub async fn state_handler(
     // `?`-shaped, not `.ok()` + a default: the default this used to fall back
     // on was `enabled = true`, so a dead pool reported auto-top-up ON — the
     // one answer a billing page must never invent.
-    let row: Option<(bool, i32, Option<chrono::DateTime<chrono::Utc>>)> = match sqlx::query_as(
-        "SELECT auto_topup_enabled, auto_topup_failures_24h, auto_topup_disabled_at \
+    type ProfileRow = (bool, i32, Option<chrono::DateTime<chrono::Utc>>, chrono::DateTime<chrono::Utc>);
+    let row: Option<ProfileRow> = match sqlx::query_as(
+        "SELECT auto_topup_enabled, auto_topup_failures_24h, auto_topup_disabled_at, created_at \
          FROM app_user_profile \
          WHERE id = '00000000-0000-0000-0000-000000000001'",
     )
@@ -90,7 +97,7 @@ pub async fn state_handler(
         Ok(row) => row,
         Err(e) => return db_error("billing state", e),
     };
-    let Some((enabled, failures, disabled_at)) = row else {
+    let Some((enabled, failures, disabled_at, server_created_at)) = row else {
         return db_error("billing state", sqlx::Error::RowNotFound);
     };
 
@@ -138,6 +145,7 @@ pub async fn state_handler(
                 disabled_at: disabled_at.map(|d| d.to_rfc3339()),
             },
             byo,
+            server_created_at: server_created_at.to_rfc3339(),
         }),
     )
         .into_response()

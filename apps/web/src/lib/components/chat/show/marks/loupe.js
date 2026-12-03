@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/loupe.js in the design folder).
+// Ported from the dot labs chart kit (charts/loupe.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -21,6 +21,8 @@
      2D glass magnifies the same way without refraction. The WebGL context is made on the first press, so a strip
      nobody presses holds none.
    - One accent: the days are the primary, the day under the glass is ink. Nothing is scored or flagged.
+   - The clock down the margin and the months along the foot are in the 11px label sans. A first month that starts
+     partway through and would crowd the next month's name gives way to it.
    - A missing day is an empty slot. A day whose interval breaks can arrive as two rows with one date, and the gap
      between them stays empty under the glass.
 
@@ -46,7 +48,6 @@ export const meta = Object.freeze({ name: 'loupe', kinds: ['chart'], marks: ['ac
 
 const HEIGHT = kit.PLOT.height;
 const PAD = Object.freeze({ top: 10, right: 8, bottom: 22, left: 40 });
-const END_R = 1.75;
 const REST_STEP = 2.6, REST_R = 0.7;      /* a night at rest: a dot every 2.6px down its column */
 const FINE_R = 0.78, FOCUS_R = 0.95;      /* under the glass: a dot every few minutes */
 const LENS_HH = 52, LENS_PAD = 26;        /* the glass is 104px tall; its content is drawn 26px past the rim */
@@ -300,12 +301,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- painting: the same drawing at rest (map is the identity) and under the glass ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
   const disc = (path, x, y, r) => { path.moveTo(x + r, y); path.arc(x, y, r, 0, TAU); };
 
   /* A night at rest: dots down its column with their own phase, and a little sideways jitter where the slots are
@@ -332,19 +327,12 @@ export function mount(el, output, options = {}) {
     const T = tokens, b = B();
     const L = b.left, R = b.right, top = b.top, floor = b.bottom;
     /* the clock's guides, the floor and the axis */
-    for (const m of M.guides) {
-      const y = Math.round(map.y(Y(m))) + 0.5;
-      if (Math.abs(y - map.y(floor)) < 1.5) continue;
-      dotted(ctx, map.x(L), y, map.x(R), y, 5, 1.1, T.borderStrong);
-    }
+    kit.dotGrid(ctx, T, map.x(L), map.x(R), M.guides.map((m) => map.y(Y(m))).filter((y) => Math.abs(Math.round(y) + 0.5 - map.y(floor)) >= 1.5));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(map.x(L), Math.round(map.y(floor)), map.x(R) - map.x(L), 1);
-    dotted(ctx, map.x(L), map.y(floor), map.x(L), map.y(top), 5.5, 1.3, T.muted);
-    const ends = new Path2D();
-    disc(ends, map.x(L), map.y(top), END_R); disc(ends, map.x(L), map.y(floor), END_R);
-    ctx.fillStyle = T.ink; ctx.fill(ends);
-    /* labels: the clock in the margin and the months along the foot, in the chart's 9.5px mono */
-    ctx.font = `9.5px ${T.mono}`;
+    kit.dotAxis(ctx, T, map.x(L), map.y(top), map.y(floor));
+    /* labels: the clock in the margin and the months along the foot */
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (const m of M.guides) ctx.fillText(clockLabel(m), map.x(L) - 6, map.y(Y(m)));
@@ -363,6 +351,12 @@ export function mount(el, output, options = {}) {
         const x = map.x(L + s * slotW());
         const w = ctx.measureText(text).width;
         if (x < edge + 6 || x + w > map.x(R) + 4) continue;
+        if (s === 0 && d.getDate() !== 1) {
+          /* a part month gives way to the next month's name when the two would crowd */
+          const next = new Date(d.getFullYear(), d.getMonth() + every, 1);
+          const sNext = Math.round((next - f) / 864e5);
+          if (sNext < M.nSlots && map.x(L + sNext * slotW()) < x + w + 6) continue;
+        }
         ctx.fillText(text, x, map.y(HEIGHT - 6));
         edge = x + w;
       }
@@ -435,7 +429,7 @@ export function mount(el, output, options = {}) {
     ctx.beginPath(); ctx.moveTo(x - 3.5, ya); ctx.lineTo(x + 3.5, ya); ctx.moveTo(x - 3.5, yw); ctx.lineTo(x + 3.5, yw); ctx.stroke();
     const lastWake = focusN.spans.reduce((acc, s) => (s.wt > acc ? s.wt : acc), focusN.spans[0].wt);
     const left = map.flip && x > map.flip;
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.textAlign = left ? 'right' : 'left'; ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = kit.rgba(T.rgb.page, e);
     ctx.fillStyle = kit.rgba(I, I[3] * e);

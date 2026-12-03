@@ -1,7 +1,7 @@
 ---
 title: Bring your own AI
 description: Answer with your own AI provider's key instead of the Virtues subscription, and what changes about where your data goes.
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 Your server sends its AI requests through your Virtues subscription unless
@@ -35,7 +35,7 @@ covers the end of Setup.
 ## What your ChatGPT plan covers
 
 While you're signed in, every text job goes to your plan: chat, deep
-research, your day pages, thread suggestions, titles and summaries. For each
+research, your day pages, project suggestions, titles and summaries. For each
 kind of work, your server picks a model from your plan's list: the one
 Virtues would use anyway when your plan offers it, otherwise the first model
 in OpenAI's list.
@@ -107,3 +107,29 @@ with your provider's error.
 
 Your provider's own terms apply to what your server sends. The Usage page
 shows tokens for these calls and no price.
+
+## What needs a Virtues account
+
+Your own AI takes your server's AI calls. Some other things go through
+Virtues and need your server connected to a Virtues account. To connect it,
+open Settings, then **Billing**, and choose **Connect your Virtues account**.
+A new email address creates an account, and you don't have to subscribe.
+
+- **With an account,** you can connect Google, Notion, Strava and X.
+- **With a subscription,** you also get web search, bank data and Outlook.
+
+Google, Notion, Strava and X let an app read your data only after the app
+is registered with them, and Virtues holds those registrations. So you sign
+in to each through Virtues' sign-in service at `auth.virtues.com`. The
+service hands the sign-in only to the server that started it, and it knows
+your server by the key your server got when you connected your account. A
+server without an account has no key, so it asks you to connect one before
+it opens the sign-in.
+
+After you sign in, your server reads from Notion, Strava and X itself. It
+goes back through the sign-in service only to renew a sign-in, because
+renewing uses Virtues' registration too. Without a subscription, Google
+signs in with Virtues' own registration, which hasn't finished Google's
+review for apps that read mail.
+[Where Google mail travels](/docs/setup/sources#where-google-mail-travels)
+explains the way a subscription signs in.

@@ -338,6 +338,22 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
         ));
     }
 
+    // Both cards' aliases, and the aliases scoped to the absorbed person, move
+    // to `keep`. The absorbed card's name answers too, unless it is `keep`'s:
+    // you merged them, so it is yours.
+    let (keep_name, absorb_name): (String, String) = sqlx::query_as(
+        "SELECT (SELECT name FROM wiki_people WHERE id = $1), (SELECT name FROM wiki_people WHERE id = $2)",
+    )
+    .bind(keep)
+    .bind(absorb)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    crate::api::aliases::move_to(&mut tx, absorb, "person", keep).await?;
+    if !absorb_name.trim().eq_ignore_ascii_case(keep_name.trim()) {
+        crate::api::aliases::add(&mut tx, "person", keep, &absorb_name, None, crate::api::aliases::MADE_BY_YOU).await?;
+    }
+
     // Numbers and addresses as the person wrote them, one spelling per
     // number: two cards hold "(512) 555-0101" and "+1 512 555 0101" for the
     // same phone, and the page would list it twice. `keep`'s spelling wins.
@@ -364,7 +380,7 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
 
     // Each statement first drops what would collide with a row `keep` already
     // has, then moves the rest.
-    let steps: [&str; 12] = [
+    let steps: [&str; 13] = [
         "DELETE FROM wiki_refs a USING wiki_refs k \
          WHERE a.entity_id = $2 AND k.entity_id = $1 AND a.source_table = k.source_table \
            AND a.source_id = k.source_id AND a.role IS NOT DISTINCT FROM k.role",
@@ -377,23 +393,19 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
         "DELETE FROM app_pins WHERE url = '/person/' || $2 \
            AND EXISTS (SELECT 1 FROM app_pins WHERE url = '/person/' || $1)",
         "UPDATE app_pins SET url = '/person/' || $1 WHERE url = '/person/' || $2",
-        "DELETE FROM app_thread_items a USING app_thread_items k \
-         WHERE a.url = '/person/' || $2 AND k.url = '/person/' || $1 AND a.thread_id = k.thread_id",
-        "UPDATE app_thread_items SET url = '/person/' || $1 WHERE url = '/person/' || $2",
+        "DELETE FROM app_project_items a USING app_project_items k \
+         WHERE a.url = '/person/' || $2 AND k.url = '/person/' || $1 AND a.project_id = k.project_id",
+        "UPDATE app_project_items SET url = '/person/' || $1 WHERE url = '/person/' || $2",
+        "UPDATE app_projects SET main_subject_url = '/person/' || $1 WHERE main_subject_url = '/person/' || $2",
         // `keep` holds `absorb` only where it has nothing of its own: a field
         // either of them set is never lost, and `keep`'s wins a conflict.
         "UPDATE wiki_people k SET \
            handles = (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) FROM jsonb_array_elements(k.handles || a.handles) v), \
-           aliases = (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) \
-                      FROM jsonb_array_elements(COALESCE(k.aliases, '[]'::jsonb) || COALESCE(a.aliases, '[]'::jsonb) \
-                                                || CASE WHEN lower(a.name) <> lower(k.name) THEN jsonb_build_array(lower(a.name)) \
-                                                        ELSE '[]'::jsonb END) v), \
            bond = COALESCE(k.bond, a.bond), \
            birthday = COALESCE(k.birthday, a.birthday), \
            died_on = COALESCE(k.died_on, a.died_on), \
            died_precision = CASE WHEN k.died_on IS NULL THEN a.died_precision ELSE k.died_precision END, \
            relationship_category = COALESCE(k.relationship_category, a.relationship_category), \
-           nickname = COALESCE(k.nickname, a.nickname), \
            picture = COALESCE(k.picture, a.picture), \
            cover_image = COALESCE(k.cover_image, a.cover_image), \
            metadata = a.metadata || k.metadata || jsonb_build_object( \
@@ -597,7 +609,7 @@ pub async fn set_home_place(pool: &PgPool, place_id: String) -> Result<()> {
 ///
 /// Everything moves in one transaction: the entity refs (which carry the whole
 /// interaction history), the aliases a human authored, and the routes stored as
-/// free text in `app_pins` / `app_thread_items` — the trap 0071 documented
+/// free text in `app_pins` / `app_project_items` — the trap 0071 documented
 /// when it dropped `wiki_things` and had to sweep `/thing/` urls in the same
 /// migration. Columns orgs do not have (emails, phones, socials) are preserved
 /// into `metadata` rather than dropped: reclassifying is a filing correction,
@@ -605,8 +617,8 @@ pub async fn set_home_place(pool: &PgPool, place_id: String) -> Result<()> {
 pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String) -> Result<String> {
     let person = sqlx::query!(
         r#"
-        SELECT name, emails, phones, handles, nickname,
-               metadata, content, aliases
+        SELECT name, emails, phones, handles,
+               metadata, content
         FROM wiki_people WHERE id = $1
         "#,
         &person_id
@@ -632,9 +644,6 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
     metadata.insert("emails".into(), person.emails);
     metadata.insert("phones".into(), person.phones);
     metadata.insert("handles".into(), person.handles);
-    if let Some(n) = person.nickname {
-        metadata.insert("nickname".into(), serde_json::json!(n));
-    }
 
     let mut tx = pool
         .begin()
@@ -643,18 +652,18 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
 
     sqlx::query!(
         r#"
-        INSERT INTO wiki_orgs (id, name, metadata, content, aliases)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO wiki_orgs (id, name, metadata, content)
+        VALUES ($1, $2, $3, $4)
         "#,
         &org_id,
         &person.name,
         serde_json::Value::Object(metadata),
         person.content,
-        person.aliases,
     )
     .execute(&mut *tx)
     .await
     .map_err(|e| Error::Database(format!("Failed to create organization: {}", e)))?;
+    crate::api::aliases::move_to(&mut tx, &person_id, "organization", &org_id).await?;
 
     // The interaction history. A fresh org id cannot collide, so this is a
     // plain UPDATE rather than merge's upsert-then-delete.
@@ -674,7 +683,7 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
     // that looks openable and is not.
     let old_url = format!("/person/{}", person_id);
     let new_url = format!("/org/{}", org_id);
-    for table in ["app_pins", "app_thread_items"] {
+    for table in ["app_pins", "app_project_items"] {
         sqlx::query(&format!("UPDATE {table} SET url = $1 WHERE url = $2"))
             .bind(&new_url)
             .bind(&old_url)
@@ -682,6 +691,12 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
             .await
             .map_err(|e| Error::Database(format!("Failed to move {table} url: {}", e)))?;
     }
+    sqlx::query("UPDATE app_projects SET main_subject_url = $1 WHERE main_subject_url = $2")
+        .bind(&new_url)
+        .bind(&old_url)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to move a project's main link: {}", e)))?;
 
     // The owner is a person by definition (migration 0080). If the row being
     // reclassified is the one the profile points at, someone has mis-clicked —
@@ -781,13 +796,20 @@ async fn purge_subject(
     // Routes stored as free text — the trap 0071 documented when it dropped
     // wiki_things and had to sweep `/thing/` urls in the same migration.
     let url = format!("/{route_prefix}/{id}");
-    for table in ["app_pins", "app_thread_items"] {
+    for table in ["app_pins", "app_project_items"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE url = $1"))
             .bind(&url)
             .execute(pool)
             .await
             .map_err(|e| Error::Database(format!("Failed to clear {table}: {}", e)))?;
     }
+    // A project that chose this subject as its main link reads the first
+    // link left.
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE main_subject_url = $1")
+        .bind(&url)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear a project's main link: {}", e)))?;
     Ok(())
 }
 
@@ -891,11 +913,12 @@ mod entity_crud_tests {
 
         merge_people(&pool, "person_a", "person_b").await.unwrap();
 
-        let (name, handles, aliases, metadata): (String, serde_json::Value, serde_json::Value, serde_json::Value) =
-            sqlx::query_as("SELECT name, handles, aliases, metadata FROM wiki_people WHERE id = 'person_a'")
+        let (name, handles, metadata): (String, serde_json::Value, serde_json::Value) =
+            sqlx::query_as("SELECT name, handles, metadata FROM wiki_people WHERE id = 'person_a'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
+        let aliases = crate::api::aliases::everywhere(&mut *pool.acquire().await.unwrap(), "person_a").await.unwrap();
         assert_eq!(name, "Nick", "the person kept keeps their name");
         assert_eq!(handles, serde_json::json!(["+15125550101", "nick@example.com"]));
         let phones: serde_json::Value = sqlx::query_scalar("SELECT phones FROM wiki_people WHERE id = 'person_a'")
@@ -903,7 +926,7 @@ mod entity_crud_tests {
             .await
             .unwrap();
         assert_eq!(phones, serde_json::json!(["(512) 555-0101"]), "one number, one spelling");
-        assert_eq!(aliases, serde_json::json!(["nicky b"]), "the other card's name answers too");
+        assert_eq!(aliases.iter().map(|a| a.to_lowercase()).collect::<Vec<_>>(), ["nicky b"], "the other card's name answers too");
         assert!(metadata.get("name_edited_at").is_some(), "both cards sync in; the name must not flip");
 
         let refs: Vec<(String, String)> = sqlx::query_as(

@@ -45,7 +45,7 @@ function parseVisit(route: string): { kind: VisitKind; id: string } | null {
 		return { kind: 'skill', id: address.id };
 	}
 	const ref = parseRef(route);
-	if (ref && (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'thread')) {
+	if (ref && (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'project')) {
 		return { kind: ref.kind, id: ref.id };
 	}
 	return null;

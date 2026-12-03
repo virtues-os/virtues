@@ -129,7 +129,7 @@ pub(crate) const SECTIONS: &[&str] = &[
     "calendar",
     "tasks",
     "people",
-    "threads",
+    "projects",
     "sleep",
     "recent_days",
     "sources",
@@ -378,6 +378,7 @@ async fn build_section(
                    JOIN wiki_people p ON p.id = er.entity_id
                    WHERE er.entity_type = 'person'
                      AND er.occurred_at > $1::timestamptz - interval '14 days'
+                     AND er.role IS DISTINCT FROM 'about'
                    GROUP BY p.id, p.name
                    ORDER BY max(er.occurred_at) DESC, p.id LIMIT 8"#,
             )
@@ -395,8 +396,8 @@ async fn build_section(
                 format!("Around lately (last 14 days, by recency of contact):\n{}", items.join("\n"))
             }))
         }
-        "threads" => {
-            // Live threads: what their hands are on. Pages that are wiki
+        "projects" => {
+            // Live projects: what their hands are on. Pages that are wiki
             // articles are the machine's writing, not the person's desk.
             let pages = sqlx::query(
                 r#"SELECT pg.id, pg.title
@@ -410,7 +411,7 @@ async fn build_section(
             .fetch_all(pool)
             .await?;
             let projects = sqlx::query(
-                r#"SELECT id, name FROM app_threads
+                r#"SELECT id, name FROM app_projects
                    WHERE archived_at IS NULL AND deleted_at IS NULL
                      AND updated_at > $1::timestamptz - interval '14 days'
                    ORDER BY updated_at DESC, id LIMIT 3"#,
@@ -434,7 +435,7 @@ async fn build_section(
                 items.push(format!("- project \"{}\" ({})", clip(&name, 48), id));
             }
             Ok((!items.is_empty())
-                .then(|| format!("Live threads (edited recently):\n{}", items.join("\n"))))
+                .then(|| format!("Live projects (edited recently):\n{}", items.join("\n"))))
         }
         "sleep" => {
             // Last night, as one line. Sessions overlapping [6 PM yesterday,
@@ -678,12 +679,12 @@ mod tests {
             .await
             .unwrap();
         }
-        // threads: a fresh page + project
+        // projects: a fresh page + project
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_t1', 'Draft essay')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('nb_t1', 'Garden')")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_t1', 'Garden')")
             .execute(&pool)
             .await
             .unwrap();

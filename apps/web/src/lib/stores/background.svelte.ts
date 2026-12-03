@@ -21,7 +21,7 @@ import { backendUrl } from '$lib/config/backend';
 import { getAssistantProfile, listSkills, request, updateUiPreferences } from '$lib/api/client';
 import { isYours } from '$lib/skills/kind';
 import { getTheme, isThemeDark } from '$lib/utils/theme';
-import { BUILTIN_STYLES, isBuiltin, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
+import { BUILTIN_STYLES, DEFAULT_STYLE, isBuiltin, isOffered, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
 import {
 	DIM_LUMINANCE,
 	dayNumber,
@@ -50,16 +50,14 @@ const SETTING_KEY = 'virtues-background';
 const PICTURE_KEY = 'virtues-background-picture';
 
 /**
- * What to draw. `lake` is the bundled default; `none` draws nothing; a
- * `picture` is files from an image style, `dim` when it stands in for a dark
- * version it does not have; `drawn` is drawn by its renderer
- * (lib/backgrounds/renderers.ts); `site` is one of your sites, which home
- * draws itself. `strip` and `focus` say where a picture goes (`isStrip`);
- * `ink` and `sample`, its narrowest file, are for the words on it
- * (lib/backgrounds/onScene.svelte.ts).
+ * What to draw. `none` draws nothing; a `picture` is files from an image
+ * style, `dim` when it stands in for a dark version it does not have;
+ * `drawn` is drawn by its renderer (lib/backgrounds/renderers.ts); `site`
+ * is one of your sites, which home draws itself. `strip` and `focus` say
+ * where a picture goes (`isStrip`); `ink` and `sample`, its narrowest file,
+ * are for the words on it (lib/backgrounds/onScene.svelte.ts).
  */
 export type Shown =
-	| { kind: 'lake' }
 	| { kind: 'none' }
 	| { kind: 'picture'; key: string; avif: string; src: string; title: string; dim: boolean; strip: boolean; focus: [number, number]; ink: SceneInk; sample: string }
 	| { kind: 'drawn'; key: string; renderer: DrawnRenderer; params: unknown }
@@ -68,8 +66,11 @@ export type Shown =
 /**
  * Whether it fades up out of the bottom of the window. Watercolors are
  * painted for that, with their own top left unpainted, and drawn styles keep
- * their marks clear of the words. Every other picture, the lake included,
- * fills the window.
+ * their marks clear of the words. The styles that fill the window are no
+ * longer offered (`isOffered`, lib/backgrounds/builtin.ts).
+ * TODO(2026-12-02): migrate Background.svelte's full-window branch and
+ * onScene.svelte.ts away once no offered style fills the window for good;
+ * every offered picture is a strip today.
  */
 export function isStrip(s: Shown): boolean {
 	return s.kind === 'drawn' || (s.kind === 'picture' && s.strip);
@@ -178,61 +179,72 @@ class BackgroundStore {
 	 *  starter style in use. */
 	#relists = 0;
 
+	/**
+	 * The setting home draws: the stored one, or the default style when
+	 * nothing is chosen, when the stored style is no longer offered, or when
+	 * the styles have loaded (or could not load) without it.
+	 */
+	readonly resolved = $derived.by((): string => {
+		const s = parseSetting(this.setting);
+		if (s.kind === 'plain' || s.kind === 'site') return this.setting;
+		if (s.kind === 'default' || !isOffered(s.style)) return DEFAULT_STYLE;
+		const loading = this.styles === null && !this.stylesUnavailable;
+		return loading || pool(this.allStyles, s).length > 0 ? this.setting : DEFAULT_STYLE;
+	});
+
 	/** Today's picture for the setting, or null when the setting has none. */
 	readonly today = $derived.by((): { address: string; picture: Picture } | null => {
-		const setting = parseSetting(this.setting);
+		const setting = parseSetting(this.resolved);
 		if (setting.kind !== 'path') return null;
-		// A starter style waits for the server too, which may have the whole
-		// style and pick another picture from it. If the server can't be
-		// read, the starter draws.
-		const waits = !isBuiltin(setting.style) || (isStarter(setting.style) && !this.stylesUnavailable);
+		// A style you chose waits for the server, which may have it whole and
+		// pick another picture from it. If the server can't be read, a
+		// starter draws. The default draws its starter at once and never asks
+		// the server, so nothing leaves it before you choose a background.
+		const chosen = parseSetting(this.setting).kind === 'path';
+		const waits = chosen && (!isBuiltin(setting.style) || (isStarter(setting.style) && !this.stylesUnavailable));
 		if (this.styles === null && waits) {
 			// Not loaded yet: the picture cached for this setting today, if any.
 			const c = this.#cached;
-			return c && c.setting === this.setting && c.day === this.day ? { address: c.address, picture: c.picture } : null;
+			return c && c.setting === this.resolved && c.day === this.day ? { address: c.address, picture: c.picture } : null;
 		}
 		const items = this.pool;
 		const choice = this.dayChoice;
-		const chosen =
-			choice && choice.setting === this.setting && choice.day === this.day
+		const pick =
+			choice && choice.setting === this.resolved && choice.day === this.day
 				? items.find((a) => formatAddress(a) === choice.address)
 				: undefined;
-		const address = chosen ?? pickForDay(items, this.setting, this.day);
+		const address = pick ?? pickForDay(items, this.resolved, this.day);
 		if (!address) return null;
 		const picture = find(this.allStyles, address);
 		return picture ? { address: formatAddress(address), picture } : null;
 	});
 
-	/** The styles the app ships, then the ones installed on the server. A
-	 *  starter style the server has whole is the server's, in the starter's
-	 *  place. */
+	/** The styles the app ships, then the offered ones installed on the
+	 *  server. A starter style the server has whole is the server's, in the
+	 *  starter's place. */
 	readonly allStyles = $derived.by((): StyleManifest[] => {
 		const installed = this.styles ?? [];
 		return [
 			...BUILTIN_STYLES.map((b) => installed.find((s) => s.style === b.style) ?? b),
-			...installed.filter((s) => !isBuiltin(s.style)),
+			...installed.filter((s) => !isBuiltin(s.style) && isOffered(s.style)),
 		];
 	});
 
 	/** Every picture the setting covers. */
-	readonly pool = $derived.by((): Address[] => pool(this.allStyles, parseSetting(this.setting)));
+	readonly pool = $derived.by((): Address[] => pool(this.allStyles, parseSetting(this.resolved)));
 
 	readonly shown = $derived.by((): Shown => {
-		const setting = parseSetting(this.setting);
-		if (setting.kind === 'default') return { kind: 'lake' };
+		const setting = parseSetting(this.resolved);
 		if (setting.kind === 'plain') return { kind: 'none' };
 		if (setting.kind === 'site') return { kind: 'site', key: setting.id, skillId: setting.id };
 		const today = this.today;
-		if (!today) {
-			// Still loading: draw nothing rather than flash the lake. Loaded and
-			// the style is gone, or the styles could not load and nothing is
-			// cached for today: fall back to the lake.
-			return this.styles === null && !this.stylesUnavailable ? { kind: 'none' } : { kind: 'lake' };
-		}
+		// Still loading, with nothing cached for today: draw nothing until the
+		// picture is known.
+		if (!today) return { kind: 'none' };
 		const style = today.address.split('/')[0];
 		if (isDrawn(today.picture)) {
 			const manifest = this.allStyles.find((s) => s.style === style);
-			if (!manifest || manifest.renderer === 'image') return { kind: 'lake' };
+			if (!manifest || manifest.renderer === 'image') return { kind: 'none' };
 			return { kind: 'drawn', key: today.address, renderer: manifest.renderer, params: today.picture.params };
 		}
 		const v = today.picture[this.appearance];
@@ -328,7 +340,7 @@ class BackgroundStore {
 			}>('/backgrounds');
 			this.styles = res.styles;
 			const offered = res.available ?? [];
-			this.available = offered.filter((a) => !isStarter(a.style));
+			this.available = offered.filter((a) => !isStarter(a.style) && isOffered(a.style));
 			this.#wholeOffered = offered.filter((a) => isStarter(a.style)).map((a) => a.style);
 			this.installing = res.installing ?? {};
 			this.failed = res.failed ?? {};
@@ -340,8 +352,8 @@ class BackgroundStore {
 		} catch (error) {
 			// Styles that loaded before stay as they are, so the picture does not
 			// change. With none loaded yet, home shows today's cached picture, or
-			// the lake; the next ensureStyles() or a return to the window tries
-			// again.
+			// the default's starter; the next ensureStyles() or a return to the
+			// window tries again.
 			console.warn('Background styles not loaded:', error);
 			if (this.styles === null) this.stylesUnavailable = true;
 		}
@@ -411,7 +423,7 @@ class BackgroundStore {
 			writeStorage(PICTURE_KEY, null);
 			return;
 		}
-		const value: CachedPicture = { setting: this.setting, day: this.day, ...today };
+		const value: CachedPicture = { setting: this.resolved, day: this.day, ...today };
 		this.#cached = value;
 		writeStorage(PICTURE_KEY, JSON.stringify(value));
 	}
@@ -439,7 +451,7 @@ class BackgroundStore {
 	 */
 	async chooseForToday(address: string): Promise<void> {
 		this.#changedHere = true;
-		const choice: DayChoice = { setting: this.setting, day: this.day, address };
+		const choice: DayChoice = { setting: this.resolved, day: this.day, address };
 		this.dayChoice = choice;
 		this.#cacheToday();
 		await updateUiPreferences({ background_today: choice });

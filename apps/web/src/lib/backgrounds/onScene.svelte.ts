@@ -25,11 +25,7 @@ interface FullPicture {
 /** What fills the window now, or null when nothing does. */
 function fullPicture(): FullPicture | null {
 	const shown = background.arrived;
-	if (shown.kind === 'picture') return shown.strip ? null : shown;
-	if (shown.kind !== 'lake') return null;
-	const dim = background.appearance === 'dark';
-	// The focus is the `position` Background.svelte is given.
-	return { key: `lake:${dim}`, sample: '/scenes/lake.avif', dim, focus: [0.7, 1], ink: dim ? 'light' : 'dark' };
+	return shown.kind === 'picture' && !shown.strip ? shown : null;
 }
 
 /** A small copy of the picture, as relative luminance per pixel. */

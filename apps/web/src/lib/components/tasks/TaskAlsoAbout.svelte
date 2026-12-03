@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * A task's links, which are what else it is about: each opens what it
-	 * names and has a way to remove it, and Add, which searches threads and subjects. The task's home is
+	 * names and has a way to remove it, and Add, which searches projects and subjects. The task's home is
 	 * not offered, because it is already there.
 	 */
 	import type { Task, TaskLink, TaskPatch } from '$lib/api/client';
@@ -81,7 +81,7 @@
 	<RefPicker
 		mode="single"
 		position={searchAt}
-		placeholder="Find a thread, person, place, organization or thing…"
+		placeholder="Find a project, person, place, organization or object…"
 		excludeIds={[...links.map(subjectUrl), ...(homeOf(task) ? [subjectUrl(homeOf(task)!)] : [])]}
 		filter={(e) => !!linkFromUrl(e.url)}
 		onSelect={found}
@@ -149,7 +149,7 @@
 		font-size: var(--text-body);
 		color: var(--color-foreground-muted);
 	}
-	/* In a column of properties each link is a chip, like the thread above
+	/* In a column of properties each link is a chip, like the project above
 	   it, and the way to add one reads as a value not yet set. */
 	.plain {
 		gap: 4px 8px;

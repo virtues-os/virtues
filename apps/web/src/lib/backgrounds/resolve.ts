@@ -4,7 +4,8 @@
  * A setting is one path that can stop at any depth: `plain`, a style
  * (`watercolors`), a collection in it (`watercolors/forest`), or one
  * picture (`watercolors/forest/birch-grove`). The empty setting is the
- * default, the bundled lake. A path that stops above a picture rotates daily
+ * default, which the store draws as Watercolors (`DEFAULT_STYLE`,
+ * lib/backgrounds/builtin.ts). A path that stops above a picture rotates daily
  * through every picture under it, shuffled, with no repeat until each has
  * shown. Light and Dark are versions of a picture, never part of the path.
  * See agents/plan/backgrounds-plan.md; the manifests come from
@@ -32,8 +33,7 @@ export interface Variant {
 	files: Partial<Record<ImageFormat, Record<string, string>>>;
 	/**
 	 * Set on the dark version of a pack that has one version of each
-	 * picture: it is the light one, dimmed as the lake is in Dark
-	 * (`--window-scene-filter`).
+	 * picture: it is the light one, dimmed in Dark (`--window-scene-filter`).
 	 */
 	dim?: boolean;
 }

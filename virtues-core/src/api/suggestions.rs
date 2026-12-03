@@ -1,35 +1,37 @@
-//! Suggestions: one change at a time your server offers you, from the morning
-//! pass (`crate::thread_pass`, agents/plan/thread-agent-plan.md), from a
-//! conversation's summary (`crate::sessionize::summaries`), and from a skill
+//! Suggestions: one change at a time your server offers you, from a
+//! conversation's summary (`crate::sessionize::summaries`) and from a skill
 //! that listens to what you say (`crate::tools::heard`).
 //!
 //! A suggestion does one thing when you accept it: adds a task (`task`),
-//! files a record into a thread (`file`), or archives a thread that has gone
-//! quiet (`archive`). "Not now" sets it aside. Nothing here changes your data
-//! until you accept.
+//! files a record into a project (`file`), or archives a project that has gone
+//! quiet (`archive`). A question about a name (`who`) is answered with a
+//! choice instead ([`answer`]): who a first name several people share means
+//! in conversations with one person. "Not now" sets any of them aside.
+//! Nothing here changes your data until you accept or answer.
 //!
-//! Most are about one thread. A task suggestion may be about none: something
+//! Most are about one project. A task suggestion may be about none: something
 //! a skill heard that sounded like a request, with the recording it rests
-//! on. Filing and archiving always name a thread.
+//! on. Filing and archiving always name a project.
 //!
 //! The gate is in this module, not in the prompt. Before a suggestion is
 //! stored it must pass every check in [`propose`]:
 //!
 //! - It names at least one record it rests on. The caller resolves evidence
 //!   from real rows, so its text is written by the server, never the model.
-//! - Its key is new. The key is built here from the kind, the thread and what
+//! - Its key is new. The key is built here from the kind, the project and what
 //!   the suggestion is about, and it is unique across every status, so
 //!   something you accepted or set aside is never suggested again.
-//! - Its thread is open, it has suggestions on, and so does the owner's
-//!   Settings switch. With no thread, only the Settings switch applies.
-//! - It is the only one made for its thread today. With no thread, it is one
-//!   of at most [`MAX_WITHOUT_THREAD_A_DAY`] made today.
-//! - A task suggestion does not repeat a task you already have open.
-//! - A file suggestion names something that is not already in the thread.
+//! - Its project is open, it has suggestions on, and so does the owner's
+//!   Settings switch. With no project, only the Settings switch applies.
+//! - It is the only one made for its project today. With no project there is
+//!   no daily limit.
+//! - A task suggestion does not repeat a task you already have open, or one
+//!   already offered from the same record in other words ([`same_task`]).
+//! - A file suggestion names something that is not already in the project.
 //!
 //! An open suggestion withdraws itself once life settles it
 //! ([`withdraw_settled`]): you added the task yourself, you filed the record
-//! yourself, its thread ended or was deleted, or its moment passed. It leaves
+//! yourself, its project ended or was deleted, or its moment passed. It leaves
 //! the Inbox with no toast and keeps the reason in one sentence
 //! (`withdrawn_reason`). A loop checks every few minutes ([`spawn`]).
 
@@ -56,9 +58,6 @@ const PREFIX: &str = "sug";
 const MAX_SENTENCE_CHARS: usize = 240;
 /// The most evidence lines one suggestion keeps.
 pub const MAX_EVIDENCE: usize = 4;
-/// The most suggestions with no thread made in one day. A thread's own
-/// limit is one a day; these have no thread to count by.
-pub const MAX_WITHOUT_THREAD_A_DAY: i64 = 5;
 
 /// What accepting a suggestion does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +66,7 @@ pub enum Kind {
     Task,
     File,
     Archive,
+    Who,
 }
 
 impl Kind {
@@ -75,6 +75,7 @@ impl Kind {
             Kind::Task => "task",
             Kind::File => "file",
             Kind::Archive => "archive",
+            Kind::Who => "who",
         }
     }
 
@@ -83,6 +84,7 @@ impl Kind {
             "task" => Some(Kind::Task),
             "file" => Some(Kind::File),
             "archive" => Some(Kind::Archive),
+            "who" => Some(Kind::Who),
             _ => None,
         }
     }
@@ -96,6 +98,78 @@ pub struct Evidence {
     pub route: String,
 }
 
+/// The most characters of a record's own words an evidence line quotes.
+const QUOTE_CHARS: usize = 100;
+
+/// Turn what was cited into evidence lines written from real rows: a record
+/// as `/record/<kind>/<id>` or `<kind>/<id>`, or a page, chat, person, place
+/// or organization route. Anything that does not resolve is left out.
+pub(crate) async fn resolve_evidence(pool: &PgPool, cited: &[String]) -> Vec<Evidence> {
+    let tz = crate::api::profile::get_timezone(pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
+    let mut out: Vec<Evidence> = Vec::new();
+    for raw in cited {
+        let c = raw.trim().trim_matches(|ch| matches!(ch, '[' | ']' | '"' | '\'' | '`')).trim();
+        // A record is `/record/<kind>/<id>`, or `<kind>/<id>` with the prefix
+        // dropped. Any other route (`/page/…`, `/person/…`) is an app route.
+        let record = c.strip_prefix("/record/").or_else(|| (!c.starts_with('/')).then_some(c));
+        let found = if let Some((kind, id)) = record.and_then(|r| r.split_once('/')).filter(|(_, id)| !id.is_empty()) {
+            record_evidence(pool, &tz, kind, id).await
+        } else if c.starts_with('/') {
+            let r = crate::api::refs::resolve_refs(pool, &[c.to_string()]).await;
+            r.get(c).map(|r| Evidence { text: r.title.clone(), route: c.to_string() })
+        } else {
+            None
+        };
+        if let Some(ev) = found {
+            if !out.iter().any(|e| e.route == ev.route) {
+                out.push(ev);
+            }
+        }
+        if out.len() >= MAX_EVIDENCE {
+            break;
+        }
+    }
+    out
+}
+
+/// One record as an evidence line: what kind of record, its day, and the
+/// words that name it. `None` when the row is gone.
+async fn record_evidence(pool: &PgPool, tz: &chrono_tz::Tz, ontology: &str, id: &str) -> Option<Evidence> {
+    let record = crate::api::records::get_record(pool, ontology, id).await.ok()?;
+    let row = &record.row;
+    let named = ["subject", "title", "item_name", "merchant_name", "place_name", "page_title", "workout_type", "summary", "body_preview", "body", "text", "name"]
+        .iter()
+        .find_map(|k| row.get(*k).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+        .map(|s| quote(s, QUOTE_CHARS));
+    let when = row
+        .get(&record.timestamp_column)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.with_timezone(tz).format("%b %-d").to_string());
+    let text = match (when, named) {
+        (Some(w), Some(n)) => format!("{}, {w}: {n}", record.display_name),
+        (Some(w), None) => format!("{}, {w}", record.display_name),
+        (None, Some(n)) => format!("{}: {n}", record.display_name),
+        (None, None) => record.display_name.clone(),
+    };
+    Some(Evidence { text, route: format!("/record/{}/{}", record.ontology, record.record_id) })
+}
+
+/// `s` on one line, at most `n` characters, with an ellipsis when cut.
+fn quote(s: &str, n: usize) -> String {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= n {
+        one
+    } else {
+        format!("{}…", one.chars().take(n).collect::<String>().trim_end())
+    }
+}
+
 /// What accepting does, beyond the kind: the task to add, or the record to
 /// file. Empty for `archive`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -106,16 +180,35 @@ pub struct Payload {
     pub due_on: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// For `who`: the first name asked about, as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// For `who`: the person the conversation was with. The answer holds in
+    /// conversations with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_person_id: Option<String>,
+    /// For `who`: the people who have that first name, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<WhoOption>,
+}
+
+/// One person a `who` question offers: their name and their strongest tie
+/// to the person the conversation was with, in the server's words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhoOption {
+    pub person_id: String,
+    pub name: String,
+    pub why: String,
 }
 
 /// A suggestion the pass wants to make. What it is about, which the key is
 /// built from, comes from the payload: a task's title, a record's route, or
-/// the thread itself for `archive`.
+/// the project itself for `archive`.
 #[derive(Debug, Clone)]
 pub struct NewSuggestion {
     pub kind: Kind,
-    /// The thread it is about. Only a `task` may have none.
-    pub thread_id: Option<String>,
+    /// The project it is about. Only a `task` or a `who` may have none.
+    pub project_id: Option<String>,
     pub sentence: String,
     pub evidence: Vec<Evidence>,
     pub payload: Payload,
@@ -130,13 +223,13 @@ pub enum Refused {
     EmptySentence,
     MissingTitle,
     MissingRoute,
-    ThreadClosed,
+    ProjectClosed,
     SuggestionsOff,
     Repeat,
     DailyLimit,
     HaveTask,
     AlreadyFiled,
-    NeedsThread,
+    NeedsProject,
 }
 
 impl Refused {
@@ -146,13 +239,13 @@ impl Refused {
             Refused::EmptySentence => "A suggestion needs a sentence of one line.",
             Refused::MissingTitle => "A task suggestion needs the task's title.",
             Refused::MissingRoute => "A file suggestion needs the record to file.",
-            Refused::ThreadClosed => "That thread is ended or does not exist.",
-            Refused::SuggestionsOff => "Suggestions are off for this thread.",
+            Refused::ProjectClosed => "That project is ended or does not exist.",
+            Refused::SuggestionsOff => "Suggestions are off for this project.",
             Refused::Repeat => "This was suggested before. The person already accepted it or set it aside.",
             Refused::DailyLimit => "There has been a suggestion for this today already. No more are made until tomorrow.",
             Refused::HaveTask => "The person already has an open task like this.",
-            Refused::AlreadyFiled => "That record is already in the thread.",
-            Refused::NeedsThread => "Filing and archiving need a thread. Only a task can be suggested without one.",
+            Refused::AlreadyFiled => "That record is already in the project.",
+            Refused::NeedsProject => "Filing and archiving need a project. Only a task or a question can be suggested without one.",
         }
     }
 }
@@ -169,9 +262,9 @@ pub enum Proposed {
 pub struct Suggestion {
     pub id: String,
     pub kind: String,
-    /// The thread it is about, when it is about one.
-    pub thread_id: Option<String>,
-    pub thread_name: Option<String>,
+    /// The project it is about, when it is about one.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
     pub sentence: String,
     pub evidence: sqlx::types::Json<Vec<Evidence>>,
     pub payload: sqlx::types::Json<Payload>,
@@ -186,14 +279,14 @@ pub struct Accepted {
     /// The task that was added, for `task`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
-/// The key for a suggestion: its kind, its thread, and what it is about,
+/// The key for a suggestion: its kind, its project, and what it is about,
 /// folded so that small differences in wording ("Reply to Maya", "reply to
 /// maya.") make the same key.
-pub fn key(kind: Kind, thread_id: Option<&str>, about: &str) -> String {
-    format!("{}:{}:{}", kind.as_str(), thread_id.unwrap_or_default(), fold(about))
+pub fn key(kind: Kind, project_id: Option<&str>, about: &str) -> String {
+    format!("{}:{}:{}", kind.as_str(), project_id.unwrap_or_default(), fold(about))
 }
 
 /// Lowercase letters and digits, one space between words.
@@ -204,6 +297,34 @@ pub(crate) fn fold(s: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Words too small to tell two tasks apart.
+const SMALL_WORDS: &[&str] =
+    &["a", "an", "the", "to", "for", "of", "on", "in", "at", "with", "and", "your", "my", "this", "that", "from", "by", "about"];
+
+/// Whether two task titles that rest on the same record name one task. A
+/// second read words a task differently ("Bring the chairs", then "Bring the
+/// chairs for Lena"), so each title is compared as its leading verb and the
+/// words after it, without the small ones. They are one task when the words
+/// after the verb are the same, or when the verbs match and every word of
+/// one title is in the other.
+fn same_task(a: &str, b: &str) -> bool {
+    let parts = |s: &str| -> (String, Vec<String>) {
+        let folded = fold(s);
+        let mut words = folded.split(' ').filter(|w| !SMALL_WORDS.contains(w)).map(str::to_string);
+        let verb = words.next().unwrap_or_default();
+        let mut rest: Vec<String> = words.collect();
+        rest.sort();
+        rest.dedup();
+        (verb, rest)
+    };
+    let ((verb_a, a), (verb_b, b)) = (parts(a), parts(b));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    a == b || (verb_a == verb_b && short.iter().all(|w| long.contains(w)))
 }
 
 /// Run the gate and store the suggestion when it passes.
@@ -224,36 +345,38 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             Some(route) => route.to_string(),
             None => return Ok(Proposed::Refused(Refused::MissingRoute)),
         },
-        // One archive suggestion per thread, ever: what it is about is the
-        // thread itself.
+        // One archive suggestion per project, ever: what it is about is the
+        // project itself. The key's word stays "thread": keys already stored
+        // use it, and another word would let one be suggested a second time.
         Kind::Archive => String::from("thread"),
+        // One question per name and person, ever.
+        Kind::Who => match (new.payload.word.as_deref(), new.payload.with_person_id.as_deref()) {
+            (Some(word), Some(with)) if !word.trim().is_empty() && new.payload.options.len() >= 2 => format!("{word} {with}"),
+            _ => return Ok(Proposed::Refused(Refused::MissingTitle)),
+        },
     };
-    let thread_id = new.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    match thread_id {
-        Some(thread_id) => {
-            let thread: Option<(String, bool)> =
-                sqlx::query_as("SELECT state, is_suggesting FROM app_threads WHERE id = $1 AND deleted_at IS NULL")
-                    .bind(thread_id)
+    let project_id = new.project_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    match project_id {
+        Some(project_id) => {
+            // Virtues Tracking is not read here: a suggestion may name any
+            // open project, tracked or not.
+            let state: Option<String> =
+                sqlx::query_scalar("SELECT state FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
+                    .bind(project_id)
                     .fetch_optional(pool)
                     .await?;
-            let Some((state, thread_on)) = thread else {
-                return Ok(Proposed::Refused(Refused::ThreadClosed));
-            };
-            if !matches!(state.as_str(), "active" | "background") {
-                return Ok(Proposed::Refused(Refused::ThreadClosed));
-            }
-            if !thread_on {
-                return Ok(Proposed::Refused(Refused::SuggestionsOff));
+            if !matches!(state.as_deref(), Some("active" | "backlog")) {
+                return Ok(Proposed::Refused(Refused::ProjectClosed));
             }
         }
-        None if new.kind != Kind::Task => return Ok(Proposed::Refused(Refused::NeedsThread)),
+        None if !matches!(new.kind, Kind::Task | Kind::Who) => return Ok(Proposed::Refused(Refused::NeedsProject)),
         None => {}
     }
     if !owner_is_suggesting(pool).await? {
         return Ok(Proposed::Refused(Refused::SuggestionsOff));
     }
 
-    let key = key(new.kind, thread_id, &about);
+    let key = key(new.kind, project_id, &about);
     let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
         .bind(&key)
         .fetch_one(pool)
@@ -262,36 +385,29 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
         return Ok(Proposed::Refused(Refused::Repeat));
     }
 
-    let today_start = local_day_start(pool).await?;
-    let at_limit: bool = match thread_id {
-        Some(thread_id) => {
-            // A filing you took out of a thread (`set_aside_filing`) was never
-            // suggested, so it does not count.
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE thread_id = $1 AND created_at >= $2 \
-                 AND NOT payload ? 'taken_out')",
-            )
-                .bind(thread_id)
-                .bind(today_start)
-                .fetch_one(pool)
-                .await?
+    // A project takes one suggestion a day. Outside a project there is no
+    // daily limit: what a suggestion rests on has been read by then, so one
+    // refused here would never be offered again.
+    if let Some(project_id) = project_id {
+        // A filing you took out of a project (`set_aside_filing`) was never
+        // suggested, so it does not count.
+        let made_today: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE project_id = $1 AND created_at >= $2 \
+             AND NOT payload ? 'taken_out')",
+        )
+        .bind(project_id)
+        .bind(local_day_start(pool).await?)
+        .fetch_one(pool)
+        .await?;
+        if made_today {
+            return Ok(Proposed::Refused(Refused::DailyLimit));
         }
-        None => {
-            let made: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM app_suggestions WHERE thread_id IS NULL AND created_at >= $1")
-                    .bind(today_start)
-                    .fetch_one(pool)
-                    .await?;
-            made >= MAX_WITHOUT_THREAD_A_DAY
-        }
-    };
-    if at_limit {
-        return Ok(Proposed::Refused(Refused::DailyLimit));
     }
 
     match new.kind {
         Kind::Task => {
-            let title = fold(new.payload.title.as_deref().unwrap_or_default());
+            let raw = new.payload.title.as_deref().unwrap_or_default();
+            let title = fold(raw);
             let open: Vec<String> = sqlx::query_scalar(
                 "SELECT title FROM app_tasks WHERE closed_at IS NULL",
             )
@@ -300,12 +416,27 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             if open.iter().any(|t| fold(t) == title) {
                 return Ok(Proposed::Refused(Refused::HaveTask));
             }
+            // A later read of a conversation words its task differently, so
+            // the key does not catch it. A task already offered from the same
+            // record, whatever became of it, is not offered again.
+            let routes: Vec<&str> = new.evidence.iter().map(|e| e.route.as_str()).collect();
+            let offered: Vec<String> = sqlx::query_scalar(
+                "SELECT payload->>'title' FROM app_suggestions \
+                 WHERE kind = 'task' AND payload->>'title' IS NOT NULL \
+                   AND EXISTS (SELECT 1 FROM jsonb_array_elements(evidence) e WHERE e->>'route' = ANY($1))",
+            )
+            .bind(&routes)
+            .fetch_all(pool)
+            .await?;
+            if offered.iter().any(|t| same_task(t, raw)) {
+                return Ok(Proposed::Refused(Refused::Repeat));
+            }
         }
         Kind::File => {
             let filed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)",
+                "SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)",
             )
-            .bind(thread_id)
+            .bind(project_id)
             .bind(new.payload.route.as_deref().unwrap_or_default().trim())
             .fetch_one(pool)
             .await?;
@@ -313,7 +444,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
                 return Ok(Proposed::Refused(Refused::AlreadyFiled));
             }
         }
-        Kind::Archive => {}
+        Kind::Archive | Kind::Who => {}
     }
 
     let evidence: Vec<Evidence> = new.evidence.into_iter().take(MAX_EVIDENCE).collect();
@@ -321,14 +452,14 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     // The unique key is the last word on a repeat: two passes racing for the
     // same suggestion store it once.
     let stored = sqlx::query(
-        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, until)
+        "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, payload, until)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (key) DO NOTHING",
     )
     .bind(&id)
     .bind(&key)
     .bind(new.kind.as_str())
-    .bind(thread_id)
+    .bind(project_id)
     .bind(&sentence)
     .bind(sqlx::types::Json(&evidence))
     .bind(sqlx::types::Json(&new.payload))
@@ -342,57 +473,57 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
 }
 
 /// The page a filing names, without the part of it (`?exchange=`): taking
-/// one exchange of a conversation out of a thread takes the conversation out.
+/// one exchange of a conversation out of a project takes the conversation out.
 fn filed_page(route: &str) -> &str {
     let route = route.trim();
     route.split_once('?').map_or(route, |(page, _)| page)
 }
 
-/// Remember that you took a filing out of a thread, so neither a `file`
-/// suggestion nor a thread set to Adding: Automatic puts it back, for the
+/// Remember that you took a filing out of a project, so neither a `file`
+/// suggestion nor a project set to Adding: Automatic puts it back, for the
 /// whole page or any part of it. It is stored as a set-aside `file`
 /// suggestion under the key a suggestion to file the page would have, since
 /// that key is unique across every status. Its payload says `taken_out`, so
 /// it never counts as a suggestion made; when a real suggestion already holds
 /// the key, that one is set aside instead and still counts. It follows the
 /// session through a merge (`sessionize::carry`).
-pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<()> {
+pub async fn set_aside_filing(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
     let page = filed_page(route);
-    let key = key(Kind::File, Some(thread_id), page);
+    let key = key(Kind::File, Some(project_id), page);
     sqlx::query(
-        "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status, decided_at) \
-         VALUES ($1, $2, 'file', $3, 'You took this out of the thread.', \
-                 jsonb_build_array(jsonb_build_object('text', 'Taken out of the thread', 'route', $4::text)), \
+        "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, payload, status, decided_at) \
+         VALUES ($1, $2, 'file', $3, 'You took this out of the project.', \
+                 jsonb_build_array(jsonb_build_object('text', 'Taken out of the project', 'route', $4::text)), \
                  jsonb_build_object('route', $4::text, 'taken_out', true), 'dismissed', now()) \
          ON CONFLICT (key) DO UPDATE SET status = 'dismissed', decided_at = now()",
     )
     .bind(generate_id(PREFIX, &[&key]))
     .bind(&key)
-    .bind(thread_id)
+    .bind(project_id)
     .bind(page)
     .execute(conn)
     .await?;
     Ok(())
 }
 
-/// Whether filing any part of `route`'s page into this thread was suggested
+/// Whether filing any part of `route`'s page into this project was suggested
 /// before, or taken out of it: either way it is not filed again without you.
-pub async fn filing_seen(conn: &mut sqlx::PgConnection, thread_id: &str, route: &str) -> Result<bool> {
+pub async fn filing_seen(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND thread_id = $1 \
+        "SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE kind = 'file' AND project_id = $1 \
                         AND (payload->>'route' = $2 OR payload->>'route' LIKE $2 || '?%'))",
     )
-    .bind(thread_id)
+    .bind(project_id)
     .bind(filed_page(route))
     .fetch_one(conn)
     .await?)
 }
 
-/// The lock that makes taking a filing out of a thread and the model filing
+/// The lock that makes taking a filing out of a project and the model filing
 /// into it take turns, so a filing removed while the model files cannot come
 /// back.
-pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<()> {
-    crate::sessionize::carry::lock(conn, "thread_filing", thread_id).await
+pub(crate) async fn lock_filing(conn: &mut sqlx::PgConnection, project_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "project_filing", project_id).await
 }
 
 /// Whether the owner's Settings switch for suggestions is on.
@@ -421,16 +552,16 @@ pub(crate) async fn local_day_start(pool: &PgPool) -> Result<DateTime<Utc>> {
 }
 
 /// The open suggestions, newest first: still inside their window, and on a
-/// thread that is open when they are about one.
+/// project that is open when they are about one.
 pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
     Ok(sqlx::query_as::<_, Suggestion>(
-        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+        "SELECT s.id, s.kind, s.project_id, t.name AS project_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.status = 'open'
             AND (s.until IS NULL OR s.until > now())
-            AND (s.thread_id IS NULL OR (t.deleted_at IS NULL AND t.state IN ('active', 'background')))
+            AND (s.project_id IS NULL OR (t.deleted_at IS NULL AND t.state IN ('active', 'backlog')))
           ORDER BY s.created_at DESC",
     )
     .fetch_all(pool)
@@ -440,10 +571,10 @@ pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
 /// The open suggestion with this id, or `NotFound`.
 async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
     sqlx::query_as::<_, Suggestion>(
-        "SELECT s.id, s.kind, s.thread_id, t.name AS thread_name, s.sentence, s.evidence, s.payload,
+        "SELECT s.id, s.kind, s.project_id, t.name AS project_name, s.sentence, s.evidence, s.payload,
                 s.until, s.created_at
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.id = $1 AND s.status = 'open'",
     )
     .bind(id)
@@ -459,6 +590,9 @@ async fn get_open(pool: &PgPool, id: &str) -> Result<Suggestion> {
 pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     let s = get_open(pool, id).await?;
     let kind = Kind::parse(&s.kind).ok_or_else(|| Error::InvalidInput(format!("Unknown kind {}", s.kind)))?;
+    if kind == Kind::Who {
+        return Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into()));
+    }
     let claimed: Option<String> = sqlx::query_scalar(
         "UPDATE app_suggestions SET status = 'accepted', decided_at = now() \
          WHERE id = $1 AND status = 'open' RETURNING id",
@@ -470,7 +604,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
         return Err(Error::NotFound(format!("No open suggestion {id}")));
     }
     match act(pool, &s, kind).await {
-        Ok(task_id) => Ok(Accepted { kind: s.kind, task_id, thread_id: s.thread_id }),
+        Ok(task_id) => Ok(Accepted { kind: s.kind, task_id, project_id: s.project_id }),
         Err(e) => {
             sqlx::query("UPDATE app_suggestions SET status = 'open', decided_at = NULL WHERE id = $1 AND status = 'accepted'")
                 .bind(id)
@@ -479,6 +613,57 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
             Err(e)
         }
     }
+}
+
+/// What answering a `who` question did.
+#[derive(Debug, Clone, Serialize)]
+pub struct Answered {
+    /// The person the name now means with the person the conversation was
+    /// with. None when you said it was someone else.
+    pub person_id: Option<String>,
+    /// Conversations your server reads again with the answer.
+    pub read_again: u64,
+}
+
+/// Answer a `who` question. With a person, the name means them in
+/// conversations with the person the question was about: an alias scoped to
+/// that person (`api::aliases`), and the recent conversations with them that
+/// named it are read again. With none, it was someone else, and nothing is
+/// written.
+pub async fn answer(pool: &PgPool, id: &str, person_id: Option<&str>) -> Result<Answered> {
+    let s = get_open(pool, id).await?;
+    if s.kind != Kind::Who.as_str() {
+        return Err(Error::InvalidInput("Only a question about a name is answered with a choice.".into()));
+    }
+    let (Some(word), Some(with)) = (s.payload.word.clone(), s.payload.with_person_id.clone()) else {
+        return Err(Error::InvalidInput("The question has no name to answer.".into()));
+    };
+    if let Some(pid) = person_id {
+        if !s.payload.options.iter().any(|o| o.person_id == pid) {
+            return Err(Error::InvalidInput("Choose one of the people the question offers.".into()));
+        }
+    }
+    let status = if person_id.is_some() { "accepted" } else { "dismissed" };
+    let mut tx = pool.begin().await?;
+    let claimed: Option<String> = sqlx::query_scalar(
+        "UPDATE app_suggestions SET status = $2, decided_at = now() WHERE id = $1 AND status = 'open' RETURNING id",
+    )
+    .bind(id)
+    .bind(status)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if claimed.is_none() {
+        return Err(Error::NotFound(format!("No open suggestion {id}")));
+    }
+    if let Some(pid) = person_id {
+        crate::api::aliases::add(&mut tx, "person", pid, &word, Some(&with), crate::api::aliases::MADE_BY_ANSWER).await?;
+    }
+    tx.commit().await?;
+    let read_again = match person_id {
+        Some(pid) => crate::sessionize::about::read_again(pool, &with, &word, pid).await?,
+        None => 0,
+    };
+    Ok(Answered { person_id: person_id.map(str::to_string), read_again })
 }
 
 /// Do what an accepted suggestion says. Returns the task it made, if any.
@@ -490,7 +675,7 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
             let new = crate::api::tasks::NewTask {
                 title,
                 due_on: s.payload.due_on,
-                thread_id: s.thread_id.clone(),
+                project_id: s.project_id.clone(),
                 source_url: s.evidence.first().map(|e| e.route.clone()),
                 ..Default::default()
             };
@@ -505,20 +690,22 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
         }
         Kind::File => {
             let url = s.payload.route.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no record".into()))?;
-            crate::api::threads::add_thread_item(pool, needs_thread(s)?, crate::api::threads::AddThreadItemRequest { url })
+            crate::api::projects::add_project_item(pool, needs_project(s)?, crate::api::projects::AddProjectItemRequest { url })
                 .await?;
         }
         Kind::Archive => {
-            crate::api::threads::archive_thread(pool, needs_thread(s)?, crate::api::threads::Outcome::Archived).await?;
+            crate::api::projects::archive_project(pool, needs_project(s)?, crate::api::projects::Outcome::Archived).await?;
         }
+        // `accept` turns a question away before it gets here; it is answered.
+        Kind::Who => return Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into())),
     }
     Ok(task_id)
 }
 
-/// The thread a filing or an archiving is about. The gate stores neither
+/// The project a filing or an archiving is about. The gate stores neither
 /// without one.
-fn needs_thread(s: &Suggestion) -> Result<&str> {
-    s.thread_id.as_deref().ok_or_else(|| Error::InvalidInput("The suggestion names no thread".into()))
+fn needs_project(s: &Suggestion) -> Result<&str> {
+    s.project_id.as_deref().ok_or_else(|| Error::InvalidInput("The suggestion names no project".into()))
 }
 
 /// Not now: set the suggestion aside. It is never made again.
@@ -541,25 +728,25 @@ async fn decide(pool: &PgPool, id: &str, status: &str) -> Result<()> {
 struct OpenRow {
     id: String,
     kind: String,
-    thread_id: Option<String>,
+    project_id: Option<String>,
     payload: sqlx::types::Json<Payload>,
     until: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
-    /// The thread's state, or none when it has no thread or the thread is gone.
-    thread_state: Option<String>,
-    thread_gone: bool,
+    /// The project's state, or none when it has no project or the project is gone.
+    project_state: Option<String>,
+    project_gone: bool,
 }
 
 /// Why an open suggestion no longer applies, in one sentence to you, or
 /// `None` while it still does.
 fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bool)], filed: bool) -> Option<&'static str> {
-    if s.thread_gone {
-        return Some("The thread was deleted.");
+    if s.project_gone {
+        return Some("The project was deleted.");
     }
-    let ended = s.thread_id.is_some() && !matches!(s.thread_state.as_deref(), Some("active" | "background"));
+    let ended = s.project_id.is_some() && !matches!(s.project_state.as_deref(), Some("active" | "backlog"));
     match Kind::parse(&s.kind) {
-        Some(Kind::Archive) if ended => return Some("You ended the thread yourself."),
-        _ if ended => return Some("The thread ended."),
+        Some(Kind::Archive) if ended => return Some("You ended the project yourself."),
+        _ if ended => return Some("The project ended."),
         Some(Kind::Task) => {
             let title = fold(s.payload.title.as_deref().unwrap_or_default());
             // A task like it that is open now, or that you made after the
@@ -568,7 +755,8 @@ fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bo
                 return Some("You added this task yourself.");
             }
         }
-        Some(Kind::File) if filed => return Some("You added this to the thread yourself."),
+        Some(Kind::File) if filed => return Some("You added this to the project yourself."),
+        Some(Kind::Who) if filed => return Some("Your server already knows who that is."),
         _ => {}
     }
     if s.until.is_some_and(|u| u <= now) {
@@ -584,11 +772,11 @@ pub async fn withdraw_settled(pool: &PgPool) -> Result<u64> {
 
 pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u64> {
     let open: Vec<OpenRow> = sqlx::query_as(
-        "SELECT s.id, s.kind, s.thread_id, s.payload, s.until, s.created_at,
-                CASE WHEN t.deleted_at IS NULL THEN t.state END AS thread_state,
-                (s.thread_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS thread_gone
+        "SELECT s.id, s.kind, s.project_id, s.payload, s.until, s.created_at,
+                CASE WHEN t.deleted_at IS NULL THEN t.state END AS project_state,
+                (s.project_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS project_gone
            FROM app_suggestions s
-           LEFT JOIN app_threads t ON t.id = s.thread_id
+           LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.status = 'open'",
     )
     .fetch_all(pool)
@@ -603,13 +791,24 @@ pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u6
 
     let mut withdrawn = 0;
     for s in &open {
-        let filed = match (Kind::parse(&s.kind), s.thread_id.as_deref(), s.payload.route.as_deref()) {
-            (Some(Kind::File), Some(thread), Some(route)) => {
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_thread_items WHERE thread_id = $1 AND url = $2)")
-                    .bind(thread)
+        let filed = match (Kind::parse(&s.kind), s.project_id.as_deref(), s.payload.route.as_deref()) {
+            (Some(Kind::File), Some(project), Some(route)) => {
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_items WHERE project_id = $1 AND url = $2)")
+                    .bind(project)
                     .bind(route.trim())
                     .fetch_one(pool)
                     .await?
+            }
+            // A question is settled once the name already means someone with
+            // that person: you answered it elsewhere, or added the alias.
+            (Some(Kind::Who), _, _) => {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM wiki_aliases WHERE lower(alias) = lower($1) AND with_person_id = $2)",
+                )
+                .bind(s.payload.word.as_deref().unwrap_or_default())
+                .bind(s.payload.with_person_id.as_deref().unwrap_or_default())
+                .fetch_one(pool)
+                .await?
             }
             _ => false,
         };
@@ -665,6 +864,25 @@ pub async fn accept_handler(State(state): State<AppState>, Path(id): Path<String
     }
 }
 
+/// What answering a question sends: the person the name means, or none for
+/// someone else.
+#[derive(Debug, Deserialize)]
+pub struct AnswerRequest {
+    pub person_id: Option<String>,
+}
+
+/// POST /api/suggestions/:id/answer
+pub async fn answer_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AnswerRequest>,
+) -> Response {
+    match answer(state.db.pool(), &id, body.person_id.as_deref()).await {
+        Ok(done) => Json(done).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
 /// POST /api/suggestions/:id/dismiss
 pub async fn dismiss_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match dismiss(state.db.pool(), &id).await {
@@ -677,18 +895,18 @@ pub async fn dismiss_handler(State(state): State<AppState>, Path(id): Path<Strin
 mod tests {
     use super::*;
 
-    async fn thread(pool: &PgPool, id: &str) {
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ($1, 'Spanish lessons')")
+    async fn project(pool: &PgPool, id: &str) {
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ($1, 'Spanish lessons')")
             .bind(id)
             .execute(pool)
             .await
             .unwrap();
     }
 
-    fn task(thread_id: &str, title: &str) -> NewSuggestion {
+    fn task(project_id: &str, title: &str) -> NewSuggestion {
         NewSuggestion {
             kind: Kind::Task,
-            thread_id: Some(thread_id.into()),
+            project_id: Some(project_id.into()),
             sentence: format!("{title}?"),
             evidence: vec![Evidence { text: "Email from Maya, Nov 24".into(), route: "/record/communication_email/e1".into() }],
             payload: Payload { title: Some(title.into()), ..Default::default() },
@@ -696,30 +914,158 @@ mod tests {
         }
     }
 
-    /// Only a task may be suggested with no thread. Filing and archiving
-    /// are about a thread, so the gate stores neither without one.
+    /// Two titles name one task when the words after the verb are the same,
+    /// or the verbs match and one title's words are all in the other.
+    #[test]
+    fn a_task_worded_again_is_the_same_task() {
+        assert!(same_task("Bring the folding chairs", "Bring the folding chairs for Lena Park"));
+        assert!(same_task("Bring the folding chairs for Lena", "Bring the folding chairs"));
+        assert!(same_task("Send Nick the slides", "Email the slides to Nick"), "another verb, the same words after it");
+        assert!(same_task("Call Maya", "Call Maya about the invoice"));
+        assert!(!same_task("Book flights to Denver", "Book a hotel in Denver"), "two things to book");
+        assert!(!same_task("Call Maya", "Email Maya the invoice"), "another verb and more to it");
+        assert!(!same_task("Bring the chairs", "Bring the tables"));
+        assert!(!same_task("Call", "Call Maya"), "nothing after the verb to compare");
+    }
+
+    /// A second read of a conversation words its task differently. The gate
+    /// refuses it, also once you set the first aside; another task from the
+    /// same conversation, and the same words from another record, pass.
     #[sqlx::test]
-    async fn only_a_task_may_have_no_thread(pool: PgPool) {
+    async fn a_task_already_offered_from_a_record_is_not_offered_again(pool: PgPool) {
+        let from = |route: &str, title: &str| NewSuggestion {
+            kind: Kind::Task,
+            project_id: None,
+            sentence: format!("A possible task from your messages: {title}"),
+            evidence: vec![Evidence { text: "Messages with Lena Park".into(), route: route.into() }],
+            payload: Payload { title: Some(title.into()), ..Default::default() },
+            until: None,
+        };
+        let chat = "/record/message_session/ms_1";
+        let Proposed::Made(first) = propose(&pool, from(chat, "Bring the folding chairs")).await.unwrap() else { panic!("offered") };
+        let again = propose(&pool, from(chat, "Bring the folding chairs for Lena Park")).await.unwrap();
+        assert_eq!(again, Proposed::Refused(Refused::Repeat));
+        dismiss(&pool, &first).await.unwrap();
+        let after = propose(&pool, from(chat, "Bring the folding chairs for Lena")).await.unwrap();
+        assert_eq!(after, Proposed::Refused(Refused::Repeat), "set aside, and not offered again in other words");
+        assert!(matches!(propose(&pool, from(chat, "Book the hall for Saturday")).await.unwrap(), Proposed::Made(_)));
+        let other = propose(&pool, from("/record/message_session/ms_2", "Bring the folding chairs for Lena")).await.unwrap();
+        assert!(matches!(other, Proposed::Made(_)), "another conversation is another request");
+    }
+
+    /// Only a task may be suggested with no project. Filing and archiving
+    /// are about a project, so the gate stores neither without one.
+    #[sqlx::test]
+    async fn only_a_task_may_have_no_project(pool: PgPool) {
         let evidence = vec![Evidence { text: "Recording, 5:40 pm".into(), route: "/record/communication_transcription/tr_1".into() }];
         for kind in [Kind::File, Kind::Archive] {
             let loose = NewSuggestion {
                 kind,
-                thread_id: None,
+                project_id: None,
                 sentence: "File this somewhere.".into(),
                 evidence: evidence.clone(),
                 payload: Payload { route: Some("/record/communication_transcription/tr_1".into()), ..Default::default() },
                 until: None,
             };
-            assert_eq!(propose(&pool, loose).await.unwrap(), Proposed::Refused(Refused::NeedsThread));
+            assert_eq!(propose(&pool, loose).await.unwrap(), Proposed::Refused(Refused::NeedsProject));
         }
-        let loose = NewSuggestion { thread_id: None, ..task("nb_none", "Bring the charger") };
+        let loose = NewSuggestion { project_id: None, ..task("nb_none", "Bring the charger") };
         assert!(matches!(propose(&pool, loose).await.unwrap(), Proposed::Made(_)));
         assert_eq!(key(Kind::Task, None, "Bring the charger."), "task::bring the charger");
 
         // The owner's switch turns these off too.
         sqlx::query("UPDATE app_assistant_profile SET is_suggesting = false").execute(&pool).await.unwrap();
-        let off = NewSuggestion { thread_id: None, ..task("nb_none", "Water the ferns") };
+        let off = NewSuggestion { project_id: None, ..task("nb_none", "Water the ferns") };
         assert_eq!(propose(&pool, off).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
+    }
+
+    fn who(word: &str) -> NewSuggestion {
+        let option = |id: &str, name: &str| WhoOption { person_id: id.into(), name: name.into(), why: "Not seen with Lena Park".into() };
+        NewSuggestion {
+            kind: Kind::Who,
+            project_id: None,
+            sentence: format!("Who is \u{201c}{word}\u{201d} in your messages with Lena Park?"),
+            evidence: vec![Evidence { text: "Messages with Lena Park".into(), route: "/record/message_session/ms_1".into() }],
+            payload: Payload {
+                route: Some("/record/message_session/ms_1".into()),
+                word: Some(word.into()),
+                with_person_id: Some("person_lena".into()),
+                options: vec![option("person_theo_m", "Theo Marsh"), option("person_theo_a", "Theo Alvarez")],
+                ..Default::default()
+            },
+            until: None,
+        }
+    }
+
+    /// A question about a name is asked once, is not accepted with a plain
+    /// tap, and is answered with one of the people it offers: that writes an
+    /// alias that holds with Lena and marks the recent conversations with her
+    /// that named the name to be read again, apart from one the person
+    /// chosen takes part in. "Someone else" writes nothing.
+    /// Every name is invented.
+    #[sqlx::test]
+    async fn a_question_about_a_name_is_answered_with_a_choice(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, \
+                                               source_provider, participant_ids, summarized_at) \
+             VALUES ('ms_1', 'ms_1', now() - interval '3 hours', now() - interval '2 hours', 3, \
+                     E'Lena Park: Theo lands at six\nYou: Great\nLena Park: See you there', true, 'imessage', '{person_lena}', now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A group conversation Theo Marsh takes part in: the name heads his
+        // own lines there.
+        sqlx::query(
+            "INSERT INTO data_message_session (id, conversation_id, started_at, ended_at, member_count, content, is_conversation, \
+                                               source_provider, participant_ids, summarized_at) \
+             VALUES ('ms_group', 'ms_group', now() - interval '5 hours', now() - interval '4 hours', 3, \
+                     E'Theo Marsh: Running late\nLena Park: No rush\nYou: See you soon', true, 'imessage', \
+                     '{person_lena,person_theo_m}', now())",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let Proposed::Made(id) = propose(&pool, who("Theo")).await.unwrap() else { panic!("asked") };
+        assert_eq!(propose(&pool, who("Theo")).await.unwrap(), Proposed::Refused(Refused::Repeat), "asked once");
+        assert!(accept(&pool, &id).await.is_err(), "a question is answered, not accepted");
+        assert!(answer(&pool, &id, Some("person_nobody")).await.is_err(), "only a person it offers");
+
+        let done = answer(&pool, &id, Some("person_theo_m")).await.unwrap();
+        assert_eq!((done.person_id.as_deref(), done.read_again), (Some("person_theo_m"), 1));
+        let alias: (String, String, Option<String>, String) =
+            sqlx::query_as("SELECT entity_id, alias, with_person_id, made_by FROM wiki_aliases").fetch_one(&pool).await.unwrap();
+        assert_eq!(alias, ("person_theo_m".into(), "Theo".into(), Some("person_lena".into()), "answer".into()));
+        let read: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT summarized_at FROM data_message_session WHERE id = 'ms_1'").fetch_one(&pool).await.unwrap();
+        assert!(read.is_none(), "the conversation is read again");
+        let group: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT summarized_at FROM data_message_session WHERE id = 'ms_group'").fetch_one(&pool).await.unwrap();
+        assert!(group.is_some(), "a conversation Theo Marsh takes part in is not read again");
+
+        let Proposed::Made(other) = propose(&pool, who("Sam")).await.unwrap() else { panic!("asked") };
+        let none = answer(&pool, &other, None).await.unwrap();
+        assert_eq!(none.person_id, None);
+        let aliases: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_aliases").fetch_one(&pool).await.unwrap();
+        assert_eq!(aliases, 1, "someone else writes nothing");
+    }
+
+    /// A question withdraws itself once the name already means someone with
+    /// that person. Every name is invented.
+    #[sqlx::test]
+    async fn a_question_settled_elsewhere_withdraws_itself(pool: PgPool) {
+        let Proposed::Made(id) = propose(&pool, who("Theo")).await.unwrap() else { panic!("asked") };
+        sqlx::query(
+            "INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, with_person_id, made_by) \
+             VALUES ('alias_1', 'person', 'person_theo_a', 'theo', 'person_lena', 'you')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(withdraw_settled(&pool).await.unwrap(), 1);
+        let (status, reason): (String, Option<String>) =
+            sqlx::query_as("SELECT status, withdrawn_reason FROM app_suggestions WHERE id = $1").bind(&id).fetch_one(&pool).await.unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("withdrawn", Some("Your server already knows who that is.")));
     }
 
     #[test]
@@ -730,7 +1076,7 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn a_suggestion_set_aside_is_never_made_again(pool: PgPool) {
-        thread(&pool, "nb_sp").await;
+        project(&pool, "nb_sp").await;
         let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
             panic!("the first suggestion passes the gate");
         };
@@ -742,8 +1088,8 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn one_suggestion_per_thread_per_day(pool: PgPool) {
-        thread(&pool, "nb_sp").await;
+    async fn one_suggestion_per_project_per_day(pool: PgPool) {
+        project(&pool, "nb_sp").await;
         assert!(matches!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Made(_)));
         let second = propose(&pool, task("nb_sp", "Book the next block of lessons")).await.unwrap();
         assert_eq!(second, Proposed::Refused(Refused::DailyLimit));
@@ -751,14 +1097,10 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn the_gate_refuses_what_it_cannot_stand_behind(pool: PgPool) {
-        thread(&pool, "nb_sp").await;
+        project(&pool, "nb_sp").await;
         let mut bare = task("nb_sp", "Reply to Maya");
         bare.evidence.clear();
         assert_eq!(propose(&pool, bare).await.unwrap(), Proposed::Refused(Refused::NoEvidence));
-
-        sqlx::query("UPDATE app_threads SET is_suggesting = false WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
-        assert_eq!(propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap(), Proposed::Refused(Refused::SuggestionsOff));
-        sqlx::query("UPDATE app_threads SET is_suggesting = true WHERE id = 'nb_sp'").execute(&pool).await.unwrap();
 
         crate::api::tasks::create_tasks(
             &pool,
@@ -772,18 +1114,18 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn accepting_a_task_suggestion_adds_the_task_to_the_thread(pool: PgPool) {
-        thread(&pool, "nb_sp").await;
+    async fn accepting_a_task_suggestion_adds_the_task_to_the_project(pool: PgPool) {
+        project(&pool, "nb_sp").await;
         let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
             panic!("passes the gate");
         };
         assert_eq!(list_open(&pool).await.unwrap().len(), 1);
         let done = accept(&pool, &id).await.unwrap();
         let task_id = done.task_id.expect("a task was added");
-        let (title, thread_id): (String, Option<String>) =
-            sqlx::query_as("SELECT title, thread_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
+        let (title, project_id): (String, Option<String>) =
+            sqlx::query_as("SELECT title, project_id FROM app_tasks WHERE id = $1").bind(&task_id).fetch_one(&pool).await.unwrap();
         assert_eq!(title, "Reply to Maya");
-        assert_eq!(thread_id.as_deref(), Some("nb_sp"));
+        assert_eq!(project_id.as_deref(), Some("nb_sp"));
         assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
@@ -792,7 +1134,7 @@ mod tests {
     #[sqlx::test]
     async fn a_suggestion_withdraws_itself_once_life_settles_it(pool: PgPool) {
         for id in ["nb_task", "nb_file", "nb_end", "nb_wait"] {
-            thread(&pool, id).await;
+            project(&pool, id).await;
         }
         let made = |p: Proposed| match p {
             Proposed::Made(id) => id,
@@ -804,8 +1146,8 @@ mod tests {
                 &pool,
                 NewSuggestion {
                     kind: Kind::File,
-                    thread_id: Some("nb_file".into()),
-                    sentence: "Add the lease email to this thread?".into(),
+                    project_id: Some("nb_file".into()),
+                    sentence: "Add the lease email to this project?".into(),
                     evidence: vec![Evidence { text: "Email from David Okafor".into(), route: "/record/communication_email/e2".into() }],
                     payload: Payload { route: Some("/record/communication_email/e2".into()), ..Default::default() },
                     until: None,
@@ -820,16 +1162,16 @@ mod tests {
         // Nothing has happened yet: all four stay.
         assert_eq!(withdraw_settled(&pool).await.unwrap(), 0);
 
-        // You add the task yourself, file the email yourself, and end a thread.
-        sqlx::query("INSERT INTO app_tasks (id, origin, title, thread_id) VALUES ('task_mine', 'owner', 'reply to Maya.', 'nb_task')")
+        // You add the task yourself, file the email yourself, and end a project.
+        sqlx::query("INSERT INTO app_tasks (id, origin, title, project_id) VALUES ('task_mine', 'owner', 'reply to Maya.', 'nb_task')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('nb_file', '/record/communication_email/e2')")
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_file', '/record/communication_email/e2')")
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("UPDATE app_threads SET state = 'finished', archived_at = now() WHERE id = 'nb_end'")
+        sqlx::query("UPDATE app_projects SET state = 'finished', archived_at = now() WHERE id = 'nb_end'")
             .execute(&pool)
             .await
             .unwrap();
@@ -839,8 +1181,8 @@ mod tests {
             sqlx::query_as("SELECT id, status, withdrawn_reason FROM app_suggestions ORDER BY id").fetch_all(&pool).await.unwrap();
         let of = |id: &str| reasons.iter().find(|r| r.0 == id).map(|r| (r.1.clone(), r.2.clone())).unwrap();
         assert_eq!(of(&task_id), ("withdrawn".into(), Some("You added this task yourself.".into())));
-        assert_eq!(of(&file_id), ("withdrawn".into(), Some("You added this to the thread yourself.".into())));
-        assert_eq!(of(&end_id), ("withdrawn".into(), Some("The thread ended.".into())));
+        assert_eq!(of(&file_id), ("withdrawn".into(), Some("You added this to the project yourself.".into())));
+        assert_eq!(of(&end_id), ("withdrawn".into(), Some("The project ended.".into())));
         assert_eq!(of(&wait_id), ("open".into(), None));
         assert_eq!(list_open(&pool).await.unwrap().len(), 1);
 

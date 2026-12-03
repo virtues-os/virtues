@@ -13,8 +13,8 @@
 	    step is waited on until it composes; an older one until its first day
 	    is written. "Open Virtues now" leaves, and the pass keeps going.
 	  - wall (MeetWall): the glass wall of what the pass made. Get started
-	    goes on to the threads, or into the app when there are none.
-	  - threads (MeetThreads): start the suggested threads you want, with
+	    goes on to the projects, or into the app when there are none.
+	  - projects (MeetProjects): start the suggested projects you want, with
 	    their first tasks.
 
 	The page shows no counts, percentages or tallies, because someone in
@@ -29,13 +29,13 @@
 <script lang="ts">
 	import { onDestroy, onMount } from "svelte";
 	import { goto } from "$app/navigation";
-	import { ApiError, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet, type ThreadSuggestion } from "$lib/api/client";
+	import { ApiError, getSetupMeet, getSetupReadiness, startSetupPass, type SetupMeet, type ProjectSuggestion } from "$lib/api/client";
 	import { setup } from "../setup.svelte";
 	import MeetWait from "../meet/MeetWait.svelte";
 	import MeetWall from "../meet/MeetWall.svelte";
 	import { markMeetSeen, markMeetSkipped } from "../meet/MeetReadyNotice.svelte";
 	import MeetGate, { type GateSource } from "../meet/MeetGate.svelte";
-	import MeetThreads from "../meet/MeetThreads.svelte";
+	import MeetProjects from "../meet/MeetProjects.svelte";
 
 	interface Props {
 		/** Go on into the app, at `to`. */
@@ -58,8 +58,8 @@
 	/** Nothing could be read: a server older than the setup pass, or one
 	 *  that stopped answering. */
 	let unavailable = $state(false);
-	/** Get started was pressed: the threads step is showing. */
-	let onThreads = $state(false);
+	/** Get started was pressed: the projects step is showing. */
+	let onProjects = $state(false);
 	let failures = 0;
 	let live = true;
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -82,22 +82,22 @@
 	const GATE_POLL_MS = 15_000;
 	let gateBusy = $state(false);
 	const phase = $derived(
-		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : onThreads ? "threads" : "wall",
+		gate ? "gate" : unavailable && !meet ? "unavailable" : waiting ? "wait" : onProjects ? "threads" : "wall",
 	);
 
 	// ── suggestions ───────────────────────────────────────────────────────
 	/** The suggestions as shown: one keeps its place once read, until the
 	 *  server stops listing it as open. */
-	let ordinary = $state<ThreadSuggestion[]>([]);
+	let ordinary = $state<ProjectSuggestion[]>([]);
 
-	function merge(shown: ThreadSuggestion[], open: ThreadSuggestion[]): ThreadSuggestion[] {
+	function merge(shown: ProjectSuggestion[], open: ProjectSuggestion[]): ProjectSuggestion[] {
 		const byId = new Map(open.map((s) => [s.id, s]));
 		const kept = shown.filter((s) => byId.has(s.id)).map((s) => byId.get(s.id) ?? s);
 		const ids = new Set(kept.map((s) => s.id));
 		return [...kept, ...open.filter((s) => !ids.has(s.id))];
 	}
 
-	const hasThreads = $derived(ordinary.length > 0);
+	const hasProjects = $derived(ordinary.length > 0);
 
 	/** Why some days come later, said once under the wall's title. */
 	const note = $derived(
@@ -244,14 +244,14 @@
 	{:else if phase === "wait"}
 		<MeetWait {meet} onleave={() => onenter("/chat")} leaving={entering} />
 	{:else if phase === "threads"}
-		<MeetThreads {ordinary} tasks={meet?.compose?.tasks ?? {}} {onenter} {entering} />
+		<MeetProjects {ordinary} tasks={meet?.compose?.tasks ?? {}} {onenter} {entering} />
 	{:else if phase === "wall" && meet}
 		<MeetWall
 			{meet}
 			{ordinary}
 			startWith={setup.startWith}
-			startLabel={hasThreads ? "Get started" : "Open Virtues"}
-			onstart={() => (hasThreads ? (onThreads = true) : onenter("/chat"))}
+			startLabel={hasProjects ? "Get started" : "Open Virtues"}
+			onstart={() => (hasProjects ? (onProjects = true) : onenter("/chat"))}
 			onopen={onenter}
 			{note}
 			{entering}

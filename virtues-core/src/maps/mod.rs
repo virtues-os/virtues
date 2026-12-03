@@ -46,7 +46,7 @@ pub const ATTRIBUTION: &str = "<a href=\"https://protomaps.com\" target=\"_blank
 /// and `virtues backup` archives the whole lake. A debug build without a
 /// state root uses `data/maps` in the checkout (`paths::state_path`).
 pub fn maps_root() -> PathBuf {
-    crate::paths::state_path("VIRTUES_MAPS_DIR", "maps", "../data/maps")
+    crate::paths::state_path("VIRTUES_MAPS_DIR", "maps")
 }
 
 // ─── The archives on disk ───────────────────────────────────────────────────

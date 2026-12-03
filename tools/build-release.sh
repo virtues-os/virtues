@@ -322,9 +322,9 @@ cmd_stage() {
   cp -R apps/web/build "$server/web"
   cp -R skills "$server/skills"
   # Ship only what the server reads at run time: manifests, faces, schemas
-  # and sources.toml. The Rust sources are already compiled into skills-bin,
-  # and the crate's Cargo.toml, shared src/, the dev-only example and the
-  # authoring docs are opened by nothing on a server.
+  # and sources.toml. The Rust sources in each skill's src/ are already
+  # compiled into skills-bin, and the crate's Cargo.toml, shared src/, the
+  # dev-only example and the authoring docs are opened by nothing on a server.
   #
   # skills/user/ is a person's own chat-authored skills: per-server state,
   # gitignored, never package data. It is absent on a clean CI checkout and
@@ -333,6 +333,7 @@ cmd_stage() {
   # looks clean.
   rm -rf "$server/skills/user"
   find "$server/skills" -name '*.rs' -delete
+  find "$server/skills" -type d -empty -delete
   rm -rf "$server/skills/src" "$server/skills/examples" \
          "$server/skills/Cargo.toml" "$server/skills/AGENTS.md" \
          "$server/skills/AUTHORING.md"

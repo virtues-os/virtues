@@ -6,7 +6,7 @@
 //! skills: "Virtues, log two glasses of water" (slice 7 of the plan below).
 //! Called with no `skill`, it lists the skills that can take a request: the
 //! ones the owner made, or had the assistant make, that are on, have a
-//! prompt, run no program and do not run once for each thread. Called with
+//! prompt, run no program and do not run once for each project. Called with
 //! one, it starts that skill with the words as its message and returns; the
 //! skill's run does the rest.
 //!
@@ -14,7 +14,7 @@
 //! may only add. It is offered the tools that read and the one that adds rows
 //! to the skill's own tables, and that tool takes an INSERT into those
 //! tables alone (`ToolContext::add_only`, `tools_for_add_only_run`). A
-//! program is not held to that, and neither is a pass over each thread, so
+//! program is not held to that, and neither is a pass over each project, so
 //! the runner refuses to start either from speech
 //! (`skill_runner::said_aloud`). A skill that needs more than adding to do
 //! its job says so in its run, and does nothing.
@@ -23,12 +23,13 @@
 //!
 //! Something the owner said that sounded like a request, when the skill that
 //! heard it is not sure it was one (agents/plan/semantic-resolution-plan.md,
-//! slice 6). Also what reads like a task in a message or email
-//! conversation: someone else wrote it, or the owner wrote it to someone
-//! else, so it is only ever offered (`skills/semantic-resolution-written`).
+//! slice 6). The per-conversation pass offers what reads like a task in a
+//! message or email conversation the same way, through [`offer_task`]:
+//! someone else wrote it, or the owner wrote it to someone else, so it is
+//! only ever offered (`skills/semantic-resolution`).
 //!
 //! A request that is plainly theirs becomes a task (`create_task`). One the
-//! skill is unsure of is offered: a suggestion with no thread, resting on the
+//! skill is unsure of is offered: a suggestion with no project, resting on the
 //! recording, which the Inbox lists and one tap adds. It goes through the
 //! same gate as every suggestion (`api::suggestions::propose`), so it is not
 //! made twice, not made for a task they already have, and held to a few a
@@ -38,7 +39,7 @@
 //! the model: it supplies the task's title and day and names the record.
 //!
 //! System-only: a skill that listens for spoken requests is given it
-//! (`skills/semantic-resolution`).
+//! (`skills/spoken-requests`).
 
 use chrono::NaiveDate;
 use serde_json::{json, Value};
@@ -63,7 +64,7 @@ pub struct Listener {
 
 /// The owner's own skills that can take a request: made by them or by the
 /// assistant for them, on, and with a prompt to read the request. One that
-/// runs a program, or once for each thread, is left out: a run started by
+/// runs a program, or once for each project, is left out: a run started by
 /// speech may only add, and neither of those is held to that. `command` is a
 /// JSON list in text; anything but none or an empty one counts as a program.
 pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
@@ -210,31 +211,49 @@ pub async fn suggest(pool: &PgPool, args: &Value, context: &ToolContext) -> Tool
         None => None,
     };
 
-    let evidence = crate::thread_pass::resolve_evidence(pool, "", std::slice::from_ref(&source)).await;
-    let said_at = match super::notes::said_at(pool, &source).await {
-        Ok(at) => at,
-        Err(e) => return ToolResult::error(e.to_string()),
-    };
-    let zone = match context.timezone.clone() {
-        Some(zone) => zone,
-        None => crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive()).await,
-    };
-    let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
-    let sentence = sentence(&source, said_at.map(|at| at.with_timezone(&zone)), title);
-
-    let new = NewSuggestion {
-        kind: Kind::Task,
-        thread_id: None,
-        sentence,
-        evidence,
-        payload: Payload { title: Some(title.to_string()), due_on, route: None },
-        until: Some(said_at.unwrap_or_else(chrono::Utc::now) + chrono::Duration::days(WINDOW_DAYS)),
-    };
-    match suggestions::propose(pool, new).await {
+    match offer_task(pool, title, due_on, &source, None, context.timezone.clone()).await {
         Ok(Proposed::Made(id)) => ToolResult::success(json!({ "made": true, "id": id })),
         Ok(Proposed::Refused(why)) => ToolResult::error(why.reason()),
         Err(e) => ToolResult::error(format!("The suggestion could not be saved: {e}")),
     }
+}
+
+/// Offer `title` as a task resting on the record at `source`, through the
+/// gate every suggestion goes through. `source` must be a record that exists.
+/// What `suggest_task` does once its arguments are checked, and what the
+/// per-conversation pass does with a task it reads in a conversation
+/// (`sessionize::summaries`). `said_at` is when the words were said, which
+/// the offer lasts a week from; None reads it from the record. A
+/// conversation passes its last turn, because a thread that began weeks ago
+/// would otherwise offer a task already out of date. `zone` is the run's
+/// timezone, or None for the home one.
+pub(crate) async fn offer_task(
+    pool: &PgPool,
+    title: &str,
+    due_on: Option<NaiveDate>,
+    source: &str,
+    said_at: Option<chrono::DateTime<chrono::Utc>>,
+    zone: Option<String>,
+) -> crate::error::Result<Proposed> {
+    let evidence = suggestions::resolve_evidence(pool, &[source.to_string()]).await;
+    let said_at = match said_at {
+        Some(at) => Some(at),
+        None => super::notes::said_at(pool, source).await?,
+    };
+    let zone = match zone {
+        Some(zone) => zone,
+        None => crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive()).await,
+    };
+    let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let new = NewSuggestion {
+        kind: Kind::Task,
+        project_id: None,
+        sentence: sentence(source, said_at.map(|at| at.with_timezone(&zone)), title),
+        evidence,
+        payload: Payload { title: Some(title.to_string()), due_on, ..Default::default() },
+        until: Some(said_at.unwrap_or_else(chrono::Utc::now) + chrono::Duration::days(WINDOW_DAYS)),
+    };
+    suggestions::propose(pool, new).await
 }
 
 /// The suggestion's sentence, written here from the record and never by the
@@ -287,7 +306,7 @@ mod tests {
         .unwrap();
     }
 
-    /// A request the skill was unsure of is offered with no thread, resting
+    /// A request the skill was unsure of is offered with no project, resting
     /// on the recording, and accepting it adds the task with that recording
     /// as its source. Every line is invented.
     #[sqlx::test(migrations = "./migrations")]
@@ -301,7 +320,7 @@ mod tests {
         let open = suggestions::list_open(&pool).await.unwrap();
         assert_eq!(open.len(), 1);
         let s = &open[0];
-        assert_eq!((s.kind.as_str(), s.thread_id.as_deref(), s.thread_name.as_deref()), ("task", None, None));
+        assert_eq!((s.kind.as_str(), s.project_id.as_deref(), s.project_name.as_deref()), ("task", None, None));
         assert!(s.sentence.starts_with("Heard something like a request at ") && s.sentence.ends_with(": Bring the charger"), "{}", s.sentence);
         assert_eq!(s.evidence.0.iter().map(|e| e.route.as_str()).collect::<Vec<_>>(), [source]);
         assert!(s.until.is_some());
@@ -312,31 +331,30 @@ mod tests {
         assert!(!again.success);
 
         let done = suggestions::accept(&pool, &s.id).await.unwrap();
-        assert_eq!(done.thread_id, None);
-        let (title, thread, task_source, due): (String, Option<String>, Option<String>, Option<NaiveDate>) =
-            sqlx::query_as("SELECT title, thread_id, source_url, due_on FROM app_tasks WHERE id = $1")
+        assert_eq!(done.project_id, None);
+        let (title, project, task_source, due): (String, Option<String>, Option<String>, Option<NaiveDate>) =
+            sqlx::query_as("SELECT title, project_id, source_url, due_on FROM app_tasks WHERE id = $1")
                 .bind(done.task_id.as_deref().unwrap())
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!((title.as_str(), thread, task_source.as_deref()), ("Bring the charger", None, Some(source)));
+        assert_eq!((title.as_str(), project, task_source.as_deref()), ("Bring the charger", None, Some(source)));
         assert_eq!(due, NaiveDate::from_ymd_opt(2030, 1, 4));
         assert!(suggestions::list_open(&pool).await.unwrap().is_empty());
     }
 
-    /// With no thread to count by, a few are made in a day and then no more.
+    /// With no project there is no daily limit: every task offered in a day
+    /// is kept, because one refused would never be offered again.
     #[sqlx::test(migrations = "./migrations")]
-    async fn only_a_few_are_offered_in_a_day(pool: PgPool) {
+    async fn every_task_offered_in_a_day_is_kept(pool: PgPool) {
         heard(&pool, "tr_1", "A long afternoon of maybes.").await;
         let ctx = ToolContext::default();
         let source = "/record/communication_transcription/tr_1";
-        for n in 0..suggestions::MAX_WITHOUT_THREAD_A_DAY {
+        for n in 0..8 {
             let made = suggest(&pool, &json!({ "title": format!("Errand number {n}"), "source": source }), &ctx).await;
             assert!(made.success, "{n}: {:?}", made.error);
         }
-        let one_more = suggest(&pool, &json!({ "title": "One errand too many", "source": source }), &ctx).await;
-        assert!(!one_more.success);
-        assert_eq!(suggestions::list_open(&pool).await.unwrap().len() as i64, suggestions::MAX_WITHOUT_THREAD_A_DAY);
+        assert_eq!(suggestions::list_open(&pool).await.unwrap().len(), 8);
     }
 
     async fn skill(pool: &PgPool, id: &str, owner: &str, prompt: Option<&str>, enabled: bool) {

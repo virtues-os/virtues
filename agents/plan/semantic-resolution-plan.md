@@ -114,7 +114,7 @@ Read from the code on 2026-11-30.
 
 ## How it is built: one skill
 
-Semantic resolution is a skill, `skills/semantic-resolution/SKILL.md`. The rules about
+Spoken requests are a skill, `skills/spoken-requests/SKILL.md`. The rules about
 what counts live in its prompt, in prose; the filter lives in its gate, in SQL.
 Code keeps only what must hold every time, inside the tools.
 
@@ -393,41 +393,51 @@ One skill per job, across sources (decision 16):
 | Skill | Job | Today |
 |---|---|---|
 | `transcription-resolution` | audio to text | a program on the Omni slot |
-| `semantic-resolution` | requests you make out loud: tasks, notes, questions, your own skills | this plan; reads phone transcripts |
-| `semantic-resolution-written` | tasks a message or email conversation may hold, offered and never added | this plan; reads message and email conversations an hour after each goes quiet |
-| `answer-resolution` | answers a question you asked by name, from your records | a skill on the Standard slot that only reads, started by `semantic-resolution` |
-| conversation resolution | title, summary, headings, links, thread filing and suggestions for every conversation, whatever the source | core code for message conversations (`sessionize/summaries.rs`); a skill later |
+| `spoken-requests` | requests you make out loud: tasks, notes, questions, your own skills | this plan; reads phone transcripts |
+| `semantic-resolution` | one read of each message conversation, email thread and AI chat: title, summary, headings, links, project filing, and tasks offered and never added | a program on the Lite slot (`sessionize/summaries.rs`), an hour after each conversation goes quiet and again as it grows |
+| `answer-resolution` | answers a question you asked by name, from your records | a skill on the Standard slot that only reads, started by `spoken-requests` |
 | people and places | who and where a record is about | core code, by rules (`entity_resolution/`) |
 
 Cutting conversations, ids and entity matching stay in code, because they
 must give the same answer every time.
 
+On 2026-12-01 the project owner asked for the written half to join this
+stage and for entity resolution to run before it. [resolution-pipeline-plan.md](resolution-pipeline-plan.md) sets the
+order: entity resolution and the conversation cut became skills, and one
+pass per conversation, `semantic-resolution`, replaced the titling loop and
+the written skill. Read it before changing this table.
+
 ## Messages and email
 
 Semantic resolution reads what you write as well as what you say (decision
-34). The written half is its own skill, `skills/semantic-resolution-written`,
-because what it reads needs less trust than what you say to Virtues by name.
+34). The written half is the per-conversation pass, `skills/semantic-resolution`,
+kept apart from spoken requests because what it reads needs less trust than
+what you say to Virtues by name.
 
 - **It only offers.** Other people wrote much of a conversation, and what you
   wrote was to someone else, so a text that says "Virtues, remind me to…" is
-  not you asking. The run is offered `suggest_task` and nothing else: no task,
-  note, question, skill, query or memory. A test holds it to that.
+  not you asking. The model has no tools; the pass's code offers each task it
+  names through the suggestion gate and does nothing else with it. A test
+  holds the skill to no tools.
 - **What it reads.** A message conversation (`data_message_session`) or an
-  email thread (`data_email_session`) an hour after its last message. A
-  message conversation counts only when two or more people wrote in it, and
-  an automated email is left out. The gate keeps only conversations whose text
-  has words a request or a promise uses ("can you", "please", "I'll", "by
-  Friday"), and hands the model the last 4,000 characters of each.
+  email thread (`data_email_session`) an hour after its last message, in the
+  same call that titles it. A message conversation counts only when two or
+  more people wrote in it, and an automated email is left out. An AI chat is
+  read for its title and offers no task.
 - **What it offers.** A task someone asked of you that you did not turn down,
   or a task you said you would do. The Inbox says "A possible task from your
   messages: Send Nick the slides" or "…from your email: …", and its evidence
   line opens the conversation. One tap adds it.
 - **A conversation that starts again** after an hour's quiet is read again
-  from its start. A task offered with the same words is refused as a repeat;
-  one the model words differently can be offered twice.
-- **What it shares.** Thread-less suggestions are held to five a day across
-  speech and conversations together (`MAX_WITHOUT_THREAD_A_DAY`), and the
-  skill to $0.30 a day.
+  from its start, at most once every three hours. A task already offered
+  from the same conversation is refused as a repeat, in the same words or
+  in others (`api::suggestions::same_task`): the titles are one task when
+  the words after the verb are the same, or the verbs match and one title's
+  words are all in the other.
+- **What it shares.** The skill is held to $0.50 a day. Suggestions with no
+  thread have no daily limit: until 2026-12-02 they were held to five a day
+  across speech and conversations, and one refused for the limit was never
+  offered again.
 
 The other kinds in "What you say with no phrase" (a promise made to you,
 something you finished, a calendar change, a prompt for the assistant) are
@@ -664,7 +674,7 @@ will wake it sometimes.
    others, and the listening skill offers a task it is unsure you asked for
    (`suggest_task`, `tools/heard.rs`): "Heard something like a request at
    5:40 pm: Bring the charger", resting on the recording, one tap to add,
-   five a day at most, gone after a week. Not built: the lines on the day
+   gone after a week. Not built: the lines on the day
    page, the kinds that mark a task done, change the calendar and start the
    assistant, suggestions from speech with no request in it, looking back,
    and the offer of a rule after repeated removals.
@@ -721,7 +731,7 @@ Fixed next, each with a test except the first:
 
 - **`after ios-ingest` never fired.** The ingest program reported no record
   count, and a run starts its followers only when it has one. It now reports
-  the rows each stream wrote (`skills/ios_ingest/main.rs`). Not tested end to
+  the rows each stream wrote (`skills/ios-ingest/src/main.rs`). Not tested end to
   end: no test runs the ingest program.
 - **A restart lost a run's rows.** A run keeps its batch on its row
   (`app_skill_runs.batch`, migration 0141), and on boot the rows of every run
@@ -730,7 +740,7 @@ Fixed next, each with a test except the first:
 - **An outage abandoned recordings.** No connection, an empty wallet, a
   lapsed subscription or a gateway that is down no longer counts as one of a
   recording's four transcription attempts. The drain stops and the
-  recordings wait (`unavailable` in `transcription_resolution/transform.rs`).
+  recordings wait (`unavailable` in `transcription-resolution/src/transform.rs`).
 - **A retried run wrote things twice.** `create_task` keeps the task already
   made from the same record with the same title or quoted words, `add_note`
   the note with the same record and words, and `tell_skill` does not start a

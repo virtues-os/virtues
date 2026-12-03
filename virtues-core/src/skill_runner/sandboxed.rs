@@ -89,11 +89,22 @@ pub(super) fn placement(shipped: bool) -> Result<Placement> {
 /// The environment a sandboxed run gets. Not the server's: no `DATABASE_URL`
 /// of the server's own, no box API key, no paths into the box's data.
 pub(super) fn env(run_id: &str, declared: Vec<(String, String)>) -> Vec<(String, String)> {
+    env_with(run_id, declared, crate::database::restricted::socket_url)
+}
+
+/// [`env`], with the function that builds a login's URL passed in
+/// (`restricted::socket_url`). The run logs in as the skill writer, and gets
+/// no `DATABASE_URL` when that function has no URL to give.
+fn env_with(
+    run_id: &str,
+    declared: Vec<(String, String)>,
+    login_url: impl FnOnce(crate::database::restricted::Login) -> Option<String>,
+) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = ["LANG", "LC_ALL", "TZ"]
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_string(), v)))
         .collect();
-    match crate::database::restricted::socket_url(crate::database::restricted::Login::Writer) {
+    match login_url(crate::database::restricted::Login::Writer) {
         Some(url) => out.push(("DATABASE_URL".into(), url)),
         None => tracing::warn!("no secret to derive the skill writer login from; the run gets no DATABASE_URL"),
     }
@@ -415,18 +426,33 @@ mod tests {
         assert_eq!(inside_path("--flag", None), "--flag");
     }
 
+    /// The login URL is built from invented settings, a Linux server's
+    /// socket folder among them, so the test reads nothing from the machine
+    /// it runs on and a failure prints no login.
     #[test]
     fn the_env_has_no_server_secrets_and_points_storage_at_the_lake_folder() {
-        let env = env("run_1", vec![("OPENAI_API_KEY".into(), "sk-test".into())]);
+        use crate::database::restricted::socket_url_on;
+        let server = "postgres://virtues:server-password@localhost/virtues";
+        let invented = |login| socket_url_on(server, "box-secret", Path::new("/run/postgresql"), login);
+        let env = env_with("run_1", vec![("OPENAI_API_KEY".into(), "sk-test".into())], invented);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("STORAGE_PATH"), Some("/lake"));
         assert_eq!(get("OPENAI_API_KEY"), Some("sk-test"));
         assert!(get("VIRTUES_ENCRYPTION_KEY").is_none());
         assert!(get("VIRTUES_API_KEY").is_none());
-        if let Some(url) = get("DATABASE_URL") {
-            assert!(url.starts_with("postgres://virtues_skill_writer:"), "{url}");
-            assert!(url.ends_with("?host=/run/postgresql"), "{url}");
-        }
+        let url = get("DATABASE_URL").expect("the run has a DATABASE_URL");
+        assert!(url.starts_with("postgres://virtues_skill_writer:"), "the run does not log in as the skill writer");
+        assert!(url.ends_with("?host=/run/postgresql"), "the run does not reach the database through its socket folder");
+        assert!(
+            !url.contains("server-password") && !url.contains("box-secret"),
+            "the run's URL carries the server's password or the box secret"
+        );
+        assert_eq!(env.iter().filter(|(n, _)| n == "DATABASE_URL").count(), 1);
+
+        // With no URL to give, the run gets no DATABASE_URL at all, and so
+        // never the server's own.
+        let env = env_with("run_1", Vec::new(), |_| None);
+        assert!(!env.iter().any(|(n, _)| n == "DATABASE_URL"));
     }
 
     #[sqlx::test]

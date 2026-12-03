@@ -1,216 +1,156 @@
 # Virtues API — privacy claims and approved wording
 
-> This is not a spec. It explains why the paid API is built the way it is, and
-> gives the plain-language wording we use to describe it. The technical design
-> lives in [`entitlement.md`](entitlement.md).
+> This page says what we may claim about the paid API and gives the
+> plain-language wording for it. The technical design is in
+> [`entitlement.md`](entitlement.md); the full list of what leaves a server
+> is in [`privacy-boundary.md`](privacy-boundary.md).
 >
-> **Everything on this page is true of what ships today.** It was rewritten
-> 2026-07-30, because it previously described the double-blind voucher model —
-> which was collapsed to a linked prepaid ledger in
-> [`0005_accounts_ledger.sql`](../../services/virtues-api/migrations/0005_accounts_ledger.sql)
-> and is no longer what runs. The old claims are kept, clearly marked, in
-> [The unlinkability we gave up](#the-unlinkability-we-gave-up) at the bottom.
+> It describes the linked prepaid ledger that runs today
+> ([`0005_accounts_ledger.sql`](../../services/virtues-api/migrations/0005_accounts_ledger.sql)).
+> The earlier voucher model is described only in
+> [The unlinkability we gave up](#the-unlinkability-we-gave-up).
 > **Do not copy wording from that section.**
-
----
 
 ## Summary
 
 **We can see how much your usage cost. We do not store what the usage was.**
 
-The rest of this page follows from that.
-
-This page used to lead with a stronger claim. This one is smaller, and it is
-true.
-
----
+Check every claim and every new feature against that sentence.
 
 ## What is guaranteed by architecture and what is only policy
 
-Most companies promise privacy: *"we won't look at your data."* That promise is
-only as good as the company, its lawyers, its next owner, and whatever a court
-compels. So for any privacy claim, the useful question is: **which part is
-enforced by the architecture, and which part is only policy?** An
-architectural guarantee still applies when nobody at the company is following
-the rules. A policy does not.
-
-Here is how ours splits.
+For any privacy claim, ask which part the architecture enforces and which
+part is only policy. An architectural guarantee still applies when nobody at
+the company follows the rules. A policy does not.
 
 **Guaranteed by the architecture:**
 
-- **Your data lives on your box.** Notes, location, health, messages, files. We
-  have no copy and no way to fetch one. There is no retention policy because we
-  never receive the data.
-- **The relay cannot read your traffic.** When you reach your box from away, the
-  bytes pass through our relay as end-to-end encrypted QUIC between your device
-  and your box. Your device and your box hold the keys; the relay has none and
-  cannot decrypt what it forwards. See [`open-relay.md`](../record/open-relay.md)
-  and [`privacy-boundary.md`](privacy-boundary.md).
-- **We keep no log of what you did.** The API stores a ledger of amounts —
-  `-4200 micros, kind=charge` — and nothing about the request that caused it.
-  There is no prompt log, no completion log, no history table.
+- **Your data is stored on your server.** Notes, location, health, messages,
+  files. We have no copy and no way to fetch one.
+- **The relay cannot read your traffic.** Traffic between your device and
+  your server is end-to-end encrypted QUIC. Your device and your server have
+  the keys; the relay has none. See [`open-relay.md`](../record/open-relay.md).
+- **We keep no log of what you did.** The API stores a ledger of amounts
+  (`-4200 micros, kind=charge`) and nothing about the request that caused
+  it. There is no prompt log, completion log or history table.
 
-**Policy combined with structure — real, but reversible:**
+**Policy combined with structure, real but reversible:**
 
-- **The API stores no names, emails, or payment details.** It knows an opaque
-  `account_id` and a balance. Identity lives in Billing.
-- **But Billing and the API share that `account_id`**, so *we* can join the two
-  sides: Billing turns it into a customer, the API turns it into a spend
-  history. A subpoena of both databases would produce that join.
+- **The API stores no names, emails or payment details.** It knows an opaque
+  `account_id` and a balance. Identity is in Billing.
+- **Billing and the API share that `account_id`**, so we can join the two:
+  Billing turns it into a customer, the API turns it into a spend history. A
+  subpoena of both databases would produce that join.
 
-That last bullet is the limit of what we can promise. This page used to say the
-join was impossible. Removing the join again is the v2 objective; until then we
-don't claim it.
+The join is the limit of what we can promise. A subpoena to Billing alone
+yields that this customer pays us. A subpoena to the API alone yields an
+account id and a balance. A subpoena to both yields a spend timeline with a
+name on it: amounts and timestamps, with no content and no model names.
+Removing the join is the v2 objective, and until then we don't claim it.
 
----
+Use an architectural claim for the three things in the first list only. In
+one line: **Billing (Atlas) knows who you are and not what you did; the API
+knows what each request cost and not what it was.**
 
 ## What actually passes through us
 
-This needs to be exact, because "we never see your data" is easy to say and
-easy to disprove.
+"We never see your data" is easy to say and easy to disprove, so this list
+has to match the code.
 
-**AI requests transit our gateway.** When you ask Virtues something, the request
-goes from your box to `virtues-api`, which forwards it to an upstream model
-provider and passes the answer back. Your prompt is *in that request*. We do not
-log it, store it, or train on it — the proxy reads the response only to extract
-the cost, and what lands in the database is a number. But the prompt does pass
-through our server on its way to a third party, and we say so instead of
-relying on "we don't store it."
+- **AI requests pass through our gateway.** A request goes from your server
+  to `virtues-api`, which forwards it to an upstream model provider and
+  passes the answer back. The prompt, with whatever records the assistant
+  retrieved for it, is in that request. We do not log it, store it or train
+  on it: the proxy reads the response only to extract the cost, and what
+  lands in the database is a number. Say that the prompt passes through us;
+  do not rely on "we don't store it".
+- **Accounts signed in through `api.virtues.com` pass through it in
+  transit.** Gmail, Google Calendar and Outlook requests and responses for
+  such an account go server → `api.virtues.com` → the connector vendor → the
+  provider, and bank data goes server → `api.virtues.com` → Plaid. No body
+  is stored (`services/virtues-api/src/routes/vendor.rs`, `plaid.rs`).
+- **Web search, Places, Unsplash, map downloads and background styles** go
+  through virtues-api.
+- **Everything else stays on your server.** Collection, indexing, search and
+  the day pages run there, and embeddings never leave it.
 
-**Nothing else passes through us.** Your life-data — the notes, the location
-history, the health records, the files, the day pages — is collected, indexed,
-and queried entirely on your box. It never transits our infrastructure at all.
-
-**If you don't want AI requests to pass through us, bring your own key.** With
-your own provider key, every chat completion goes box → provider directly:
+**With your own provider key, chat completions do not pass through us.**
 `BearerClient` (`virtues_api/client.rs`) diverts every
 `/v1/ai/chat/completions` request, streaming and buffered, before any bearer
-is read, so chat, compaction, day summaries, image generation and
-transcription all leave by your endpoint. Web search is the one model call
-that still goes through us, because your endpoint cannot run it. It carries
-the search query and the objective behind it. Places, Unsplash and map
-downloads also still go through virtues-api. Say "your AI", with the web
-search caveat here and the transcription caveat below.
+is read (`diverts_to_byo`), so chat, compaction, day summaries, image
+generation and transcription all leave by your endpoint. Every caller of a
+chat model uses that one path, so a new caller cannot miss the fork.
 
----
+- Web search still goes through us, because your endpoint cannot run it. It
+  carries the search query and the objective behind it.
+- BYO is all-or-nothing. There is no per-slot route, so a user cannot send
+  chat to their key and leave audio with us.
+- **Audio does not work on a BYO endpoint.** The transcription path sends an
+  `image_url` data URI, which OpenAI-compatible providers reject, and it
+  fails with the provider's own message. Do not write copy implying BYO
+  covers transcription.
+- Say "your AI", with the web search and transcription caveats.
 
-## The three parties
-
-There are three systems. We run two of them, and those two *can* share data —
-we state that directly instead of claiming, as we used to, that it was
-impossible.
-
-1. **Your home server** (VirtuesOS) — yours. Stores your data and your device
-   api_key. A subpoena served on your home finds no records belonging to
-   *Virtues*; it finds *your* records, which you already control.
-
-2. **Billing (Atlas)** — ours. Talks to Stripe. Knows who you are, that you pay,
-   and your opaque `account_id`. **Stores no usage detail and no content.**
-
-3. **The API (virtues-api)** — ours. Serves requests and counts a prepaid wallet
-   down. Knows an `account_id`, a balance, and a ledger of amounts. **Stores no
-   names, emails, or cards — and stores no content.**
-
-In one line: **Billing knows who you are but not what you did; the API knows
-what each request cost but not what it was.** Neither stores what people
-actually worry about — a log of your activity — because we never create that
-log.
-
----
+**With a ChatGPT plan signed in, text calls go from your server to OpenAI.**
+That fork runs ahead of the BYO fork on the same route. Image generation and
+audio fall through to the BYO key or the wallet. The rules for it are in
+[`privacy-boundary.md`](privacy-boundary.md).
 
 ## Every credential (reference)
 
-| Credential | Created by | Raw value lives on | Reference kept at | What it does |
+| Credential | Created by | Raw value is on | Reference kept at | What it does |
 |---|---|---|---|---|
-| **Device api_key** | Billing, at link (rotatable) | your home server | Billing *and* the API, both hashed | proves "I'm a box linked to this account"; spends the wallet when the account has one |
-| **Device key** *(pairing bearer)* | your box, at pairing | each of your devices | your box only | your phone / laptop ↔ your own box; **never leaves your house** |
+| **Device api_key** | Billing, at link (rotatable) | your home server | Billing and the API, both hashed | proves "I'm a server linked to this account"; spends the wallet when the account has one |
+| **Device key** (pairing bearer) | your server, at pairing | each of your devices | your server only | your phone or laptop ↔ your own server; Virtues' cloud never sees it |
 
-People often confuse these two bearers. The **api_key** authenticates *home
-server ↔ our cloud*; the **device key** authenticates *your phone ↔ your own
-box*, purely locally, and Virtues' cloud never sees it. Your phone finds your
-box by dialing its iroh node id — Virtues runs no lookup service that maps you
-to an address.
-
----
+Do not confuse the two. Your phone finds your server by dialing its iroh
+node id. Virtues runs no lookup service that maps you to an address.
 
 ## What we keep, exactly
 
-This is the complete list. If it isn't here, we don't have it.
+The migrations under `services/virtues-atlas/migrations/` and
+`services/virtues-api/migrations/` are the source. A new table or column
+that describes a customer gets a row here in the same change.
 
-| Where | What | What it is *not* |
+| Where | What | What it is not |
 |---|---|---|
-| Billing | email, Stripe customer, subscription status, `account_id` | no usage, no content |
-| The API | `account_id`; each box key's hash and box label, until that box links again; the wallet (balance, the part of it that is top-up credit, expiry) and its ledger rows (`amount`, `kind`, `timestamp`, real cost), deleted 7 days after the wallet lapses unless it still holds top-up credit, which is kept until it is spent | no prompts, no completions, no files, **not even which model you used** — an AI charge writes no reference to the call. No record of when a key was used |
-| The relay | which two endpoint keys are connected, the addresses they connect from, and how many bytes pass when | no key to decrypt with — but **not** "no logs": nothing enforces or attests that, and by design it sees volume and timing |
-| Your box | everything | — |
+| Billing | email, Stripe customer, subscription status, `account_id`; the one word an owner chose for what brings them to Virtues; preorder and shipping details for someone who preordered; install and crash reports per server, with the crash lines `report_crash.rs` filters | no usage, no content |
+| The API | `account_id`; each server key's hash and label, until that server links again; the wallet (balance, the part that is top-up credit, expiry) and its ledger rows (`amount`, `kind`, `timestamp`, real cost), deleted 7 days after the wallet lapses unless it still has top-up credit, which is kept until it is spent; per connected Google or Outlook account, the connector vendor's account id; per linked bank, a SHA-256 of Plaid's item id; a random push id per account and pending calendar channel ids | no prompts, no completions, no files, **not even which model you used**: an AI charge writes no reference to the call. No record of when a key was used. No mail, calendar or bank body |
+| The relay | which two endpoint keys are connected, the addresses they connect from, and how many bytes pass when | it has no key to decrypt with. It is **not** "no logs": nothing enforces or attests that, and by design it sees volume and timing |
+| Your server | everything | — |
 
-The API stores counters and amounts, not a log of events. A ledger row says
-money moved and when. It does not say what for.
-
----
-
-## Claims the architecture guarantees
-
-We used to say "by construction" about everything. It applies to three things,
-and we use that kind of claim only for those three:
-
-- **The relay cannot read your traffic.** It has no key. It is not a matter of
-  choosing not to; it is unable to.
-- **We cannot produce your data.** It's on your box. We have no copy, and no
-  way to get one.
-- **We cannot produce a history of your activity.** We never write one.
-
-And the limit, which we state openly:
-
-- **We *can* connect your identity to your spending**, by joining Billing to the
-  API on `account_id`. A subpoena of both would get: *this customer spent these
-  amounts at these times.* It would not get what you asked, what came back, or
-  even which model. But it would get something.
-
-A subpoena to Billing alone yields: *"This customer pays us $29/month."*
-A subpoena to the API alone yields: *"Account `acct_9f…` has $4.40 left."*
-A subpoena to both yields: *those two facts, joined — a spend timeline with a
-name on it.* Amounts and timestamps. No content, and not even which model
-served which request: an AI charge writes no reference to the call it paid for.
-
----
+A ledger row says money moved and when. It does not say what for.
 
 ## What we may and may not claim
 
-- **Your data lives on your own server.** This is the main point; come back to
-  it.
-- **The API keeps amounts, not a history of events.** It records that money
-  moved, not what the money paid for.
-- **The relay cannot decrypt your traffic.** This is the strongest claim that
-  rests entirely on the architecture. Make it about *content* and stop there.
-  The relay does see which two keys are talking, from where, and how much
-  passes, so we cannot claim it is "blind", keeps "no logs" or is "RAM-only".
-  The true user-facing wording is in `docs/operate/reach.md`.
-- **With your own key, AI calls do not pass through us.** This is true for every
-  AI call: the fork is in `BearerClient`, keyed on the `/v1/ai/` prefix, so a
-  new AI caller cannot miss it. Saying only "out of your chat" understates it.
-  - Caveat: BYO is all-or-nothing. There is no per-slot route, so a user cannot
-    send chat to their key and leave audio with us.
-  - And **audio does not work on a BYO endpoint** — the transcription path
-    sends an `image_url` data URI, which OpenAI-compatible providers reject.
-    It fails with the provider's own message rather than silently. Do not
-    write copy implying BYO covers transcription.
+- **Your data is stored on your own server.** This is the main point; come
+  back to it.
+- **The relay cannot decrypt your traffic.** Make this claim about content
+  and stop there. The relay sees which two keys are talking, from where, and
+  how much passes, so never call it "blind", "no logs" or "RAM-only". The
+  user-facing wording is in `docs/operate/reach.md`.
+- **With your own key, chat completions do not pass through us**, with the
+  caveats above.
 
-**Retired — do not use.** These described the voucher model and are now false:
-*"the link lives in your house"* (it also lives with us), *"two rooms, no shared
-cabinet"* (they share `account_id`), *"a baton, not a record"* (no vouchers),
-*"one rotation among thousands"* (no token rotation), *"nothing to hand over"*
-(a spend timeline can be handed over).
+**Retired, do not use.** These described the voucher model and are false
+now: "the link lives in your house", "two rooms, no shared cabinet", "a
+baton, not a record", "one rotation among thousands", "nothing to hand
+over".
 
-**Also avoid:** "zero-knowledge" (a specific cryptographic term we don't use),
-"anonymous" without qualification (the account is pseudonymous to the proxy, not
-anonymous), "military-grade," "unhackable." An overclaim undermines every true
-claim next to it. This page itself overclaimed: it promised structural
-unlinkability for a month after the structure changed.
-
----
+**Also avoid:** "zero-knowledge" (a specific cryptographic term we don't
+use), "anonymous" without qualification (the account is pseudonymous to the
+proxy), "military-grade", "unhackable", and "your data never leaves your
+server" without the AI and connected-account caveats. An overclaim
+undermines every true claim next to it.
 
 ## FAQ answers (approved wording, use verbatim)
+
+> **Check before reuse (2026-12-01).** These answers were approved before
+> Google, Outlook and bank traffic went through `api.virtues.com` in
+> transit, and before the API kept connection ids and linked-bank hashes.
+> "That data never leaves your box" and "That's the complete list" no longer
+> match the sections above. The owner has not approved new wording, so the
+> text below is unchanged; do not publish those two answers as they stand.
 
 **Q: Do you know what I use Virtues AI for?**
 > No. We don't log or store your prompts or the answers, and we never train on
@@ -257,8 +197,6 @@ unlinkability for a month after the structure changed.
 > rule keeps customer-identity columns (email, Stripe ids) out of the API's
 > schema entirely.
 
----
-
 ## Short explanation for a non-technical person
 
 > "Everything Virtues knows about you — your notes, your location, your health,
@@ -268,53 +206,34 @@ unlinkability for a month after the structure changed.
 > your conversations. If you don't want even that, you can plug in your own AI
 > key, and then your AI requests don't go through us at all."
 
----
-
 ## Rules for future features
 
-Check every future feature against the summary at the top: *we can see how much
-your usage cost; we do not store what the usage was.*
+**We do not store what you did.** A usage dashboard that lists past prompts,
+a recommendation from your history, or any feature that needs the cloud to
+remember the content of your activity gets a no, unless it can be built on
+the server where the data already is.
 
-**We do not store what you did.** A "usage dashboard" that lists your past
-prompts, a "personalized recommendation from your history," or any feature that
-requires the cloud to remember the *content* of your activity gets a no, unless
-we can build it on the box where the data already lives. This rule is central
-to the product.
-
-The guarantee we *have* given up is that your identity and your spending cannot
-be linked. We traded it for recoverability and easier operation when there was
-one box in use. The plan to restore it is below.
-
----
+The lint in `tools/arch-lint.sh` keeps customer-identity columns out of the
+API's schema. Do not weaken it to land a feature.
 
 ## The unlinkability we gave up
 
 **Nothing in this section describes what ships. Do not copy wording from it.**
 
-The original design meant that a subpoena would get *"we cannot"* instead of
-*"here is a spend timeline."* Billing and the API shared **no column**. Each
-month your box generated a fresh random usage token, asked Billing for a
-one-time **voucher** proving you were paid up, and redeemed that voucher at the
-API to load the month's budget. The voucher passed between the two halves
-*through your own server*, and both sides discarded it as soon as it was spent.
-Billing saw `customer + voucher` and never the token; the API saw
-`voucher + token` and never the customer. No single system had both ends of
-the chain. Everyone's token rotated on the same day, so the timing could not
-identify anyone either.
+In the first design Billing and the API shared no column. Each month the
+server made a fresh random usage token, asked Billing for a one-time voucher
+proving the account was paid up, and redeemed it at the API. Billing saw
+`customer + voucher`, the API saw `voucher + token`, and no system had both
+ends, so a subpoena could not produce a spend timeline with a name on it.
 
-It was collapsed because it made every renewal a round-trip, made the bearer a
-valuable secret that could not be recovered, and needed a 25-day anti-stacking
-rule that could lock a paying customer out for an afternoon. The capabilities
-it cost us — instant per-account revocation, chargeback clawback, recovery
-without losing the wallet — are itemized in
+It was collapsed because every renewal was a round trip, the bearer was a
+valuable secret that could not be recovered, and a 25-day anti-stacking rule
+could lock a paying customer out. What the linked model gave up and got back
+is itemized in
 [`entitlement.md` §6](entitlement.md#6-what-the-linked-model-gave-up-and-got-back).
 
-The way back is **not** to rebuild the voucher exchange. That design needed no
-special cryptography because keeping the two systems separate did the work.
-Without that separation, blind signatures
-([RFC 9474](https://www.rfc-editor.org/rfc/rfc9474.html)) are the right tool:
-one party issues and redeems tokens without being able to link the two. That
-is the v2 path.
-
-When v2 ships, the summary at the top of this page can make the stronger
-claim again. Until then, it states only what is true.
+The way back is blind signatures
+([RFC 9474](https://www.rfc-editor.org/rfc/rfc9474.html)): one party issues
+and redeems tokens without being able to link the two. Do not rebuild the
+voucher exchange. When v2 ships, the summary at the top can make the
+stronger claim again.

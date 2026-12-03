@@ -1,11 +1,11 @@
 # Source catalog.
 #
-# This file holds only `[[source]]` rows — the catalog of providers a user can
-# connect (one tile per source on the Sources page). Action definitions
-# moved to per-folder manifests at `actions/<name>/manifest.toml` (see
-# ARCHITECTURE.md). On startup, `core::action_templates::reconcile_templates`
-# globs every per-folder manifest, merges with the source catalog, and upserts
-# into `app_actions`.
+# This file holds only `[[source]]` rows: the providers you can connect, one
+# tile per source on the Sources page. Skills are defined separately, one
+# folder per skill with its own SKILL.md. At startup virtues-core's
+# `skill_templates::reconcile_templates` reads both and upserts one
+# `app_skills` row per skill folder (or per credential, for a skill with a
+# `source`).
 
 [[source]]
 id = "ios"

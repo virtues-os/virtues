@@ -135,7 +135,7 @@
 	// same way, plus the ones only search has.
 	let browserAvailable = $state(false);
 	const commands = $derived<Command[]>([
-		...commandsFromMenu(newTabMenuItems(undefined, { browser: browserAvailable })),
+		...commandsFromMenu(newTabMenuItems(undefined, { browser: browserAvailable, temporary: true })),
 		{ id: "go-sources", label: "Go to Sources", icon: "atlas:sources", run: () => void windowShellStore.openTabFromRoute("/sources") },
 		{ id: "go-settings", label: "Go to Settings", icon: "atlas:settings", shortcut: shortcuts.format("mod+,"), run: () => void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true }) },
 		// The terminal left Settings' list; this is its door.
@@ -329,7 +329,7 @@
 			<span class="row-label">{item.command.label}</span>
 			{#if item.command.shortcut}<kbd>{item.command.shortcut}</kbd>{/if}
 		{:else if item.kind === "record"}
-			{#if item.record.kind === "thread"}
+			{#if item.record.kind === "project"}
 				<span class="glyph-slot"><ProjectGlyph project={item.record.project} size={16} /></span>
 			{:else}
 				<Icon icon={RECORD_GLYPH[item.record.kind]} width="16" class="row-icon" />

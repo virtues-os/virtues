@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * A thread your server suggests, with what it rests on: the name the
-	 * thread would have, a sentence on why, and the lines from your own
+	 * A project your server suggests, with what it rests on: the name the
+	 * project would have, a sentence on why, and the lines from your own
 	 * record that led to it. Each line opens where it came from. Setup's last
 	 * step asks the same thing in the same words.
 	 *
@@ -9,7 +9,7 @@
 	 * and your server does not make it again.
 	 */
 	import { Button, TextAction } from '$lib';
-	import type { ThreadSuggestion } from '$lib/api/client';
+	import type { ProjectSuggestion } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
 	let {
@@ -18,7 +18,7 @@
 		onStart,
 		onNotNow,
 	}: {
-		suggestion: ThreadSuggestion;
+		suggestion: ProjectSuggestion;
 		/** Under the suggestion's own row, which already says its name. */
 		compact?: boolean;
 		onStart: () => void;
@@ -32,7 +32,7 @@
 
 <div class="suggest">
 	{#if !compact}<h2 class="name">{suggestion.name}</h2>{/if}
-	<p class="fact">Your server suggests this thread.</p>
+	<p class="fact">Your server suggests this project.</p>
 	{#if suggestion.brief}<p class="brief">{suggestion.brief}</p>{/if}
 	{#if suggestion.evidence.length > 0}
 		<div class="rests">
@@ -52,7 +52,7 @@
 		</div>
 	{/if}
 	<div class="replies">
-		<Button variant="secondary" onclick={onStart}>Start this thread</Button>
+		<Button variant="secondary" onclick={onStart}>Start this project</Button>
 		<span class="later"><TextAction quiet onclick={onNotNow}>Don't suggest this</TextAction></span>
 	</div>
 </div>

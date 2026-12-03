@@ -36,10 +36,6 @@ pub(crate) mod answers;
 pub(crate) mod heard;
 pub(crate) mod notes;
 pub(crate) mod tasks;
-pub(crate) mod thread_pass;
-pub(crate) mod sudo_shell;
-pub(crate) mod sql_sudo;
-pub(crate) mod sudo_gate;
 mod page_editor;
 mod semantic_search;
 mod show;
@@ -91,7 +87,6 @@ pub fn get_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| !tool.is_system)
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
@@ -105,21 +100,14 @@ fn is_browser_tool(id: &str) -> bool {
 }
 
 /// Get ALL tool definitions including system tools (for action runners).
-/// Still not the sudo-only ones: "all" has never meant "a root shell".
 pub fn get_all_tool_definitions_for_llm() -> Vec<serde_json::Value> {
     virtues_registry::tools::default_tools()
         .into_iter()
-        .filter(|tool| !SUDO_ONLY_TOOLS.contains(&tool.id.as_str()))
         // A skill runs with nobody watching; the browser is the owner's.
         .filter(|tool| !is_browser_tool(&tool.id))
         .map(llm_definition)
         .collect()
 }
-
-/// Tools only the admin skill lists: the owner's admin shell. Every other
-/// tool list is built by filtering these out or by an allowlist that never
-/// names them, and the executor refuses them outside a sudo turn as well.
-pub(crate) const SUDO_ONLY_TOOLS: &[&str] = &["sudo"];
 
 /// The explicit allowlist for a headless skill run — the runtime capability
 /// table from agents/record/skills.md, enforced. What a skill's
@@ -147,11 +135,6 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
     "revise_article",
     "shell",
 ];
-
-/// The thread pass's writes, offered to a run only when its `allowed-tools`
-/// lists them, which only a shipped skill may do. Each works only inside a
-/// pass over its own thread (`thread_pass::pass_thread`).
-const THREAD_PASS_TOOLS: &[&str] = &[thread_pass::STATUS_TOOL, thread_pass::SUGGEST_TOOL];
 
 /// What a skill does with something the owner asked for: add a task, keep a
 /// note, pass a question on, or offer a task it is unsure of. Offered to a
@@ -186,12 +169,6 @@ pub fn tools_for_add_only_run(allowed: Option<&[String]>) -> Vec<serde_json::Val
         .collect()
 }
 
-/// Whether `record_source` accepts a route, for tests outside this module.
-#[cfg(test)]
-pub(crate) async fn tasks_record_exists_for_test(pool: &sqlx::PgPool, route: &str) -> bool {
-    tasks::record_source(pool, route).await.is_ok()
-}
-
 /// The tools a skill's `allowed-tools` may name.
 pub(crate) fn skill_run_tool_ids() -> &'static [&'static str] {
     SKILL_RUN_ALLOWED_TOOLS
@@ -214,7 +191,6 @@ pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<se
             let hears = list.iter().any(|t| HEARING_TOOLS.contains(&t.as_str()));
             SKILL_RUN_ALLOWED_TOOLS
                 .iter()
-                .chain(THREAD_PASS_TOOLS)
                 .chain(REQUEST_TOOLS)
                 .copied()
                 .filter(|id| {
@@ -527,9 +503,8 @@ mod slot_model_smoke {
 }
 
 #[cfg(test)]
-mod sudo_scope {
+mod tool_scope {
     use super::*;
-    use crate::api::chat_mode::ChatMode;
 
     fn names(tools: &[serde_json::Value]) -> Vec<String> {
         tools
@@ -542,13 +517,13 @@ mod sudo_scope {
     /// every prompt skill has.
     #[test]
     fn an_skills_allowed_tools_narrow_what_its_run_is_offered() {
-        let allowed = vec!["sql_query".to_string(), "sudo".to_string()];
+        let allowed = vec!["sql_query".to_string(), "browse".to_string()];
         let listed = names(&get_tools_for_skill(true, Some(&allowed)));
         assert!(listed.contains(&"sql_query".to_string()));
         assert!(listed.contains(&"think".to_string()));
         assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
-        assert!(!listed.contains(&"sudo".to_string()), "never beyond the allowlist");
+        assert!(!listed.contains(&"browse".to_string()), "never beyond what a run may have");
         assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
     }
 
@@ -587,20 +562,19 @@ mod sudo_scope {
             let text = std::fs::read_to_string(&path).unwrap();
             crate::skill_templates::key_value(&text, "allowed-tools").unwrap().split_whitespace().map(str::to_string).collect()
         };
-        let listening = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution"))));
+        let listening = names(&get_tools_for_skill(false, Some(&listed("spoken-requests"))));
         assert!(listening.contains(&"create_task".to_string()), "it is still offered its own tools");
         assert!(!listening.contains(&MEMORY_TOOL.to_string()), "the listening run can leave itself instructions");
 
         let answering = names(&tools_for_add_only_run(Some(&listed(answers::ANSWER_SKILL))));
         assert_eq!(answering, ["think", "semantic_search", "sql_query"], "the answering run reads and nothing else");
 
-        // The skill that reads messages and email can only offer: someone
-        // else wrote what it reads.
-        let written = names(&get_tools_for_skill(false, Some(&listed("semantic-resolution-written"))));
-        assert!(written.contains(&"suggest_task".to_string()));
-        for tool in ["create_task", "add_note", "answer_in_chat", "tell_skill", "sql_query", "sql_write", MEMORY_TOOL] {
-            assert!(!written.contains(&tool.to_string()), "`{tool}` is offered to a run over what other people wrote");
-        }
+        // The pass that reads messages and email gives its model no tools at
+        // all, and its code only offers tasks: someone else wrote what it
+        // reads.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/semantic-resolution/SKILL.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(crate::skill_templates::key_value(&text, "allowed-tools"), None, "a run over what other people wrote has tools");
 
         // A skill that hears nothing keeps its memory.
         let plain = names(&get_tools_for_skill(false, Some(&["sql_query".to_string()])));
@@ -618,25 +592,5 @@ mod sudo_scope {
         }
         let allowed = vec!["sql_query".to_string(), "create_task".to_string(), "web_search".to_string()];
         assert_eq!(names(&tools_for_add_only_run(Some(&allowed))), ["think", "sql_query"]);
-    }
-
-    #[test]
-    fn only_the_admin_skill_lists_the_shell() {
-        let mode = |name| ChatMode::from_wire(name).tools();
-        assert!(names(&mode("admin")).contains(&"sudo".to_string()));
-        for listing in [
-            mode("chat"),
-            mode("deep-research"),
-            mode("interview"),
-            mode("getting_started"),
-            mode("anything-else"),
-            get_tool_definitions_for_llm(),
-            get_all_tool_definitions_for_llm(),
-            get_tools_for_skill(true, None),
-            get_tools_for_skill(false, None),
-            get_tools_for_subagent(),
-        ] {
-            assert!(!names(&listing).contains(&"sudo".to_string()));
-        }
     }
 }

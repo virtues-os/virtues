@@ -1529,20 +1529,6 @@ class WindowShellStore {
 
 		return this.openTab(input, targetPaneId, { adjacent: true });
 	}
-
-	// ============================================================================
-	// Debug
-	// ============================================================================
-
-	debug(): void {
-		console.log('[WindowShellStore Debug]', {
-			activeShellId: this.activeShellId,
-			panes: this.panes,
-			activePaneId: this.activePaneId,
-			isSplit: this.isSplit,
-			activeTab: this.activeTab
-		});
-	}
 }
 
 // ============================================================================

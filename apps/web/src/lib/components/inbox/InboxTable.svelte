@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The Inbox's Table: your tasks, one to a row across the page, so their
-	 * threads, days and durations can be read down a column. A heading sorts
+	 * projects, days and durations can be read down a column. A heading sorts
 	 * by its column. A row opens its task beside the table, and its check
 	 * finishes it, as in the List.
 	 */
@@ -21,7 +21,7 @@
 		items,
 		order = $bindable([]),
 		picked = null,
-		threadOf,
+		projectOf,
 		nameOf,
 		onPick,
 		onDone,
@@ -31,8 +31,8 @@
 		/** The rows as sorted, for a host whose keys walk them. */
 		order?: InboxItem[];
 		picked?: string | null;
-		/** The thread a task sits in, when it sits in one. */
-		threadOf: (it: InboxItem) => ProjectSummary | null;
+		/** The project a task sits in, when it sits in one. */
+		projectOf: (it: InboxItem) => ProjectSummary | null;
 		nameOf: (p: ProjectSummary) => string;
 		onPick: (key: string) => void;
 		/** Finish a task from its check. The host can then offer the way back. */
@@ -42,11 +42,11 @@
 	} = $props();
 
 	let sort = $state<TableSort>(DEFAULT_SORT);
-	const threadName = (it: InboxItem) => {
-		const p = threadOf(it);
+	const projectName = (it: InboxItem) => {
+		const p = projectOf(it);
 		return p ? nameOf(p) : null;
 	};
-	const rows = $derived(tableRows(items, sort, threadName));
+	const rows = $derived(tableRows(items, sort, projectName));
 	$effect(() => {
 		order = rows;
 	});
@@ -73,7 +73,7 @@
 		<tbody>
 			{#each rows as it (it.key)}
 				{@const task = it.task!}
-				{@const thread = threadOf(it)}
+				{@const project = projectOf(it)}
 				{@const mine = it.kind === 'task'}
 				{@const recurs = recurrenceOf(task)}
 				<tr data-inbox-key={it.key} class:on={it.key === picked} class:reminded={!!it.reminded} oncontextmenu={(e) => onMenu?.(e, it)} onclick={() => onPick(it.key)}>
@@ -81,7 +81,7 @@
 						<span class="cell">
 							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<span class="mk" class:swap={mine} onclick={(e) => mine && e.stopPropagation()}>
-								<span class="dot" style:background={thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}></span>
+								<span class="dot" style:background={project ? projectColor(project) : 'var(--color-foreground-subtle)'}></span>
 								{#if mine}
 									<span class="check">
 										<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => (onDone ? onDone(it) : void toggleTaskDone(task))} />
@@ -91,9 +91,9 @@
 							<button type="button" class="title" aria-pressed={it.key === picked}>{it.title}</button>
 						</span>
 					</td>
-					<td class="thread">
-						{#if thread}
-							<span class="cell"><ProjectGlyph project={thread} size={14} tinted /><span class="clip">{nameOf(thread)}</span></span>
+					<td class="project">
+						{#if project}
+							<span class="cell"><ProjectGlyph project={project} size={14} tinted /><span class="clip">{nameOf(project)}</span></span>
 						{/if}
 					</td>
 					<td class="due">{it.reminded ? it.reminded.label : it.kind === 'needs' ? it.meta : taskWhen(task)}</td>
@@ -127,7 +127,7 @@
 		font-size: var(--text-label);
 		line-height: 20px;
 	}
-	th.thread {
+	th.project {
 		width: 22%;
 	}
 	th.due {
@@ -245,7 +245,7 @@
 		white-space: nowrap;
 		cursor: pointer;
 	}
-	/* The thread's dot, which becomes the check while you point at the row. */
+	/* The project's dot, which becomes the check while you point at the row. */
 	.mk {
 		position: relative;
 		display: grid;

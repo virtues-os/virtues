@@ -205,8 +205,8 @@ export function usePageActions(
 
 /**
  * Put something in the phone top bar's title slot, beside the menu button:
- * where the open view lives, such as the threads a page is in. A chat's
- * thread goes there through `mobileLayout.chatChrome`. The result says
+ * where the open view lives, such as the projects a page is in. A chat's
+ * project goes there through `mobileLayout.chatChrome`. The result says
  * whether it is there: on the desktop, or outside a tab, `inBar` is false
  * and the component shows it in its own place.
  */

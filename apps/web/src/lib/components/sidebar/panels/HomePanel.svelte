@@ -8,17 +8,16 @@
 	 *
 	 * Doors first, then groups, and the order is the order of reach:
 	 *
-	 *   doors     Create, Inbox, Pages, Wiki, Bookmarks. The verb,
-	 *             then the places. Each place is one row that opens its
-	 *             overview; none of them lists its contents here. Search is
-	 *             not a door: it is the ⌘K palette, reached from anywhere.
-	 *             Pages carries a `+` on hover: the word is the list, the
-	 *             plus is the new one. Tasks and threads are in the Inbox.
+	 *   doors     New, Search, Inbox, Wiki. The verb, the way to anything,
+	 *             then the two places. Each place is one row that opens its
+	 *             overview; neither lists its contents here. Search opens
+	 *             the ⌘K palette. Tasks are in the Inbox, with their Table,
+	 *             Calendar and Map; pages are under Recents.
+	 *   Projects  every active project, in your order. A project row takes a
+	 *             dropped row or tab, which files it there.
 	 *   Pinned    what you chose to keep (Pin in a row's or tab's menu), in
 	 *             the order you pinned it. Hidden while empty.
-	 *   Threads   every active thread, in your order. A thread row takes a
-	 *             dropped row or tab, which files it there.
-	 *   Recent    chats in no thread and pages, blended by when they last
+	 *   Recents   chats in no project and pages, blended by when they last
 	 *             changed or you last opened them, newest first, as many as
 	 *             fit (sidebar/recents). Anything pinned is left out.
 	 *             When there are more, "See all" ends the list. One group:
@@ -54,11 +53,10 @@
 	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteChat, threadState, type PageSummary, type ProjectSummary } from '$lib/api/client';
+	import { deleteChat, projectState, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { newThreadDialog } from '$lib/stores/newThread.svelte';
-	import { newTaskDialog } from '$lib/stores/newTask.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
 	import { renameRef, ownedRef, untitled, isUntitled, identityOf } from '$lib/refs/identity.svelte';
 	import {
@@ -73,7 +71,9 @@
 	import { pinsStore } from '$lib/stores/pins.svelte';
 	import { pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
-	import { newPage as makePage, createMenuItems } from '$lib/utils/newActions';
+	import { createMenuItems } from '$lib/utils/newActions';
+	import { search } from '$lib/stores/search.svelte';
+	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -98,46 +98,46 @@
 
 	const projects = $derived(projectStore.projects);
 
-	// ── threads ────────────────────────────────────────────────────────────
-	// Every active thread, in your order (sort_order). One opens at a time to
-	// show what is in it, newest first. A thread row takes a dropped row or
-	// tab: a chat moves there (it lives in one thread), anything else is
-	// added, and dragged from another thread's rows it moves unless Alt is
-	// held. Threads move by drag or by Alt and an arrow.
-	const activeThreads = $derived(projects.filter((p) => threadState(p) === 'active'));
-	// While ⌘ is held, each of the first nine threads shows the number that
+	// ── projects ────────────────────────────────────────────────────────────
+	// Every active project, in your order (sort_order). One opens at a time to
+	// show what is in it, newest first. A project row takes a dropped row or
+	// tab: a chat moves there (it lives in one project), anything else is
+	// added, and dragged from another project's rows it moves unless Alt is
+	// held. Projects move by drag or by Alt and an arrow.
+	const activeProjects = $derived(projects.filter((p) => projectState(p) === 'active'));
+	// While ⌘ is held, each of the first nine projects shows the number that
 	// opens it (⌘1 to ⌘9, registered in the app layout): its name slides up
 	// and out, the number slides up and in.
 	const numbersShown = $derived(modifierHint.visible);
 	const modKey = isAppleKeyboard ? '⌘' : 'Ctrl ';
-	const THREAD_CHILDREN = 3;
-	function readOpenThread(): string | null {
+	const PROJECT_CHILDREN = 3;
+	function readOpenProject(): string | null {
 		try {
 			return localStorage.getItem('sidebar-open-thread');
 		} catch {
 			return null;
 		}
 	}
-	let openThreadId = $state<string | null>(readOpenThread());
-	/** The thread that was open before this one. Its rows stay in place while it folds shut. */
-	let closingThreadId = $state<string | null>(null);
-	function toggleThread(id: string) {
-		closingThreadId = openThreadId;
-		openThreadId = openThreadId === id ? null : id;
+	let openProjectId = $state<string | null>(readOpenProject());
+	/** The project that was open before this one. Its rows stay in place while it folds shut. */
+	let closingProjectId = $state<string | null>(null);
+	function toggleProject(id: string) {
+		closingProjectId = openProjectId;
+		openProjectId = openProjectId === id ? null : id;
 		try {
-			if (openThreadId) localStorage.setItem('sidebar-open-thread', openThreadId);
+			if (openProjectId) localStorage.setItem('sidebar-open-thread', openProjectId);
 			else localStorage.removeItem('sidebar-open-thread');
 		} catch {
 			// Not kept in a private window; the sidebar still works.
 		}
-		if (openThreadId) void projectStore.get(openThreadId).catch((e) => console.error('[HomePanel] thread load failed:', e));
+		if (openProjectId) void projectStore.get(openProjectId).catch((e) => console.error('[HomePanel] project load failed:', e));
 	}
 	$effect(() => {
-		const id = openThreadId;
+		const id = openProjectId;
 		if (id && !projectStore.getCached(id)) void projectStore.get(id).catch(() => {});
 	});
-	/** What an open thread shows: the things in it, most recent first. A chat is as recent as its last message. */
-	function threadChildren(id: string): { url: string; title: string; icon: string }[] {
+	/** What an open project shows: the things in it, most recent first. A chat is as recent as its last message. */
+	function projectChildren(id: string): { url: string; title: string; icon: string }[] {
 		const d = projectStore.getCached(id);
 		if (!d) return [];
 		const chats = new Map((d.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
@@ -153,15 +153,15 @@
 			})
 			.sort((a, b) => b.at.localeCompare(a.at));
 	}
-	let draggingThreadId = $state<string | null>(null);
-	let threadGap = $state<number | null>(null);
-	let threadsInner: HTMLDivElement | undefined = $state();
+	let draggingProjectId = $state<string | null>(null);
+	let projectGap = $state<number | null>(null);
+	let projectsInner: HTMLDivElement | undefined = $state();
 	// Where each row sat when the drag began. The rows part while you drag,
 	// so the gap is read against these places; reading it against the moving
 	// rows would chase the cursor.
 	let dragSlots: { top: number; height: number }[] = [];
 	function captureSlots() {
-		const inner = threadsInner;
+		const inner = projectsInner;
 		if (!inner) return void (dragSlots = []);
 		const box = inner.getBoundingClientRect();
 		dragSlots = [...inner.querySelectorAll<HTMLElement>(':scope > .row-slot')].map((el) => {
@@ -170,17 +170,17 @@
 		});
 	}
 	function gapAt(clientY: number): number {
-		const inner = threadsInner;
+		const inner = projectsInner;
 		if (!inner) return 0;
 		const y = clientY - inner.getBoundingClientRect().top + inner.scrollTop;
 		return dragSlots.filter((s) => s.top + s.height / 2 < y).length;
 	}
 	/** How far row `i` stands aside so the row in hand shows where it will land. */
 	function partShift(i: number): number {
-		if (draggingThreadId === null || threadGap === null || !dragSlots.length) return 0;
-		const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
+		if (draggingProjectId === null || projectGap === null || !dragSlots.length) return 0;
+		const from = activeProjects.findIndex((x) => x.id === draggingProjectId);
 		if (from < 0) return 0;
-		const to = from < threadGap ? threadGap - 1 : threadGap;
+		const to = from < projectGap ? projectGap - 1 : projectGap;
 		const h = (k: number) => dragSlots[k]?.height ?? 0;
 		if (i === from) {
 			let d = 0;
@@ -192,35 +192,35 @@
 		if (to <= i && i < from) return h(from);
 		return 0;
 	}
-	function dropThread(e: DragEvent) {
-		if (draggingThreadId === null) return;
+	function dropProject(e: DragEvent) {
+		if (draggingProjectId === null) return;
 		e.preventDefault();
-		const from = activeThreads.findIndex((x) => x.id === draggingThreadId);
-		const gap = threadGap;
-		draggingThreadId = null;
-		threadGap = null;
-		if (from >= 0 && gap !== null) moveThread(from, from < gap ? gap - 1 : gap);
+		const from = activeProjects.findIndex((x) => x.id === draggingProjectId);
+		const gap = projectGap;
+		draggingProjectId = null;
+		projectGap = null;
+		if (from >= 0 && gap !== null) moveProject(from, from < gap ? gap - 1 : gap);
 	}
-	let threadDropTarget = $state<string | null>(null);
-	/** A child row in the air: which thread it came from, so a drop elsewhere moves it. */
-	let childFrom: { thread: string; url: string } | null = null;
-	function moveThread(from: number, to: number) {
-		const ids = activeThreads.map((t) => t.id);
+	let projectDropTarget = $state<string | null>(null);
+	/** A child row in the air: which project it came from, so a drop elsewhere moves it. */
+	let childFrom: { project: string; url: string } | null = null;
+	function moveProject(from: number, to: number) {
+		const ids = activeProjects.map((t) => t.id);
 		if (from < 0 || from >= ids.length || to < 0 || to >= ids.length) return;
 		const [id] = ids.splice(from, 1);
 		ids.splice(to, 0, id);
-		projectStore.reorder(ids).catch(() => toast.error("Your server couldn't move that thread. Try again"));
+		projectStore.reorder(ids).catch(() => toast.error("Your server couldn't move that project. Try again"));
 	}
-	async function dropOnThread(e: DragEvent, t: ProjectSummary) {
-		threadDropTarget = null;
+	async function dropOnProject(e: DragEvent, t: ProjectSummary) {
+		projectDropTarget = null;
 		const url = droppedRefUrl(e);
 		if (!url) return;
 		e.preventDefault();
 		const from = childFrom;
 		childFrom = null;
 		await fileIntoProject(t, url);
-		if (from && from.thread !== t.id && from.url === url && !e.altKey && !url.startsWith('/chat/')) {
-			await projectStore.removeItem(from.thread, url).catch((err) => console.error('[HomePanel] move failed:', err));
+		if (from && from.project !== t.id && from.url === url && !e.altKey && !url.startsWith('/chat/')) {
+			await projectStore.removeItem(from.project, url).catch((err) => console.error('[HomePanel] move failed:', err));
 		}
 	}
 
@@ -346,7 +346,7 @@
 	// fold, because it says how you want the column to look.
 	type RecentFilter = 'all' | RecentKind;
 	const RECENT_FILTERS: { id: RecentFilter; label: string; plural: string; seeAll: () => void }[] = [
-		{ id: 'all', label: 'Everything', plural: 'things', seeAll: () => openAllChats() },
+		{ id: 'all', label: 'Everything', plural: 'things', seeAll: () => openRecents() },
 		{ id: 'chat', label: 'Chats', plural: 'chats', seeAll: () => openAllChats() },
 		{ id: 'page', label: 'Pages', plural: 'pages', seeAll: () => openPages() },
 	];
@@ -378,19 +378,13 @@
 	const recentsFiltered = $derived(
 		recentFilter === 'all' ? recents.filter((r) => r.kind !== 'skill') : recents.filter((r) => r.kind === recentFilter),
 	);
-	// The sidebar does not scroll. Recent shows as many whole rows as fit
-	// below the doors and threads, up to RECENTS_CAP, and "See all" takes a row
-	// when some are left out. A shorter window shows fewer recents.
+	// The sidebar does not scroll. Recents shows as many whole rows as fit
+	// below the doors and projects, up to RECENTS_CAP. A shorter window shows
+	// fewer, and the Recents row opens them all.
 	let recentZoneEl: HTMLDivElement | undefined = $state();
 	let recentRoom = $state(Infinity);
-	const recentFit = $derived.by(() => {
-		const all = Math.min(RECENTS_CAP, recentsFiltered.length);
-		if (recentRoom >= all) return all;
-		// "See all" stands where the last row would.
-		return Math.max(0, recentRoom - 1);
-	});
+	const recentFit = $derived(Math.min(RECENTS_CAP, recentsFiltered.length, recentRoom));
 	const recentsShown = $derived(recentsFiltered.slice(0, recentFit));
-	const recentsMore = $derived(recentsFiltered.length > recentFit);
 
 	/** Gap between two rows (UnifiedSidebar `.sidebar-expandable-inner`). */
 	const ROW_GAP_PX = 2;
@@ -408,14 +402,14 @@
 		};
 		const observer = new ResizeObserver(measure);
 		observer.observe(body);
-		// The doors and threads above Recent move it down when they grow, and
+		// The doors and projects above Recent move it down when they grow, and
 		// they share its parent. Recent's own rows change the parent's height
 		// too, but not where its rows start, so the count settles.
 		if (zone.parentElement) observer.observe(zone.parentElement);
 		measure();
 		return () => observer.disconnect();
 	});
-	const recentLabel = $derived(recentFilter === 'all' ? 'Recent' : `Recent ${filterDef.plural}`);
+	const recentLabel = $derived(recentFilter === 'all' ? 'Recents' : `Recent ${filterDef.plural}`);
 
 	function recentFilterMenu(): ContextMenuItem[] {
 		return RECENT_FILTERS.map((f) => ({
@@ -425,6 +419,10 @@
 			checked: recentFilter === f.id,
 			action: () => setRecentFilter(f.id),
 		}));
+	}
+
+	function openRecents() {
+		windowShellStore.openTabFromRoute('/recents', { label: 'Recents', focusExisting: true });
 	}
 
 	function openAllChats() {
@@ -562,8 +560,14 @@
 		const r = row.getBoundingClientRect();
 		contextMenu.show(
 			{ x: r.left, y: r.bottom },
-			createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label })),
-			{ anchor: { x: r.left, y: r.top, width: r.width, height: r.height }, placement: railed ? 'right-start' : 'bottom-start' },
+			createMenuItems((route, label) => windowShellStore.openTabFromRoute(route, { label }), undefined, { nouns: true }),
+			{
+				anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
+				placement: railed ? 'right-start' : 'bottom-start',
+				// As wide as the row it opens from, and on Chat, so Enter makes one.
+				fitAnchor: !railed,
+				focusFirst: true,
+			},
 		);
 		createShown = true;
 	}
@@ -572,52 +576,24 @@
 		windowShellStore.openTabFromRoute('/page', { label: 'Pages', focusExisting: true });
 	}
 
-	async function newPage(e: MouseEvent) {
-		e.preventDefault();
-		e.stopPropagation();
-		await makePage((route, label) => windowShellStore.openTabFromRoute(route, { label }));
-	}
-
 	function openInbox() {
 		windowShellStore.openTabFromRoute('/inbox', { label: 'Inbox', focusExisting: true });
-	}
-
-	function openTasks() {
-		windowShellStore.openTabFromRoute('/tasks', { label: 'Tasks', focusExisting: true });
 	}
 
 	function openWiki() {
 		windowShellStore.openTabFromRoute('/wiki', { label: 'Wiki', focusExisting: true });
 	}
 
-	function openBookmarks() {
-		windowShellStore.openTabFromRoute('/bookmarks', { label: 'Bookmarks', focusExisting: true });
-	}
-
 	/**
-	 * What each door does. Pages and Tasks carry a + on hover: the word
-	 * is the list, the plus is a new one. Neither the Inbox nor Tasks shows a
-	 * count: what is on their pages does not nag from the sidebar. The Wiki
-	 * opens its front page, whose links reach its sections.
+	 * What each door does. New opens its menu and Search the palette; the
+	 * Inbox and the Wiki open their front pages. No door shows a count: what
+	 * is on a page does not nag from the sidebar.
 	 */
-	const doorActions: Record<DoorId, { open: () => void; add?: { label: string; key?: string; run: (e: MouseEvent) => void } }> = {
+	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
 		'new-chat': { open: openCreateMenu },
-		pages: { open: openPages, add: { label: 'New page', key: 'mod+shift+n', run: newPage } },
+		search: { open: () => search.show(), key: 'mod+k' },
 		threads: { open: openInbox },
-		tasks: {
-			open: openTasks,
-			add: {
-				label: 'New task',
-				key: 'mod+shift+e',
-				run: (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					newTaskDialog.open();
-				},
-			},
-		},
 		wiki: { open: openWiki },
-		storage: { open: openBookmarks },
 	};
 
 	// ── arranging the doors ────────────────────────────────────────────────
@@ -736,7 +712,7 @@
 		await renameRef(r.url, title);
 	}
 
-	/** Chats, pages and threads own their names; nothing else here has one to change. */
+	/** Chats, pages and projects own their names; nothing else here has one to change. */
 	function canRename(url: string): boolean {
 		return !!ownedRef(url);
 	}
@@ -869,7 +845,7 @@
 		return unpin ? [...items, unpin] : items;
 	}
 
-	/** Alt and an arrow move a pin, as they move a thread. */
+	/** Alt and an arrow move a pin, as they move a project. */
 	function movePin(from: number, to: number) {
 		void pinsStore.reorder(from, to).catch(() => {
 			toast.error("Your server couldn't move that pin", { description: 'It is back where it was. Try again' });
@@ -885,8 +861,8 @@
 	function recentMenu(row: RecentRow): ContextMenuItem[] {
 		if (row.kind === 'chat') return chatMenu(row.session);
 		if (row.kind === 'page') return pageMenu(row.page);
-		if (row.kind === 'thread') {
-			return projectRowMenuItems(row.project, { rename: () => startRename(row.url, row.title, 'thread') });
+		if (row.kind === 'project') {
+			return projectRowMenuItems(row.project, { rename: () => startRename(row.url, row.title, 'project') });
 		}
 		return openMenuItems(row.url, row.title);
 	}
@@ -916,6 +892,7 @@
      across chats, pages and projects. -->
 <div
 	class="panel-doors"
+	class:making={createOpen}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -935,13 +912,12 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
 			class="panel-row panel-door drop-slot"
-			class:panel-row-has-actions={!!act.add && !railed}
 			class:drop-before={doorLine === index}
 			class:drop-after={doorLine === doors.length && index === doors.length - 1}
 			class:dragging={draggingDoorId === door.id}
 			class:stale-hover={staleHover}
 			class:open={door.id === 'new-chat' && createOpen}
-			role={door.id === 'new-chat' ? 'button' : 'link'}
+			role={door.id === 'new-chat' || door.id === 'search' ? 'button' : 'link'}
 			aria-haspopup={door.id === 'new-chat' ? 'menu' : undefined}
 			tabindex="0"
 			data-tip={railed ? door.label : undefined}
@@ -979,7 +955,7 @@
 					act.open();
 					return;
 				}
-				// The keyboard's drag, as on a thread.
+				// The keyboard's drag, as on a project.
 				if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
 					e.preventDefault();
 					const to = index + (e.key === 'ArrowUp' ? -1 : 1);
@@ -998,25 +974,21 @@
 		>
 			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
-			{#if act.add}
-				{@const add = act.add}
-				<span class="row-actions">
-					<button type="button" class="row-action" aria-label={add.label} data-tip={add.label} data-tip-key={add.key} onclick={add.run}>
-						<AtlasIcon name="plus" size={14} bare />
-					</button>
-				</span>
+			{#if act.key}
+				<span class="door-key" aria-hidden="true">{shortcuts.format(act.key)}</span>
 			{/if}
 		</div>
 		</div>
 	{/each}
 </div>
 
-<!-- A group's head: the label folds the group; the chevron says so on
-     approach and stays while the group is shut, because a folded group has
-     to be able to say so. Absence reads as missing data, not a decision.
-     A head given `open` is a place of its own: its label opens that page
-     and its chevron, a button of its own, folds the group. Threads is the
-     one such head, since the threads listed under it have no door. -->
+<!-- A group's head is a row, the size of the rows under it. Pressing it
+     folds the group; the chevron says so on approach and stays while the
+     group is shut, because a folded group has to be able to say so. Absence
+     reads as missing data, not a decision.
+     A head given `open` is a place of its own: the row opens that page and
+     its chevron, a button of its own, folds the group. Projects is the one
+     such head, since the projects listed under it have no door. -->
 {#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false, open?: () => void)}
 	<div class="group-head" class:folded={folded(id)} style={foldStyle(rows)}>
 		{#if open}
@@ -1034,10 +1006,13 @@
 					<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
 			</button>
+			<!-- The rest of the row opens the page too, for the pointer. The
+			     label is the one a keyboard reaches. -->
+			<button type="button" class="group-rest" tabindex="-1" aria-hidden="true" onclick={open}></button>
 		{:else}
 			<button
 				type="button"
-				class="group-label group-toggle"
+				class="group-label group-toggle group-whole"
 				aria-expanded={!folded(id)}
 				onclick={(e) => toggleGroup(id, e.currentTarget.parentElement as HTMLElement)}
 			>
@@ -1074,7 +1049,7 @@
      and says what kind of thing it is. -->
 {#snippet recentRow(row: RecentRow)}
 	{@const chatId = row.kind === 'chat' ? row.session.conversation_id : null}
-	{@const home = row.kind === 'chat' && row.session.thread_id ? projectStore.byId(row.session.thread_id) : undefined}
+	{@const home = row.kind === 'chat' && row.session.project_id ? projectStore.byId(row.session.project_id) : undefined}
 	<div
 		class="panel-row panel-row-has-actions"
 		class:active={activeRoute === row.url}
@@ -1167,8 +1142,195 @@
 	{/if}
 {/snippet}
 
+{#if activeProjects.length > 0}
+<!-- Projects: every active project, in your order. A row takes a dropped row
+     or tab; one project opens at a time to show what is in it. -->
+<div class="projects-zone" role="group" aria-label="Projects">
+	{@render groupHead('threads', 'Projects', Math.max(1, activeProjects.length), projectHeadActions, false, openProjects)}
+	<div class="sidebar-expandable fold projects-scroll" class:expanded={!folded('threads')}>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="sidebar-expandable-inner"
+			class:parting={draggingProjectId !== null && moving()}
+			bind:this={projectsInner}
+			ondragover={(e) => {
+				if (draggingProjectId === null) return;
+				e.preventDefault();
+				projectGap = gapAt(e.clientY);
+				if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+			}}
+			ondrop={dropProject}
+		>
+			{#each activeProjects as t, index (t.id)}
+				{@const open = openProjectId === t.id}
+				{@const shift = partShift(index)}
+				<div class="row-slot" animate:rowFlip style:transform={shift ? `translateY(${shift}px)` : null}>
+					<!-- In the rail a project is its tile: no hover controls, which
+					     would sit over the tile and take its hover and click. -->
+					<div
+						class="panel-row project-row"
+						class:panel-row-has-actions={!railed}
+						class:active={activeRoute === `/project/${t.id}`}
+						class:drop-target={projectDropTarget === t.id || dndManager.projectTarget === t.id}
+						class:dragging={draggingProjectId === t.id}
+						class:stale-hover={staleHover}
+						{...{ [PROJECT_DROP_ATTR]: t.id }}
+						role="link"
+						tabindex="0"
+						data-tip={t.name}
+						data-tip-clipped={railed ? undefined : true}
+						data-tip-side="right"
+						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+						draggable="true"
+						ondragstart={(e) => {
+							liftRow(e);
+							captureSlots();
+							draggingProjectId = t.id;
+							if (e.dataTransfer) {
+								e.dataTransfer.setData('text/plain', t.name);
+								e.dataTransfer.effectAllowed = 'move';
+							}
+							setMentionDrag(e, `/project/${t.id}`, t.name);
+						}}
+						ondragend={() => {
+							draggingProjectId = null;
+							projectGap = null;
+							endDrag();
+						}}
+						ondragover={(e) => {
+							// A project in hand is placed by the list around it.
+							if (draggingProjectId !== null) return;
+							if (isRefDrag(e)) {
+								e.preventDefault();
+								projectDropTarget = t.id;
+								if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'link';
+							}
+						}}
+						ondragleave={() => {
+							if (projectDropTarget === t.id) projectDropTarget = null;
+						}}
+						ondrop={(e) => {
+							if (draggingProjectId !== null) return;
+							void dropOnProject(e, t);
+						}}
+						onclick={(e) => openFromRow(e, `/project/${t.id}`, t.name, () => openProject(t))}
+						{@attach prefetchOnHover(`/project/${t.id}`)}
+						onkeydown={(e) => {
+							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+								e.preventDefault();
+								openProject(t);
+							} else if (e.key === 'ArrowRight' && !open) {
+								toggleProject(t.id);
+							} else if (e.key === 'ArrowLeft' && open) {
+								toggleProject(t.id);
+							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+								e.preventDefault();
+								const row = e.currentTarget as HTMLElement;
+								moveProject(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+								void tick().then(() => row.focus());
+							}
+						}}
+						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/project/${t.id}`, t.name, 'project') }))}
+					>
+						<!-- The tile stands where a door's glyph does. Under the
+						     pointer, or with the keyboard on it, the chevron that
+						     opens the project takes its place. -->
+						<span class="project-lead">
+							<span class="project-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
+							<button
+								type="button"
+								class="project-chev"
+								aria-expanded={open}
+								aria-label={open ? `Close ${t.name}` : `Open ${t.name}`}
+								onclick={(e) => {
+									e.stopPropagation();
+									toggleProject(t.id);
+								}}
+							>
+								<svg width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true" class:turned={open}>
+									<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+								</svg>
+							</button>
+						</span>
+						{#if index < 9 && renaming?.url !== `/project/${t.id}`}
+							<span class="panel-row-text project-name" class:flipping={numbersShown} data-tip-text>
+								<span class="project-name-text">{t.name}</span>
+								<span class="project-name-key" aria-hidden="true">{modKey}{index + 1}</span>
+							</span>
+						{:else}
+							{@render rowTitle(`/project/${t.id}`, t.name, false)}
+						{/if}
+						<span class="row-actions">
+							<button
+								type="button"
+								class="row-action"
+								aria-label="More"
+								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/project/${t.id}`, t.name, 'project') }))}
+							>
+								<AtlasIcon name="more" size={14} bare />
+							</button>
+						</span>
+					</div>
+					<!-- A project opens and shuts as a group does (.fold). A shut
+					     project's rows are out of reach, and only the open project
+					     and the one folding shut have rows at all. -->
+					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(PROJECT_CHILDREN + 1)}>
+						<div class="sidebar-expandable-inner">
+					{#if open || closingProjectId === t.id}
+						{@const kids = projectChildren(t.id)}
+						<div class="project-kids" role="group" aria-label={`In ${t.name}`}>
+							{#each kids.slice(0, PROJECT_CHILDREN) as kid (kid.url)}
+								<div
+									class="panel-row project-kid"
+									class:active={activeRoute === kid.url}
+									role="link"
+									tabindex="0"
+									data-tip={kid.title}
+									data-tip-clipped
+									data-tip-side="right"
+									draggable="true"
+									ondragstart={(e) => {
+										liftRow(e);
+										childFrom = { project: t.id, url: kid.url };
+										startRefDrag(e, kid.url, kid.title);
+										setMentionDrag(e, kid.url, kid.title);
+										if (e.dataTransfer) e.dataTransfer.effectAllowed = 'all';
+									}}
+									ondragend={() => {
+										childFrom = null;
+										endDrag();
+									}}
+									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true }))}
+									{@attach prefetchOnHover(kid.url)}
+									onkeydown={(e) => {
+										if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+											e.preventDefault();
+											windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true });
+										}
+									}}
+								>
+									<Icon icon={kid.icon} width="14" />
+									<span class="panel-row-text" data-tip-text>{kid.title}</span>
+								</div>
+							{/each}
+							{#if kids.length === 0}
+								<div class="panel-row panel-empty project-kid">Nothing in it yet</div>
+							{:else if kids.length > PROJECT_CHILDREN}
+								<button type="button" class="panel-row panel-more project-kid" onclick={() => openProject(t)}>See all</button>
+							{/if}
+						</div>
+					{/if}
+						</div>
+					</div>
+				</div>
+			{/each}
+		</div>
+	</div>
+</div>
+{/if}
+
 {#if pinsStore.pins.length > 0}
-<!-- Pinned: what you chose to keep, above the threads. -->
+<!-- Pinned: what you chose to keep, under your projects. -->
 <div class="pinned-zone" role="group" aria-label="Pinned">
 	{@render groupHead('pinned', 'Pinned', pinsStore.pins.length)}
 	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pinsStore.pins.length)}>
@@ -1217,202 +1379,15 @@
 </div>
 {/if}
 
-{#if activeThreads.length > 0}
-<!-- Threads: every active thread, in your order. A row takes a dropped row
-     or tab; one thread opens at a time to show what is in it. -->
-<div class="threads-zone" role="group" aria-label="Threads">
-	{@render groupHead('threads', 'Threads', Math.max(1, activeThreads.length), threadHeadActions, false, openProjects)}
-	<div class="sidebar-expandable fold threads-scroll" class:expanded={!folded('threads')}>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="sidebar-expandable-inner"
-			class:parting={draggingThreadId !== null && moving()}
-			bind:this={threadsInner}
-			ondragover={(e) => {
-				if (draggingThreadId === null) return;
-				e.preventDefault();
-				threadGap = gapAt(e.clientY);
-				if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-			}}
-			ondrop={dropThread}
-		>
-			{#each activeThreads as t, index (t.id)}
-				{@const open = openThreadId === t.id}
-				{@const shift = partShift(index)}
-				<div class="row-slot" animate:rowFlip style:transform={shift ? `translateY(${shift}px)` : null}>
-					<!-- In the rail a thread is its tile: no hover controls, which
-					     would sit over the tile and take its hover and click. -->
-					<div
-						class="panel-row thread-row"
-						class:panel-row-has-actions={!railed}
-						class:active={activeRoute === `/thread/${t.id}`}
-						class:drop-target={threadDropTarget === t.id || dndManager.projectTarget === t.id}
-						class:dragging={draggingThreadId === t.id}
-						class:stale-hover={staleHover}
-						{...{ [PROJECT_DROP_ATTR]: t.id }}
-						role="link"
-						tabindex="0"
-						data-tip={t.name}
-						data-tip-clipped={railed ? undefined : true}
-						data-tip-side="right"
-						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-						draggable="true"
-						ondragstart={(e) => {
-							liftRow(e);
-							captureSlots();
-							draggingThreadId = t.id;
-							if (e.dataTransfer) {
-								e.dataTransfer.setData('text/plain', t.name);
-								e.dataTransfer.effectAllowed = 'move';
-							}
-							setMentionDrag(e, `/thread/${t.id}`, t.name);
-						}}
-						ondragend={() => {
-							draggingThreadId = null;
-							threadGap = null;
-							endDrag();
-						}}
-						ondragover={(e) => {
-							// A thread in hand is placed by the list around it.
-							if (draggingThreadId !== null) return;
-							if (isRefDrag(e)) {
-								e.preventDefault();
-								threadDropTarget = t.id;
-								if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'link';
-							}
-						}}
-						ondragleave={() => {
-							if (threadDropTarget === t.id) threadDropTarget = null;
-						}}
-						ondrop={(e) => {
-							if (draggingThreadId !== null) return;
-							void dropOnThread(e, t);
-						}}
-						onclick={(e) => openFromRow(e, `/thread/${t.id}`, t.name, () => openProject(t))}
-						{@attach prefetchOnHover(`/thread/${t.id}`)}
-						onkeydown={(e) => {
-							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-								e.preventDefault();
-								openProject(t);
-							} else if (e.key === 'ArrowRight' && !open) {
-								toggleThread(t.id);
-							} else if (e.key === 'ArrowLeft' && open) {
-								toggleThread(t.id);
-							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-								e.preventDefault();
-								const row = e.currentTarget as HTMLElement;
-								moveThread(index, index + (e.key === 'ArrowUp' ? -1 : 1));
-								void tick().then(() => row.focus());
-							}
-						}}
-						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
-					>
-						<!-- The tile stands where a door's glyph does. Under the
-						     pointer, or with the keyboard on it, the chevron that
-						     opens the thread takes its place. -->
-						<span class="thread-lead">
-							<span class="thread-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
-							<button
-								type="button"
-								class="thread-chev"
-								aria-expanded={open}
-								aria-label={open ? `Close ${t.name}` : `Open ${t.name}`}
-								onclick={(e) => {
-									e.stopPropagation();
-									toggleThread(t.id);
-								}}
-							>
-								<svg width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true" class:turned={open}>
-									<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-								</svg>
-							</button>
-						</span>
-						{#if index < 9 && renaming?.url !== `/thread/${t.id}`}
-							<span class="panel-row-text thread-name" class:flipping={numbersShown} data-tip-text>
-								<span class="thread-name-text">{t.name}</span>
-								<span class="thread-name-key" aria-hidden="true">{modKey}{index + 1}</span>
-							</span>
-						{:else}
-							{@render rowTitle(`/thread/${t.id}`, t.name, false)}
-						{/if}
-						<span class="row-actions">
-							<button
-								type="button"
-								class="row-action"
-								aria-label="More"
-								onclick={(e) => showMenuFromButton(e, projectRowMenuItems(t, { rename: () => startRename(`/thread/${t.id}`, t.name, 'thread') }))}
-							>
-								<AtlasIcon name="more" size={14} bare />
-							</button>
-						</span>
-					</div>
-					<!-- A thread opens and shuts as a group does (.fold). A shut
-					     thread's rows are out of reach, and only the open thread
-					     and the one folding shut have rows at all. -->
-					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(THREAD_CHILDREN + 1)}>
-						<div class="sidebar-expandable-inner">
-					{#if open || closingThreadId === t.id}
-						{@const kids = threadChildren(t.id)}
-						<div class="thread-kids" role="group" aria-label={`In ${t.name}`}>
-							{#each kids.slice(0, THREAD_CHILDREN) as kid (kid.url)}
-								<div
-									class="panel-row thread-kid"
-									class:active={activeRoute === kid.url}
-									role="link"
-									tabindex="0"
-									data-tip={kid.title}
-									data-tip-clipped
-									data-tip-side="right"
-									draggable="true"
-									ondragstart={(e) => {
-										liftRow(e);
-										childFrom = { thread: t.id, url: kid.url };
-										startRefDrag(e, kid.url, kid.title);
-										setMentionDrag(e, kid.url, kid.title);
-										if (e.dataTransfer) e.dataTransfer.effectAllowed = 'all';
-									}}
-									ondragend={() => {
-										childFrom = null;
-										endDrag();
-									}}
-									onclick={(e) => openFromRow(e, kid.url, kid.title, () => windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true }))}
-									{@attach prefetchOnHover(kid.url)}
-									onkeydown={(e) => {
-										if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-											e.preventDefault();
-											windowShellStore.openTabFromRoute(kid.url, { label: kid.title, focusExisting: true });
-										}
-									}}
-								>
-									<Icon icon={kid.icon} width="14" />
-									<span class="panel-row-text" data-tip-text>{kid.title}</span>
-								</div>
-							{/each}
-							{#if kids.length === 0}
-								<div class="panel-row panel-empty thread-kid">Nothing in it yet</div>
-							{:else if kids.length > THREAD_CHILDREN}
-								<button type="button" class="panel-row panel-more thread-kid" onclick={() => openProject(t)}>See all</button>
-							{/if}
-						</div>
-					{/if}
-						</div>
-					</div>
-				</div>
-			{/each}
-		</div>
-	</div>
-</div>
-{/if}
-
-{#snippet threadHeadActions()}
-	<button type="button" class="row-action" aria-label="New thread" data-tip="New thread" onclick={() => newThreadDialog.open()}>
+{#snippet projectHeadActions()}
+	<button type="button" class="row-action" aria-label="New project" data-tip="New project" onclick={() => newProjectDialog.open()}>
 		<AtlasIcon name="plus" size={14} bare />
 	</button>
 {/snippet}
 
 {#if recents.length > 0}
 <div class="recent-zone" inert={railed} bind:this={recentZoneEl}>
-	{@render groupHead('recent', recentLabel, Math.max(1, recentsShown.length), recentHeadActions, recentFilter !== 'all')}
+	{@render groupHead('recent', recentLabel, Math.max(1, recentsShown.length), recentHeadActions, recentFilter !== 'all', () => filterDef.seeAll())}
 	<div class="sidebar-expandable fold" class:expanded={!folded('recent')} style={foldStyle(recentsShown.length)}>
 		<div class="sidebar-expandable-inner">
 			{#if recentsShown.length === 0}
@@ -1425,35 +1400,30 @@
 			{/each}
 		</div>
 	</div>
-	<!-- Hidden while Recent is folded: "See all" under a closed heading would
-	     point at nothing on screen. -->
-	{#if recentsMore && !folded('recent')}
-		<button type="button" class="panel-row panel-more" onclick={() => filterDef.seeAll()}>See all</button>
-	{/if}
 </div>
 {/if}
 
 <div bind:this={spacerEl} class="fold-spacer" style="height: {foldSpacer}px" aria-hidden="true"></div>
 
 <style>
-	/* Threads: the tile in the thread's color, a chevron that opens it, and
+	/* Projects: the tile in the project's color, a chevron that opens it, and
 	   its contents indented under it. The section scrolls on its own so
 	   Recent keeps its room. The scroll is on the inner box, with its rows
 	   at the top: a fold pins its rows to the bottom of the clip, so a height
 	   limit on the fold itself cut the first rows off above the label. The
 	   limit and the alignment hold while folded too, or the box changes size
 	   on the fold's first frame and the rows jump instead of folding. */
-	.threads-scroll > :global(.sidebar-expandable-inner) {
+	.projects-scroll > :global(.sidebar-expandable-inner) {
 		justify-content: flex-start;
 		max-height: 40vh;
 		overflow-y: hidden;
 	}
-	.threads-scroll.expanded > :global(.sidebar-expandable-inner) {
+	.projects-scroll.expanded > :global(.sidebar-expandable-inner) {
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		scrollbar-width: thin;
 	}
-	.thread-lead {
+	.project-lead {
 		position: relative;
 		display: grid;
 		place-items: center;
@@ -1461,7 +1431,7 @@
 		width: 16px;
 		height: 16px;
 	}
-	.thread-tile {
+	.project-tile {
 		display: grid;
 		place-items: center;
 		width: 16px;
@@ -1471,7 +1441,7 @@
 		color: var(--tile);
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
-	.thread-chev {
+	.project-chev {
 		position: absolute;
 		inset: 0;
 		display: grid;
@@ -1485,98 +1455,113 @@
 		opacity: 0;
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
-	.thread-chev svg {
+	.project-chev svg {
 		transform: rotate(-90deg);
 		transition: transform var(--motion-hover-out) var(--ease-premium);
 	}
-	.thread-chev svg.turned {
+	.project-chev svg.turned {
 		transform: none;
 	}
-	/* In the rail a thread is its glyph alone, in the rail's grey and as
+	/* In the rail a project is its glyph alone, in the rail's grey and as
 	   large as a door's: no colored tile. The color comes back as the
 	   sidebar opens. */
-	:global(.sidebar-column.railed) .thread-tile {
+	:global(.sidebar-column.railed) .project-tile {
 		background: transparent;
 		color: inherit;
 	}
-	:global(.sidebar-column.railed) .thread-tile :global(svg) {
+	:global(.sidebar-column.railed) .project-tile :global(svg) {
 		width: 16px;
 		height: 16px;
 	}
-	/* The swap, in the open sidebar only: the rail has no room to open a thread. */
-	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-tile,
-	:global(.sidebar-column:not(.railed)) .thread-row:has(.thread-chev:focus-visible) .thread-tile {
+	/* The swap, in the open sidebar only: the rail has no room to open a project. */
+	:global(.sidebar-column:not(.railed)) .project-row:not(.stale-hover):hover .project-tile,
+	:global(.sidebar-column:not(.railed)) .project-row:has(.project-chev:focus-visible) .project-tile {
 		opacity: 0;
 	}
-	:global(.sidebar-column:not(.railed)) .thread-row:not(.stale-hover):hover .thread-chev,
-	:global(.sidebar-column:not(.railed)) .thread-chev:focus-visible {
+	:global(.sidebar-column:not(.railed)) .project-row:not(.stale-hover):hover .project-chev,
+	:global(.sidebar-column:not(.railed)) .project-chev:focus-visible {
 		opacity: 1;
 	}
-	.thread-chev:hover {
+	.project-chev:hover {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
-	/* What is in an open thread starts under the thread's name. */
+	/* What is in an open project starts under the project's name. */
 	/* The name and its number share one line; holding ⌘ swaps them. */
-	.thread-name {
+	.project-name {
 		position: relative;
 		overflow: hidden;
 	}
-	.thread-name-text,
-	.thread-name-key {
+	.project-name-text,
+	.project-name-key {
 		display: block;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		transition: transform var(--motion-state) var(--ease-premium);
 	}
-	.thread-name-key {
+	.project-name-key {
 		position: absolute;
 		inset: 0;
 		transform: translateY(100%);
 		color: var(--color-foreground-muted);
 	}
-	.thread-name.flipping .thread-name-text {
+	.project-name.flipping .project-name-text {
 		transform: translateY(-100%);
 	}
-	.thread-name.flipping .thread-name-key {
+	.project-name.flipping .project-name-key {
 		transform: translateY(0);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.thread-name-text,
-		.thread-name-key {
+		.project-name-text,
+		.project-name-key {
 			transition: none;
 		}
 	}
-	.thread-kids {
+	.project-kids {
 		padding-left: calc(16px + var(--sidebar-interactive-gap));
 	}
-	.thread-kid {
+	.project-kid {
 		color: var(--color-foreground-muted);
 	}
-	.thread-kid :global(svg) {
+	.project-kid :global(svg) {
 		flex: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.thread-tile,
-		.thread-chev,
-		.thread-chev svg {
+		.project-tile,
+		.project-chev,
+		.project-chev svg {
 			transition: none;
 		}
 	}
-	/* Sentence case, no tracking — design.md forbids uppercase with wide
-	   tracking as something that "signals considered while doing no work". A
-	   group is told from its rows by being SMALLER and quieter, by the air
-	   above it, and by the hand-drawn rule that runs on from its label. */
+	/* A group's head is a row: the height, corner and type size of the rows
+	   under it, so the pointer meets the same target on a head as on an item.
+	   It is told from its rows by quieter ink and the air above it. Sentence
+	   case, no tracking: design.md forbids uppercase with wide tracking. */
 	.group-head {
 		display: flex;
 		align-items: center;
-		/* More air above the label than below it, so it reads as the head of
+		height: var(--sidebar-interactive-height);
+		/* More air above the head than below it, so it reads as the head of
 		   the rows under it and not the tail of the ones above. */
-		height: 22px;
-		margin-top: 16px;
+		margin-top: 12px;
 		padding-right: var(--row-action-inset);
+		border-radius: var(--sidebar-interactive-radius);
+		color: var(--color-foreground-subtle);
 		user-select: none;
+		-webkit-user-select: none;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	/* The ink comes up a step under the pointer and for the keyboard, and
+	   stays quieter than a row's. A click leaves no mark once the pointer
+	   has gone. */
+	.group-head:hover,
+	.group-head:has(:focus-visible) {
+		color: var(--color-foreground-muted);
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.group-label {
@@ -1584,25 +1569,37 @@
 		align-items: center;
 		gap: 6px;
 		height: 100%;
-		padding: 0 0 0 10px;
+		/* 8px, the row's own inset, so a label starts where its rows do. */
+		padding: 0 0 0 8px;
 		border: none;
 		background: none;
 		cursor: pointer;
-		font-size: 12px;
-		color: var(--color-foreground-subtle);
+		font-size: var(--chrome-label-font-size);
+		color: inherit;
 		border-radius: var(--sidebar-interactive-radius);
-		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.group-label:hover {
-		color: var(--color-foreground-muted);
+	/* A head that only folds is one button the width of the row. */
+	.group-whole {
+		flex: 1;
+		min-width: 0;
 	}
 
-	/* A head whose label opens a page folds from its chevron alone, which
+	/* A head whose row opens a page folds from its chevron alone, which
 	   sits right after the label. */
 	.group-fold {
-		padding: 0 4px;
-		margin-left: 2px;
+		padding: 0 6px;
+		margin-left: 0;
+	}
+
+	.group-rest {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: none;
+		background: none;
+		cursor: pointer;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,
@@ -1737,15 +1734,41 @@
 		flex: none;
 	}
 
-	/* Create is an action, the doors after it are places: 12px more air
-	   below it. In the rail a short rule stands in that air, and another
-	   in the 16px the threads' folded label leaves above them. */
-	.create-slot {
-		margin-bottom: 12px;
+	/* While the New menu is open the rest of the sidebar steps back, so the
+	   four kinds are the only sharp thing in the column. The fade does the
+	   work; the blur is slight, since this is a menu and not the search
+	   palette. */
+	.panel-doors .door-slot,
+	.projects-zone,
+	.pinned-zone,
+	.recent-zone {
+		transition:
+			opacity var(--motion-exit) var(--ease-premium),
+			filter var(--motion-exit) var(--ease-premium);
+	}
+
+	.panel-doors.making .door-slot:not(.create-slot),
+	.panel-doors.making ~ :is(.projects-zone, .pinned-zone, .recent-zone) {
+		opacity: 0.42;
+		filter: blur(1px);
+		transition-duration: var(--motion-enter);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.panel-doors .door-slot,
+		.projects-zone,
+		.pinned-zone,
+		.recent-zone {
+			transition: none;
+		}
+		.panel-doors.making .door-slot:not(.create-slot),
+		.panel-doors.making ~ :is(.projects-zone, .pinned-zone, .recent-zone) {
+			filter: none;
+		}
 	}
 
 	.create-slot,
-	.threads-zone,
+	.projects-zone,
 	.pinned-zone {
 		position: relative;
 	}
@@ -1757,7 +1780,8 @@
 		flex: none;
 	}
 
-	:global(.sidebar-column.railed) :is(.create-slot, .pinned-zone, .threads-zone)::before {
+	/* In the rail a short rule stands in the air above Pinned and Projects. */
+	:global(.sidebar-column.railed) :is(.pinned-zone, .projects-zone)::before {
 		content: "";
 		position: absolute;
 		top: -10px;
@@ -1767,8 +1791,22 @@
 		background: var(--sidebar-rule);
 	}
 
-	:global(.sidebar-column.railed) .create-slot::before {
-		top: calc(100% + 7px);
+	/* A door's key command, shown under the pointer. */
+	.door-key {
+		margin-left: auto;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-subtle);
+		opacity: 0;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.panel-row:hover .door-key {
+		opacity: 1;
+		transition-duration: var(--motion-hover-in);
+	}
+
+	:global(.sidebar-column.railed) .door-key {
+		display: none;
 	}
 
 	.panel-row {
@@ -1802,12 +1840,18 @@
 	}
 
 	/* Under the pointer a row's ink comes up to full and its icon fills in
-	   (AtlasIcon's `fillable`); the row you are on keeps it filled. There is
-	   no fill on the row itself: a box appearing on each row looked boxy,
-	   most of all in the narrow rail, where the icon is all there is. */
+	   (AtlasIcon's `fillable`); the row you are on keeps it filled. */
 	.panel-row:not(.stale-hover):hover {
 		color: var(--sidebar-ink-strong);
 		transition-duration: var(--motion-hover-in);
+	}
+
+	/* The open sidebar also fills the row under the pointer, heads and items
+	   alike, so the whole row reads as the target. The rail takes no fill: a
+	   box behind a lone icon looked boxy there. */
+	:global(.sidebar-column:not(.railed)) .panel-row:not(.stale-hover):not(.active):hover,
+	:global(.sidebar-column:not(.railed)) .group-head:hover {
+		background: var(--hover-bg);
 	}
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
@@ -1835,7 +1879,7 @@
 		transition-duration: var(--motion-press);
 	}
 
-	/* A thread with something held over it: the row takes the drop
+	/* A project with something held over it: the row takes the drop
 	   tint, the same one a pane shows for a tab it will take. It outranks
 	   the active row's fill, which would otherwise hide it. */
 	.panel-row.drop-target,
@@ -1844,7 +1888,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* Where a dragged door or thread will land: a line in the gap above or
+	/* Where a dragged door or project will land: a line in the gap above or
 	   below the row it is over. It is drawn inside the row, along its top or
 	   bottom edge, because a fold clips anything outside its rows. Both lines
 	   are always there, at zero opacity, so they fade. */
@@ -1873,7 +1917,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* While a thread is in hand the other rows part to show where it will
+	/* While a project is in hand the other rows part to show where it will
 	   land, and the row in hand, dimmed, moves into that place. */
 	.parting > .row-slot {
 		transition: transform var(--motion-state) var(--ease-premium);

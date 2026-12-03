@@ -94,9 +94,9 @@ pub const WIKI_ARTICLE_PREFIX: &str = "article";
 // which is all any caller does.
 pub const CHAPTER_PREFIX: &str = "chapter";
 
-// Things (wiki_things): what goes on in a life and the person named. The
-// prefix is the subject kind, which is how `api/subjects.rs` finds a subject
-// from an id.
+// Things (wiki_objects): what goes on in a life and the person named.
+// `api/subjects.rs` finds a subject from an id by this prefix; the subject's
+// kind word is `object`.
 pub const THING_PREFIX: &str = "thing";
 
 // Sidebar pins (user's globally-pinned URLs)
@@ -105,13 +105,13 @@ pub const PIN_PREFIX: &str = "pin";
 // Tasks (the shared to-do list, app_tasks)
 pub const TASK_PREFIX: &str = "task";
 
-// Threads
+// Projects
 //
-// The VALUE is "nb" from when threads were notebooks: every existing thread id,
+// The VALUE is "nb" from when projects were notebooks: every existing project id,
 // pin and member row carries it, and rewriting ids across foreign keys and
-// stored JSON on live boxes is not worth a cosmetic letter. New threads mint
+// stored JSON on live boxes is not worth a cosmetic letter. New projects mint
 // `nb_…` too, so there is one id shape.
-pub const THREAD_PREFIX: &str = "nb";
+pub const PROJECT_PREFIX: &str = "nb";
 
 // Document annotations (highlights + margin notes on drive files)
 pub const ANNOTATION_PREFIX: &str = "anno";

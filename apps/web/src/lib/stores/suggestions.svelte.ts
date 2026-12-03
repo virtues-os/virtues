@@ -1,11 +1,11 @@
 /**
  * Suggestions from your server, for the Inbox's Triage section. Each is one
- * change, most of them for one thread; accepting does it, and "Not now" sets
+ * change, most of them for one project; accepting does it, and "Not now" sets
  * it aside for good. The server's gate decides what is suggested
  * (`api::suggestions`).
  */
 import { toast } from 'svelte-sonner';
-import { acceptSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
+import { acceptSuggestion, answerSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
 import { projectStore } from '$lib/stores/project.svelte';
 
 class SuggestionsStore {
@@ -31,11 +31,28 @@ class SuggestionsStore {
 		try {
 			await acceptSuggestion(s.id);
 			if (s.kind !== 'task') void projectStore.load();
-			toast(DONE[s.kind], { description: s.thread_name ?? undefined });
+			toast(DONE[s.kind], { description: s.project_name ?? undefined });
 		} catch (e) {
 			console.error('[suggestions] accept failed:', e);
 			this.putBack(s, before);
 			toast.error("Your server couldn't do that", { description: 'The suggestion is still here. Try again' });
+		}
+	}
+
+	/**
+	 * Answer a question about a name: who it means, or null for someone else.
+	 * The question leaves at once and comes back if the save fails.
+	 */
+	async answer(s: Suggestion, personId: string | null): Promise<void> {
+		const before = this.items;
+		this.items = before.filter((x) => x.id !== s.id);
+		try {
+			await answerSuggestion(s.id, personId);
+			toast(personId ? 'Your server will remember who that is' : 'Your server won\'t ask about this again');
+		} catch (e) {
+			console.error('[suggestions] answer failed:', e);
+			this.putBack(s, before);
+			toast.error("Your server couldn't save that", { description: 'The question is still here. Try again' });
 		}
 	}
 
@@ -66,8 +83,9 @@ class SuggestionsStore {
 /** What the toast says once a suggestion is done. */
 const DONE: Record<Suggestion['kind'], string> = {
 	task: 'Task added',
-	file: 'Filed in the thread',
-	archive: 'Thread archived',
+	file: 'Filed in the project',
+	archive: 'Project archived',
+	who: 'Saved',
 };
 
 export const suggestionsStore = new SuggestionsStore();

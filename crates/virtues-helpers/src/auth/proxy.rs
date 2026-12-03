@@ -90,9 +90,9 @@ pub struct ProxyExchangeResponse {
 /// exchange before responding to us.
 ///
 /// `api_key` is the box's Virtues key, sent as `X-Virtues-Api-Key` so the
-/// proxy can tell which box is asking. Optional today: the proxy accepts calls
-/// without it while boxes upgrade, and logs them; it flips to required once
-/// the fleet has moved. `None` on an unlinked box is an ordinary state.
+/// proxy can tell which box is asking. The proxy requires it: a connect this
+/// box registered needs this box's key, and any other connect needs a key
+/// the proxy issued. Without one the proxy answers 401 with `missing_key`.
 pub async fn proxy_exchange(
     source_id: &str,
     exchange_token: &str,

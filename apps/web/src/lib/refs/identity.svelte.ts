@@ -10,7 +10,7 @@
  * its own name rather than whatever the pointer last saw.
  *
  * Writes go to the thing. Renaming or re-iconing from a tab renames or
- * re-icons the chat, page or thread itself. What has no record behind it (an
+ * re-icons the chat, page or project itself. What has no record behind it (an
  * external URL, an app screen) has nothing to write to.
  */
 
@@ -22,7 +22,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
-import { threadIcon } from '$lib/threads/icon.svelte';
+import { projectIcon } from '$lib/projects/icon.svelte';
 import { renameBrowsing, renameConversation } from '$lib/conversations/api';
 
 export interface Identity {
@@ -34,12 +34,12 @@ export interface Identity {
 
 /**
  * The kinds whose name lives on their own record and can be renamed in place.
- * A chat, page or thread also has its own icon and color; a conversation
+ * A chat, page or project also has its own icon and color; a conversation
  * only has a name.
  */
-export type OwnedKind = 'chat' | 'page' | 'thread' | 'conversation' | 'browsing';
+export type OwnedKind = 'chat' | 'page' | 'project' | 'conversation' | 'browsing';
 
-const OWNED_KINDS: readonly OwnedKind[] = ['chat', 'page', 'thread', 'conversation', 'browsing'];
+const OWNED_KINDS: readonly OwnedKind[] = ['chat', 'page', 'project', 'conversation', 'browsing'];
 
 export function ownedRef(url: string): { kind: OwnedKind; id: string } | null {
 	const ref = parseRef(url);
@@ -54,7 +54,7 @@ export function ownedRef(url: string): { kind: OwnedKind; id: string } | null {
 export function untitled(kind: string): string {
 	if (kind === 'chat') return 'New chat';
 	if (kind === 'page') return 'Untitled page';
-	if (kind === 'thread') return 'Untitled thread';
+	if (kind === 'project') return 'Untitled project';
 	if (kind === 'conversation') return 'Conversation';
 	if (kind === 'browsing') return 'Browsing';
 	return 'Untitled';
@@ -79,9 +79,9 @@ function storeIdentity(url: string): Identity | null {
 	} else if (owned?.kind === 'page') {
 		const p = pagesStore.pages.find((x) => x.id === owned.id);
 		if (p) return { kind: 'page', title: p.title?.trim() || untitled('page'), icon: p.icon, color: p.icon_color };
-	} else if (owned?.kind === 'thread') {
+	} else if (owned?.kind === 'project') {
 		const p = projectStore.projects.find((x) => x.id === owned.id);
-		if (p) return { kind: 'thread', title: p.name?.trim() || untitled('thread'), icon: threadIcon(p), color: p.accent_color ?? null };
+		if (p) return { kind: 'project', title: p.name?.trim() || untitled('project'), icon: projectIcon(p), color: p.accent_color ?? null };
 	}
 	return null;
 }
@@ -94,7 +94,7 @@ function storeIdentity(url: string): Identity | null {
  * named by its date, and a view titles it better ("Wednesday, 30 September")
  * than its id would; an app screen has no record at all.
  */
-const NAMED = new Set(['chat', 'page', 'thread', 'conversation', 'browsing', 'person', 'place', 'org', 'thing', 'file', 'record']);
+const NAMED = new Set(['chat', 'page', 'project', 'conversation', 'browsing', 'person', 'place', 'org', 'object', 'file', 'record']);
 
 /** Resolved identities by url, filled in batches as surfaces ask. */
 const resolved = new SvelteMap<string, RefIdentity>();
@@ -133,7 +133,7 @@ function request(url: string) {
 /**
  * What `url` is called and wears now. The live store row when this client
  * holds one; then the box's resolution; then `known`, the best the caller
- * has (a tab's last-known label). A chat, page or thread wears only its own
+ * has (a tab's last-known label). A chat, page or project wears only its own
  * icon and color, so its tab, its row and its heading show one icon. Anything
  * else falls back to `known` when it has none of its own.
  *
@@ -201,7 +201,7 @@ export async function renameRef(url: string, title: string): Promise<boolean> {
 		} else if (owned?.kind === 'page') {
 			pagesStore.updatePageLocally(owned.id, { title });
 			await updatePage(owned.id, { title });
-		} else if (owned?.kind === 'thread') {
+		} else if (owned?.kind === 'project') {
 			await projectStore.update(owned.id, { name: title });
 		} else if (owned?.kind === 'conversation') {
 			await renameConversation(owned.id, title.trim() || null);
@@ -245,7 +245,7 @@ export async function setRefLook(
 			...('icon' in look ? { icon: look.icon ?? null } : {}),
 			...('color' in look ? { icon_color: look.color ?? null } : {}),
 		});
-	} else if (owned?.kind === 'thread') {
+	} else if (owned?.kind === 'project') {
 		await projectStore.update(owned.id, {
 			...('icon' in look ? { icon: look.icon ?? null } : {}),
 			...('color' in look ? { accent_color: look.color ?? null } : {}),

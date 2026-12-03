@@ -1,6 +1,6 @@
 /**
- * The New task dialog: one for the whole app, opened from the Threads door,
- * a thread's page, a thing's page, the sidebar, the New menu and ⌘⇧E. A
+ * The New task dialog: one for the whole app, opened from the Projects door,
+ * a project's page, a thing's page, the sidebar, the New menu and ⌘⇧E. A
  * place that opens it can give the new task a home.
  */
 import type { TaskLink } from '$lib/api/client';

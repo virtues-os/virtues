@@ -167,7 +167,7 @@ export const sparks = RING.map(([x, y], i) => {
 /** What the ownership picture says once the mark has formed. */
 export const OWNED = ['Your server keeps your data.', 'Nobody sells it or builds a profile from it.'];
 
-// ── A second brain that fills itself: threads on a week axis ─────────────
+// ── A second brain that fills itself: projects on a week axis ─────────────
 
 const wx = (w: number) => 332 + w * 42;
 
@@ -177,7 +177,7 @@ export const weeks = ['Sep 21', '28', 'Oct 5', '12', '19', '26', 'Nov 2', '9'].m
 	d: 0.05 + w * 0.02,
 }));
 
-function thread(name: string, next: string, top: number, active: number[], evidence: string, d: number, dn: number) {
+function project(name: string, next: string, top: number, active: number[], evidence: string, d: number, dn: number) {
 	const y = top + 12;
 	const newest = active[active.length - 1];
 	return {
@@ -196,14 +196,14 @@ function thread(name: string, next: string, top: number, active: number[], evide
 	};
 }
 
-export const threads = [
-	thread('Planning Lisbon in May', 'book the Alfama flat', 80, [3, 4, 5, 6, 7], 'Did you book Alfama yet?', 0.05, 0.55),
-	thread('Moving apartments', 'call the landlord Friday', 148, [0, 1, 2, 4, 5, 7], 'Reminder for Friday', 0.09, 0.59),
-	thread("Mom's seventieth", 'pick the restaurant', 216, [2, 4, 6, 7], 'Ask Maya at dinner Tuesday', 0.13, 0.63),
-	thread('Getting back to running', 'Saturday, river path', 284, [0, 1, 3, 4, 5, 6], '', 0.17, 0.5),
+export const projects = [
+	project('Planning Lisbon in May', 'book the Alfama flat', 80, [3, 4, 5, 6, 7], 'Did you book Alfama yet?', 0.05, 0.55),
+	project('Moving apartments', 'call the landlord Friday', 148, [0, 1, 2, 4, 5, 7], 'Reminder for Friday', 0.09, 0.59),
+	project("Mom's seventieth", 'pick the restaurant', 216, [2, 4, 6, 7], 'Ask Maya at dinner Tuesday', 0.13, 0.63),
+	project('Getting back to running', 'Saturday, river path', 284, [0, 1, 3, 4, 5, 6], '', 0.17, 0.5),
 ];
 
-/** What the server picked up that is not on any thread: the things one
+/** What the server picked up that is not on any project: the things one
  *  person can't keep in their head alongside everything they are working on.
  *  The week is Nick's, an invented person, so nothing reads as the viewer's. */
 export const caught = [

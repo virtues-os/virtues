@@ -11,7 +11,7 @@
 //! No model reads browsing (the project owner, 2026-11-30: "No model"). A run
 //! is named by its time and its most visited sites, and is searchable on the
 //! server by its page titles. Ids are minted once and carried by overlap
-//! (`super::carry`), so a link or a thread item to a run survives a re-cut.
+//! (`super::carry`), so a link or a project item to a run survives a re-cut.
 
 
 use chrono::{DateTime, Duration, Utc};
@@ -372,7 +372,7 @@ pub async fn run_pass(pool: &PgPool, since: Option<DateTime<Utc>>) -> Result<usi
 
 /// Cut again from the first run that holds fewer pages than it says: a page
 /// deleted where no deletion re-cut it, or one whose re-cut failed. It reads
-/// every run, so the background loop runs it once a day; a deletion through
+/// every run, so the `session-cut` skill runs it once a day; a deletion through
 /// `api::deletions` re-cuts its runs at once.
 pub async fn heal(pool: &PgPool) -> Result<usize> {
     let from: Option<DateTime<Utc>> = sqlx::query_scalar(

@@ -433,7 +433,7 @@ impl PageEditorTool {
             icon_color: None,
             cover_url: None,
             tags: None,
-            thread_id: None,
+            project_id: None,
             format: None,
         };
 
@@ -3199,7 +3199,7 @@ mod tests {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: "Coffee.\nTea.\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -3245,7 +3245,7 @@ mod tests {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: "Your own line.\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -3311,7 +3311,7 @@ mod tests {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: "Coffee.\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -3377,7 +3377,7 @@ mod tests {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: content.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -3531,7 +3531,7 @@ mod block_pages {
             pages::CreatePageRequest {
                 title: "Trip".into(),
                 content: markdown.into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -4039,7 +4039,7 @@ mod block_pages {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: "Coffee.\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -6052,7 +6052,7 @@ mod block_pages {
             pages::CreatePageRequest {
                 title: "Notes".into(),
                 content: "Coffee.\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -6212,7 +6212,7 @@ mod block_pages {
             pages::CreatePageRequest {
                 title: "Reading".into(),
                 content: "---\nsource: pdf\n---\n\n## Plan\n".into(),
-                thread_id: None,
+                project_id: None,
                 icon: None,
                 icon_color: None,
                 cover_url: None,
@@ -7134,7 +7134,7 @@ mod page_edit_eval {
                     pages::CreatePageRequest {
                         title: "Trip".into(),
                         content: FIXTURE.into(),
-                        thread_id: None,
+                        project_id: None,
                         icon: None,
                         icon_color: None,
                         cover_url: None,

@@ -1,5 +1,5 @@
 /**
- * Sidebar pins: the things you chose to keep under Pinned, above Threads.
+ * Sidebar pins: the things you chose to keep under Pinned, above Projects.
  *
  * A thin wrapper around `/api/pins`, holding the list in memory so the
  * sidebar draws it without a fetch per render. A pin is a URL; your server

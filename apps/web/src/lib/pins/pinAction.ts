@@ -1,10 +1,10 @@
 /**
  * Pin and Unpin, as one menu entry any surface can add for a thing with a
- * URL: a sidebar row, a tab, a thread row. One implementation, so the label,
+ * URL: a sidebar row, a tab, a project row. One implementation, so the label,
  * the toggle and the error handling are the same everywhere.
  *
  * Not the same as a bookmark (`data_content_bookmark`, saved links from your
- * sources) or a thread's items.
+ * sources) or a project's items.
  */
 import { toast } from 'svelte-sonner';
 import { pinsStore } from '$lib/stores/pins.svelte';
@@ -15,7 +15,7 @@ import { isNewChat } from '$lib/components/chat/state/chatRoute';
 export interface PinTarget {
 	/** A route, or an absolute `http(s)` URL. */
 	url: string;
-	/** Kept only for a pin with no record behind it. A chat, page or thread is named by itself. */
+	/** Kept only for a pin with no record behind it. A chat, page or project is named by itself. */
 	label?: string | null;
 	/** Iconify id. Same rule as `label`. */
 	icon?: string | null;

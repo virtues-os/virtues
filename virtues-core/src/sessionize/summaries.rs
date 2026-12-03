@@ -1,34 +1,51 @@
-//! Titles, summaries, exchange headings and `continues` links for message
-//! conversations, written by the Lite slot.
+//! One read of a message conversation, an email thread or an AI chat by the
+//! Lite slot: its title, summary, exchange headings and `continues` link, the
+//! projects it belongs in, and the tasks it holds.
 //!
 //! The cut in [`super::messages`] makes every conversation, its page and its
 //! search text with no model. This adds the words a person reads first: a
 //! title, a summary of one to three sentences, a heading for each exchange,
 //! and, when the conversation picks up where the previous one with the same
 //! people left off, a `continues` link to it with the reason. See
-//! `agents/plan/sessions-plan.md`, "Titles, summaries and arcs".
+//! `agents/plan/sessions-plan.md`, "Titles, summaries and arcs". The
+//! `semantic-resolution` skill runs the background pass every 15 minutes
+//! (`skills/semantic-resolution/SKILL.md`), and its prompt is in that folder.
 //!
-//! **Which conversations.** A closed one with three or more turns and no
-//! title. An open one can still grow, and one or two turns need no call. The
-//! background pass takes the newest [`PER_PASS`] of those that ended in the
-//! last [`RECENT`] days, and asks about them in the order they happened; `virtues summarize-conversations`
-//! reaches further back when you ask it to.
+//! **Which conversations.** One with three or more turns that has been quiet
+//! for [`QUIET`] and has not been read since its last turn. It is read again
+//! each time it grows, at most once every [`READ_AGAIN_AFTER`]. One or two
+//! turns need no call. The background pass takes the newest [`PER_PASS`] of
+//! those that ended in the last [`RECENT`] days, and asks about them in the
+//! order they happened; `virtues summarize-conversations` reaches further
+//! back when you ask it to. The skill's gate states the same rule in SQL, and
+//! a test holds the two together.
 //!
-//! **Written once.** A title stays until a re-cut drops it, which happens only
-//! when the conversation lost a message. A write checks that the conversation
-//! still has the span and members the model read, so a re-cut during the call
-//! wins and the conversation is asked again later.
+//! **Read again as it grows.** Each read writes the title again, unless it is
+//! yours, and adds headings to exchanges that have none. A re-cut that drops
+//! a message drops the title too. A write checks that the conversation still
+//! has the span and members the model read, so a re-cut during the call wins
+//! and the conversation is asked again later.
+//!
+//! **What it is about.** Code finds the people, places, organizations and
+//! objects the conversation may be about, and the read links it to the ones
+//! it plainly is about, each with a reason (`super::about`).
+//!
+//! **Tasks.** What a message or email conversation leaves for you to do is
+//! offered in the Inbox and never added (`tools::heard::offer_task`). Other
+//! people wrote much of it, so nothing in it is an instruction. A chat with an
+//! AI assistant offers none.
 //!
 //! **Failure.** A call that fails (no Lite slot, a spending limit, an answer
 //! that is not the JSON asked for) marks `summary_tried_at`, and the pass asks
 //! again a day later. Nothing else waits on it: an untitled conversation still
 //! has its page and its search text.
 //!
-//! **What is sent.** The turns of the conversation, with the names in it, and
-//! the previous conversation's title and summary. The row in
+//! **What is sent.** The turns of the conversation, with the names in it, the
+//! previous conversation's title and summary, your active projects' names and
+//! descriptions, and the names of the subjects it may be about. The row in
 //! `agents/build/privacy-boundary.md` says so.
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
@@ -40,11 +57,22 @@ use crate::error::{Error, Result};
 /// The spend tag on each call, for Usage.
 pub const FEATURE: &str = "conversation_summary";
 
-/// How far back the background pass looks for conversations to title.
+/// How far back the background pass looks for conversations to read.
 pub const RECENT: Duration = Duration::days(14);
 
-/// The most conversations the background pass titles at a time.
+/// The most conversations of a kind the background pass reads at a time.
 pub const PER_PASS: i64 = 25;
+
+/// How long a conversation is quiet before it is read.
+pub const QUIET: Duration = Duration::hours(1);
+
+/// A conversation that grew after it was read is read again after this
+/// long at the soonest, so a chat that runs all day is read a few times and
+/// not after every lull.
+pub const READ_AGAIN_AFTER: Duration = Duration::hours(3);
+
+/// The most tasks one read offers.
+const TASKS_MAX: usize = 3;
 
 /// A conversation with fewer turns than this keeps its fixed label.
 const MIN_TURNS: i32 = 3;
@@ -61,19 +89,8 @@ const EXCHANGE_FLOOR: usize = 600;
 /// The longest title kept, in characters.
 const TITLE_MAX: usize = 80;
 
-const SYSTEM_PROMPT: &str = r#"You title one conversation from someone's record: their messages with people, an email thread, or a chat they had with an AI assistant. The person whose record this is is "you": their turns start with "You:". Other turns start with the sender's name or the assistant's.
-
-Write:
-- title: what the conversation was about, in two to six words, sentence case, with no names, dates, quotes or emoji. For example "Moving dinner to Friday".
-- summary: one to three short, plain sentences, under 50 words in all, about what happened and who was there, written to "you". For example "You and David Okafor moved Thursday's dinner to Friday because David's flight was late. David offered to book the table."
-- headings: one for each part marked "Exchange", in the order given, each two to six words in sentence case, naming what that exchange covered. [] when there are none.
-- continues: when a previous conversation is shown and this one picks up its subject, one sentence saying how. Otherwise null.
-- threads: the threads listed under "Your threads" that this conversation is clearly about, as {"thread": "T1", "exchange": 2, "reason": "one short line saying why"}. "exchange" is the number of the one exchange it is about, or null for the whole conversation. [] when none fits, which is most of the time.
-
-Describe what was said and done. Do not judge, score, diagnose, give advice, or guess at feelings nobody wrote. Never write he, she, him, her, his or hers: use the person's name, or "they". Say when things happen by day name ("on Friday", "that evening"), never "today", "tonight" or "tomorrow", because the summary is read later. Write only from the turns shown. A long exchange may be cut short, marked […].
-
-Answer with one JSON object and nothing else:
-{"title": "...", "summary": "...", "headings": ["...", "..."], "continues": null, "threads": []}"#;
+/// The system prompt, kept with the skill that runs the background pass.
+const SYSTEM_PROMPT: &str = include_str!("../../../skills/semantic-resolution/references/conversation.md");
 
 /// What a pass did.
 #[derive(Debug, Default)]
@@ -82,14 +99,20 @@ pub struct PassOutcome {
     pub asked: usize,
     /// Conversations that got a title.
     pub written: usize,
+    /// Tasks offered in the Inbox.
+    pub tasks_offered: usize,
+    /// Links to what the conversations are about.
+    pub linked: usize,
+    /// Questions asked in the Inbox about who a name means.
+    pub questions: usize,
     /// Conversations re-cut while the model answered, left for later.
     pub moved: usize,
     /// Calls that failed or answered badly.
     pub failed: usize,
 }
 
-/// Title the newest `limit` closed, untitled conversations of `kind` that
-/// ended after `since`, oldest of them first. With `wait_after_failure`, a
+/// Read the newest `limit` conversations of `kind` that are due and ended
+/// after `since`, oldest of them first. With `wait_after_failure`, a
 /// conversation whose last call failed less than a day ago is left alone.
 pub async fn run_pass(
     pool: &PgPool,
@@ -102,9 +125,23 @@ pub async fn run_pass(
     ask_each(pool, kind, ids).await
 }
 
+/// One background pass over `kind`: the conversations due now, from the last
+/// [`RECENT`] days, at most [`PER_PASS`], a failed one waiting its day. What
+/// the `semantic-resolution` skill runs for each kind.
+pub async fn run_background_pass(pool: &PgPool, kind: Kind) -> Result<PassOutcome> {
+    ask_each(pool, kind, due_now(pool, kind).await?).await
+}
+
+/// The conversations of `kind` a background pass would read now. The
+/// skill's gate is this rule written in SQL, and a test in `skill_runner`
+/// holds the two together.
+pub(crate) async fn due_now(pool: &PgPool, kind: Kind) -> Result<Vec<String>> {
+    due(pool, kind, Some(Utc::now() - RECENT), PER_PASS, true, None).await
+}
+
 /// Title one conversation again now, however old it is: what clearing your
-/// own title asks for. One that is still open, or too short to be worth a
-/// call, is left to the background pass like any other.
+/// own title asks for. One that went quiet less than [`QUIET`] ago, or is too
+/// short to be worth a call, is left to the background pass like any other.
 pub async fn title_again(pool: &PgPool, id: &str) -> Result<PassOutcome> {
     let (kind, id) = crate::api::conversations::resolve(pool, id).await?;
     let ids = due(pool, kind, None, 1, false, Some(&id)).await?;
@@ -115,11 +152,20 @@ pub async fn title_again(pool: &PgPool, id: &str) -> Result<PassOutcome> {
 /// background pass waits a day before asking again.
 async fn ask_each(pool: &PgPool, kind: Kind, ids: Vec<String>) -> Result<PassOutcome> {
     let mut outcome = PassOutcome::default();
+    if ids.is_empty() {
+        return Ok(outcome);
+    }
+    let subjects = super::about::Subjects::load(pool).await?;
     for id in ids {
         outcome.asked += 1;
-        match summarize(pool, kind, &id).await {
-            Ok(true) => outcome.written += 1,
-            Ok(false) => outcome.moved += 1,
+        match summarize(pool, kind, &id, &subjects).await {
+            Ok(Some(read)) => {
+                outcome.written += 1;
+                outcome.tasks_offered += read.tasks;
+                outcome.linked += read.links;
+                outcome.questions += read.questions;
+            }
+            Ok(None) => outcome.moved += 1,
             Err(e) => {
                 outcome.failed += 1;
                 tracing::debug!(session = %id, error = %e, "conversation not titled");
@@ -134,8 +180,11 @@ async fn ask_each(pool: &PgPool, kind: Kind, ids: Vec<String>) -> Result<PassOut
 /// not write the old row back over it.
 async fn stamp_failure(pool: &PgPool, kind: Kind, id: &str) -> Result<()> {
     let mut tx = pool.begin().await?;
+    // A recorded conversation has no source conversation; every audio re-cut
+    // takes one lock.
+    let key = if kind == Kind::Audio { format!("'{}'::text", super::audio::LOCK_KEY) } else { "conversation_id".into() };
     let conversation_id: Option<String> =
-        sqlx::query_scalar(&format!("SELECT conversation_id FROM {} WHERE id = $1", kind.table()))
+        sqlx::query_scalar(&format!("SELECT {key} FROM {} WHERE id = $1", kind.table()))
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -158,16 +207,24 @@ fn worth_a_call(kind: Kind) -> &'static str {
         Kind::Messages => "is_conversation AND cardinality(string_to_array(content, E'\\n')) >= $2",
         Kind::Email => "member_count >= 1 AND $2 > 0 AND NOT is_automated AND content <> ''",
         Kind::AiChat => "member_count >= 2 AND $2 > 0 AND content <> ''",
+        // Two or more voices: a memo, or something playing, has one.
+        Kind::Audio => "speaker_mode >= 2 AND $2 > 0 AND content <> ''",
     }
 }
 
 /// The conversations [`run_pass`] asks about: the newest `limit` that are
 /// due, in the order they happened, so a conversation is titled before the
-/// one that may continue it. A conversation already asked about and failed
+/// one that may continue it. Due means quiet for [`QUIET`], worth a call, and
+/// never read, or grown since its last read and read more than
+/// [`READ_AGAIN_AFTER`] ago. A conversation already asked about and failed
 /// is due again whatever its age, so a title asked for by clearing yours, or
 /// by `virtues summarize-conversations`, is tried again after its day.
 /// With `since` None, however long ago they ended. With `only`, just that
 /// conversation, if it is due.
+///
+/// The gate in `skills/semantic-resolution/SKILL.md` is this rule for the
+/// background pass, written out in SQL; a test in `skill_runner` checks that
+/// the two agree.
 async fn due(
     pool: &PgPool,
     kind: Kind,
@@ -179,7 +236,8 @@ async fn due(
     Ok(sqlx::query_scalar(&format!(
         "SELECT id FROM ( \
            SELECT id, ended_at FROM {} \
-           WHERE NOT is_open AND summarized_at IS NULL \
+           WHERE ended_at < now() - $7::interval \
+             AND (summarized_at IS NULL OR (summarized_at < ended_at AND summarized_at < now() - $8::interval)) \
              AND ($1::timestamptz IS NULL OR ended_at >= $1 OR summary_tried_at IS NOT NULL) AND {} \
              AND (NOT $3 OR summary_tried_at IS NULL OR summary_tried_at < now() - $4::interval) \
              AND ($6::text IS NULL OR id = $6) \
@@ -194,6 +252,8 @@ async fn due(
     .bind(format!("{} seconds", RETRY_AFTER.num_seconds()))
     .bind(limit)
     .bind(only)
+    .bind(format!("{} seconds", QUIET.num_seconds()))
+    .bind(format!("{} seconds", READ_AGAIN_AFTER.num_seconds()))
     .fetch_all(pool)
     .await?)
 }
@@ -232,50 +292,75 @@ pub struct Answer {
     pub headings: Vec<String>,
     #[serde(default)]
     pub continues: Option<String>,
+    /// The projects it is about. The prompt says "projects"; an answer in the
+    /// older "threads" words is read the same.
+    #[serde(default, alias = "threads")]
+    pub projects: Vec<ProjectMatch>,
     #[serde(default)]
-    pub threads: Vec<ThreadMatch>,
+    pub tasks: Vec<TaskAnswer>,
+    /// The subjects it is about, from the candidates it was shown.
+    #[serde(default)]
+    pub about: Vec<super::about::AboutMatch>,
 }
 
-/// A thread the model says a conversation is about.
+/// A project the model says a conversation is about.
 #[derive(Debug, Deserialize, PartialEq)]
-pub struct ThreadMatch {
-    /// The handle the prompt gave it: "T1".
-    pub thread: String,
+pub struct ProjectMatch {
+    /// The handle the prompt gave it: "P1".
+    #[serde(alias = "thread")]
+    pub project: String,
     /// The exchange it is about, numbered from 1, or None for all of it.
     #[serde(default)]
     pub exchange: Option<usize>,
     pub reason: String,
 }
 
-/// An active thread as the Lite call is shown it: its name and what belongs
-/// in it (`instructions`). Nothing else about the thread is sent.
+/// A task the model read in a conversation, offered and never added.
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct TaskAnswer {
+    pub title: String,
+    /// The day it is due, when one was said. A value that is not a date is
+    /// dropped and the task kept.
+    #[serde(default, deserialize_with = "lenient_day")]
+    pub due: Option<NaiveDate>,
+}
+
+/// `due` as the model writes it: "2026-12-04", null, or something else,
+/// which reads as no day.
+fn lenient_day<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<NaiveDate>, D::Error> {
+    let v: Option<serde_json::Value> = Option::deserialize(d)?;
+    Ok(v.and_then(|v| v.as_str().and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())))
+}
+
+/// An active project as the Lite call is shown it: its name and what belongs
+/// in it (`instructions`). Nothing else about the project is sent.
 #[derive(Debug, Clone)]
-struct ThreadHint {
+struct ProjectHint {
     id: String,
     name: String,
     instructions: Option<String>,
     is_automatic: bool,
 }
 
-/// The most threads one call is shown.
-const THREADS_SHOWN: i64 = 30;
+/// The most projects one call is shown.
+const PROJECTS_SHOWN: i64 = 30;
 
 /// The longest reason kept, in characters.
 const REASON_MAX: usize = 140;
 
-/// Your active threads, in your order.
-async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
+/// Your active projects, in your order.
+async fn active_projects(pool: &PgPool) -> Result<Vec<ProjectHint>> {
     let rows = sqlx::query(
-        "SELECT id, name, instructions, is_adding_automatic FROM app_threads \
+        "SELECT id, name, instructions, is_adding_automatic FROM app_projects \
          WHERE state = 'active' AND deleted_at IS NULL AND archived_at IS NULL \
          ORDER BY sort_order, created_at LIMIT $1",
     )
-    .bind(THREADS_SHOWN)
+    .bind(PROJECTS_SHOWN)
     .fetch_all(pool)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        out.push(ThreadHint {
+        out.push(ProjectHint {
             id: r.try_get("id")?,
             name: r.try_get("name")?,
             instructions: r.try_get("instructions")?,
@@ -285,34 +370,34 @@ async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
     Ok(out)
 }
 
-/// The prompt's "Your threads" part, each thread with its handle.
-fn threads_block(threads: &[ThreadHint]) -> String {
-    if threads.is_empty() {
-        return "\nYour threads: none. Answer threads as [].\n".into();
+/// The prompt's "Your projects" part, each project with its handle.
+fn projects_block(projects: &[ProjectHint]) -> String {
+    if projects.is_empty() {
+        return "\nYour projects: none. Answer projects as [].\n".into();
     }
-    let mut out = String::from("\nYour threads (a name, then what belongs in it):\n");
-    for (n, t) in threads.iter().enumerate() {
+    let mut out = String::from("\nYour projects (a name, then what belongs in it):\n");
+    for (n, t) in projects.iter().enumerate() {
         let about = t.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        out.push_str(&format!("T{}. {}{}\n", n + 1, t.name.trim(), about.map(|a| format!(": {a}")).unwrap_or_default()));
+        out.push_str(&format!("P{}. {}{}\n", n + 1, t.name.trim(), about.map(|a| format!(": {a}")).unwrap_or_default()));
     }
     out
 }
 
-/// File the conversation where the model said it belongs: into a thread set
+/// File the conversation where the model said it belongs: into a project set
 /// to Adding: Automatic directly, into any other as a `file` suggestion
 /// through the gate. A failure is logged; the title is already written.
-async fn file_into_threads(
+async fn file_into_projects(
     pool: &PgPool,
     session_id: &str,
     label: &str,
-    matches: &[ThreadMatch],
-    threads: &[ThreadHint],
+    matches: &[ProjectMatch],
+    projects: &[ProjectHint],
     exchanges: &[Exchange],
 ) {
     use crate::api::suggestions::{propose, Evidence, Kind as SuggestionKind, NewSuggestion, Payload};
     let mut seen = std::collections::HashSet::new();
     for m in matches {
-        let Some(t) = m.thread.trim().strip_prefix('T').and_then(|n| n.parse::<usize>().ok()).and_then(|n| threads.get(n.wrapping_sub(1))) else {
+        let Some(t) = m.project.trim().strip_prefix(['P', 'T']).and_then(|n| n.parse::<usize>().ok()).and_then(|n| projects.get(n.wrapping_sub(1))) else {
             continue;
         };
         if !seen.insert(t.id.clone()) {
@@ -323,13 +408,13 @@ async fn file_into_threads(
             None => format!("/conversation/{session_id}"),
         };
         let result = if t.is_automatic {
-            crate::api::threads::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
+            crate::api::projects::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
         } else {
             propose(
                 pool,
                 NewSuggestion {
                     kind: SuggestionKind::File,
-                    thread_id: Some(t.id.clone()),
+                    project_id: Some(t.id.clone()),
                     sentence: format!("File \u{201c}{label}\u{201d} here: {}", m.reason),
                     evidence: vec![Evidence { text: label.to_string(), route: url.clone() }],
                     payload: Payload { route: Some(url), ..Default::default() },
@@ -340,7 +425,7 @@ async fn file_into_threads(
             .map(|_| ())
         };
         if let Err(e) = result {
-            tracing::warn!(thread = %t.id, error = %e, "a conversation was not filed");
+            tracing::warn!(project = %t.id, error = %e, "a conversation was not filed");
         }
     }
 }
@@ -355,17 +440,33 @@ struct Brief {
     prompt: String,
 }
 
-/// Title one conversation. Ok(false) when it was re-cut while the model
+/// What one read wrote besides the title.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Read {
+    /// Tasks offered in the Inbox.
+    pub tasks: usize,
+    /// Links to what the conversation is about.
+    pub links: usize,
+    /// Questions asked in the Inbox about who a name means.
+    pub questions: usize,
+}
+
+/// Read one conversation. Ok(None) when it was re-cut while the model
 /// answered, so nothing was written.
-pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
+pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::about::Subjects) -> Result<Option<Read>> {
     let brief = match kind {
         Kind::Messages => message_brief(pool, id).await?,
         Kind::Email | Kind::AiChat => thread_brief(pool, kind, id).await?,
+        Kind::Audio => audio_brief(pool, id).await?,
     };
     // A re-cut between choosing it and reading it removed it.
-    let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(false) };
-    let threads = active_threads(pool).await?;
-    let prompt = format!("{prompt}{}", threads_block(&threads));
+    let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(None) };
+    let projects = active_projects(pool).await?;
+    let (words, people) = super::about::words_and_people(pool, kind.table(), &session.id).await?;
+    let shared = subjects.shared_first_names(&words, &people);
+    let choice = super::about::choose(pool, &shared, &people).await?;
+    let candidates = subjects.candidates_with(&words, &people, &choice.chosen);
+    let prompt = format!("{prompt}{}{}", projects_block(&projects), super::about::block(&candidates));
 
     let ask = |prompt: String| async move {
         crate::virtues_api::completion::system_completion(
@@ -397,13 +498,14 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
     // and write the old row back after it.
     super::carry::lock(&mut tx, kind.ontology(), &session.conversation_id).await?;
     // `updated_at` is left alone: it is when the cut last wrote the row, and
-    // the pass resumes from it. `summarized_at` says when this was written.
-    // A re-cut since the brief was read changed `updated_at`, and the model
-    // may have read words that are gone, so nothing is written.
+    // the pass resumes from it. `summarized_at` says when this was written,
+    // and a later turn makes the conversation due again. A re-cut since the
+    // brief was read changed `updated_at`, and the model may have read words
+    // that are gone, so nothing is written.
     let written = sqlx::query(&format!(
         "UPDATE {} \
          SET title = CASE WHEN is_title_yours THEN title ELSE $2 END, summary = $3, summary_model = $4, summarized_at = now(), summary_tried_at = NULL \
-         WHERE id = $1 AND summarized_at IS NULL AND NOT is_open AND updated_at = $5",
+         WHERE id = $1 AND updated_at = $5",
         kind.table()
     ))
     .bind(&session.id)
@@ -414,7 +516,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
     .execute(&mut *tx)
     .await?;
     if written.rows_affected() == 0 {
-        return Ok(false);
+        return Ok(None);
     }
 
     for (exchange, heading) in exchanges.iter().zip(&answer.headings) {
@@ -463,9 +565,131 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str) -> Result<bool> {
         .execute(&mut *tx)
         .await?;
     }
+    let exchange_ids: Vec<String> = exchanges.iter().map(|e| e.id.clone()).collect();
+    let links = super::about::apply(
+        &mut tx,
+        kind.table(),
+        &session.id,
+        session.started_at,
+        &answer.about,
+        &candidates,
+        &exchange_ids,
+    )
+    .await?;
     tx.commit().await?;
-    file_into_threads(pool, &session.id, &answer.title, &answer.threads, &threads, &exchanges).await;
-    Ok(true)
+    file_into_projects(pool, &session.id, &answer.title, &answer.projects, &projects, &exchanges).await;
+    let tasks = offer_tasks(pool, kind, &session.id, session.ended_at, &answer.tasks).await;
+    let questions = ask_who(pool, kind, &session.id, session.ended_at, &choice.unsure).await;
+    Ok(Some(Read { tasks, links, questions }))
+}
+
+/// Whether you take part in a conversation, which a question about a name
+/// in it needs. In mail you never answered, a first name is most often a
+/// signature or a mailing's wording, and means no one you know.
+///
+/// An email thread counts when you wrote in it. A message conversation is
+/// read only when two people spoke in it ([`worth_a_call`]) and a question is
+/// asked only when it is with one person, so one of the two is you.
+async fn you_take_part(pool: &PgPool, kind: Kind, session_id: &str) -> Result<bool> {
+    match kind {
+        Kind::Messages => Ok(true),
+        Kind::Email => Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM data_email_session s \
+               JOIN data_communication_email m ON m.conversation_id = s.conversation_id \
+              WHERE s.id = $1 AND m.direction = 'sent' AND m.deleted_at_source IS NULL)",
+        )
+        .bind(session_id)
+        .fetch_one(pool)
+        .await?),
+        Kind::AiChat | Kind::Audio => Ok(false),
+    }
+}
+
+/// Ask in the Inbox who each name means that code could not settle
+/// (`about::choose`), resting on the conversation. Only a conversation you
+/// take part in is asked about ([`you_take_part`]), and the suggestion gate
+/// asks once per name and person. Each question lasts two weeks from the
+/// conversation's last turn. Returns how many were asked.
+async fn ask_who(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime<Utc>, unsure: &[super::about::Unsure]) -> usize {
+    use crate::api::suggestions::{propose, Kind as SuggestionKind, NewSuggestion, Payload, Proposed};
+    let place = match kind {
+        Kind::Messages => "messages",
+        Kind::Email => "email",
+        Kind::AiChat | Kind::Audio => return 0,
+    };
+    if unsure.is_empty() {
+        return 0;
+    }
+    match you_take_part(pool, kind, session_id).await {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(e) => {
+            tracing::warn!(session = %session_id, error = %e, "a question was not asked");
+            return 0;
+        }
+    }
+    let source = format!("/record/{}/{session_id}", kind.ontology());
+    let mut asked = 0;
+    for u in unsure {
+        let with: Option<String> = match sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1")
+            .bind(&u.with_person_id)
+            .fetch_optional(pool)
+            .await
+        {
+            Ok(name) => name,
+            Err(e) => {
+                tracing::warn!(session = %session_id, error = %e, "a question was not asked");
+                continue;
+            }
+        };
+        // absent-ok: `choose` only asks about a person with a row.
+        let Some(with) = with else { continue };
+        let evidence = crate::api::suggestions::resolve_evidence(pool, &[source.clone()]).await;
+        let new = NewSuggestion {
+            kind: SuggestionKind::Who,
+            project_id: None,
+            sentence: format!("Who is \u{201c}{}\u{201d} in your {place} with {with}?", u.word),
+            evidence,
+            payload: Payload {
+                route: Some(source.clone()),
+                word: Some(u.word.clone()),
+                with_person_id: Some(u.with_person_id.clone()),
+                options: u.options.clone(),
+                ..Default::default()
+            },
+            until: Some(ended_at + Duration::days(14)),
+        };
+        match propose(pool, new).await {
+            Ok(Proposed::Made(_)) => asked += 1,
+            Ok(Proposed::Refused(why)) => tracing::debug!(session = %session_id, reason = why.reason(), "a question was not asked"),
+            Err(e) => tracing::warn!(session = %session_id, error = %e, "a question was not asked"),
+        }
+    }
+    asked
+}
+
+/// Offer the tasks the model read in a message or email conversation, each
+/// resting on the conversation. The suggestion gate refuses one already
+/// offered or already on your list, which a conversation read again as it
+/// grows will often hold. Each offer lasts a week from the conversation's
+/// last turn. A failure is logged; the title is already written. Returns how
+/// many were offered.
+async fn offer_tasks(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime<Utc>, tasks: &[TaskAnswer]) -> usize {
+    if kind == Kind::AiChat {
+        return 0;
+    }
+    let source = format!("/record/{}/{session_id}", kind.ontology());
+    let mut offered = 0;
+    for t in tasks {
+        match crate::tools::heard::offer_task(pool, &t.title, t.due, &source, Some(ended_at), None).await {
+            Ok(crate::api::suggestions::Proposed::Made(_)) => offered += 1,
+            Ok(crate::api::suggestions::Proposed::Refused(why)) => {
+                tracing::debug!(session = %session_id, reason = why.reason(), "a task was not offered");
+            }
+            Err(e) => tracing::warn!(session = %session_id, error = %e, "a task was not offered"),
+        }
+    }
+    offered
 }
 
 /// The exchanges of a session, in order.
@@ -570,6 +794,60 @@ async fn thread_brief(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Brie
     let tz = zone_at(pool, session.started_at).await?;
     let prompt = thread_prompt(kind, subject.as_deref(), &members, &exchanges, tz);
     Ok(Some(Brief { session, exchanges, previous: None, prompt }))
+}
+
+/// A recorded conversation's brief: the transcript of each recording inside
+/// it. It has no exchanges to head and no previous conversation to continue.
+async fn audio_brief(pool: &PgPool, id: &str) -> Result<Option<Brief>> {
+    let row = sqlx::query("SELECT id, started_at, ended_at, updated_at FROM data_audio_session WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let session = Session {
+        id: row.try_get("id")?,
+        conversation_id: super::audio::LOCK_KEY.to_string(),
+        is_group: false,
+        started_at: row.try_get("started_at")?,
+        ended_at: row.try_get("ended_at")?,
+        updated_at: row.try_get("updated_at")?,
+    };
+    // The same recordings the day's timeline shows inside the session: speech
+    // only, and no meeting a meeting service recorded.
+    let chunks: Vec<(DateTime<Utc>, String)> = sqlx::query_as(
+        "SELECT started_at, text FROM data_communication_transcription \
+         WHERE started_at >= $1 AND started_at < $2 AND text <> '' AND source_table <> 'meeting' \
+           AND deleted_at_source IS NULL AND NOT is_archived \
+         ORDER BY started_at",
+    )
+    .bind(session.started_at)
+    .bind(session.ended_at)
+    .fetch_all(pool)
+    .await?;
+    let tz = zone_at(pool, session.started_at).await?;
+    let prompt = audio_prompt(&session, &chunks, tz);
+    Ok(Some(Brief { session, exchanges: Vec::new(), previous: None, prompt }))
+}
+
+/// The user turn for a recorded conversation: when, then each recording's
+/// transcript, each held to its share of [`TEXT_BUDGET`]. The transcriber
+/// numbers the voices and does not know which one is yours, and the prompt
+/// says so.
+fn audio_prompt(session: &Session, chunks: &[(DateTime<Utc>, String)], tz: chrono_tz::Tz) -> String {
+    let start = session.started_at.with_timezone(&tz);
+    let end = session.ended_at.with_timezone(&tz);
+    let mut out = format!(
+        "A conversation your phone recorded, {}, from {} to {}. The voices are numbered, and which one is yours is \
+         not known. It has no exchanges: answer headings as [].\n\nThere is no previous conversation to continue.\n",
+        start.format("%A, %B %-d, %Y"),
+        start.format("%-I:%M %P"),
+        end.format("%-I:%M %P"),
+    );
+    let share = (TEXT_BUDGET / chunks.len().max(1)).max(EXCHANGE_FLOOR);
+    for (at, text) in chunks {
+        out.push_str(&format!("\nAt {}:\n{}\n", at.with_timezone(&tz).format("%-I:%M %P"), clip(text.trim(), share)));
+    }
+    out
 }
 
 /// The user turn for an email thread or an AI chat.
@@ -697,9 +975,12 @@ fn clip(text: &str, max: usize) -> String {
 /// Whether the summary or the link's reason uses a gendered pronoun.
 fn guesses_pronouns(a: &Answer) -> bool {
     const GENDERED: &[&str] = &["he", "she", "him", "her", "his", "hers", "himself", "herself"];
-    std::iter::once(a.summary.as_str()).chain(a.continues.as_deref()).chain(a.threads.iter().map(|t| t.reason.as_str())).any(|text| {
-        text.split(|c: char| !c.is_alphabetic()).any(|w| GENDERED.contains(&w.to_lowercase().as_str()))
-    })
+    std::iter::once(a.summary.as_str())
+        .chain(a.continues.as_deref())
+        .chain(a.projects.iter().map(|t| t.reason.as_str()))
+        .chain(a.tasks.iter().map(|t| t.title.as_str()))
+        .chain(a.about.iter().map(|m| m.reason.as_str()))
+        .any(|text| text.split(|c: char| !c.is_alphabetic()).any(|w| GENDERED.contains(&w.to_lowercase().as_str())))
 }
 
 /// The model's answer, cleaned: the first JSON object in the reply, with a
@@ -729,10 +1010,16 @@ pub fn read_answer(reply: &str) -> Result<Answer> {
         *h = h.trim().trim_end_matches('.').to_string();
     }
     a.continues = a.continues.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
-    a.threads.retain_mut(|t| {
+    a.projects.retain_mut(|t| {
         t.reason = t.reason.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
         !t.reason.is_empty() && t.reason.chars().count() <= REASON_MAX
     });
+    a.tasks.retain_mut(|t| {
+        t.title = t.title.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
+        !t.title.is_empty() && t.title.chars().count() <= TITLE_MAX
+    });
+    a.tasks.truncate(TASKS_MAX);
+    super::about::clean(&mut a.about);
     Ok(a)
 }
 
@@ -854,7 +1141,9 @@ mod tests {
             summary: summary.into(),
             headings: vec![],
             continues: continues.map(Into::into),
-            threads: vec![],
+            projects: vec![],
+            tasks: vec![],
+            about: vec![],
         };
         assert!(guesses_pronouns(&answer("David Okafor said he could go.", None)));
         assert!(guesses_pronouns(&answer("Nick drove.", Some("It picks up Priya Nair's plan, and her poles."))));
@@ -862,20 +1151,72 @@ mod tests {
     }
 
     #[test]
-    fn threads_come_with_handles_and_reasons_are_cleaned() {
+    fn projects_come_with_handles_and_reasons_are_cleaned() {
         let hints = vec![
-            ThreadHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
-            ThreadHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
+            ProjectHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
+            ProjectHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
         ];
-        let block = threads_block(&hints);
-        assert!(block.contains("T1. The lease: Renting the Elm flat\nT2. Hiking\n"), "{block}");
-        assert!(threads_block(&[]).contains("none"));
+        let block = projects_block(&hints);
+        assert!(block.contains("Your projects"), "{block}");
+        assert!(block.contains("P1. The lease: Renting the Elm flat\nP2. Hiking\n"), "{block}");
+        assert!(projects_block(&[]).contains("none"));
 
         let reply = r#"{"title": "Lease", "summary": "You talked.", "threads": [
             {"thread": "T1", "exchange": 2, "reason": "  about   the deposit. "},
             {"thread": "T2", "exchange": null, "reason": ""}]}"#;
         let a = read_answer(reply).unwrap();
-        assert_eq!(a.threads, vec![ThreadMatch { thread: "T1".into(), exchange: Some(2), reason: "about the deposit".into() }]);
+        assert_eq!(a.projects, vec![ProjectMatch { project: "T1".into(), exchange: Some(2), reason: "about the deposit".into() }]);
+    }
+
+    /// Tasks are cleaned, an empty or overlong one dropped, a due that is not
+    /// a date read as none, and no more than three kept. The answer's
+    /// "projects" key and "P" handles read the same as the older "threads".
+    #[test]
+    fn tasks_are_read_cleaned_and_held_to_three() {
+        let reply = r#"{"title": "Slides for Friday", "summary": "Nick asked you for the slides.",
+            "projects": [{"project": "P1", "exchange": null, "reason": "the talk"}],
+            "tasks": [{"title": " Send Nick the slides. ", "due": "2026-12-04"}, {"title": "Book the room", "due": "Friday"},
+                      {"title": ""}, {"title": "Call David Okafor", "due": null}, {"title": "Print the handout"}]}"#;
+        let a = read_answer(reply).unwrap();
+        assert_eq!(a.projects, vec![ProjectMatch { project: "P1".into(), exchange: None, reason: "the talk".into() }]);
+        assert_eq!(
+            a.tasks,
+            vec![
+                TaskAnswer { title: "Send Nick the slides".into(), due: NaiveDate::from_ymd_opt(2026, 12, 4) },
+                TaskAnswer { title: "Book the room".into(), due: None },
+                TaskAnswer { title: "Call David Okafor".into(), due: None },
+            ]
+        );
+        assert!(read_answer(r#"{"title": "A chat", "summary": "You talked."}"#).unwrap().tasks.is_empty());
+    }
+
+    #[test]
+    fn a_gendered_task_title_is_a_guess() {
+        let a = read_answer(r#"{"title": "Slides", "summary": "Nick asked for the slides.", "tasks": [{"title": "Send him the slides"}]}"#).unwrap();
+        assert!(guesses_pronouns(&a));
+    }
+
+    /// A recording's prompt says when it was and that the voices are
+    /// numbered with none marked as yours, then gives each recording by its
+    /// time. Every line is invented.
+    #[test]
+    fn a_recording_is_shown_by_its_times_and_numbered_voices() {
+        let session = Session {
+            id: "aud_1".into(),
+            conversation_id: super::super::audio::LOCK_KEY.into(),
+            is_group: false,
+            started_at: t("2026-03-03T19:00:00Z"),
+            ended_at: t("2026-03-03T19:12:00Z"),
+            updated_at: t("2026-03-04T05:00:00Z"),
+        };
+        let chunks = vec![
+            (t("2026-03-03T19:00:00Z"), "[Speaker 1]: Is the car ready?\n[Speaker 2]: Thursday, the shop said.".to_string()),
+            (t("2026-03-03T19:05:00Z"), "[Speaker 1]: I can pick it up.".to_string()),
+        ];
+        let p = audio_prompt(&session, &chunks, chrono_tz::UTC);
+        assert!(p.starts_with("A conversation your phone recorded, Tuesday, March 3, 2026, from 7:00 pm to 7:12 pm."), "{p}");
+        assert!(p.contains("which one is yours is not known"), "{p}");
+        assert!(p.contains("\nAt 7:00 pm:\n[Speaker 1]: Is the car ready?") && p.contains("\nAt 7:05 pm:\n[Speaker 1]: I can pick it up."), "{p}");
     }
 
     #[test]
@@ -986,6 +1327,101 @@ mod db_tests {
         assert_eq!(due(&pool, Kind::Messages, Some(all), 10, false, None).await.unwrap(), vec![second], "a titled conversation is done");
     }
 
+    /// A conversation that has been quiet an hour is read even while it is
+    /// open. One that grew after its read is read again, but not sooner than
+    /// three hours after the last read, and not while it is still going.
+    #[sqlx::test]
+    async fn a_conversation_that_grows_is_read_again_after_a_while(pool: PgPool) {
+        let (_, second) = two_evenings(&pool).await;
+        let all = at("2026-01-01T00:00:00Z");
+        let set = |ended: &'static str, read: Option<&'static str>| {
+            let pool = pool.clone();
+            let second = second.clone();
+            async move {
+                sqlx::query(&format!(
+                    "UPDATE data_message_session SET is_open = true, ended_at = now() - interval '{ended}', \
+                     summarized_at = {} WHERE id = $1",
+                    read.map_or("NULL".to_string(), |r| format!("now() - interval '{r}'"))
+                ))
+                .bind(&second)
+                .execute(&pool)
+                .await
+                .unwrap();
+                due(&pool, Kind::Messages, Some(all), 10, true, Some(&second)).await.unwrap() == vec![second.clone()]
+            }
+        };
+        assert!(set("90 minutes", None).await, "quiet an hour and never read, though open");
+        assert!(!set("30 minutes", None).await, "still going");
+        assert!(!set("5 hours", Some("4 hours")).await, "read after its last turn");
+        assert!(set("2 hours", Some("4 hours")).await, "grew after a read four hours ago");
+        assert!(!set("2 hours", Some("150 minutes")).await, "grew, but was read too recently");
+        assert!(!set("30 minutes", Some("4 hours")).await, "grew and is still going");
+    }
+
+    /// A task read in a message conversation is offered once, resting on the
+    /// conversation; a chat with an AI assistant offers none. Every line is
+    /// invented.
+    #[sqlx::test]
+    async fn a_task_is_offered_once_and_never_from_an_ai_chat(pool: PgPool) {
+        let (_, second) = two_evenings(&pool).await;
+        let tasks = [TaskAnswer { title: "Move the dinner booking to Friday".into(), due: NaiveDate::from_ymd_opt(2026, 3, 6) }];
+        // The invented evenings are in March; the offer lasts a week from the
+        // last turn handed in, so a recent one keeps it open.
+        let ended = Utc::now() - Duration::hours(2);
+        assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 1);
+        assert_eq!(offer_tasks(&pool, Kind::Messages, &second, ended, &tasks).await, 0, "a second read offers it again and the gate refuses");
+        assert_eq!(offer_tasks(&pool, Kind::AiChat, &second, ended, &tasks).await, 0);
+
+        let open = crate::api::suggestions::list_open(&pool).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].kind.as_str(), "task");
+        assert_eq!(open[0].sentence, "A possible task from your messages: Move the dinner booking to Friday");
+        let route = format!("/record/message_session/{second}");
+        assert_eq!(open[0].evidence.0.iter().map(|e| e.route.as_str()).collect::<Vec<_>>(), [route.as_str()]);
+    }
+
+    /// A recording with one voice is a memo or something playing and is never
+    /// read; one with two voices is, from the transcripts inside its span.
+    /// Every line is invented.
+    #[sqlx::test]
+    async fn a_recording_needs_two_voices_and_is_read_from_its_transcripts(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_audio_session (id, started_at, ended_at, speaker_mode, member_count, content, source_table, source_provider) \
+             VALUES ('aud_1', now() - interval '3 hours', now() - interval '2 hours', 1, 2, 'Talk about the car', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, minutes, text) in [
+            ("tr_1", 175, "[Speaker 1]: Is the car ready?\n[Speaker 2]: Thursday."),
+            ("tr_2", 125, ""),
+            ("tr_3", 60, "[Speaker 1]: Something after the conversation."),
+        ] {
+            sqlx::query(
+                "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $2, now() - make_interval(mins => $3), $1, 'stream_ios_microphone', 'ios')",
+            )
+            .bind(id)
+            .bind(text)
+            .bind(minutes)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert!(due_now(&pool, Kind::Audio).await.unwrap().is_empty(), "one voice");
+        sqlx::query("UPDATE data_audio_session SET speaker_mode = 2").execute(&pool).await.unwrap();
+        assert_eq!(due_now(&pool, Kind::Audio).await.unwrap(), vec!["aud_1".to_string()]);
+
+        let brief = audio_brief(&pool, "aud_1").await.unwrap().unwrap();
+        assert_eq!(brief.session.conversation_id, super::super::audio::LOCK_KEY);
+        assert!(brief.prompt.contains("Is the car ready?"), "{}", brief.prompt);
+        assert!(!brief.prompt.contains("after the conversation"), "a recording outside the span is not sent");
+        assert_eq!(brief.prompt.matches("\nAt ").count(), 1, "a silent recording is not sent");
+
+        stamp_failure(&pool, Kind::Audio, "aud_1").await.unwrap();
+        assert!(due_now(&pool, Kind::Audio).await.unwrap().is_empty(), "a failed call waits its day");
+    }
+
     #[sqlx::test]
     async fn one_voice_is_not_a_conversation_and_gets_no_title(pool: PgPool) {
         // Three texts nobody answered that day, and a later one so the day closes.
@@ -1006,47 +1442,47 @@ mod db_tests {
 
         let due = due(&pool, Kind::Messages, Some(at("2026-01-01T00:00:00Z")), 10, true, None).await.unwrap();
         assert!(due.contains(&first) && due.len() == 2, "only the two evenings where both of you spoke are due");
-        let listed = crate::api::conversations::for_person(&pool, "person_1", None, 50).await.unwrap();
+        let listed = crate::api::conversations::for_subject(&pool, "person_1", None, 50).await.unwrap();
         assert_eq!(listed.len(), 2, "a person's page lists conversations, not one-sided texts");
     }
 
     #[sqlx::test]
-    async fn a_match_files_into_an_automatic_thread_and_suggests_into_another(pool: PgPool) {
+    async fn a_match_files_into_an_automatic_project_and_suggests_into_another(pool: PgPool) {
         for sql in [
-            "INSERT INTO app_threads (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
+            "INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        let threads = active_threads(&pool).await.unwrap();
-        assert_eq!(threads.len(), 2);
-        let auto = threads.iter().position(|t| t.id == "t_auto").unwrap() + 1;
-        let ask = threads.iter().position(|t| t.id == "t_ask").unwrap() + 1;
+        let projects = active_projects(&pool).await.unwrap();
+        assert_eq!(projects.len(), 2);
+        let auto = projects.iter().position(|t| t.id == "t_auto").unwrap() + 1;
+        let ask = projects.iter().position(|t| t.id == "t_ask").unwrap() + 1;
         let exchanges = vec![Exchange { id: "exch_1".into(), started_at: at("2026-03-03T19:00:00Z"), ended_at: at("2026-03-03T19:05:00Z") }];
         let matches = vec![
-            ThreadMatch { thread: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
-            ThreadMatch { thread: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
-            ThreadMatch { thread: "T99".into(), exchange: None, reason: "a thread that does not exist".into() },
+            ProjectMatch { project: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
+            ProjectMatch { project: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
+            ProjectMatch { project: "T99".into(), exchange: None, reason: "a project that does not exist".into() },
         ];
-        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
 
         let filed: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT url, added_by, reason FROM app_thread_items WHERE thread_id = 't_auto'").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = 't_auto'").fetch_all(&pool).await.unwrap();
         assert_eq!(filed, vec![("/conversation/msess_1?exchange=exch_1".into(), "model".into(), Some("about the deposit".into()))]);
         let suggested: Vec<(String, String)> =
-            sqlx::query_as("SELECT kind, thread_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT kind, project_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
         assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
-        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_ask'").fetch_one(&pool).await.unwrap();
-        assert_eq!(none, 0, "a thread not set to Automatic only gets a suggestion");
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_ask'").fetch_one(&pool).await.unwrap();
+        assert_eq!(none, 0, "a project not set to Automatic only gets a suggestion");
 
         // You take the filing out. A later title call that matches the same
-        // thread does not put it back, and the set-aside filing does not use
-        // up the thread's suggestion for the day.
-        crate::api::threads::remove_thread_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
-        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        // project does not put it back, and the set-aside filing does not use
+        // up the project's suggestion for the day.
+        crate::api::projects::remove_project_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
+        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
         // The next title call matches the whole conversation this time.
-        let whole = vec![ThreadMatch { thread: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
-        file_into_threads(&pool, "msess_1", "Planning dinner", &whole, &threads, &exchanges).await;
-        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_thread_items WHERE thread_id = 't_auto'").fetch_one(&pool).await.unwrap();
+        let whole = vec![ProjectMatch { project: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
+        file_into_projects(&pool, "msess_1", "Planning dinner", &whole, &projects, &exchanges).await;
+        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
 
@@ -1073,6 +1509,52 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(due, vec![person], "the receipt gets no call");
+    }
+
+    /// A question about a name is asked only in a conversation you take
+    /// part in: an email thread you wrote in, and not mail you only received.
+    /// Every name and line is invented.
+    #[sqlx::test]
+    async fn you_take_part_in_an_email_thread_you_wrote_in(pool: PgPool) {
+        for (id, thread, from, direction) in [
+            ("e1", "thread-news", "hello@shop.example.com", "received"),
+            ("e2", "thread-david", "david@example.com", "received"),
+            ("e3", "thread-david", "you@example.com", "sent"),
+        ] {
+            sqlx::query(
+                "INSERT INTO data_communication_email \
+                   (id, message_id, conversation_id, subject, body, from_email, direction, occurred_at, \
+                    source_stream_id, source_table, source_provider) \
+                 VALUES ($1, $1, $2, 'Invented', 'Invented words.', $3, $4, \
+                         '2026-03-03T09:00:00Z'::timestamptz + ('1 minute'::interval * length($1)), 'test:' || $1, 'test', 'gmail')",
+            )
+            .bind(id)
+            .bind(thread)
+            .bind(from)
+            .bind(direction)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut session = std::collections::HashMap::new();
+        for thread in ["thread-news", "thread-david"] {
+            super::super::threads::resessionize(&pool, Kind::Email, thread).await.unwrap();
+            let id: String = sqlx::query_scalar("SELECT id FROM data_email_session WHERE conversation_id = $1")
+                .bind(thread)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            session.insert(thread, id);
+        }
+        assert!(!you_take_part(&pool, Kind::Email, &session["thread-news"]).await.unwrap(), "mail you only received");
+        assert!(you_take_part(&pool, Kind::Email, &session["thread-david"]).await.unwrap(), "a thread you wrote in");
+        assert!(!you_take_part(&pool, Kind::Audio, "aud_1").await.unwrap(), "a recording does not say which voice is yours");
+
+        // A name in the mail you only received is not asked about.
+        let unsure = vec![crate::sessionize::about::Unsure { word: "Theo".into(), with_person_id: "person_x".into(), options: vec![] }];
+        assert_eq!(ask_who(&pool, Kind::Email, &session["thread-news"], at("2026-03-03T09:00:00Z"), &unsure).await, 0);
+        let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
+        assert_eq!(asked, 0);
     }
 
     #[sqlx::test]
@@ -1107,5 +1589,230 @@ mod db_tests {
 
     fn at(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+}
+
+/// The evaluation of about links: twenty-three invented conversations in
+/// `tests/fixtures/about_eval.json`, each with the subjects a person would
+/// expect it to be linked to (agents/plan/resolution-pipeline-plan.md, slice
+/// 7).
+///
+/// [`the_candidates_offer_every_expected_subject`] runs with every test run:
+/// the model can link only what code offers, so a subject it should link
+/// must be a candidate. [`score_the_model`] asks the Lite slot about each
+/// conversation with the real prompt and reports, for each one and in all,
+/// the links it made that it should not have and the links it missed. It is
+/// ignored by default because it spends money and needs a database whose
+/// Lite slot works:
+///
+///   DATABASE_URL=postgres://… cargo test -p virtues --lib about_eval -- --ignored --nocapture
+///
+/// Every conversation is invented, so nothing from a real record is sent.
+#[cfg(test)]
+mod about_eval {
+    use super::*;
+    use crate::sessionize::about::{Candidate, Subjects};
+
+    #[derive(Deserialize)]
+    struct Eval {
+        subjects: Vec<EvalSubject>,
+        conversations: Vec<EvalConversation>,
+    }
+
+    #[derive(Deserialize)]
+    struct EvalSubject {
+        kind: String,
+        id: String,
+        name: String,
+        #[serde(default)]
+        aliases: Vec<String>,
+        /// An object's own sentence, as you would write it on its page.
+        #[serde(default)]
+        sentence: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct EvalConversation {
+        id: String,
+        kind: String,
+        with: Vec<String>,
+        at: String,
+        lines: Vec<(String, String)>,
+        expected: Vec<String>,
+        /// Subjects code must not offer, such as a person whose first name
+        /// another person shares.
+        #[serde(default)]
+        not_offered: Vec<String>,
+        /// People code chose for a first name several people share, as
+        /// `[word, person id]`: what `about::choose` gives when one person
+        /// clearly leads. Written here because the evaluation has no
+        /// history to score.
+        #[serde(default)]
+        chosen: Vec<(String, String)>,
+        why: String,
+    }
+
+    fn eval() -> Eval {
+        serde_json::from_str(include_str!("../../tests/fixtures/about_eval.json")).expect("the evaluation file reads")
+    }
+
+    fn kind_word(kind: &str) -> &'static str {
+        match kind {
+            "person" => "person",
+            "place" => "place",
+            "organization" => "organization",
+            "object" => "object",
+            other => panic!("unknown subject kind {other} in the evaluation file"),
+        }
+    }
+
+    fn subjects(e: &Eval) -> Subjects {
+        let candidate = |s: &EvalSubject| Candidate {
+            kind: kind_word(&s.kind),
+            id: s.id.clone(),
+            name: s.name.clone(),
+            sentence: s.sentence.clone(),
+        };
+        Subjects::new(
+            e.subjects.iter().filter(|s| s.kind != "object").map(|s| (candidate(s), s.aliases.clone())).collect(),
+            e.subjects.iter().filter(|s| s.kind == "object").map(candidate).collect(),
+        )
+    }
+
+    fn words(c: &EvalConversation) -> String {
+        c.lines.iter().map(|(who, text)| format!("{who}: {text}")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The conversation as the read is shown it, built by the same functions
+    /// the server uses for each kind.
+    fn prompt(c: &EvalConversation, candidates: &[Candidate]) -> String {
+        let start: DateTime<Utc> = DateTime::parse_from_rfc3339(&c.at).expect("a time").with_timezone(&Utc);
+        let at = |n: usize| start + Duration::minutes(2 * n as i64);
+        let end = at(c.lines.len());
+        let session = Session {
+            id: c.id.clone(),
+            conversation_id: c.id.clone(),
+            is_group: false,
+            started_at: start,
+            ended_at: end,
+            updated_at: end,
+        };
+        let tz = chrono_tz::UTC;
+        let body = match c.kind.as_str() {
+            "messages" => {
+                let msgs: Vec<Msg> = c
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (who, text))| Msg {
+                        id: format!("{}_{n}", c.id),
+                        at: at(n),
+                        is_reaction: false,
+                        is_group: false,
+                        from_me: who == "You",
+                        from_name: (who != "You").then(|| who.clone()),
+                        from_handle: None,
+                        body: Some(text.clone()),
+                        provider: "imessage".into(),
+                    })
+                    .collect();
+                let exchanges = [Exchange { id: format!("{}_x", c.id), started_at: start, ended_at: end }];
+                user_prompt(&session, &exchanges, &msgs, None, tz)
+            }
+            "email" => {
+                let members: Vec<super::super::threads::Member> = c
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (who, text))| super::super::threads::Member {
+                        id: format!("{}_{n}", c.id),
+                        at: at(n),
+                        from_me: who == "You",
+                        who: who.clone(),
+                        address: None,
+                        subject: None,
+                        text: text.clone(),
+                        quoted: None,
+                        provider: "gmail".into(),
+                    })
+                    .collect();
+                thread_prompt(Kind::Email, None, &members, &[], tz)
+            }
+            "audio" => audio_prompt(&session, &[(start, words(c))], tz),
+            other => panic!("unknown conversation kind {other} in the evaluation file"),
+        };
+        format!("{body}{}{}", projects_block(&[]), super::super::about::block(candidates))
+    }
+
+    #[test]
+    fn the_candidates_offer_every_expected_subject() {
+        let e = eval();
+        assert_eq!(e.conversations.len(), 23, "the evaluation is twenty-three conversations");
+        let subjects = subjects(&e);
+        for c in &e.conversations {
+            let offered: Vec<String> =
+                subjects.candidates_with(&words(c), &c.with, &c.chosen).into_iter().map(|s| s.id).collect();
+            for id in &c.expected {
+                assert!(offered.contains(id), "{}: {id} is expected ({}) but not offered: {offered:?}", c.id, c.why);
+            }
+            for id in &c.with {
+                assert!(!offered.contains(id), "{}: {id} is in the conversation and was offered", c.id);
+            }
+            for id in &c.not_offered {
+                assert!(!offered.contains(id), "{}: {id} must not be offered ({})", c.id, c.why);
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn score_the_model() {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for a database whose Lite slot works");
+        let pool = PgPool::connect(&url).await.expect("the database");
+        let e = eval();
+        let subjects = subjects(&e);
+        let (mut made_total, mut right_total, mut expected_total) = (0usize, 0usize, 0usize);
+        println!("\n{:<4} {:<5} {:<30} {:<30} why", "id", "ok", "linked it should not have", "missed");
+        for c in &e.conversations {
+            let candidates = subjects.candidates_with(&words(c), &c.with, &c.chosen);
+            let reply = crate::virtues_api::completion::system_completion(
+                &pool,
+                ModelSlot::Lite,
+                "about_eval",
+                SYSTEM_PROMPT,
+                &prompt(c, &candidates),
+                crate::virtues_api::request::Thinking::Off,
+                0.2,
+            )
+            .await
+            .expect("a Lite answer");
+            let answer = read_answer(&reply).unwrap_or_else(|err| panic!("{}: {err}\n{reply}", c.id));
+            let made: Vec<String> = answer
+                .about
+                .iter()
+                .filter_map(|m| m.subject.trim().strip_prefix('S').and_then(|n| n.parse::<usize>().ok()))
+                .filter_map(|n| candidates.get(n.wrapping_sub(1)).map(|s| s.id.clone()))
+                .collect();
+            let wrong: Vec<&String> = made.iter().filter(|id| !c.expected.contains(id)).collect();
+            let missed: Vec<&String> = c.expected.iter().filter(|id| !made.contains(id)).collect();
+            made_total += made.len();
+            right_total += made.len() - wrong.len();
+            expected_total += c.expected.len();
+            let ok = if wrong.is_empty() && missed.is_empty() { "yes" } else { "no" };
+            println!(
+                "{:<4} {:<5} {:<30} {:<30} {}",
+                c.id,
+                ok,
+                format!("{wrong:?}"),
+                format!("{missed:?}"),
+                c.why
+            );
+        }
+        println!(
+            "\nlinks made {made_total}, of them right {right_total}, expected {expected_total}: \
+             {} linked that should not have been, {} missed\n",
+            made_total - right_total,
+            expected_total - right_total
+        );
     }
 }

@@ -21,9 +21,9 @@ do, what the assistant writes, what goes, and the order of work.
 
 It builds on [record/applets.md](../record/applets.md), which already makes an
 applet "a name plus any subset of flat fields, with behavior inferred from
-which fields are set". [applets-refactor-plan.md](applets-refactor-plan.md)
+which fields are set". `applets-refactor-plan.md` (removed 2026-12-01, in git history)
 still owns the screens (the list, the applet page, the chat card).
-[applets-next-plan.md](applets-next-plan.md) still owns the design of data
+`applets-next-plan.md` (removed 2026-12-01, in git history) still owns the design of data
 triggers; this plan gives them a spelling.
 
 ## Decisions
@@ -594,7 +594,7 @@ Built on 2026-10-28 except on a box (migration 0073). Decided on the way:
 `trigger: new <table>` with `new_rows` for `run`, a `(created_at, id)`
 watermark per applet and table, batching, no waking on the applet's own rows
 or a source's first backfill, and rate limits on by default, per
-[applets-next-plan.md](applets-next-plan.md). `before` and `after … ends`
+`applets-next-plan.md` (removed 2026-12-01, in git history). `before` and `after … ends`
 follow.
 
 Built on 2026-10-28 except on a box (migration 0074), all three forms.

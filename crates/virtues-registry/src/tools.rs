@@ -76,7 +76,6 @@ pub fn default_tools() -> Vec<ToolConfig> {
         sql_query_tool(true),
         sql_write_tool(),
         delete_data_tool(),
-        sudo_tool(),
         shell_tool(),
         dispatch_subagents_tool(),
         create_page_tool(),
@@ -94,7 +93,7 @@ pub fn default_tools() -> Vec<ToolConfig> {
     .into_iter()
     .chain(browser_tools())
     .chain([connection_tool(), send_imessage_tool(), create_task_tool(), update_task_tool()])
-    .chain([set_thread_status_tool(), make_suggestion_tool(), add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
+    .chain([add_note_tool(), answer_in_chat_tool(), suggest_task_tool(), tell_skill_tool()])
     .chain(google_tools())
     .collect()
 }
@@ -107,7 +106,7 @@ fn create_task_tool() -> ToolConfig {
         id: "create_task".to_string(),
         name: "Add a task".to_string(),
         description: "Add tasks to your list".to_string(),
-        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a thread, person, place, org or thing ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["tasks"],
@@ -172,7 +171,7 @@ fn update_task_tool() -> ToolConfig {
 }
 
 /// Keep something the owner asked to have noted: in the notes of the day it
-/// was said on, or on the Notes page of a thread they named (virtues-core
+/// was said on, or on the Notes page of a project they named (virtues-core
 /// `tools/notes.rs`). System-only: a skill that listens for spoken requests
 /// is given it.
 fn add_note_tool() -> ToolConfig {
@@ -180,14 +179,14 @@ fn add_note_tool() -> ToolConfig {
         id: "add_note".to_string(),
         name: "Add a note".to_string(),
         description: "Keep a note in the day's notes".to_string(),
-        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a thread they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. thread: a thread ref, only when they named one."#.to_string(),
+        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a project they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. project: a project ref, only when they named one."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["body"],
             "properties": {
                 "body": { "type": "string" },
                 "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" },
-                "thread": { "type": "string", "description": "/thread/<id>, when they named a thread for the note" }
+                "thread": { "type": "string", "description": "/project/<id>, when they named a project" }
             }
         }),
         tool_type: ToolType::Builtin,
@@ -223,7 +222,7 @@ fn answer_in_chat_tool() -> ToolConfig {
     }
 }
 
-/// Offer a task the owner may have asked for, as a suggestion with no thread
+/// Offer a task the owner may have asked for, as a suggestion with no project
 /// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
 /// spoken requests is given it.
 fn suggest_task_tool() -> ToolConfig {
@@ -274,58 +273,6 @@ fn tell_skill_tool() -> ToolConfig {
     }
 }
 
-/// Write a thread's status from inside the morning pass (virtues-core
-/// `tools/thread_pass.rs`). System-only: only the pass is given it.
-fn set_thread_status_tool() -> ToolConfig {
-    ToolConfig {
-        id: "set_thread_status".to_string(),
-        name: "Set the thread's status".to_string(),
-        description: "Write where a thread stands".to_string(),
-        llm_description: r#"Write where the thread stands, in one to three plain sentences in the second person, with dates and numbers where they matter. Only when something meaningful changed. evidence: handles from the thread (e3) or records as <kind>/<id> that the status rests on. A status the owner wrote is never replaced."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["status"],
-            "properties": {
-                "status": { "type": "string" },
-                "evidence": { "type": "array", "items": { "type": "string" } }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:quill-pen-line".to_string(),
-        display_order: 49,
-        is_system: true,
-    }
-}
-
-/// Offer the owner one change from inside the morning pass (virtues-core
-/// `tools/thread_pass.rs`). System-only: only the pass is given it.
-fn make_suggestion_tool() -> ToolConfig {
-    ToolConfig {
-        id: "make_suggestion".to_string(),
-        name: "Make a suggestion".to_string(),
-        description: "Suggest one change for you to accept".to_string(),
-        llm_description: r#"Suggest one change the owner accepts in one tap. kind: task (add a task; give title, and due as YYYY-MM-DD when there is a day), file (file the first cited record into this thread), or archive (archive this thread, which has gone quiet). sentence: one line they read, saying what and why, with no judgment and no count of days. evidence: at least one handle from the thread (e3) or record as <kind>/<id>. until: the last day it matters, YYYY-MM-DD, when there is one. One suggestion per thread per day; repeats and tasks they already have are refused."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["kind", "sentence", "evidence"],
-            "properties": {
-                "kind": { "type": "string", "enum": ["task", "file", "archive"] },
-                "sentence": { "type": "string" },
-                "evidence": { "type": "array", "items": { "type": "string" } },
-                "title": { "type": "string" },
-                "due": { "type": "string" },
-                "until": { "type": "string" }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:lightbulb-line".to_string(),
-        display_order: 50,
-        is_system: true,
-    }
-}
-
 /// A service the owner connected over MCP, such as Linear (virtues-core
 /// `tools/connection.rs`). The chat hands it a whole task, and a worker with
 /// only that service's tools does it, so the chat's tool list stays the same
@@ -364,7 +311,7 @@ fn send_imessage_tool() -> ToolConfig {
         id: "send_imessage".to_string(),
         name: "Send a message".to_string(),
         description: "Send an iMessage from your Mac".to_string(),
-        llm_description: "Send a text message as the owner, through Messages on their Mac, into the conversation they already have with that person. Use it when the owner asks you to message, text or tell someone something. It goes about five seconds after the call (the owner can cancel it in the chat until then), or at `at` when the owner names a time (\"text Nick at 9am\"). Send only what the owner asked for, to the person they named. Each message is its own call: a send earlier in the chat sent that message only, so a new request is a new call even when it repeats an earlier one, and the chat shows the owner a card for every call. Write `text` as the owner would write it, in the first person, with no greeting or sign-off they did not ask for. `to` is a person's name as the owner says it, a person id from their records, a phone number or email, or a group chat: its name as set in Messages, or, for a group with no name, its thread_id from data_communication_message (find it by who is in it). `attachments` sends files after the text: drive files by their ref (/drive/<id>), or photos from the owner's messages as /api/messages/<id>/attachments/<n> (n is the position in that row's metadata.attachments). If a name could be more than one person, the tool sends nothing and lists them: ask the owner which one. The chat shows the owner the sent message, so do not repeat it in your reply.".to_string(),
+        llm_description: "Send a text message as the owner, through Messages on their Mac, into the conversation they already have with that person. Use it when the owner asks you to message, text or tell someone something. It goes about five seconds after the call (the owner can cancel it in the chat until then), or at `at` when the owner names a time (\"text Nick at 9am\"). Send only what the owner asked for, to the person they named. Each message is its own call: a send earlier in the chat sent that message only, so a new request is a new call even when it repeats an earlier one, and the chat shows the owner a card for every call. Write `text` as the owner would write it, in the first person, with no greeting or sign-off they did not ask for. `to` is a person's name as the owner says it, a person id from their records, a phone number or email, or a group chat: its name as set in Messages, or, for a group with no name, its project_id from data_communication_message (find it by who is in it). `attachments` sends files after the text: drive files by their ref (/drive/<id>), or photos from the owner's messages as /api/messages/<id>/attachments/<n> (n is the position in that row's metadata.attachments). If a name could be more than one person, the tool sends nothing and lists them: ask the owner which one. The chat shows the owner the sent message, so do not repeat it in your reply.".to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["to"],
@@ -681,7 +628,7 @@ A next step is `chart: "choices"`: a card at the end of your reply with a questi
                 "split_at": { "type": "string", "description": "interrupted; see the charts skill" },
                 "split_label": { "type": "string", "description": "interrupted; see the charts skill" },
                 "step_kind": { "type": "string", "description": "cumulative; see the charts skill" },
-                "unit": { "type": "string", "description": "cumulative; see the charts skill" },
+                "unit": { "type": "string", "description": "Any chart: USD for money, or a short word such as steps; see the charts skill" },
                 "event_label": { "type": "string", "description": "aligned; see the charts skill" },
                 "days": { "type": "integer", "description": "lollipop; see the charts skill" },
                 "period": { "type": "string", "description": "density; see the charts skill" },
@@ -858,7 +805,7 @@ fn read_asset_tool() -> ToolConfig {
         description: "Look at an image or file the user has stored".to_string(),
         llm_description: r#"Look at one file in the user's drive; an image comes back for you to see. Take file_id from its ref URL: /drive/dr_abc123 is "dr_abc123".
 
-Use it when answering means seeing the file: "this screenshot", a layout that matters, or a thread member marked text="none", which semantic_search cannot see inside, so an empty search is no evidence about it. One known file per call, never a sweep: images cost context. If the file cannot be shown, say so; never describe a file you were not shown."#.to_string(),
+Use it when answering means seeing the file: "this screenshot", a layout that matters, or a project member marked text="none", which semantic_search cannot see inside, so an empty search is no evidence about it. One known file per call, never a sweep: images cost context. If the file cannot be shown, say so; never describe a file you were not shown."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["file_id"],
@@ -938,7 +885,7 @@ fn semantic_search_tool() -> ToolConfig {
         description: "Search personal data by meaning".to_string(),
         llm_description: r#"Search the user's own data by meaning; `domains` lists what it holds.
 
-Omit `domains` to search everything; always omit it in a thread chat, or its materials drop out. Pass 2-4 phrasings in `queries` for a vague need, one for a precise lookup. Rank is order, not match quality. Cite each `ref` as returned; read a full row with sql_query by its id.
+Omit `domains` to search everything; always omit it in a project chat, or its materials drop out. Pass 2-4 phrasings in `queries` for a vague need, one for a precise lookup. Rank is order, not match quality. Cite each `ref` as returned; read a full row with sql_query by its id.
 
 Naming a person, place or org, or dates spanning a week or less, puts `from_your_wiki` first: an article, or a card whose id fits `entities`."#.to_string(),
         parameters: serde_json::json!({
@@ -1314,50 +1261,6 @@ fn delete_data_tool() -> ToolConfig {
     }
 }
 
-/// Sudo tool — a command on the server itself, as its admin account.
-/// The admin skill only: no other skill may list it, and the executor
-/// refuses it outside a sudo turn. The sandboxed `shell` is the one chat and
-/// every other skill gets.
-fn sudo_tool() -> ToolConfig {
-    ToolConfig {
-        id: "sudo".to_string(),
-        name: "Sudo".to_string(),
-        description: "Run a command on the server, with sudo".to_string(),
-        llm_description: r#"Run a shell command on the server this assistant runs on, as its admin account, which has passwordless sudo. Anything a person could do over ssh is possible: read and change files anywhere, query or change any database, read logs, manage services, install packages, and read every secret on the server, saved passwords and the box key included. Calls run at once. Two kinds wait for the owner to allow them: a command that deletes data, and virtues backup --init-key, which prints a new backup recovery key.
-
-The command runs through bash -c with no terminal and no stdin, so anything that prompts reads nothing: pass -y / --yes / --no-pager, and never open an editor or a pager. It starts from a clean environment, not the server's. Returns exit_code, stdout and stderr; long output keeps its beginning and its end. All of it comes into this chat.
-
-- Database: psql -c '…' with no connection arguments, as the app's role.
-- Logs: journalctl -u virtues --no-pager -n 200 (add -p warning, --since "1 hour ago").
-- Long jobs: raise timeout_seconds (default 120, max 600), or run them in the background with output to a file (nohup … >/tmp/job.log 2>&1 &) and check the file later.
-
-This server is running this conversation: restarting the virtues service, rebooting, or killing its process ends the turn mid-reply, so do that last."#.to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "required": ["command"],
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The command line, run with bash -c"
-                },
-                "timeout_seconds": {
-                    "type": "integer",
-                    "description": "Kill the command after this many seconds (default 120, max 600)"
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Working directory (default: the account's home)"
-                }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:terminal-box-line".to_string(),
-        display_order: 8,
-        is_system: false,
-    }
-}
-
 /// What each of the skill tool's actions does, in the words the model reads.
 /// The tool's description and schema are built from this table, so a caller
 /// offered only some actions (a skill's own run may only read) is told
@@ -1571,7 +1474,7 @@ pub fn offer_skill_tool(entries: &[OfferEntry]) -> ToolConfig {
                 "name": { "type": "string", "enum": names },
                 "request": {
                     "type": "string",
-                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a thread."
+                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a project."
                 },
                 "reason": {
                     "type": "string",
@@ -1708,7 +1611,6 @@ mod tests {
         assert!(ids.contains(&"semantic_search"));
         assert!(ids.contains(&"sql_query"));
         assert!(ids.contains(&"shell"));
-        assert!(ids.contains(&"sudo"));
         assert!(ids.contains(&"create_page"));
         assert!(ids.contains(&"get_page_content"));
         assert!(ids.contains(&"edit_page"));

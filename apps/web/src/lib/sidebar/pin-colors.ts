@@ -45,8 +45,8 @@ export const PIN_COLORS: { key: string; label: string }[] = [
 const KEYS = PIN_COLORS.map((c) => c.key);
 
 /**
- * A chart color for a thread that hasn't chosen one: a stable hash of its id
- * into the same nine. The same thread gets the same hue on every device, and
+ * A chart color for a project that hasn't chosen one: a stable hash of its id
+ * into the same nine. The same project gets the same hue on every device, and
  * because it lands on a token rather than a literal, it adapts per theme.
  */
 export function pinColor(id: string): string {
@@ -187,11 +187,11 @@ export function accentCss(value: string | null | undefined): string | null {
 }
 
 /**
- * A thread's color in a chart: the one it was given, otherwise a hash of its
- * route, so the week chart and the thread lines can tell threads apart.
- * Icons don't use this. A thread with no color draws its icon in the text
+ * A project's color in a chart: the one it was given, otherwise a hash of its
+ * route, so the week chart and the project lines can tell projects apart.
+ * Icons don't use this. A project with no color draws its icon in the text
  * color around it (`ProjectGlyph`).
  */
 export function projectColor(project: { id: string; accent_color?: string | null }): string {
-	return accentCss(project.accent_color) ?? `var(--cat-${pinColor(`/thread/${project.id}`)})`;
+	return accentCss(project.accent_color) ?? `var(--cat-${pinColor(`/project/${project.id}`)})`;
 }

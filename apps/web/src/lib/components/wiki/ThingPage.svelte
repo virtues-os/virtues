@@ -13,6 +13,7 @@
 	import TextAction from "$lib/components/TextAction.svelte";
 	import TaskList from "$lib/components/tasks/TaskList.svelte";
 	import NotesRail from "./NotesRail.svelte";
+	import SubjectConversations from "./SubjectConversations.svelte";
 	import { getArticle, getThing, startThingArticle, type ThingDetailApi } from "$lib/wiki/api";
 	import { thingsStore } from "$lib/stores/things.svelte";
 	import { projectStore } from "$lib/stores/project.svelte";
@@ -97,7 +98,7 @@
 	}
 
 	async function openArticle() {
-		const article = await getArticle("thing", thing.id).catch(() => null);
+		const article = await getArticle("object", thing.id).catch(() => null);
 		if (article?.page_id) windowShellStore.openTabFromRoute(`/page/${article.page_id}`);
 		else toast.error("Your server couldn't open that page", { description: "Try again" });
 	}
@@ -132,8 +133,10 @@
 		if (!projectStore.loaded) void projectStore.load();
 	});
 
-	const openProjects = $derived(projectStore.projects.filter((p) => p.thing_id === thing.id));
-	const endedProjects = $derived(projectStore.archived.filter((p) => p.thing_id === thing.id));
+	// Every project that links this object, whether or not it is the main link.
+	const url = $derived(`/object/${thing.id}`);
+	const openProjects = $derived(projectStore.projects.filter((p) => p.link_urls?.includes(url)));
+	const endedProjects = $derived(projectStore.archived.filter((p) => p.link_urls?.includes(url)));
 
 	function endedOn(iso: string | null): string {
 		if (!iso) return "";
@@ -166,7 +169,7 @@
 <div class="page-layout">
 	<article class="wiki-article">
 		<div class="page-content">
-			<WikiCrumbs bar path={[{ label: "Things", route: "/wiki/things" }, { label: thing.title }]} />
+			<WikiCrumbs bar path={[{ label: "Objects", route: "/wiki/things" }, { label: thing.title }]} />
 			<header class="page-header">
 				<textarea
 					class="title-input"
@@ -259,19 +262,21 @@
 					</ul>
 				{/if}
 				<div class="add">
-					<TextAction onclick={() => newProject(undefined, { thing_id: thing.id })}>New thread</TextAction>
+					<TextAction onclick={() => newProject(undefined, { subject_url: url })}>New project</TextAction>
 				</div>
 			</section>
 
 			<section class="section" id="tasks" aria-labelledby="thing-tasks">
 				<h2 class="section-title" id="thing-tasks">Tasks</h2>
-				<TaskList {active} route={`/thing/${thing.id}`} thingId={thing.id} emptyText={null} />
+				<TaskList {active} route={`/object/${thing.id}`} thingId={thing.id} emptyText={null} />
 			</section>
 
-			<NotesRail subjectType="thing" subjectId={thing.id} />
+			<SubjectConversations kind="object" subjectId={thing.id} />
+
+			<NotesRail subjectType="object" subjectId={thing.id} />
 
 			<p class="remove">
-				<TextAction quiet onclick={remove}>Remove this thing</TextAction>
+				<TextAction quiet onclick={remove}>Remove this object</TextAction>
 			</p>
 		</div>
 	</article>

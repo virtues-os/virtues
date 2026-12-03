@@ -30,14 +30,7 @@
 	import { findSetting, titleOf } from '$lib/settings';
 	import { changeRowId, changeSentence, mergeChanges, whenAt } from '$lib/settings/changes';
 
-	let {
-		assistantName,
-		lit = false,
-	}: {
-		assistantName: string;
-		/** Light the newest change for a moment: it was just applied. */
-		lit?: boolean;
-	} = $props();
+	let { assistantName }: { assistantName: string } = $props();
 
 	let lately = $state<SettingsLately | null>(null);
 	let loadError = $state(false);
@@ -53,8 +46,6 @@
 
 	const changes = $derived(lately ? mergeChanges(lately.changes) : []);
 	const shown = $derived(showAll ? changes : changes.slice(0, FIRST));
-	/** The change just applied, lit until the light fades. */
-	let fresh = $state<string | null>(null);
 
 	async function load() {
 		loadError = false;
@@ -65,13 +56,7 @@
 		}
 	}
 
-	onMount(async () => {
-		await load();
-		if (lit && changes[0]) {
-			fresh = changes[0].id;
-			setTimeout(() => (fresh = null), 3000);
-		}
-	});
+	onMount(load);
 
 	/** A dot was clicked: show the whole list and point at its row. */
 	function find(id: string) {
@@ -126,7 +111,7 @@
 	{#if loadError}
 		<LoadError message="Your server couldn't load what changed lately." onretry={load} />
 	{:else if lately}
-		<ChangesChart {changes} listed={shown.map((c) => c.id)} hot={hot ?? fresh} label={(c) => `${nameOf(c)} ${sentence(c)}`} onpick={find} />
+		<ChangesChart {changes} listed={shown.map((c) => c.id)} {hot} label={(c) => `${nameOf(c)} ${sentence(c)}`} onpick={find} />
 		{#if changes.length}
 			<ul>
 				{#each shown as change (change.id)}
@@ -135,7 +120,6 @@
 					<li
 						id={rowId(change.id)}
 						class:hot={hot === change.id}
-						class:fresh={fresh === change.id}
 						onmouseenter={() => (hot = change.id)}
 						onmouseleave={() => (hot = null)}
 						onfocusin={() => (hot = change.id)}
@@ -203,12 +187,6 @@
 	li.hot {
 		background: var(--color-surface-elevated);
 		transition-duration: var(--motion-hover-in);
-	}
-
-	/* The change just applied: lit, then fading back over a few seconds. */
-	li.fresh {
-		background: var(--color-primary-subtle);
-		transition: none;
 	}
 
 	.when {

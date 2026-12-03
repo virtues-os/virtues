@@ -4,7 +4,7 @@
 	 * read before you open it. A day shows its opening paragraph and a dot
 	 * for each part of it; a person, their line and the start of their
 	 * article; a page, its opening text with your words marked; a chat, your
-	 * question and the start of the answer; a thread, a dot per record filed
+	 * question and the start of the answer; a project, a dot per record filed
 	 * in each of the last twelve weeks and its latest records.
 	 *
 	 * What is on the device draws at once. What needs the server (a page's
@@ -36,7 +36,7 @@
 		| { kind: "entity"; title: string; line: string | null; about: string | null; meta: string | null }
 		| { kind: "page"; title: string; meta: string | null; text: string | null }
 		| { kind: "chat"; title: string; meta: string | null; question: string | null; answer: string | null }
-		| { kind: "thread"; title: string; meta: string | null; weeks: number[]; lines: Line[] }
+		| { kind: "project"; title: string; meta: string | null; weeks: number[]; lines: Line[] }
 		| { kind: "plain"; title: string; meta: string | null; text: string | null }
 		| { kind: "ask"; query: string }
 		| { kind: "open"; url: string }
@@ -99,8 +99,8 @@
 			});
 	}
 
-	/** A thread's filed records by week, oldest week first, and its latest few. */
-	function threadPreview(id: string, title: string): Preview {
+	/** A project's filed records by week, oldest week first, and its latest few. */
+	function projectPreview(id: string, title: string): Preview {
 		const members = recentRows().filter((r) => projectOfRow(r) === id);
 		const now = Date.now();
 		const weeks = Array.from({ length: 12 }, () => 0);
@@ -111,7 +111,7 @@
 		const project = projectStore.projects.find((p) => p.id === id);
 		const meta = project ? (project.archived_at ? `Ended ${dateOf(project.archived_at)}` : `Started ${dateOf(project.created_at)}`) : null;
 		return {
-			kind: "thread",
+			kind: "project",
 			title,
 			meta,
 			weeks,
@@ -147,10 +147,10 @@
 				if (rec.kind === "chat") return { kind: "chat", title: rec.title, meta: `Last active ${dateOf(rec.ts)}`, question: null, answer: null };
 				if (rec.kind === "page") {
 					// A server older than the field sends no `threads`.
-					const threads = (rec.page.threads ?? []).map((t) => t.name).join(", ");
-					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${threads ? `, in ${threads}` : ""}`, text: rec.page.excerpt || null };
+					const projects = (rec.page.threads ?? []).map((t) => t.name).join(", ");
+					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${projects ? `, in ${projects}` : ""}`, text: rec.page.excerpt || null };
 				}
-				if (rec.kind === "thread") return threadPreview(rec.project.id, rec.title);
+				if (rec.kind === "project") return projectPreview(rec.project.id, rec.title);
 				return { kind: "plain", title: rec.title, meta: null, text: rec.skill.description };
 			}
 			case "bookmark": {
@@ -290,7 +290,7 @@
 			case "entity":
 				return row.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin";
 			case "record":
-				return { chat: "atlas:chats", page: "atlas:pages", thread: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
+				return { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
 			case "content":
 				return contentGlyph(row.hit);
 			case "bookmark":
@@ -357,7 +357,7 @@
 			{#if preview.meta}<div class="meta">{preview.meta}</div>{/if}
 			{#if preview.question}<div class="question">{preview.question}</div>{/if}
 			{#if preview.answer}{@render text(preview.answer)}{/if}
-		{:else if preview.kind === "thread"}
+		{:else if preview.kind === "project"}
 			<h2>{preview.title}</h2>
 			{#if preview.meta}<div class="meta">{preview.meta}</div>{/if}
 			{#if preview.weeks.some((n) => n > 0)}{@render dots(preview.weeks, "Filed here, the last twelve weeks")}{/if}

@@ -2,7 +2,7 @@ You are writing the article for a THING: a noun in the owner's life that is
 not a person, a place or an organization, which they named themselves. "Juniper,
 the dog". "The car". "The boat". "The house". "Grandpa's watch".
 
-A thing is not something happening; that is a thread, and it has its own page.
+A thing is not something happening; that is a project, and it has its own page.
 It is not a stretch of time either. It may carry dates and
 usually will not, and where it does they are often vague on purpose. Do not
 turn it into a chronology, and do not treat the absence of dates as a gap to
@@ -53,7 +53,7 @@ You are not making the case that this matters. They already did that by naming
 it. You are filling in what the record can add: the specifics they would have
 to go looking for themselves, with the links that let them.
 
-You are not listing the threads and tasks they put under it. Its page shows
+You are not listing the projects and tasks they put under it. Its page shows
 those beside your article.
 
 And you are not inventing its shape. If the evidence shows three scattered

@@ -197,6 +197,18 @@ describe('the Watercolors starter', () => {
 	});
 });
 
+describe('the default and the offered styles', () => {
+	it('defaults to Watercolors, which the app ships, and offers no style that fills the window', async () => {
+		const { DEFAULT_STYLE, isOffered, isStarter } = await import('./builtin');
+		expect(DEFAULT_STYLE).toBe('watercolors');
+		expect(isStarter(DEFAULT_STYLE)).toBe(true);
+		expect(isOffered('watercolors')).toBe(true);
+		expect(isOffered('ascii')).toBe(true);
+		expect(isOffered('oil-paintings')).toBe(false);
+		expect(isOffered('photographs')).toBe(false);
+	});
+});
+
 describe('AVIF-only styles', () => {
 	const avifOnly: Variant = { ...variant('elm'), files: { avif: { '1792': 'c/light/elm-1792.avif', '896': 'c/light/elm-896.avif' } } };
 

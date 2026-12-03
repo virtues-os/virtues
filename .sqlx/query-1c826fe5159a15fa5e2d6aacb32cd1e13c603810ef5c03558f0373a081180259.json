@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE wiki_orgs\n        SET\n            name = COALESCE($2, name),\n            content = COALESCE($3, content),\n            cover_image = COALESCE($4, cover_image),\n            organization_type = COALESCE($5, organization_type),\n            relationship_type = COALESCE($6, relationship_type),\n            role_title = COALESCE($7, role_title),\n            started_at = COALESCE($8, started_at),\n            ended_at = COALESCE($9, ended_at),\n            updated_at = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1c826fe5159a15fa5e2d6aacb32cd1e13c603810ef5c03558f0373a081180259"
+}

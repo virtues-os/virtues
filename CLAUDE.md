@@ -260,9 +260,14 @@ replaced:
 
 ## Conventions
 
+- The product's words are defined in
+  [`agents/build/glossary.md`](agents/build/glossary.md). Read its first
+  section, "The primitives in one screen", before you name anything in UI
+  copy, a prompt, a doc or new code. Where a name in the code differs from
+  the word, the glossary says so.
 - Authored skills (chat/AI-created) are per-box runtime state and live in the
   **state root**, never in `skills/`: `/var/lib/virtues/skills` on a box,
-  `.skill-state/` in a dev checkout. `skills/` is shipped, read-only package
+  `data/skills/` in a dev checkout. `skills/` is shipped, read-only package
   data that the installer replaces wholesale. Both state paths are gitignored
   and must not be committed.
 - Model selection goes through the slot system and registry — no model-id
@@ -325,18 +330,17 @@ the reserved fictional block the repo already uses: `+1512555xxxx`,
 `@example.com`, names like `Nick` and `David Okafor`.
 
 This leaks twice: the repo is public, and code context reaches model providers
-at runtime. On 2026-08-18 a third party's real mobile and first name were found
-in a doc comment, a test constant, fixture data — and in a commit subject line,
-where no file edit can reach them.
+at runtime. A real detail also spreads once it lands: from a doc comment into a
+test constant, fixture data and a commit subject line, where no file edit can
+reach it.
 
 **The repo carries no demo data, and fixtures are invented.** The owner's real record
 lives in local databases on the owner's Mac (`virtues_real`, `boxcopy`) and on
 real boxes. Never copy a row, a message, a transcript line, a coordinate or a
 number out of any of them into a tracked file, not even "just as a sample".
 No commit, comment or doc may claim the owner consented to real data in the
-repo; that claim has been used to wave a leak through before. On 2026-10-16 a
-history rewrite was needed to remove real transcripts, a day of GPS points,
-purchase amounts and contacts that had been committed this way.
+repo. Taking real data back out after a push means rewriting history, and every
+existing clone and fork keeps the old copy.
 
 Examples, fixtures, seeds, prompts and docs quote only invented text, and
 never "based on a real day": `.claude/rules/fixtures.md` holds the rules and
@@ -344,11 +348,11 @@ loads when you open one.
 
 No tool checks this for you. Before committing, read your own diff for
 anything that came from a real life, including commit messages and anything
-paraphrased: the larger leaks were rewordings that no pattern matcher catches.
+paraphrased: a reworded detail is still real, and no pattern matcher catches it.
 
-Write the FAILURE CLASS, not the incident. Every one of those comments was
-valuable because it narrated a real bug, and every one survived
-de-identification unchanged.
+Write the FAILURE CLASS, not the incident. A comment that explains a real bug
+keeps all of its value when it names the kind of failure instead of the person,
+place or day it happened to.
 
 ### Rules that load when they apply
 

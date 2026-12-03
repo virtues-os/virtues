@@ -41,7 +41,7 @@ const SPEC_KEYS: &[&str] = &[
 
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
-    "invoke", "trigger", "gate", "each", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
+    "invoke", "trigger", "gate", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
     "writes", "secrets", "forked-from", "id",
 ];
 
@@ -271,19 +271,6 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             "standard"
         }
     };
-    // One pass of the prompt per thread the gate returns, in a `thread_id`
-    // column: the server gives each pass the thread's evidence and lets the
-    // thread's write tools act on that thread only (`crate::thread_pass`).
-    let each = meta("each").map(str::trim).map(str::to_string);
-    match each.as_deref() {
-        None => {}
-        Some("thread") => {
-            if !has_prompt || run_sql.is_none() {
-                errors.push("`each: thread` runs the prompt once per thread its `gate` returns, so it needs a `gate` and a prompt.".into());
-            }
-        }
-        Some(other) => errors.push(format!("`each` is \"{other}\". The one kind it takes is `thread`.")),
-    }
     // The slots a program calls inside its own code. `model` is the prompt's
     // slot; this is the program's, and a program that calls a model with no
     // `models` is refused at the call (`virtues_api::client`).
@@ -395,9 +382,6 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
     if has_prompt {
         config.insert("model_slot".into(), toml::Value::String(model.into()));
-    }
-    if let Some(e) = &each {
-        config.insert("each".into(), toml::Value::String(e.clone()));
     }
     if !triggers.after.is_empty() {
         config.insert("after".into(), toml::Value::Array(triggers.after.iter().cloned().map(toml::Value::String).collect()));
@@ -1011,22 +995,20 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Tools no skill may list: they leave the box (`browse`, `send_imessage`)
-/// or run as root (`sudo`).
-const NEVER_LISTED: &[&str] = &["browse", "send_imessage", "sudo"];
+/// Tools no skill may list: they leave the box (`browse`, `send_imessage`).
+const NEVER_LISTED: &[&str] = &["browse", "send_imessage"];
 
-/// Tools only a shipped skill may list: `sudo`, for `admin`,
-/// `dispatch_subagents`, the worker fan-out `deep-research` runs on, which no
-/// skill could reach before these were skills, the thread pass's two
-/// writes (`crate::tools::thread_pass`), `add_note`, which writes a note
+/// Tools only a shipped skill may list: `dispatch_subagents`, the worker
+/// fan-out `deep-research` runs on, which no skill could reach before these
+/// were skills, `add_note`, which writes a note
 /// as the owner's (`crate::tools::notes`), `answer_in_chat`, which writes
 /// a question into a chat as theirs (`crate::tools::answers`), and
-/// `suggest_task` and `tell_skill`, which offer a task with no thread and
+/// `suggest_task` and `tell_skill`, which offer a task with no project and
 /// start one of the owner's own skills (`crate::tools::heard`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.
 const SHIPPED_ONLY: &[&str] =
-    &["sudo", "dispatch_subagents", "set_thread_status", "make_suggestion", "add_note", "answer_in_chat", "suggest_task", "tell_skill"];
+    &["dispatch_subagents", "add_note", "answer_in_chat", "suggest_task", "tell_skill"];
 
 /// The tool ids a skill may list: what ordinary chat offers, for a turn
 /// `/name` starts, and what an unattended run can be given. An unattended
@@ -1874,12 +1856,13 @@ mod tests {
             let e = refused(&format!("{BASE}\nallowed-tools: {entry}"), "Do it.");
             assert!(e.contains(expect), "{entry}: {e}");
         }
-        let e = refused(&format!("{BASE}\nallowed-tools: sudo"), "Do it.");
-        assert!(e.contains("`sudo` is not available to a skill"), "{e}");
+        let e = refused(&format!("{BASE}\nallowed-tools: dispatch_subagents"), "Do it.");
+        assert!(e.contains("`dispatch_subagents` is not available to a skill"), "{e}");
         let f = folder();
-        let shipped = parse(&skill(&format!("{BASE}\nallowed-tools: sudo"), "Do it."), f.path(), "weekly-review", true)
-            .expect("a shipped skill may list sudo");
-        assert_eq!(shipped.config.unwrap()["allowed_tools"][0].as_str(), Some("sudo"));
+        let shipped =
+            parse(&skill(&format!("{BASE}\nallowed-tools: dispatch_subagents"), "Do it."), f.path(), "weekly-review", true)
+                .expect("a shipped skill may list dispatch_subagents");
+        assert_eq!(shipped.config.unwrap()["allowed_tools"][0].as_str(), Some("dispatch_subagents"));
         assert!(ok(&format!("{BASE}\nallowed-tools: get_project_item"), "Do it.").config.is_some(), "a chat tool is listable");
         assert!(ok(&format!("{BASE}\nallowed-tools: shell"), "Do it.").config.is_some(), "the sandboxed shell is");
         let e = refused(&format!("{BASE}\nallowed-tools: sql_qeury"), "Do it.");
@@ -2101,7 +2084,7 @@ mod tests {
         assert!(over.contains("$2 per run") && over.contains("Do y.") && !over.contains("07:00"), "{over}");
         assert!(overlay(shipped, "---\nmetadata:\n  run: sql select 1\n---\n").is_err());
         assert!(overlay(shipped, "---\nmetadata:\n  gate: select 1\n---\n").is_err());
-        let tools = shipped.replace("metadata:", "allowed-tools: sudo\nmetadata:");
+        let tools = shipped.replace("metadata:", "allowed-tools: shell\nmetadata:");
         assert!(override_between(shipped, &tools).is_err(), "what it may use is not an override's");
     }
 

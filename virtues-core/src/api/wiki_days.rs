@@ -164,9 +164,11 @@ async fn get_day_novelty_counts(pool: &PgPool, date_str: &str) -> Result<(i64, i
            FROM wiki_refs r
            WHERE r.occurred_at >= ($1 || 'T00:00:00Z')::timestamptz
              AND r.occurred_at < ($2 || 'T00:00:00Z')::timestamptz
+             AND r.role IS DISTINCT FROM 'about'
              AND NOT EXISTS (
                SELECT 1 FROM wiki_refs r2
                WHERE r2.entity_id = r.entity_id
+                 AND r2.role IS DISTINCT FROM 'about'
                  AND r2.occurred_at < ($1 || 'T00:00:00Z')::timestamptz
              )"#,
     )

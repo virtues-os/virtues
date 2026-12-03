@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The frame of a page with a side column: a thread's, a task's or an
+	 * The frame of a page with a side column: a project's, a task's or an
 	 * insight's page. It holds a `<main>` and an `<aside>`, at the same wide
 	 * measure and gutters as the list they open from (Page's `full` width), so
 	 * the left edge does not move when you open a row. The side column is one
@@ -11,7 +11,7 @@
 	 * At Reading the side column goes under the main column too, since a
 	 * 280px column beside a reading measure leaves the text too narrow.
 	 *
-	 * `single` is a page with no side column (a thread's), at the medium
+	 * `single` is a page with no side column (a project's), at the medium
 	 * width unless the page bar says otherwise: its rows carry a title with a
 	 * date or actions at the right, which the reading measure squeezes. `flush` takes the space off
 	 * the top, for a page that puts a cover above the frame.

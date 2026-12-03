@@ -1,6 +1,6 @@
 //! How a session keeps its id through a re-cut, for every session kind.
 //!
-//! A thread, a link or a search hit names a session by id, so the id must
+//! A project, a link or a search hit names a session by id, so the id must
 //! survive backfill, deletions and boundaries that move. It is minted once
 //! ([`mint`]) and carried by the members two cuts share ([`carry`]): a re-cut
 //! pairs each new session with the old one it shares the most members with,
@@ -166,8 +166,8 @@ pub fn mint(prefix: &str, parent: &str) -> String {
     crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
-/// The page a session kind opens on, which is how a thread item names it.
-/// None for a kind with no page (audio), which no thread item names.
+/// The page a session kind opens on, which is how a project item names it.
+/// None for a kind with no page (audio), which no project item names.
 pub fn page_base(ontology: &str) -> Option<&'static str> {
     match ontology {
         "message_session" | "email_session" | "ai_chat_session" => Some("/conversation"),
@@ -176,13 +176,13 @@ pub fn page_base(ontology: &str) -> Option<&'static str> {
     }
 }
 
-/// A thread item names a session by its page (`/conversation/<id>`, with
+/// A project item names a session by its page (`/conversation/<id>`, with
 /// `?exchange=<id>` for one exchange, or `/browsing/<id>`). When a re-cut
 /// merges the id away the item moves to the session that now holds it; when
 /// the id is gone with nothing holding it, the item goes, as a deleted
-/// record's item does. An item that would land where the thread already has
+/// record's item does. An item that would land where the project already has
 /// one is dropped.
-async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: Option<&str>) -> Result<()> {
+async fn move_project_items(tx: &mut PgConnection, base: &str, old_id: &str, to: Option<&str>) -> Result<()> {
     let old = format!("{base}/{old_id}");
     let matches = "(a.url = $1 OR a.url LIKE $1 || '?%')";
     match to {
@@ -190,14 +190,14 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
             let new = format!("{base}/{to}");
             let moved = "($2 || substr(a.url, length($1) + 1))";
             sqlx::query(&format!(
-                "DELETE FROM app_thread_items a WHERE {matches} \
-                 AND EXISTS (SELECT 1 FROM app_thread_items b WHERE b.thread_id = a.thread_id AND b.url = {moved})"
+                "DELETE FROM app_project_items a WHERE {matches} \
+                 AND EXISTS (SELECT 1 FROM app_project_items b WHERE b.project_id = a.project_id AND b.url = {moved})"
             ))
             .bind(&old)
             .bind(&new)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(&format!("UPDATE app_thread_items a SET url = {moved} WHERE {matches}"))
+            sqlx::query(&format!("UPDATE app_project_items a SET url = {moved} WHERE {matches}"))
                 .bind(&old)
                 .bind(&new)
                 .execute(&mut *tx)
@@ -216,7 +216,7 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
             .await?;
         }
         None => {
-            sqlx::query(&format!("DELETE FROM app_thread_items a WHERE {matches}"))
+            sqlx::query(&format!("DELETE FROM app_project_items a WHERE {matches}"))
                 .bind(&old)
                 .execute(&mut *tx)
                 .await?;
@@ -233,12 +233,13 @@ async fn move_thread_items(tx: &mut PgConnection, base: &str, old_id: &str, to: 
 ///   that pointed at it move along; with no members left anywhere, they go.
 /// - A session that is gone takes its links with it, and one that lost
 ///   members keeps its links without their reasons, which were written from
-///   its words.
+///   its words. Links to what a session is about go in both cases, and a
+///   removal you made goes with a session that is gone.
 /// - A session that is gone, or lost members, leaves the search index at once;
 ///   the indexer embeds a changed one again from its new text. Text a model
 ///   wrote about it elsewhere goes too ([`forget_model_text`]).
-/// - A thread item that named an old id moves with it, or goes with it
-///   ([`move_thread_items`]).
+/// - A project item that named an old id moves with it, or goes with it
+///   ([`move_project_items`]).
 ///
 /// `old_ids` and `shared` are indexed as [`overlaps`] indexed them; `new_ids`
 /// holds the new sessions' ids in cut order.
@@ -263,7 +264,7 @@ pub async fn settle(
             .max()
             .map(|(_, n)| new_ids[n].clone());
         if let Some(base) = page_base(ontology) {
-            move_thread_items(tx, base, old_id, heir.as_deref()).await?;
+            move_project_items(tx, base, old_id, heir.as_deref()).await?;
         }
         match heir {
             Some(to) => {
@@ -316,10 +317,26 @@ pub async fn settle(
     .bind(lost_ids)
     .execute(&mut *tx)
     .await?;
+    // The model's links from a session to what it is about go with the words
+    // they were written from: all of them for a session that is gone or lost
+    // members, which the next read writes again from what is left. A removal
+    // you made goes only with its session.
+    let table = format!("data_{ontology}");
+    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
+    sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2) AND role = $3")
+        .bind(&table)
+        .bind(&out_of_search)
+        .bind(crate::sessionize::about::ROLE)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM wiki_ref_removals WHERE source_table = $1 AND source_id = ANY($2)")
+        .bind(&table)
+        .bind(&gone)
+        .execute(&mut *tx)
+        .await?;
     // A session that is gone leaves search. So does one that lost members:
     // its search text holds their words until the indexer embeds it again
     // from what is left, which it does because its text changed.
-    let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
     crate::search::evict::evict_records(&mut *tx, &[ontology], &out_of_search).await?;
     if let Some(base) = page_base(ontology) {
         forget_model_text(tx, base, &out_of_search, lost_ids).await?;
@@ -328,7 +345,7 @@ pub async fn settle(
 }
 
 /// What a model wrote about a session outside its own row goes with the
-/// words it was written from: the reason on a thread item it filed, and an
+/// words it was written from: the reason on a project item it filed, and an
 /// open `file` or story-arc suggestion that names the session. For a session
 /// that only lost members, the item stays, without its reason.
 async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lost_ids: &[String]) -> Result<()> {
@@ -338,7 +355,7 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
     let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
     let lost_routes: Vec<String> = lost_ids.iter().map(|id| format!("{base}/{id}")).collect();
     sqlx::query(
-        "UPDATE app_thread_items i SET reason = NULL \
+        "UPDATE app_project_items i SET reason = NULL \
          FROM unnest($1::text[]) r(url) \
          WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
     )
@@ -354,7 +371,7 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "DELETE FROM app_thread_suggestions s \
+        "DELETE FROM app_project_suggestions s \
          WHERE s.status = 'open' AND s.source = 'arc' \
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.evidence) e WHERE e->>'route' = ANY($1))",
     )

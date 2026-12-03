@@ -7,7 +7,7 @@
  * (stores/pageWidth.svelte.ts).
  * The body font and the heading font are app-wide: they set `--font-body`,
  * `--font-heading`, `--md-body-family` and `--md-heading-major-family` on
- * the root (`applyFonts`), so chat, thread pages and the wiki follow them
+ * the root (`applyFonts`), so chat, project pages and the wiki follow them
  * as well as pages. Headings default to the serif and body text to the sans.
  * Font + size are surfaced to the editor via the `--prose-family`,
  * `--prose-size`, `--prose-lh` and `--prose-scale` custom properties (see

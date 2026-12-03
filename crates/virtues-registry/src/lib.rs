@@ -1,23 +1,19 @@
-//! Virtues Registry - Shared static configuration data
+//! Definitions compiled into the code and shared by virtues-core, the skills
+//! and virtues-api. None of it is stored in the database; callers read the
+//! constants directly.
 //!
-//! This crate is the single source of truth for all static configuration:
-//! - Models (LLM providers and their capabilities)
-//! - Tools (built-in capabilities like web_search, query_ontology)
-//! - Ontologies (normalized data schemas)
+//! - `models`: the model slots and the default model for each. Which models
+//!   exist, and what they cost, comes from the gateway.
+//! - `tools`: the chat's built-in tools, such as `web_search`,
+//!   `semantic_search` and `sql_query`.
+//! - `ontologies`: the `data_*` table schemas.
+//! - `sql_catalog`: the description of those tables that the model reads.
+//! - `chart_marks`: the marks `show` can draw and the purposes they serve.
+//! - `assistant`: the assistant profile's defaults.
 //!
-//! Source/stream catalog data lives in `actions/` (TOML manifests reconciled
-//! into the `app_skills` table), not here.
-//!
-//! # Design Principles
-//!
-//! 1. **Registry = Static Data**: All data is compile-time constants
-//! 2. **Not in the database**: These are compile-time constants, read directly from functions
-//! 3. **Shared**: Used by Core, virtues-api, and other services
-//!
-//! # Tool Types
-//!
-//! There are two types of tools:
-//! - **Built-in tools** (this registry): web_search, query_ontology, semantic_search
+//! The source catalog is not here. It is `skills/sources.toml`, which the
+//! server reads at startup together with the skill folders
+//! (`skill_templates` in virtues-core).
 
 pub mod assistant;
 pub mod chart_marks;

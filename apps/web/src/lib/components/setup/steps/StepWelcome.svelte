@@ -138,7 +138,7 @@
 	const STARTS: Partial<Record<StartWith, string>> = {
 		insights: "insights",
 		days: "your days",
-		threads: "your threads",
+		threads: "your projects",
 		numbers: "your numbers",
 	};
 	const goLine = $derived(

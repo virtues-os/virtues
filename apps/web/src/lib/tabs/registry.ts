@@ -20,7 +20,7 @@ export function browserLabel(url: string | null): string {
 	}
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
@@ -29,6 +29,7 @@ import ChatViewEager from '$lib/components/tabs/views/ChatView.svelte';
 const ChatView: ViewLoader = eager(ChatViewEager);
 const BrowserView: ViewLoader = () => import('$lib/components/tabs/views/BrowserView.svelte');
 const HistoryView: ViewLoader = () => import('$lib/components/tabs/views/HistoryView.svelte');
+const RecentsView: ViewLoader = () => import('$lib/components/tabs/views/RecentsView.svelte');
 const WikiView: ViewLoader = () => import('$lib/components/tabs/views/WikiView.svelte');
 const WikiDetailView: ViewLoader = () => import('$lib/components/tabs/views/WikiDetailView.svelte');
 const SourcesView: ViewLoader = () => import('$lib/components/sources/SourcesView.svelte');
@@ -52,8 +53,8 @@ const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/Pho
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
 const ConversationView: ViewLoader = () => import('$lib/components/tabs/views/ConversationView.svelte');
 const BrowsingView: ViewLoader = () => import('$lib/components/tabs/views/BrowsingView.svelte');
-const ThreadsView: ViewLoader = () => import('$lib/components/tabs/views/ThreadsView.svelte');
-const ThreadView: ViewLoader = () => import('$lib/components/tabs/views/ThreadView.svelte');
+const ProjectsView: ViewLoader = () => import('$lib/components/tabs/views/ProjectsView.svelte');
+const ProjectView: ViewLoader = () => import('$lib/components/tabs/views/ProjectView.svelte');
 const TaskView: ViewLoader = () => import('$lib/components/tabs/views/TaskView.svelte');
 const InsightView: ViewLoader = () => import('$lib/components/tabs/views/InsightView.svelte');
 const NarrativeIdentityView: ViewLoader = () => import('$lib/components/tabs/views/NarrativeIdentityView.svelte');
@@ -161,6 +162,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		icon: 'mynaui:globe',
 		defaultLabel: 'Browser',
 		component: BrowserView,
+	},
+
+	// RECENTS: /recents. Every chat and page, newest first. The sidebar's
+	// Recents row opens it.
+	recents: {
+		match: (path) => path === '/recents',
+		parse: () => ({ type: 'recents', label: 'Recents', icon: 'mynaui:clock-circle' }),
+		serialize: () => 'recents',
+		deserialize: () => '/recents',
+		icon: 'mynaui:clock-circle',
+		defaultLabel: 'Recents',
+		component: RecentsView,
 	},
 
 	'chat-history': {
@@ -351,15 +364,15 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// THING NAMESPACE: /thing/{id}
+	// THING NAMESPACE: /object/{id}
 	//
 	// The list is the wiki's Things room, `/wiki/things`, so the bare path
 	// opens that room.
 	// ========================================================================
-	thing: {
-		match: (path) => path === '/thing' || /^\/thing\/[^/]+$/.test(path),
+	object: {
+		match: (path) => path === '/object' || /^\/object\/[^/]+$/.test(path),
 		parse: (path) => {
-			if (path === '/thing') {
+			if (path === '/object') {
 				return {
 					type: 'wiki',
 					label: 'Wiki',
@@ -367,23 +380,23 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 					normalizedRoute: '/wiki/things',
 				};
 			}
-			const match = path.match(/^\/thing\/([^/]+)$/);
+			const match = path.match(/^\/object\/([^/]+)$/);
 			return {
-				type: 'thing',
-				label: 'Thing',
+				type: 'object',
+				label: 'Object',
 				icon: 'atlas:things',
 				entityId: match?.[1],
 			};
 		},
-		serialize: (id) => id || 'thing',
+		serialize: (id) => id || 'object',
 		deserialize: (serialized) => {
-			if (serialized && serialized !== 'thing') {
-				return `/thing/${serialized}`;
+			if (serialized && serialized !== 'object') {
+				return `/object/${serialized}`;
 			}
 			return '/wiki/things';
 		},
 		icon: 'atlas:things',
-		defaultLabel: 'Things',
+		defaultLabel: 'Objects',
 		component: WikiView,
 		detailComponent: WikiDetailView,
 	},
@@ -433,7 +446,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		component: PasswordsView,
 	},
 
-	// BOOKMARK DETAIL: /bookmark/{id} — singular, matching /thread/{id}.
+	// BOOKMARK DETAIL: /bookmark/{id} — singular, matching /project/{id}.
 	bookmark: {
 		match: (path) => /^\/bookmark\/.+$/.test(path),
 		parse: (path) => ({
@@ -521,49 +534,46 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// THREAD NAMESPACE: /threads (the door), /thread/{id} (a thread's page)
+	// PROJECT NAMESPACE: /projects (the door), /project/{id} (a project's page)
 	//
-	// A thread is something happening that you follow. It holds tasks, filed
+	// A project is something happening that you follow. It holds tasks, filed
 	// chats, pages, files and records.
-	// TODO(2026-11-17): migrate projectStore, projectActions, ProjectGlyph and
-	// the Project* types in api/client.ts to thread names once the files that
-	// import them hold no other session's uncommitted work.
 	//
-	// `/threads` is the list of every thread, and `/threads?view=graph` its
+	// `/projects` is the list of every project, and `/projects?view=graph` its
 	// Graph. Tasks live at `/tasks`.
 	// ========================================================================
-	thread: {
+	project: {
 		match: (path) =>
-			path === '/threads' ||
-			path === '/thread' ||
-			/^\/thread\/[^/]+$/.test(path),
+			path === '/projects' ||
+			path === '/project' ||
+			/^\/project\/[^/]+$/.test(path),
 		parse: (path, params) => {
-			if (!/^\/thread\/[^/]+$/.test(path)) {
+			if (!/^\/project\/[^/]+$/.test(path)) {
 				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
-				return { type: 'thread', label: 'Threads', icon: THREAD_ICON, normalizedRoute: `/threads${query}` };
+				return { type: 'project', label: 'Projects', icon: PROJECT_ICON, normalizedRoute: `/projects${query}` };
 			}
-			const match = path.match(/^\/thread\/([^/]+)$/);
+			const match = path.match(/^\/project\/([^/]+)$/);
 			return {
-				type: 'thread',
-				label: 'Thread',
-				icon: THREAD_ICON,
+				type: 'project',
+				label: 'Project',
+				icon: PROJECT_ICON,
 				entityId: match?.[1],
 			};
 		},
 		// Prefixed like `bookmark_`, not bare like `person_…`: a bare `nb_…` id
 		// has no tab type in front of it, so `deserializeTab` read it as type
-		// "nb" and every thread tab restored as Home.
-		serialize: (id) => (id ? `thread_${id}` : 'threads'),
+		// "nb" and every project tab restored as Home.
+		serialize: (id) => (id ? `project_${id}` : 'projects'),
 		deserialize: (serialized) =>
-			serialized.startsWith('thread_') ? `/thread/${serialized.slice(7)}` : '/threads',
-		icon: THREAD_ICON,
-		defaultLabel: 'Threads',
-		component: ThreadsView,
-		detailComponent: ThreadView,
+			serialized.startsWith('project_') ? `/project/${serialized.slice(8)}` : '/projects',
+		icon: PROJECT_ICON,
+		defaultLabel: 'Projects',
+		component: ProjectsView,
+		detailComponent: ProjectView,
 	},
 
 	// ========================================================================
-	// INSIGHT: /insight/{key}, one note's page. It sits under the Threads
+	// INSIGHT: /insight/{key}, one note's page. It sits under the Projects
 	// door. A note's key holds colons, so the route carries it encoded.
 	// ========================================================================
 	insight: {
@@ -993,12 +1003,16 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
-	// list. The sidebar's Inbox row opens it. A link to any other view opens
-	// the List.
+	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
+	// and Map (`?view=table`).
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
-		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: '/inbox' }),
+		parse: (_path, params) => {
+			const view = params?.get('view');
+			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
+			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
+		},
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',
@@ -1121,6 +1135,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'design', // The design system: /design
 		'inbox', // /inbox
 		'tasks', // /tasks, and the Timeline page's old /timeline
+		'recents', // /recents
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces
 		'chat', // Also matches /
@@ -1129,8 +1144,8 @@ export function parseRoute(route: string): ParsedRoute {
 		'person',
 		'place',
 		'org',
-		'thing',
-		'thread',
+		'object',
+		'project',
 		'task',
 		'insight',
 		// Detail before the room: /bookmark/{id} and /bookmarks are distinct

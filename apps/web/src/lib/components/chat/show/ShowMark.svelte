@@ -25,6 +25,8 @@
 	type MarkModule = { mount: (el: HTMLElement, output: unknown, options: object) => { destroy(): void } };
 
 	const MODULES: Record<KitMark, () => Promise<MarkModule>> = {
+		line: () => import("./marks/series.js"),
+		timeline: () => import("./marks/timeline.js"),
 		baseline: () => import("./marks/usual.js"),
 		cumulative: () => import("./marks/months.js"),
 		interrupted: () => import("./marks/split.js"),
@@ -52,7 +54,7 @@
 
 	/** The marks whose block is shorter than a chart's (readout and plot, as
 	 * each module's `blockHeight` gives it), so the placeholder is their height. */
-	const SHORT: Partial<Record<KitMark, number>> = { itinerary: 146, dayline: 106 };
+	const SHORT: Partial<Record<KitMark, number>> = { itinerary: 146, dayline: 122, diurnal: 180, multiples: 194, dotplot: 202 };
 
 	let el: HTMLDivElement;
 	let phase = $state<"loading" | "drawn" | "failed">("loading");

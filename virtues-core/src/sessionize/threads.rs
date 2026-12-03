@@ -167,6 +167,7 @@ pub async fn load_members<'e>(db: impl sqlx::PgExecutor<'e>, kind: Kind, convers
             }
         }
         Kind::Messages => unreachable!("message conversations are cut by sessionize::messages"),
+        Kind::Audio => unreachable!("recorded conversations are cut by sessionize::audio"),
     }
     Ok(out)
 }

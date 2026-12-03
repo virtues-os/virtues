@@ -854,7 +854,7 @@ pub async fn subject_name(pool: &PgPool, subject_type: &str, subject_id: &str) -
         "person" => "SELECT name FROM wiki_people WHERE id = $1",
         "place" => "SELECT name FROM wiki_places WHERE id = $1",
         "organization" => "SELECT name FROM wiki_orgs WHERE id = $1",
-        "thing" => "SELECT title FROM wiki_things WHERE id = $1",
+        "object" => "SELECT title FROM wiki_objects WHERE id = $1",
         _ => return Ok(None),
     };
     sqlx::query_scalar::<_, String>(sql)
@@ -996,7 +996,7 @@ mod tests {
                 icon_color: None,
                 cover_url: None,
                 tags: None,
-                thread_id: None,
+                project_id: None,
                 format: Some(crate::api::pages::PageFormat::Markdown),
             },
         )

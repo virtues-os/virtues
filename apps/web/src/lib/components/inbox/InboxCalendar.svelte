@@ -27,7 +27,7 @@
 		shiftAnchor,
 		snapHour,
 		SNAP_HOURS,
-		threadMinutes,
+		projectMinutes,
 		wallClock,
 		weekEvents,
 		type Block,
@@ -49,8 +49,8 @@
 		items,
 		picked = null,
 		onPick,
-		threadOf,
-		threads,
+		projectOf,
+		projects,
 		now,
 		stateKey = 'default',
 		lit = null,
@@ -61,16 +61,16 @@
 		picked?: string | null;
 		/** Choose a task. `el` is its block, for a popover to open beside. */
 		onPick: (key: string, el?: HTMLElement) => void;
-		threadOf: (it: InboxItem) => ProjectSummary | null;
-		threads: ProjectSummary[];
+		projectOf: (it: InboxItem) => ProjectSummary | null;
+		projects: ProjectSummary[];
 		now: Date;
 		/** Which Inbox tab this calendar belongs to, so two tabs keep their own range and day. */
 		stateKey?: string;
-		/** What the pointer is on, here or in the List: `k:` and a task's key, or `t:` and a thread's id. Its blocks light and the rest dim. */
+		/** What the pointer is on, here or in the List: `k:` and a task's key, or `t:` and a project's id. Its blocks light and the rest dim. */
 		lit?: string | null;
 		/** The pointer moved onto a block, or off one (null). */
 		onLink?: (id: string | null) => void;
-		/** Each thread's time in the range shown, in minutes, for the List's headings. */
+		/** Each project's time in the range shown, in minutes, for the List's headings. */
 		minutes?: ReadonlyMap<string, number>;
 	} = $props();
 
@@ -118,8 +118,8 @@
 	const title = $derived(rangeLabel(range, anchor, now));
 	const mondays = $derived(days.filter((_, i) => i % 7 === 0));
 
-	const byId = $derived(new Map(threads.map((t) => [t.id, t])));
-	const active = $derived(new Set(threads.map((t) => t.id)));
+	const byId = $derived(new Map(projects.map((t) => [t.id, t])));
+	const active = $derived(new Set(projects.map((t) => t.id)));
 	const tasks = $derived(placeTasks(items, zone));
 	const events = $derived.by(() => {
 		const timed = new Map<string, Block[]>();
@@ -239,7 +239,7 @@
 	}
 
 	function colorOf(b: Block): string | null {
-		const th = b.item ? threadOf(b.item) : b.threadId ? byId.get(b.threadId) : null;
+		const th = b.item ? projectOf(b.item) : b.projectId ? byId.get(b.projectId) : null;
 		return th ? projectColor(th) : null;
 	}
 	function openBlock(b: Block, el?: HTMLElement) {
@@ -269,17 +269,17 @@
 		return [...allDayOn(day), ...[...timedOn(day), ...(proposedOn.get(day) ?? [])].sort((a, b) => a.start - b.start)];
 	}
 	// ── a block and its row light together ─────────────────────────────────
-	/** The thread a block is in: an event's own, or its task's. */
-	const threadIdOf = (b: Block): string | null => b.threadId ?? (b.item ? (threadOf(b.item)?.id ?? null) : null);
-	const linkOf = (b: Block): string | null => (b.item ? `k:${b.item.key}` : b.threadId ? `t:${b.threadId}` : null);
-	const litOn = (b: Block) => !!lit && ((!!b.item && lit === `k:${b.item.key}`) || (!!threadIdOf(b) && lit === `t:${threadIdOf(b)}`));
-	const allDayBlock = (it: InboxItem, day: string): Block => ({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, threadId: it.threadId });
+	/** The project a block is in: an event's own, or its task's. */
+	const projectIdOf = (b: Block): string | null => b.projectId ?? (b.item ? (projectOf(b.item)?.id ?? null) : null);
+	const linkOf = (b: Block): string | null => (b.item ? `k:${b.item.key}` : b.projectId ? `t:${b.projectId}` : null);
+	const litOn = (b: Block) => !!lit && ((!!b.item && lit === `k:${b.item.key}`) || (!!projectIdOf(b) && lit === `t:${projectIdOf(b)}`));
+	const allDayBlock = (it: InboxItem, day: string): Block => ({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, projectId: it.projectId });
 	const inRange = $derived(range === 'month' ? days.filter(inMonth) : shown);
 	const rangeBlocks = $derived(inRange.flatMap(timedOn));
 	/** Something in the range is lit, so everything else steps back. A lit task that is not on the calendar dims nothing. */
 	const dimming = $derived(!!lit && (rangeBlocks.some(litOn) || inRange.some((d) => allDayOn(d).some(litOn))));
 	$effect(() => {
-		minutes = threadMinutes(rangeBlocks.map((b) => ({ ...b, threadId: threadIdOf(b) })));
+		minutes = projectMinutes(rangeBlocks.map((b) => ({ ...b, projectId: projectIdOf(b) })));
 	});
 	const enter = (b: Block) => () => onLink?.(linkOf(b));
 	const leave = () => onLink?.(null);
@@ -295,7 +295,7 @@
 	const proposedOn = $derived.by(() => {
 		const out = new Map<string, Block[]>();
 		for (const m of moves) {
-			const b: Block = { key: `plan:${m.key}`, day: m.day, start: m.start, end: m.end, title: m.title, item: m.item, threadId: m.item.threadId };
+			const b: Block = { key: `plan:${m.key}`, day: m.day, start: m.start, end: m.end, title: m.title, item: m.item, projectId: m.item.projectId };
 			const list = out.get(m.day);
 			if (list) list.push(b);
 			else out.set(m.day, [b]);
@@ -390,7 +390,7 @@
 	function landAt(x: number, y: number, it: InboxItem, grab = 0): Block | null {
 		const cell = cellAt(x, y);
 		if (!cell) return null;
-		const base = { key: `drop:${it.key}`, day: cell.day, title: it.title, item: it, threadId: it.threadId };
+		const base = { key: `drop:${it.key}`, day: cell.day, title: it.title, item: it, projectId: it.projectId };
 		if (cell.el.classList.contains('col')) {
 			const len = Math.min(24, lengthOf(it));
 			const start = Math.min(24 - len, Math.max(0, snapHour((y - cell.el.getBoundingClientRect().top) / HOUR - grab)));
@@ -1000,8 +1000,8 @@
 	.ghost .label {
 		text-decoration: line-through;
 	}
-	/* What a thing belongs to is its left edge, in its thread's color. An event
-	   keeps its wash and a task its paper, so the edge only says which thread. */
+	/* What a thing belongs to is its left edge, in its project's color. An event
+	   keeps its wash and a task its paper, so the edge only says which project. */
 	.edged,
 	.edged.lit,
 	.edged.on {
@@ -1086,7 +1086,7 @@
 		gap: 8px;
 		margin-top: 6px;
 	}
-	/* The pointer is on a task or a thread, here or in the List: its time lights and the rest steps back. */
+	/* The pointer is on a task or a project, here or in the List: its time lights and the rest steps back. */
 	.dim {
 		opacity: 0.28;
 	}

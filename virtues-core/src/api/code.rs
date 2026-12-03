@@ -34,15 +34,17 @@
 //!   has Python only once the release ships it (`code_env::base_python`).
 
 use serde::Serialize;
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Instant;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::api::code_env::{self, Workspace};
 use crate::sandbox::{Backend, Bind, Running, Sandbox, Unit};
-use crate::tools::sudo_shell::{keep_only_basics, read_capped, Captured};
 
 /// One `shell` call.
 #[derive(Debug, Default)]
@@ -88,6 +90,10 @@ const MAX_IMAGES: usize = 8;
 /// enough to leave the ML sidecars their share of the box.
 const MEMORY_MAX: &str = "1G";
 
+/// What a Python command gets on a server with no Python
+/// (`code_env::base_python`).
+const NO_PYTHON: &str = "This server has no Python yet, so python3 cannot run here. Commands without Python still run.";
+
 /// Run a `shell` command.
 ///
 /// Appliance (Linux): isolated in a transient `systemd-run` unit. Dev/CI (any
@@ -111,13 +117,7 @@ pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
     }
 
     if code_env::base_python().is_none() && request.command.contains("python") {
-        return ShellResponse {
-            error: Some(
-                "This server has no Python yet, so python3 cannot run here. Commands without Python still run."
-                    .to_string(),
-            ),
-            ..ShellResponse::failed(packages_ready, 0)
-        };
+        return ShellResponse { error: Some(NO_PYTHON.to_string()), ..ShellResponse::failed(packages_ready, 0) };
     }
 
     let out_before = snapshot_out(ws);
@@ -316,7 +316,7 @@ fn sandboxed_command(sb: &Sandbox, env: Option<&Path>, request: &ShellRequest) -
 }
 
 /// Run the command directly, unsandboxed. Developer machines only. It keeps
-/// only the basics of the server's environment (`sudo_shell::KEPT_ENV`), so
+/// only the basics of the server's environment ([`KEPT_ENV`]), so
 /// the box key and the database URL stay behind, as they do in the sandbox.
 fn direct_command(ws: &Workspace, env: Option<&Path>, command: &str) -> Command {
     let mut cmd = Command::new("bash");
@@ -330,6 +330,78 @@ fn direct_command(ws: &Workspace, env: Option<&Path>, command: &str) -> Command 
         None => cmd.env("PATH", path),
     };
     cmd
+}
+
+/// What a command run outside the sandbox keeps of the server's own
+/// environment. None of these holds a secret. The `virtues` CLI reads
+/// `virtues.env` itself, so it works without the rest; `INSTALL_PREFIX` is how
+/// it finds that file on an install outside `/usr/local`
+/// (`install_manifest::manifest_path`).
+const KEPT_ENV: &[&str] =
+    &["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR", "INSTALL_PREFIX"];
+
+/// Clear `cmd`'s environment, then set each [`KEPT_ENV`] name that
+/// `server_env` has. `server_env` reads the server's variables; a test passes
+/// its own.
+fn keep_only_basics(cmd: &mut Command, server_env: &dyn Fn(&str) -> Option<OsString>) {
+    cmd.env_clear();
+    for name in KEPT_ENV {
+        if let Some(value) = server_env(name) {
+            cmd.env(name, value);
+        }
+    }
+}
+
+/// Kept from the start and from the end of each stream. The end is where the
+/// error usually is; the start is where the header that explains it usually is.
+const HEAD_BYTES: usize = 12 * 1024;
+const TAIL_BYTES: usize = 12 * 1024;
+
+#[derive(Default)]
+struct Captured {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    dropped: usize,
+}
+
+impl Captured {
+    fn render(&self) -> String {
+        let mut s = String::from_utf8_lossy(&self.head).into_owned();
+        if self.dropped > 0 {
+            s.push_str(&format!("\n… {} bytes omitted …\n", self.dropped));
+        }
+        let tail: Vec<u8> = self.tail.iter().copied().collect();
+        s.push_str(&String::from_utf8_lossy(&tail));
+        s
+    }
+}
+
+/// Read a stream to its end, keeping its first and last bytes. Reading to the
+/// end even past the cap matters: a full pipe blocks the writer, and a command
+/// blocked on its own output never exits.
+async fn read_capped(mut r: impl AsyncRead + Unpin) -> Captured {
+    let mut c = Captured::default();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut chunk = &buf[..n];
+        if c.head.len() < HEAD_BYTES {
+            let take = chunk.len().min(HEAD_BYTES - c.head.len());
+            c.head.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
+        }
+        for &b in chunk {
+            if c.tail.len() == TAIL_BYTES {
+                c.tail.pop_front();
+                c.dropped += 1;
+            }
+            c.tail.push_back(b);
+        }
+    }
+    c
 }
 
 struct Run {
@@ -406,6 +478,20 @@ mod tests {
         super::run_shell(request, &ws).await
     }
 
+    /// Whether `r`, the result of a Python command, is the refusal of a
+    /// server with no Python. A Linux build always answers false, so there
+    /// the test goes on to check the run, and a refusal fails it. A Mac that
+    /// runs a server has Python only when its release ships one. The tests
+    /// also run on such a Mac, and there they check the refusal.
+    fn refused_for_no_python(r: &ShellResponse) -> bool {
+        if cfg!(target_os = "linux") || code_env::base_python().is_some() {
+            return false;
+        }
+        assert!(!r.success, "{r:?}");
+        assert_eq!(r.error.as_deref(), Some(NO_PYTHON));
+        true
+    }
+
     /// The boundary itself is pinned in `sandbox`; this pins what a shell
     /// run adds to it.
     #[test]
@@ -415,7 +501,9 @@ mod tests {
             assert!(props.iter().any(|p| p == must), "missing {must}");
         }
         assert!(props.iter().any(|p| p == "RestrictAddressFamilies=AF_UNIX"));
-        assert!(!props.iter().any(|p| p.contains("/skill")), "only a skill's run has a folder");
+        // A mount at `/skill`, not the word: the hidden folders listed in the
+        // properties include the skills folder itself.
+        assert!(!props.iter().any(|p| p.ends_with(":/skill")), "only a skill's run has a folder");
     }
 
     /// A skill's run sees its folder at /skill, and has no way out.
@@ -439,7 +527,7 @@ mod tests {
         let from_bash = ["PWD", "OLDPWD", "SHLVL", "_"];
         for name in r.stdout.render().lines() {
             assert!(
-                crate::tools::sudo_shell::KEPT_ENV.contains(&name)
+                KEPT_ENV.contains(&name)
                     || ["PATH", "MPLBACKEND"].contains(&name)
                     || from_bash.contains(&name),
                 "{name} came through from the server"
@@ -453,6 +541,9 @@ mod tests {
         assert!(r.success, "{r:?}");
         assert_eq!(r.stdout, "Result: 4\n");
         let r = run_shell(request("python3 - <<'EOF'\nx = 2 + 2\nprint(f'Result: {x}')\nEOF", 10)).await;
+        if refused_for_no_python(&r) {
+            return;
+        }
         assert!(r.success, "{r:?}");
         assert_eq!(r.stdout, "Result: 4\n");
         assert_eq!(r.exit_code, Some(0));
@@ -461,10 +552,12 @@ mod tests {
     #[tokio::test]
     async fn an_exception_is_the_error_and_the_traceback_is_kept() {
         let r = run_shell(request("python3 -c '1/0'", 10)).await;
-        assert!(!r.success);
-        assert_eq!(r.error.as_deref(), Some("The command failed: ZeroDivisionError: division by zero"));
-        assert!(r.stderr.contains("Traceback"));
-        assert!(!r.timed_out);
+        if !refused_for_no_python(&r) {
+            assert!(!r.success);
+            assert_eq!(r.error.as_deref(), Some("The command failed: ZeroDivisionError: division by zero"));
+            assert!(r.stderr.contains("Traceback"));
+            assert!(!r.timed_out);
+        }
         let r = run_shell(request("exit 3", 10)).await;
         assert_eq!(r.error.as_deref(), Some("The command exited with status 3"));
     }

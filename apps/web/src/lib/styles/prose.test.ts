@@ -1,7 +1,7 @@
 /**
  * What rendered text looks like is prose.css's alone. Chat replies, pages
  * and the composer each kept their own copy of it once, and the copies
- * disagreed (agents/plan/prose-consolidation-plan.md). This test fails when
+ * disagreed (agents/record/prose-stylesheet.md). This test fails when
  * a stylesheet outside prose.css styles a text element (a paragraph, a
  * heading, a list, a link, code, a table...) under one of the renderers'
  * roots, so a copy cannot grow back.

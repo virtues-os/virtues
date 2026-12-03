@@ -501,42 +501,26 @@ pub fn label_fits(label: &str, names: &[String]) -> bool {
     })
 }
 
-/// Every name a subject answers to: its own, its nickname, its aliases.
-///
-/// `aliases` is jsonb on all three entity tables and `nickname` exists only on
-/// people, which is why this is per-table rather than one query.
+/// Every name a subject answers to: its own and the aliases that hold
+/// everywhere.
 async fn known_names(
     pool: &sqlx::PgPool,
     table: &str,
     id: &str,
 ) -> Result<Vec<String>> {
-    let row: Option<(String, Option<serde_json::Value>)> =
-        sqlx::query_as(&format!("SELECT name, aliases FROM {table} WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| Error::Database(format!("Failed to read {table} names: {e}")))?;
+    let row: Option<(String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT t.name, {} FROM {table} t WHERE t.id = $1",
+        crate::api::aliases::list_sql("t.id")
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to read {table} names: {e}")))?;
     let Some((name, aliases)) = row else {
         return Ok(Vec::new());
     };
     let mut names = vec![name];
-    if let Some(serde_json::Value::Array(items)) = aliases {
-        names.extend(items.into_iter().filter_map(|v| match v {
-            serde_json::Value::String(s) => Some(s),
-            _ => None,
-        }));
-    }
-    if table == "wiki_people" {
-        if let Ok(Some(n)) = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT nickname FROM wiki_people WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        {
-            names.extend(n);
-        }
-    }
+    names.extend(aliases);
     Ok(names.into_iter().filter(|n| !n.trim().is_empty()).collect())
 }
 
@@ -727,7 +711,7 @@ pub async fn due_articles(pool: &sqlx::PgPool, limit: i64) -> Result<Vec<DueArti
                 update_requested_at IS NOT NULL
              OR last_written_at IS NULL
              OR last_written_at < now() - make_interval(days =>
-                  CASE WHEN subject_type IN ('year', 'thing') THEN 7 ELSE 30 END)
+                  CASE WHEN subject_type IN ('year', 'object') THEN 7 ELSE 30 END)
           )
         ORDER BY update_requested_at NULLS LAST, last_written_at NULLS FIRST
         LIMIT $1
@@ -764,7 +748,7 @@ pub async fn evidence_fingerprint(
     // the year would never be revised no matter how much was written beneath
     // it.
     let (refs, last_ref): (i64, Option<chrono::DateTime<chrono::Utc>>) =
-        if article.subject_type == "thing" {
+        if article.subject_type == "object" {
             // A thing has no refs and usually no dates, so there is no cheap
             // signal that its material grew: finding out would mean running the
             // agent's own searches, which is the expensive thing the gate
@@ -1418,7 +1402,7 @@ mod tests {
         // 0022). A kind the schema allows, the UI gives a room, and the editor
         // has no brief for is an article nothing will ever write — which is
         // how chapters sat with a seeded page and no second sentence.
-        for kind in ["year", "thing", "chapter", "person", "place", "organization"] {
+        for kind in ["year", "object", "chapter", "person", "place", "organization"] {
             assert!(brief_for(kind).is_some(), "{kind} has no brief");
             assert!(system_prompt(kind, &[]).is_ok(), "{kind} has no prompt");
         }
@@ -1803,8 +1787,14 @@ mod tests {
     #[sqlx::test]
     async fn a_real_id_under_the_wrong_name_is_reported(pool: sqlx::PgPool) {
         sqlx::query(
-            "INSERT INTO wiki_people (id, name, nickname) \
-             VALUES ('person_a', 'Nick', NULL), ('person_b', 'David Okafor', 'Dave')",
+            "INSERT INTO wiki_people (id, name) VALUES ('person_a', 'Nick'), ('person_b', 'David Okafor')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, made_by) \
+             VALUES ('alias_dave', 'person', 'person_b', 'Dave', 'you')",
         )
         .execute(&pool)
         .await
@@ -1816,7 +1806,7 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("David Okafor"), "{}", problems[0]);
 
-        // And the honest versions of the same sentence, including the nickname
+        // And the honest versions of the same sentence, including an alias
         // and a first name, are left alone.
         for text in [
             "You met [David Okafor](/person/person_b) for lunch.",

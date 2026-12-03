@@ -183,7 +183,7 @@ describe("Connect your AI", () => {
     expect(text()).toContain("$29 a month.");
     expect(text()).not.toContain("$20");
     expect(text()).toContain("Includes AI on models we tune and test, or any model you choose.");
-    expect(text()).not.toContain("Search and bank connections still need a subscription.");
+    expect(text()).not.toContain("Web search, bank data and Outlook need a subscription.");
     expect(text()).not.toMatch(/retention|training|providers that agree|How was my day/);
   });
 });
@@ -499,6 +499,13 @@ describe("Your ChatGPT plan", () => {
 });
 
 describe("Your own AI", () => {
+  it("says what needs a subscription and what needs only an account", () => {
+    open();
+    choose("byo");
+    expect(text()).toContain("Web search, bank data and Outlook need a subscription.");
+    expect(text()).toContain("Google, Notion, Strava and X need only a Virtues account, which you can add in Settings.");
+  });
+
   it("turns Connect my AI on once there is an address and a key, and sends the chat model", async () => {
     api.setByoKey.mockResolvedValueOnce({ ok: true });
     open();

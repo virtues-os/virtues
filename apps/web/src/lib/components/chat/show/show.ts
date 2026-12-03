@@ -10,9 +10,12 @@ export type ShowKind = "chart" | "numbers" | "table" | "map" | "timeline" | "cho
 
 export type Row = Record<string, unknown>;
 
-/** Marks drawn by a chart-kit module (ShowMark.svelte): chart marks, and the
- * timeline and map marks other than the plain timeline and map. */
+/** Marks drawn by a chart-kit module (ShowMark.svelte): every chart mark but
+ * bar, and every timeline mark. A plain timeline carries no mark; Show.svelte
+ * draws it as "timeline". The plain map is drawn by ShowMap.svelte. */
 export const KIT_MARKS = [
+	"line",
+	"timeline",
 	"baseline",
 	"cumulative",
 	"interrupted",

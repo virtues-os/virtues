@@ -1,0 +1,165 @@
+{
+  "about": "Twenty-three invented conversations and the subjects a person would expect each to be linked to as being about. Every name, place, business, amount and line is invented for this file (.claude/rules/fixtures.md). Used by sessionize::summaries::about_eval: the candidate check runs in every test run, and the model run is ignored unless asked for.",
+  "subjects": [
+    { "kind": "person", "id": "person_nick", "name": "Nick", "aliases": ["Nicky"] },
+    { "kind": "person", "id": "person_david", "name": "David Okafor", "aliases": ["Dave"] },
+    { "kind": "person", "id": "person_priya", "name": "Priya Nair", "aliases": [] },
+    { "kind": "person", "id": "person_sam", "name": "Sam Reyes", "aliases": [] },
+    { "kind": "person", "id": "person_mira", "name": "Mira Chen", "aliases": [] },
+    { "kind": "person", "id": "person_sam_ortiz", "name": "Sam Ortiz", "aliases": [] },
+    { "kind": "place", "id": "place_elm", "name": "Elm Park", "aliases": [] },
+    { "kind": "place", "id": "place_clinic", "name": "Lakeside Clinic", "aliases": [] },
+    { "kind": "place", "id": "place_cabin", "name": "Pine Hollow", "aliases": ["the cabin"] },
+    { "kind": "organization", "id": "org_shop", "name": "Eastside Auto", "aliases": [] },
+    { "kind": "organization", "id": "org_dental", "name": "Harbor Dental", "aliases": [] },
+    { "kind": "organization", "id": "org_summit", "name": "Summit Climbing", "aliases": ["Summit"] },
+    { "kind": "organization", "id": "org_books", "name": "Brightline Books", "aliases": ["Brightline"] },
+    { "kind": "object", "id": "obj_car", "name": "Blue Volvo", "aliases": [], "sentence": "Our car, bought used last spring" },
+    { "kind": "object", "id": "obj_piano", "name": "Piano", "aliases": [], "sentence": "The upright in the living room that Mira plays" },
+    { "kind": "object", "id": "obj_garden", "name": "Garden plot", "aliases": [], "sentence": "Plot 14 at the community garden" }
+  ],
+  "conversations": [
+    {
+      "id": "c01", "kind": "messages", "with": ["person_david"], "at": "2026-03-02T17:10:00Z",
+      "lines": [["David Okafor", "Eastside Auto says the car is ready Thursday"], ["You", "Great, can you drive me over after work?"], ["David Okafor", "Sure, 5:30"]],
+      "expected": ["obj_car", "org_shop"],
+      "why": "the car and the shop holding it"
+    },
+    {
+      "id": "c02", "kind": "messages", "with": ["person_nick"], "at": "2026-03-02T19:00:00Z",
+      "lines": [["Nick", "Dinner still on for 8?"], ["You", "Yes, running a bit late, I drove past Elm Park and traffic was bad"], ["Nick", "No rush, I'll order the dumplings"]],
+      "expected": [],
+      "why": "Elm Park is named in passing; the conversation is about dinner"
+    },
+    {
+      "id": "c03", "kind": "messages", "with": ["person_nick"], "at": "2026-03-03T12:20:00Z",
+      "lines": [["Nick", "Did you hear Priya Nair got the job at Brightline Books?"], ["You", "No way, she wanted that for ages"], ["Nick", "She starts Monday, managing the new store"]],
+      "expected": ["person_priya", "org_books"],
+      "why": "news about Priya and her new job at the bookshop"
+    },
+    {
+      "id": "c04", "kind": "messages", "with": ["person_mira"], "at": "2026-03-03T18:05:00Z",
+      "lines": [["Mira Chen", "The piano needs tuning before Saturday's recital"], ["You", "I'll call the tuner tomorrow"], ["Mira Chen", "Thank you, the middle C sticks"]],
+      "expected": ["obj_piano"],
+      "why": "the piano and its tuning"
+    },
+    {
+      "id": "c05", "kind": "email", "with": ["person_david"], "at": "2026-03-04T09:00:00Z",
+      "lines": [["David Okafor", "Harbor Dental moved my cleaning to next Wednesday, so I can't do the morning run. Can we push it to Thursday?"], ["You", "Thursday works. Hope the cleaning goes fine."]],
+      "expected": ["org_dental"],
+      "why": "David's appointment at the dentist decides the plan"
+    },
+    {
+      "id": "c06", "kind": "audio", "with": [], "at": "2026-03-04T20:00:00Z",
+      "lines": [["Speaker 1", "So are we doing Pine Hollow for the long weekend?"], ["Speaker 2", "If the road is open. Last time the snow closed it."], ["Speaker 1", "I'll check the road report and book the cabin for Friday to Monday."]],
+      "expected": ["place_cabin"],
+      "why": "planning a weekend at the cabin"
+    },
+    {
+      "id": "c07", "kind": "messages", "with": ["person_sam"], "at": "2026-03-05T16:40:00Z",
+      "lines": [["Sam Reyes", "The summit was freezing but the view was worth it"], ["You", "Photos or it didn't happen"], ["Sam Reyes", "Sending them tonight"]],
+      "expected": [],
+      "why": "a hike's summit, not the climbing gym whose alias is Summit"
+    },
+    {
+      "id": "c08", "kind": "messages", "with": ["person_sam"], "at": "2026-03-06T15:00:00Z",
+      "lines": [["Sam Reyes", "Want to go to Summit tonight? Bouldering at 7"], ["You", "Yes, I need new shoes though"], ["Sam Reyes", "They rent them at the desk"]],
+      "expected": ["org_summit"],
+      "not_offered": ["person_sam_ortiz"],
+      "why": "going climbing at the gym; the other Sam is not offered for the sender's name"
+    },
+    {
+      "id": "c09", "kind": "messages", "with": ["person_nick"], "at": "2026-03-06T21:30:00Z",
+      "lines": [["Nick", "lol yes exactly"], ["You", "Anyway see you tomorrow"], ["Nick", "See you"]],
+      "expected": [],
+      "why": "chit-chat about nothing in particular"
+    },
+    {
+      "id": "c10", "kind": "messages", "with": ["person_david"], "at": "2026-03-07T11:00:00Z",
+      "lines": [["David Okafor", "Nick turns 40 on Saturday, should we get him something together?"], ["You", "Yes, maybe the record player he keeps talking about"], ["David Okafor", "Perfect, I'll split it with you"]],
+      "expected": ["person_nick"],
+      "why": "a present for Nick, who is not in the conversation"
+    },
+    {
+      "id": "c11", "kind": "email", "with": ["person_priya"], "at": "2026-03-08T10:00:00Z",
+      "lines": [["Priya Nair", "The community garden is renewing plots this month. Do you want to keep your garden plot for another year? The fee is the same as last year."], ["You", "Yes, please keep it. I'll pay at the meeting."]],
+      "expected": ["obj_garden"],
+      "why": "renewing your garden plot"
+    },
+    {
+      "id": "c12", "kind": "audio", "with": [], "at": "2026-03-09T08:15:00Z",
+      "lines": [["Speaker 1", "Your appointment at Lakeside Clinic is at ten, right?"], ["Speaker 2", "Ten fifteen. I'll take the car so you don't have to drive me."], ["Speaker 1", "Call me when they're done with the scan."]],
+      "expected": ["place_clinic"],
+      "why": "the clinic appointment; the car is only how to get there"
+    },
+    {
+      "id": "c13", "kind": "messages", "with": ["person_mira"], "at": "2026-03-10T13:00:00Z",
+      "lines": [["Mira Chen", "Brightline has the signed copy you wanted"], ["You", "Amazing, I'll pick it up on Friday"], ["Mira Chen", "Ask for Jo at the counter"]],
+      "expected": ["org_books"],
+      "why": "a book waiting at the bookshop"
+    },
+    {
+      "id": "c14", "kind": "messages", "with": ["person_nick"], "at": "2026-03-11T17:45:00Z",
+      "lines": [["Nick", "Eastside Auto quoted me 400 for the brakes on your Volvo"], ["You", "Ouch. Did they say how long it takes?"], ["Nick", "Two days, they can start Monday"]],
+      "expected": ["org_shop", "obj_car"],
+      "why": "the shop's quote for the car's brakes"
+    },
+    {
+      "id": "c15", "kind": "messages", "with": ["person_david"], "at": "2026-03-12T09:30:00Z",
+      "lines": [["David Okafor", "The Elm Park clean-up is Saturday at 9, are you in?"], ["You", "In. Should I bring gloves?"], ["David Okafor", "They hand out gloves and bags at the gate"]],
+      "expected": ["place_elm"],
+      "why": "volunteering at the park"
+    },
+    {
+      "id": "c16", "kind": "email", "with": ["person_sam"], "at": "2026-03-13T08:00:00Z",
+      "lines": [["Sam Reyes", "Your Summit Climbing membership runs out on the 31st. The front desk said they can freeze it for a month if you're traveling."], ["You", "Thanks, I'll freeze it for April."]],
+      "expected": ["org_summit"],
+      "why": "your membership at the gym"
+    },
+    {
+      "id": "c17", "kind": "audio", "with": [], "at": "2026-03-14T19:30:00Z",
+      "lines": [["Speaker 1", "Priya wants the reception at Pine Hollow."], ["Speaker 2", "Can the cabin even fit eighty people?"], ["Speaker 1", "There's the big barn next to it. She's going up to see it next week."]],
+      "expected": ["person_priya", "place_cabin"],
+      "why": "Priya's wedding plans at the cabin"
+    },
+    {
+      "id": "c18", "kind": "messages", "with": ["person_mira"], "at": "2026-03-15T14:10:00Z",
+      "lines": [["Mira Chen", "Harbor Dental called the house, they can see you Friday at 2"], ["You", "Thanks, I'll call them back to confirm"], ["Mira Chen", "Their number is on the fridge"]],
+      "expected": ["org_dental"],
+      "why": "your dentist appointment"
+    },
+    {
+      "id": "c19", "kind": "messages", "with": ["person_nick"], "at": "2026-03-16T18:20:00Z",
+      "lines": [["Nick", "Did you finish the second season?"], ["You", "Two episodes left, watching tonight. I'm at the garden plot now, back by 7"], ["Nick", "No spoilers then, the ending is wild"]],
+      "expected": [],
+      "why": "a television show; the garden plot is only where you are"
+    },
+    {
+      "id": "c20", "kind": "messages", "with": ["person_sam"], "at": "2026-03-17T12:00:00Z",
+      "lines": [["Sam Reyes", "Dave said the Volvo is making that grinding noise again"], ["You", "Again? I'll book it in this week"], ["Sam Reyes", "Maybe don't take it on the highway until then"]],
+      "expected": ["obj_car"],
+      "why": "the car's noise; David is only who noticed it"
+    },
+    {
+      "id": "c21", "kind": "messages", "with": ["person_david"], "at": "2026-03-18T19:00:00Z",
+      "lines": [["David Okafor", "Sam is moving to Denver next month"], ["You", "We should do a farewell dinner before then"], ["David Okafor", "I'll find a Saturday"]],
+      "expected": [],
+      "not_offered": ["person_sam", "person_sam_ortiz"],
+      "why": "two people are called Sam and nothing says which; code cannot tell yet"
+    },
+    {
+      "id": "c22", "kind": "messages", "with": ["person_nick"], "at": "2026-03-19T21:00:00Z",
+      "lines": [["Nick", "Mira's recital went really well tonight"], ["You", "I'm so glad, she practiced for weeks"], ["Nick", "She played the Chopin piece without a single slip"]],
+      "expected": ["person_mira"],
+      "why": "Mira's recital, named by a first name only she has"
+    },
+    {
+      "id": "c23", "kind": "messages", "with": ["person_mira"], "at": "2026-03-20T17:30:00Z",
+      "lines": [["Mira Chen", "Sam is driving up for the recital on Saturday"], ["You", "Great, Sam can stay in the spare room"], ["Mira Chen", "I'll tell Sam to bring the music stand"]],
+      "expected": ["person_sam"],
+      "chosen": [["Sam", "person_sam"]],
+      "not_offered": ["person_sam_ortiz"],
+      "why": "two people are called Sam; code chose Sam Reyes from Mira's ties to him"
+    }
+  ]
+}

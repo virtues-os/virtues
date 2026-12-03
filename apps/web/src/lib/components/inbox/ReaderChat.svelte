@@ -14,7 +14,7 @@
 	 * On a task it is real: `onSend` saves what you write as a note, or as a
 	 * reply to what the assistant left, and the task's history shows it. On
 	 * anything else it is a mockup, to see how writing about an insight, a
-	 * question or a thread would sit on the page: what you write shows above
+	 * question or a project would sit on the page: what you write shows above
 	 * the box, says so, and goes nowhere.
 	 *
 	 * `inset` gives it the right side's own margins, for a host whose content

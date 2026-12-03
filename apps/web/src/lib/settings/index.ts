@@ -89,7 +89,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'employer', title: 'Where you work', section: 'you', kind: 'control', words: ['employer', 'company', 'job'], route: '/virtues/profile' },
 	{ id: 'home', title: 'Location', section: 'you', kind: 'control', words: ['home', 'time zone', 'timezone', 'city', 'where you live'], route: '/virtues/profile' },
 	{ id: 'units', title: 'Units', section: 'you', kind: 'control', words: ['miles', 'kilometres', 'kilometers', 'km', 'fahrenheit', 'celsius', 'metric', 'imperial', 'pounds', 'temperature', 'distance'], route: '/virtues/profile' },
-	{ id: 'start-with', title: 'What brings you here', section: 'you', kind: 'control', words: ['start with', 'first', 'welcome', 'why you are here', 'insights', 'days', 'threads', 'numbers', 'ownership', 'taking my life back'], route: '/virtues/profile' },
+	{ id: 'start-with', title: 'What brings you here', section: 'you', kind: 'control', words: ['start with', 'first', 'welcome', 'why you are here', 'insights', 'days', 'projects', 'threads', 'numbers', 'ownership', 'taking my life back'], route: '/virtues/profile' },
 
 	// The assistant
 	{ id: 'assistant-name', title: "{name}'s name", section: 'assistant', kind: 'control', words: ['assistant', 'rename', 'call it'], route: '/virtues/assistant' },
@@ -119,7 +119,7 @@ export const SETTINGS: readonly Setting[] = [
 
 	// Appearance
 	{ id: 'theme', title: 'Theme', section: 'appearance', kind: 'control', words: ['dark', 'light', 'mode', 'color', 'colour', 'appearance', 'look', 'night', 'sunset', 'sunrise'], route: '/virtues/appearance' },
-	{ id: 'background', title: 'Background', section: 'appearance', kind: 'control', words: ['background', 'picture', 'painting', 'wallpaper', 'image', 'home', 'lake', 'plain'], route: '/virtues/appearance' },
+	{ id: 'background', title: 'Background', section: 'appearance', kind: 'control', words: ['background', 'picture', 'painting', 'watercolor', 'wallpaper', 'image', 'home', 'plain'], route: '/virtues/appearance' },
 	{ id: 'accent', title: 'Accent', section: 'appearance', kind: 'control', words: ['accent', 'color', 'colour', 'tint', 'highlight', 'brand', 'personalize'], route: '/virtues/appearance' },
 	{ id: 'glass', title: 'Glass', section: 'appearance', kind: 'control', words: ['glass', 'transparency', 'translucent', 'blur', 'see-through', 'solid', 'frosted'], route: '/virtues/appearance' },
 	{ id: 'page-background', title: 'Background on pages', section: 'appearance', kind: 'control', words: ['background', 'picture', 'fade', 'opacity', 'transparency', 'dim', 'faded', 'quieter', 'wallpaper'], route: '/virtues/appearance' },
@@ -181,19 +181,29 @@ export function settingsIn(section: SectionId): Setting[] {
 }
 
 /**
- * The settings that match what was typed, best first. A setting matches on
- * its title (with the assistant's name filled in) or any of its words, and
- * keeps its best rank; ties keep the page's order.
+ * How well a setting matches what was typed (`matchRank`'s scale). A setting
+ * matches on its title (with the assistant's name filled in), any of its
+ * words, or the name of the page it lives on (`settingPlace`), so "billing"
+ * finds what is on Billing. A match on the page's name ranks at most 2, below
+ * a setting whose own name starts with what was typed. Both the Settings
+ * search field and ⌘K rank settings with this.
+ */
+export function settingRank(setting: Setting, query: string, assistantName?: string | null): number {
+	const names = [titleOf(setting.title, assistantName), ...setting.words];
+	const own = Math.max(...names.map((n) => matchRank(n, query)));
+	const page = Math.min(2, matchRank(settingPlace(setting, assistantName), query));
+	return Math.max(own, page);
+}
+
+/**
+ * The settings that match what was typed, best first, by `settingRank`;
+ * ties keep the page's order.
  */
 export function matchSettings(query: string, assistantName?: string | null, platform?: DevicePlatform | null): Setting[] {
 	const here = SETTINGS.filter((s) => !s.platform || s.platform === platform);
 	const q = query.trim();
 	if (!q) return here;
-	return here.map((setting, order) => {
-		const names = [titleOf(setting.title, assistantName), ...setting.words];
-		const rank = Math.max(...names.map((n) => matchRank(n, q)));
-		return { setting, rank, order };
-	})
+	return here.map((setting, order) => ({ setting, rank: settingRank(setting, q, assistantName), order }))
 		.filter((x) => x.rank > 0)
 		.sort((a, b) => b.rank - a.rank || a.order - b.order)
 		.map((x) => x.setting);
@@ -204,7 +214,7 @@ export interface LandingLink {
 	label: string;
 	/** The page it opens. */
 	route: string;
-	/** A row on that page to light when it opens, for a link that names one
+	/** A row on that page to scroll to when it opens, for a link that names one
 	 *  part of a section page (Voice is a row on the assistant's page). */
 	setting?: string;
 }

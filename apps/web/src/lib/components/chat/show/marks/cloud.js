@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/cloud.js in the design folder).
+// Ported from the dot labs chart kit (charts/cloud.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -18,6 +18,9 @@
      other and the moments fall into columns, one per weekday. Where moments overlap the dots darken.
    When the cloud lines up, the result's `finding` (one sentence the model wrote) writes itself word by word in the
    row under the plot. Before that the row asks you to turn the cloud.
+   At rest the readout names the two measures, "Minutes on the water against Hours asleep that night", and the turned
+   box names its axes the same way. Resting on a dot reads its day and both values, each in its own unit when its
+   column's name gives one (85 in a minutes column reads "1 h 25 min", 6.46 in an hours column "6 h 28 min").
 
    The turning is lab 7's (lab-7/t05-align.js) and lab 12's (lab-12/t-12-h-weeks.js): the orientation is a
    quaternion kept as its log, a drag composes turns about the screen's axes at 0.008 rad per px, and a detent
@@ -206,8 +209,12 @@ function relation(M, key, A, B) {
     const ts = pts.map((p) => p.t.getTime());
     depthText = range(dateText(new Date(Math.min(...ts))), dateText(new Date(Math.max(...ts))));
   }
+  /* each measure's unit from its own column's name, since the call's one unit cannot speak for two measures. A
+     count of steps stays a plain number: the column's name beside it already says steps. */
+  const unitFor = (c) => { const u = kit.unitOf(null, ['', c]); return u === 'steps' ? null : u; };
+  const unitA = unitFor(A), unitB = unitFor(B);
   Object.assign(M, {
-    form: 'relation', pts, order, key, A, B, dates, fit, ticksA, ticksB, ux, uy, depthText,
+    form: 'relation', pts, order, key, A, B, unitA, unitB, dates, fit, ticksA, ticksB, ux, uy, depthText,
     xLabels: ticksA.map((t) => ({ u: ux(t), text: kit.formatNumber(t) })),
     yLabels: ticksB.map((t) => ({ u: uy(t), text: kit.formatNumber(t) })),
   });
@@ -418,12 +425,8 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, a, b, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    ctx.restore();
-  }
+  /* a dotted line between two projected points, which in a turned box need not be level or upright */
+  const dotted = (ctx, a, b, gap, width, color) => kit.dotted(ctx, a[0], a[1], b[0], b[1], { gap, width, color });
   function line(ctx, a, b, lw, color) {
     ctx.strokeStyle = color; ctx.lineWidth = lw;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -431,13 +434,13 @@ export function mount(el, output, options = {}) {
   /* A label on a plate of the page's own paper, so no dot or edge in a word gap reads as a strike (lab 7). */
   function plate(ctx, text, x, y, align, alpha, T, color) {
     if (alpha <= 0.004) return;
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     const w = ctx.measureText(text).width;
     let x0 = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
     x0 = kit.clamp(x0, 3, Math.max(3, width - 3 - w));
     ctx.globalAlpha = Math.min(1, alpha * 1.4);
     ctx.fillStyle = T.page;
-    ctx.beginPath(); ctx.roundRect(x0 - 3, y - 8.5, w + 6, 12, 3); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x0 - 3, y - 9.5, w + 6, 13.5, 3); ctx.fill();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color || T.muted;
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -593,7 +596,7 @@ export function mount(el, output, options = {}) {
     const tickA = gridA * labelA;
     if (tickA > 0.004) {
       ctx.globalAlpha = tickA;
-      ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+      ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
       for (const l of M.yLabels) { const p = P(-1, l.u, -1); ctx.fillText(l.text, p[0] - 7, p[1]); }
       ctx.textBaseline = 'alphabetic';
       const xl = M.xLabels;
@@ -628,19 +631,18 @@ export function mount(el, output, options = {}) {
     if (!M.form) { kit.setReadout(parts.readout, [{ label: 'There is nothing here to place in a cloud' }]); return; }
     if (hover === null || !M.pts[hover]) {
       if (M.form === 'relation') {
-        kit.setReadout(parts.readout, [{ label: 'Across', value: kit.columnLabel(M.A) }, { label: 'Up', value: kit.columnLabel(M.B) }]);
-        /* in a narrow column the two names keep their room, and arrows stand for across and up */
+        const a = kit.columnLabel(M.A), b = kit.columnLabel(M.B);
+        kit.setReadout(parts.readout, [{ value: a }, { label: 'against', value: b }]);
+        /* in a narrow column the same words as one line that is cut short at its end */
         const cut = (e) => e.scrollWidth > e.clientWidth + 1;
-        if (cut(parts.readout) || [...parts.readout.querySelectorAll('.vk-lab')].some(cut)) {
-          kit.setReadout(parts.readout, [{ label: '→', value: kit.columnLabel(M.A) }, { label: '↑', value: kit.columnLabel(M.B) }]);
-        }
+        if (cut(parts.readout)) kit.setReadout(parts.readout, [{ label: `${a} against ${b}` }]);
       } else kit.setReadout(parts.readout, [{ when: M.depthText }, { label: kit.columnLabel(M.col) }]);
       return;
     }
     const p = M.pts[hover];
     if (M.form === 'relation') {
       const when = M.dates ? dayText(p.t) : M.key ? kit.formatCell(p.k) : '';
-      const parts2 = [{ label: kit.columnLabel(M.A), value: kit.formatNumber(p.a) }, { label: kit.columnLabel(M.B), value: kit.formatNumber(p.b) }];
+      const parts2 = [{ label: kit.columnLabel(M.A), value: kit.formatValue(p.a, M.unitA) }, { label: kit.columnLabel(M.B), value: kit.formatValue(p.b, M.unitB) }];
       kit.setReadout(parts.readout, when ? [{ when }].concat(parts2) : parts2);
     } else kit.setReadout(parts.readout, [{ when: dayText(p.t) }, { label: '', value: timeText(p.t) }]);
   }

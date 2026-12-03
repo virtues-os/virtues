@@ -367,7 +367,7 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
             let user = crate::install_manifest::service_user();
             report(run_quiet("userdel", &[user]), &format!("removed system user '{user}'"));
         }
-        let group = crate::console_socket::CONSOLE_GROUP;
+        let group = crate::paths::CONSOLE_GROUP;
         if run_quiet("getent", &["group", group]) {
             report(run_quiet("groupdel", &[group]), &format!("removed group '{group}'"));
         }
@@ -800,7 +800,7 @@ mod mac {
         let ours = |name: &str| ACCOUNTS.contains(&name);
         let has_user = ours(user) && record_exists("Users", user);
         let has_group = ours(user) && record_exists("Groups", user);
-        let console_group = crate::console_socket::CONSOLE_GROUP;
+        let console_group = crate::paths::CONSOLE_GROUP;
         let has_console_group = record_exists("Groups", console_group);
         let cluster = crate::database::cluster::get();
         let pg_cluster = cluster.root.clone().filter(|d| d.exists()).filter(|d| {

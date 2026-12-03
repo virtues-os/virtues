@@ -5,7 +5,7 @@
 	 *
 	 * Every other room in this wiki lists what your server found in your
 	 * records: days, years, people. This one lists what nothing found. "The
-	 * dog" is here because someone named it, and its page keeps the threads
+	 * dog" is here because someone named it, and its page keeps the projects
 	 * and tasks they put under it.
 	 *
 	 * The empty state is an invitation with examples, because a thing is
@@ -22,7 +22,7 @@
 	let failed = $state<string | null>(null);
 
 	// Nouns, never activities: "Sailing" or "Guitar" read as something you are
-	// working through, which is a thread.
+	// working through, which is a project.
 	const EXAMPLES = ['The dog', 'The car', 'The piano', 'The house'];
 
 	onMount(() => void thingsStore.load());
@@ -41,7 +41,7 @@
 	}
 
 	function open(t: ThingApi) {
-		windowShellStore.openTabFromRoute(`/thing/${t.id}`);
+		windowShellStore.openTabFromRoute(`/object/${t.id}`);
 	}
 
 	function span(t: ThingApi): string | null {
@@ -55,10 +55,10 @@
 </script>
 
 <div class="mast">
-	<h1 data-page-heading>Things</h1>
+	<h1 data-page-heading>Objects</h1>
 	<p class="standfirst">
 		The parts of your life that aren't people or places, like your dog, your car or your piano.
-		Name one, and the threads and tasks about it gather on its page.
+		Name one, and the projects and tasks about it gather on its page.
 	</p>
 </div>
 
@@ -108,14 +108,14 @@
 			class="namer"
 			bind:value={draft}
 			autofocus
-			aria-label="Name a thing"
+			aria-label="Name an object"
 			placeholder="What would you call it?"
 			onblur={name}
 			onkeydown={(e) => e.key === 'Enter' && name()}
 		/>
 	{:else}
 		<div class="add">
-			<TextAction onclick={() => (naming = true)}>Name a thing</TextAction>
+			<TextAction onclick={() => (naming = true)}>Name an object</TextAction>
 		</div>
 	{/if}
 

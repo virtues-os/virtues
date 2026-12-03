@@ -2,7 +2,7 @@
  * Meet yourself, against invented setup-pass answers: it starts the pass
  * once and reads it every five seconds while it runs. It waits while the
  * pass composes the wall, then shows the wall (never a count), and Get
- * started opens the threads step, where checked threads start with the
+ * started opens the projects step, where checked projects start with the
  * first tasks kept.
  */
 
@@ -22,7 +22,7 @@ const api = vi.hoisted(() => ({
 	startSetupPass: vi.fn(),
 	getSetupMeet: vi.fn(),
 	getSetupReadiness: vi.fn(),
-	acceptThreadSuggestion: vi.fn(),
+	acceptProjectSuggestion: vi.fn(),
 }));
 vi.mock('$lib/api/client', () => api);
 
@@ -143,7 +143,7 @@ beforeEach(() => {
 	api.startSetupPass.mockResolvedValue({ started_at: '2026-11-23T09:00:00Z' });
 	api.getSetupMeet.mockResolvedValue(base());
 	api.getSetupReadiness.mockResolvedValue({ enough_days: true, sources: ['messages', 'health'] });
-	api.acceptThreadSuggestion.mockResolvedValue({ thread_id: 't1', route: '/thread/t1' });
+	api.acceptProjectSuggestion.mockResolvedValue({ project_id: 't1', route: '/project/t1' });
 	fakeSetup.startWith = null;
 	fakeSetup.iphone = null;
 	localStorage.clear();
@@ -364,7 +364,7 @@ describe('StepMeet, the wall', () => {
 		expect(onenter).toHaveBeenCalledWith('/page/page_first');
 	});
 
-	it('goes straight into the app when there are no threads to start', async () => {
+	it('goes straight into the app when there are no projects to start', async () => {
 		api.getSetupMeet.mockResolvedValue(wallReady({ suggestions: { ordinary: [] } }));
 		const onenter = open();
 		await settle();
@@ -382,8 +382,8 @@ describe('StepMeet, the wall', () => {
 	});
 });
 
-describe('StepMeet, starting threads', () => {
-	async function toThreads() {
+describe('StepMeet, starting projects', () => {
+	async function toProjects() {
 		api.getSetupMeet.mockResolvedValue(wallReady());
 		const onenter = open();
 		await settle();
@@ -462,10 +462,10 @@ describe('StepMeet, starting threads', () => {
 		expect(text()).not.toContain("Your server can't see these yet");
 	});
 
-	it('starts only the threads you check, with the first tasks you keep', async () => {
-		const onenter = await toThreads();
-		expect(h1()).toBe('Start with these threads');
-		// Tasks show once their thread is checked.
+	it('starts only the projects you check, with the first tasks you keep', async () => {
+		const onenter = await toProjects();
+		expect(h1()).toBe('Start with these projects');
+		// Tasks show once their project is checked.
 		expect(text()).not.toContain('Sign the lease');
 		target.querySelector<HTMLInputElement>('#meet-t-s1')!.click();
 		flushSync();
@@ -474,26 +474,26 @@ describe('StepMeet, starting threads', () => {
 		flushSync();
 		button('Start and open Virtues')!.click();
 		await settle();
-		expect(api.acceptThreadSuggestion).toHaveBeenCalledTimes(1);
-		expect(api.acceptThreadSuggestion).toHaveBeenCalledWith('s1', ['k1']);
-		expect(onenter).toHaveBeenCalledWith('/threads');
+		expect(api.acceptProjectSuggestion).toHaveBeenCalledTimes(1);
+		expect(api.acceptProjectSuggestion).toHaveBeenCalledWith('s1', ['k1']);
+		expect(onenter).toHaveBeenCalledWith('/projects');
 	});
 
-	it('says when a thread could not start, and stays', async () => {
-		api.acceptThreadSuggestion.mockRejectedValue(new Error('offline'));
-		const onenter = await toThreads();
+	it('says when a project could not start, and stays', async () => {
+		api.acceptProjectSuggestion.mockRejectedValue(new Error('offline'));
+		const onenter = await toProjects();
 		target.querySelector<HTMLInputElement>('#meet-t-s2')!.click();
 		flushSync();
 		button('Start and open Virtues')!.click();
 		await settle();
-		expect(text()).toContain("Your server couldn't start this thread. Try again.");
+		expect(text()).toContain("Your server couldn't start this project. Try again.");
 		expect(onenter).not.toHaveBeenCalled();
 	});
 
 	it('goes in without starting any with Not now', async () => {
-		const onenter = await toThreads();
+		const onenter = await toProjects();
 		button('Not now')!.click();
-		expect(api.acceptThreadSuggestion).not.toHaveBeenCalled();
+		expect(api.acceptProjectSuggestion).not.toHaveBeenCalled();
 		expect(onenter).toHaveBeenCalledWith('/chat');
 	});
 });

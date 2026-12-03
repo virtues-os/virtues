@@ -30,8 +30,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/chats/title", post(generate_chat_title_handler))
         .route(
-            "/api/chats/:id/thread-suggestion/decline",
-            post(decline_thread_suggestion_handler),
+            "/api/chats/:id/project-suggestion/decline",
+            post(decline_project_suggestion_handler),
         )
         .route("/api/chats/live", get(live_chats_handler))
         // The composer's `/` menu.
@@ -230,13 +230,13 @@ pub async fn mark_chat_seen_handler(State(state): State<AppState>, Path(chat_id)
     api_response(crate::api::chats::mark_seen(state.db.pool(), &chat_id).await)
 }
 
-/// Say no to the thread suggested for a chat
-pub async fn decline_thread_suggestion_handler(
+/// Say no to the project suggested for a chat
+pub async fn decline_project_suggestion_handler(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
 ) -> Response {
     api_response(
-        crate::api::chats::decline_thread_suggestion(state.db.pool(), &chat_id)
+        crate::api::chats::decline_project_suggestion(state.db.pool(), &chat_id)
             .await
             .map(|()| serde_json::json!({ "success": true })),
     )
@@ -261,7 +261,6 @@ pub async fn generate_chat_title_handler(
 pub async fn chat_handler(
     State(state): State<AppState>,
     user: crate::middleware::auth::AuthUser,
-    headers: axum::http::HeaderMap,
     Json(request): Json<crate::api::chat::ChatRequest>,
 ) -> Response {
     crate::api::chat::chat_handler(
@@ -271,7 +270,6 @@ pub async fn chat_handler(
         axum::extract::State(state.live_turns.clone()),
         axum::extract::State(state.ghost_permissions.clone()),
         user,
-        headers,
         Json(request),
     )
     .await
@@ -331,25 +329,12 @@ pub async fn list_chat_permissions_handler(
     api_response(crate::api::chat_permissions::list_permissions(state.db.pool(), &chat_id).await)
 }
 
-/// POST /api/chats/:id/permissions - Add an edit permission. Allowing one of
-/// the admin skill's commands (a `sudo:` grant, `tools::sudo_gate`) lets a
-/// root command run, so that grant needs the app's owner proof, as the admin
-/// turn itself does.
+/// POST /api/chats/:id/permissions - Add an edit permission
 pub async fn add_chat_permission_handler(
     State(state): State<AppState>,
-    user: crate::middleware::auth::AuthUser,
-    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
-    headers: axum::http::HeaderMap,
     Path(chat_id): Path<String>,
     Json(request): Json<crate::api::chat_permissions::AddPermissionRequest>,
 ) -> Response {
-    if request.entity_id.starts_with(crate::tools::sudo_gate::GRANT_PREFIX) {
-        if let Err(refused) =
-            crate::api::owner_proof::check(state.db.pool(), &user, "POST", uri.path(), &headers).await
-        {
-            return refused;
-        }
-    }
     api_response(
         crate::api::chat_permissions::add_permission(
             state.db.pool(),

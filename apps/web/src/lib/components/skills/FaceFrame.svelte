@@ -46,7 +46,7 @@
 		'person',
 		'place',
 		'org',
-		'thread',
+		'project',
 		'bookmark',
 		'bookmarks',
 		'skills',

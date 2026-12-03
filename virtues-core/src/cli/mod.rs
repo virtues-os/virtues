@@ -320,11 +320,12 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             println!("Running entity resolution for last {hours} hours...");
             let window = TimeWindow::from_lookback_hours(hours);
             println!("  window: {} → {}", window.start, window.end);
-            let stats = entity_resolution::resolve_entities(&virtues.database, window).await?;
+            let stats = entity_resolution::resolve_entities(&virtues.database, window, &mut None).await?;
             println!();
             println!("✅ Resolution complete");
             println!("   places_resolved: {}", stats.places_resolved);
             println!("   people_resolved: {}", stats.people_resolved);
+            println!("   rows_read:       {}", stats.rows_read);
             println!("   duration:        {}ms", stats.duration_ms);
         }
 
@@ -468,13 +469,15 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             virtues.database.connect().await?;
             let since = chrono::Utc::now() - chrono::Duration::days(days);
             let mut failed = 0;
-            for kind in crate::sessionize::Kind::ALL {
+            for kind in crate::sessionize::Kind::READ {
                 let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), kind, since, limit, false).await?;
                 println!(
-                    "{}: asked about {} conversations, {} titled, {} changed while asked and left for later, {} failed.",
+                    "{}: asked about {} conversations, {} titled, {} links to what they are about, {} tasks offered, {} changed while asked and left for later, {} failed.",
                     kind.ontology(),
                     o.asked,
                     o.written,
+                    o.linked,
+                    o.tasks_offered,
                     o.moved,
                     o.failed
                 );

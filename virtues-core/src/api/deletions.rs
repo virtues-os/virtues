@@ -1036,7 +1036,7 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
     let mut changed = 0;
     // `app_suggestions` may not hold an empty list, so a row that would be
     // left with none goes first, whatever its status. Its record is gone, so
-    // the morning pass can't suggest it again.
+    // nothing can suggest it again.
     changed += sqlx::query(&format!(
         "DELETE FROM app_suggestions WHERE {QUOTES} AND jsonb_array_length({LEFT}) = 0"
     ))
@@ -1053,16 +1053,16 @@ async fn forget_quotes(tx: &mut Transaction<'_, Postgres>, routes: &[String]) ->
     // has not applied it has none to change.
     // TODO(2026-11-28): drop this check once 0103 is committed and applied.
     let has_setup_suggestions: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.app_thread_suggestions') IS NOT NULL").fetch_one(&mut **tx).await?;
+        sqlx::query_scalar("SELECT to_regclass('public.app_project_suggestions') IS NOT NULL").fetch_one(&mut **tx).await?;
     if has_setup_suggestions {
         changed += sqlx::query(&format!(
-            "DELETE FROM app_thread_suggestions WHERE {QUOTES} AND status = 'open' AND jsonb_array_length({LEFT}) < 2"
+            "DELETE FROM app_project_suggestions WHERE {QUOTES} AND status = 'open' AND jsonb_array_length({LEFT}) < 2"
         ))
         .bind(routes)
         .execute(&mut **tx)
         .await?
         .rows_affected();
-        changed += sqlx::query(&format!("UPDATE app_thread_suggestions SET evidence = {LEFT} WHERE {QUOTES}"))
+        changed += sqlx::query(&format!("UPDATE app_project_suggestions SET evidence = {LEFT} WHERE {QUOTES}"))
             .bind(routes)
             .execute(&mut **tx)
             .await?
@@ -1358,7 +1358,7 @@ mod tests {
     async fn a_deletion_takes_the_record_out_of_every_suggestion_that_quotes_it(pool: PgPool) {
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
         heart_rate(&pool, "hr_b", "ios:hr:b", "2026-03-03T10:05:00Z").await;
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('th_run', 'Morning runs')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('th_run', 'Morning runs')").execute(&pool).await.unwrap();
         let line = |id: &str| json!({ "text": format!("Mar 3: a reading ({id})"), "route": format!("/record/health_heart_rate/{id}") });
         for (id, status, evidence) in [
             ("s_open_only_a", "open", json!([line("hr_a")])),
@@ -1368,7 +1368,7 @@ mod tests {
         ] {
             let decided = if status == "open" { None } else { Some(chrono::Utc::now()) };
             sqlx::query(
-                "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, status, decided_at) \
+                "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, status, decided_at) \
                  VALUES ($1, $1, 'task', 'th_run', 'Add a task for the next run.', $2, $3, $4)",
             )
             .bind(id)

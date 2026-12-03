@@ -8,9 +8,9 @@
 //! 1. It waits a few minutes at most for the last 30 days to stop arriving,
 //!    because devices paired a moment ago are still sending them.
 //! 2. It matches people across contacts, calendar and mail from 90 days back
-//!    to 30 ahead. The periodic resolver looks back only 30 hours.
-//! 3. It asks for thread suggestions once
-//!    ([`crate::api::thread_suggestions::generate_setup_suggestions`]).
+//!    to 30 ahead. The entity-resolution skill looks back only 30 hours.
+//! 3. It asks for project suggestions once
+//!    ([`crate::api::project_suggestions::generate_setup_suggestions`]).
 //! 4. It writes each of the last 7 finished days, oldest first, so each
 //!    page can read the ones before it. A day goes through the nightly
 //!    chain: its timeline is cut and scored
@@ -22,7 +22,7 @@
 //!    call, and a day that already has a page keeps it.
 //! 5. It composes Meet yourself ([`crate::api::setup_meet::compose`]): one
 //!    model call for the first read, a pull quote and first tasks for each
-//!    suggested thread.
+//!    suggested project.
 //! 6. It runs the `meet-yourself` skill once
 //!    ([`crate::api::setup_meet::discover`]), when there are enough written
 //!    days and room under the limit, for a few cards the rest of the page
@@ -54,7 +54,7 @@
 //! the wallet nothing and never count.
 //!
 //! The pass leaves those days unstamped: `narrated_at` stays NULL and no
-//! attempt is counted, so the hourly day writer (`skills/day_summary_eod`)
+//! attempt is counted, so the hourly day writer (`skills/day-summary-eod/src`)
 //! offers them as it offers any day it missed. It writes one day an hour,
 //! oldest first, takes any day before yesterday at any hour, and writes
 //! yesterday at the maintenance hour. Its catch-up takes only a day it can
@@ -81,7 +81,7 @@ use sqlx::PgPool;
 
 use crate::api::day_summary::{NarrateOutcome, SaveOutcome};
 use crate::api::findings::Finding;
-use crate::api::thread_suggestions::Suggestion;
+use crate::api::project_suggestions::Suggestion;
 use crate::error::{Error, Result};
 use crate::server::AppState;
 
@@ -103,7 +103,7 @@ const BUSY_TRIES: u32 = 3;
 const BUSY_WAIT: Duration = Duration::from_secs(30);
 /// A step that fails is tried again after this long.
 const RETRY_WAIT: Duration = Duration::from_secs(60);
-/// Thread suggestions are asked for at most this many times.
+/// Project suggestions are asked for at most this many times.
 const SUGGEST_TRIES: u32 = 3;
 /// After this many days in a row fail, the rest are left to the nightly
 /// writer: the failure is the AI route's, not the day's.
@@ -282,7 +282,7 @@ pub async fn meet(pool: &PgPool) -> Result<Meet> {
     let days = days(pool).await?;
     let (_, tz) = home_zone(pool).await;
     let findings = findings(pool, tz).await?;
-    let ordinary = crate::api::thread_suggestions::list_open(pool).await?;
+    let ordinary = crate::api::project_suggestions::list_open(pool).await?;
     let since = pass.started_at.unwrap_or_else(Utc::now) - chrono::Duration::days(DAYS);
     let wall = crate::api::setup_meet::wall(pool, since, tz).await?;
     let compose = crate::api::setup_meet::composed(pool).await?;
@@ -376,7 +376,7 @@ async fn found_nothing(tx: &mut sqlx::PgConnection) -> Result<bool> {
 async fn start(pool: &PgPool) -> Result<DateTime<Utc>> {
     if !crate::api::getting_started::compute(pool).await?.ai_connected {
         return Err(Error::InvalidInput(
-            "Connect AI first. Your server writes your pages and suggests threads with the AI you connect in Setup.".into(),
+            "Connect AI first. Your server writes your pages and suggests projects with the AI you connect in Setup.".into(),
         ));
     }
     let at = begin(pool).await?;
@@ -473,8 +473,9 @@ async fn run(pool: &PgPool) -> Result<()> {
     );
     let db = crate::database::Database::from_pool(pool.clone());
     // The pages and suggestions still read without new people, so a failure
-    // here is logged and the pass goes on. The periodic resolver retries.
-    match crate::entity_resolution::people::resolve_people(&db, window).await {
+    // here is logged and the pass goes on. The entity-resolution skill retries
+    // after the next sync.
+    match crate::entity_resolution::people::resolve_people(&db, window, &mut None).await {
         Ok(people) => tracing::info!(people, "setup pass: matched people across contacts, calendar and mail"),
         Err(e) => tracing::warn!(error = %e, "setup pass: matching people failed; going on without it"),
     }
@@ -498,11 +499,11 @@ async fn run(pool: &PgPool) -> Result<()> {
 /// The `app_ai_calls.feature` of every model call the pass starts: cutting a
 /// day's timeline ([`CUT_FEATURE`]), writing its page
 /// ([`crate::api::day_article::AI_FEATURES`]), the suggestions
-/// ([`crate::api::thread_suggestions::FEATURE`]) and Meet yourself's compose
+/// ([`crate::api::project_suggestions::FEATURE`]) and Meet yourself's compose
 /// call ([`crate::api::setup_meet::FEATURE`]). Matching people, rolling up
 /// audio and scoring a day's events make no model call.
 fn pass_features() -> Vec<&'static str> {
-    let mut features = vec![CUT_FEATURE, crate::api::thread_suggestions::FEATURE, crate::api::setup_meet::FEATURE];
+    let mut features = vec![CUT_FEATURE, crate::api::project_suggestions::FEATURE, crate::api::setup_meet::FEATURE];
     features.extend(crate::api::day_article::AI_FEATURES);
     features
 }
@@ -579,25 +580,25 @@ async fn suggested(pool: &PgPool) -> Result<bool> {
         .await?)
 }
 
-/// Ask for thread suggestions, trying again after a failure. A pass that
+/// Ask for project suggestions, trying again after a failure. A pass that
 /// cannot get them goes on to the days without them. Each try is a model
 /// call, so none starts once the pass is at its spend limit.
 async fn suggest(pool: &PgPool) -> Result<()> {
     for attempt in 1..=SUGGEST_TRIES {
         if at_limit(pool).await? {
-            tracing::info!("setup pass: at its spend limit; going on without thread suggestions");
+            tracing::info!("setup pass: at its spend limit; going on without project suggestions");
             return Ok(());
         }
-        match crate::api::thread_suggestions::generate_setup_suggestions(pool).await {
+        match crate::api::project_suggestions::generate_setup_suggestions(pool).await {
             Ok(stored) => {
-                tracing::info!(stored, "setup pass: thread suggestions asked for");
+                tracing::info!(stored, "setup pass: project suggestions asked for");
                 return Ok(());
             }
             Err(e) if attempt < SUGGEST_TRIES => {
-                tracing::warn!(attempt, error = %e, "setup pass: thread suggestions failed; trying again");
+                tracing::warn!(attempt, error = %e, "setup pass: project suggestions failed; trying again");
                 tokio::time::sleep(RETRY_WAIT * attempt).await;
             }
-            Err(e) => tracing::error!(error = %e, "setup pass: thread suggestions failed; going on without them"),
+            Err(e) => tracing::error!(error = %e, "setup pass: project suggestions failed; going on without them"),
         }
     }
     Ok(())
@@ -1042,7 +1043,7 @@ mod tests {
         assert_eq!(spent(&pool).await.unwrap(), 0);
         assert!(!at_limit(&pool).await.unwrap());
 
-        ai_call(&pool, crate::api::thread_suggestions::FEATURE, Route::Wallet, 4_000_000, None).await;
+        ai_call(&pool, crate::api::project_suggestions::FEATURE, Route::Wallet, 4_000_000, None).await;
         ai_call(&pool, "day_summary", Route::Wallet, 1_000_000, None).await;
         ai_call(&pool, "day_article_scout", Route::Wallet, 2_000_000, None).await;
         ai_call(&pool, "day_article_check", Route::Wallet, 2_999_999, None).await;
@@ -1222,7 +1223,7 @@ mod tests {
             { "text": "Nov 9, to Nick: The movers cancelled, so it's just us and the van.", "route": "/record/communication_message/msg_2", "date": (now - chrono::Duration::days(3)).date_naive() },
         ]);
         sqlx::query(
-            "INSERT INTO app_thread_suggestions (id, name, brief, evidence) \
+            "INSERT INTO app_project_suggestions (id, name, brief, evidence) \
              VALUES ('tsug_move', 'Move to the new flat', 'You are moving with Nick''s help.', $1)",
         )
         .bind(evidence)

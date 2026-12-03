@@ -1,0 +1,167 @@
+# Sidebar, New menu and new chat
+
+**Status:** designed on 2026-12-02, not built. The design is one board, the
+master copy, on a Claude Design canvas:
+<https://claude.ai/artifact/74YrNN5wPDWwKhhRURgH5L#artboard-NewChat>. The
+canvas is private to the owner. Press Play on the board and it works: the
+sidebar folds, the New menu opens, the composer takes a message and dictation.
+Two more boards on the same canvas are reference: the drag states, and the New
+menu alone.
+
+Build from the master board. This page says what on it was decided by the
+owner, what is the designer's choice and not yet confirmed, what the code has
+today, and the order to build in. Delete this page when the work ships.
+
+It follows the projects work in [threads-plan.md](threads-plan.md): projects
+replaced threads, so the sidebar that listed doors and threads is redrawn
+around projects.
+
+## What each person gets
+
+- **Narrative seeker:** fewer rows to read past, the Wiki one click away, and
+  Yesterday named on the first screen.
+- **Quantified self:** a tracked project is one click from anywhere, and Tasks
+  and Calendar are named on the first screen.
+- **Tech prosumer:** a New menu with a key command on every row, a sidebar
+  that folds, and motion that follows the app's own timing.
+- **Recovery:** no counts anywhere. A dot means something is waiting and
+  carries no number. Nothing marks a date as passed.
+- **Data sovereign:** no change.
+
+## Decided by the owner, 2026-12-02
+
+Sidebar
+- The doors are New, Search, Inbox and Wiki. Tasks, Pages and Bookmarks leave
+  the sidebar ("rm tasks", "rm pages too", "rm bookmarks (its navvable from
+  wiki)").
+- "New" replaces "Create".
+- Search is a row that opens the search palette the app has today, unchanged.
+- Projects, Pinned and Recents are section rows with the same height, corner
+  and hover fill as an item row. Projects is above Pinned. The label is
+  "Recents".
+- Projects is a section row like the other two, and its projects are not
+  indented. A door that also folds was drawn and rejected.
+- The Recents row opens all recents, and its chevron folds the list.
+- Settings is a row at the foot.
+- Inbox shows a dot when something is waiting.
+- People cannot add sections. A drop at the bottom of the list that made a
+  section, and then one that made a project, were both drawn and removed.
+- Drag and drop works across the lists: Pinned to Recents and back, a row
+  onto a project, and a row onto the Projects row to start a project with it.
+
+New menu
+- Four rows: Chat, Page, Task, Project. Each shows its key command. There is
+  no temporary chat row, no text field and no description under a row.
+- While the menu is open, the rest of the sidebar fades and blurs lightly.
+
+New chat
+- The app's own layout: one 38rem column, left aligned.
+- A smaller headline, with no period.
+- A one-line composer, fully rounded. The plus sits on the right, beside the
+  last button.
+- The plus opens one menu: Attach a file, Model as a submenu, and Temporary
+  chat as a one-line switch. No other chat settings control is on the page.
+- No line from the Inbox under the headline. Nothing writes one.
+- Quick nav is a plain row of icon and word under the composer: Yesterday,
+  Tasks, Calendar, Bookmarks, People, Places. Its purpose is to show what the
+  app has. It is the same for everyone and is not edited. It is separate
+  from Pinned: Pinned holds things a person made, and quick nav lists places.
+
+## The designer's choices, not confirmed
+
+- The last button in the composer is a microphone while the field is empty
+  and send once it has words. The owner asked for dictation here and has not
+  ruled on this form.
+- A dot on a project, with one meaning: your server has something here you
+  have not seen. It clears when the project is opened. Only a tracked project
+  can show one. The owner floated the dot and has not ruled on the rule.
+- The plus in the New row stays still when the menu opens.
+- Recents stays in time order, so dragging inside it does not reorder it.
+- A project in the sidebar lists only its chats and pages.
+- Only active projects are listed.
+- Pinned hides while it is empty.
+- The detail pass on the board: a press state on everything, lists that fold
+  by height, a new item that arrives lit and settles, a new project named in
+  place, New showing its key command once after the menu is used, a caption
+  under quick nav on hover, a dashed edge on a temporary chat's field, and
+  the keys 1 to 4 in the New menu.
+- Quick nav's hover captions. Check each against the app before it ships.
+
+## Rejected on sight
+
+Do not bring these back: quick nav as glass pills, outline pills, tiles, a
+serif line above the composer or one full-width bar; an Edit control that
+appears on hover; a hover background that glides between items; fading the
+other items on hover; a light that follows the pointer; a hover shadow on the
+composer; a settings icon in the composer; the model's name shown beside the
+headline.
+
+## What the code has today
+
+- The doors are `DOORS` in `apps/web/src/lib/stores/sidebarDoors.svelte.ts`:
+  Create, Inbox, Tasks, Pages, Wiki, Bookmarks. A person's saved door
+  arrangement names doors by id.
+- The lists are in `components/sidebar/panels/HomePanel.svelte`. A group head
+  is 22px tall with a label; a row is 32px. Projects' label opens the Projects
+  page and a separate chevron folds it. Recents ends with "See all" when more
+  exist than fit. The sidebar does not scroll.
+- An open project in the sidebar lists its three most recent items of any
+  kind.
+- The New menu's items and key commands are in `lib/utils/newActions.ts`. The
+  same menu holds Today, Yesterday, Browser and Go to, which need another
+  place.
+- Search is `components/sidebar/SearchModal.svelte`.
+- The new chat's headline is `components/chat/home/HomeHero.svelte`, at 40px.
+- The composer already has dictation on the Mac and the phone
+  (`lib/tauri/dictation`), and none in a browser.
+- The model is chosen in the composer's + menu (`components/chat/modelMenu.ts`).
+- Table, Calendar and Map exist only behind the Tasks door. The Inbox draws
+  the List alone (`components/tabs/views/InboxView.svelte`).
+- Nothing records whether a person has seen what the server raised.
+- The app's own transition from a new chat into a conversation exists. Keep
+  it. The one on the board is a stand-in.
+
+## Build order
+
+1. **Section rows. Built 2026-12-02, not seen in the app.** Projects,
+   Pinned and Recents are rows the height and type size of an item row,
+   Projects is above Pinned, and the label reads Recents. The Projects row
+   opens the Projects page and its chevron folds. The Recents row still
+   folds; it opens all recents in step 2. In the open sidebar every row, head
+   or item, takes a fill on hover, as the board draws; the rail takes none.
+2. **Doors. Built 2026-12-02.** The doors are New, Search, Inbox and Wiki.
+   The Inbox has the Table, Calendar and Map; beside the Calendar and the
+   Map its list is every task, arranged, as on Tasks. `/recents` lists
+   every chat and page, and the Recents row opens it; "See all" is gone.
+   `/tasks`, `/page` and `/bookmarks` still open from the New menu's Go to
+   and from search. The phone's bar keeps Tasks and Pages. New still opens
+   the old menu, which is step 3, and the search glass in the sidebar's
+   header is still there beside the Search row.
+3. **New menu. Built 2026-12-02.** Four rows, Chat, Page, Task and Project,
+   each with its key command. It opens as wide as the New row and on Chat,
+   so New then Enter makes a chat. The rest of the sidebar fades while it
+   is open. It is the app's shared menu, so it has that menu's look and
+   keys; the board's solid icons on hover and its 1 to 4 keys are not in.
+   Today, Yesterday, Browser and Go to were never in this menu: they are
+   in the tab strip's + menu, which is unchanged and still says "New chat".
+   The temporary chat is in that + menu until step 4. New and Search now
+   sit together with no gap, at the owner's word.
+4. **Composer. Built 2026-12-02.** On a computer a new chat's composer is
+   one row with round ends, and the plus is on the right beside the last
+   button. It grows to two rows when the text wraps. The plus menu holds Add
+   files, Add photos, Model as a submenu, and Temporary chat as one row
+   with a check. The model chip is gone. The temporary chat left the tab
+   strip's + menu and is still found in search and on its key command. On
+   the Mac the microphone is the last button while the field is empty, and
+   send replaces it once there are words; this was not seen, since
+   dictation does not exist in a browser. The phone's composer is unchanged.
+5. **New chat.** The smaller headline and quick nav.
+6. **Drag and drop** across the lists and onto the Projects row.
+7. **Dots.** Needs a record of what a person has seen, which is new state on
+   the server and a migration.
+
+## Not drawn
+
+Dark, the phone, a long project list, a message that wraps, and a first day
+with nothing in Projects, Pinned or Recents. Draw the empty sidebar before
+step 1, since it decides whether an empty section shows at all.

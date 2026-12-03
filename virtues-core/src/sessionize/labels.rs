@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// `search-eval` reads. In the state root on a server, and in a gitignored
 /// folder in a dev checkout.
 pub fn eval_dir() -> PathBuf {
-    crate::paths::state_path("VIRTUES_EVAL_DIR", "evals", "../.eval-state")
+    crate::paths::state_path("VIRTUES_EVAL_DIR", "evals")
 }
 
 /// The gap labels file.

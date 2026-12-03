@@ -234,6 +234,7 @@
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"
 			style:transform-origin={origin}
+			style:min-width={contextMenu.fitAnchor && contextMenu.anchor ? `${contextMenu.anchor.width}px` : undefined}
 			out:floatOut
 			role="menu"
 			aria-label="Context menu"

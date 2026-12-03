@@ -1,12 +1,12 @@
 ---
 name: postgres-dev
-description: Diagnose the local Postgres the Rust tests run against — a suite that fails a different random test every run, "rejected trust authentication" under #[sqlx::test] parallelism, CREATE EXTENSION vector needing superuser, or a CREATEROLE grant being refused. Use when the test suite is flaky rather than wrong, or when a Postgres permission error looks like an application bug.
+description: Diagnose the local Postgres the Rust tests run against — a suite that fails a different random test every run, "rejected trust authentication" under #[sqlx::test] parallelism, the same tests failing with "must be owner of database _sqlx_test_…", CREATE EXTENSION vector needing superuser, or a CREATEROLE grant being refused. Use when the test suite is flaky rather than wrong, or when a Postgres permission error looks like an application bug.
 ---
 
 # Diagnosing the dev Postgres
 
-Two failures here look like bugs in your code but are caused by the local
-Postgres setup. Both took real time to diagnose. The fixes below remove the
+Three failures here look like bugs in your code but are caused by the local
+Postgres setup. Each took real time to diagnose. The fixes below remove the
 underlying *condition* instead of working around the symptom, so they are
 written as step-by-step recipes.
 
@@ -37,6 +37,35 @@ then `ALTER ROLE virtues WITH PASSWORD 'virtues';` to match `.env`, and
 `SELECT pg_reload_conf();`. The rule is scoped to `virtues` because your macOS user and
 `postgres` are login roles with no password, so a blanket rule locks them out
 of TCP.
+
+## The same tests failing with "must be owner of database _sqlx_test_…"
+
+**If the same `#[sqlx::test]` tests fail in setup with this error on every
+run, someone ran them as another Postgres role.** sqlx names a test's scratch
+database after a hash of the test's path, so the name is the same on every
+run. It drops that database before the test starts, drops it again when the
+test passes, and leaves it when the test fails. A `DATABASE_URL` that names
+no role, such as `postgres:///virtues?host=/tmp`, connects as your macOS
+user, which is a superuser here. A test that fails in such a run leaves a
+database that user owns. Every later run as `virtues` then fails at
+`drop database if exists`, before any of the test's code runs, because
+`virtues` does not own the database.
+
+Run the tests with the role in the URL, as `.env` has it:
+`postgres://virtues:virtues@localhost:5432/virtues`.
+
+This lists the leftovers and reads nothing else:
+
+```sql
+SELECT d.datname, r.rolname
+FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
+WHERE d.datname LIKE '\_sqlx\_test\_%' AND r.rolname <> 'virtues';
+```
+
+The table `_sqlx_test.databases` in the `virtues` database says which test
+made each one and when. Only the role that owns a leftover, or a superuser,
+can drop it. Ask the human before dropping any database on this machine, and
+drop only names that start with `_sqlx_test_`.
 
 ## Permission errors that are not application bugs
 

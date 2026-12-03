@@ -33,7 +33,7 @@
 	import { autoUpdateOf, setAutoUpdate, type AutoUpdateStatus } from '$lib/api/autoUpdate';
 	import { confirmAction } from '$lib/stores/dialog.svelte';
 	import { reloadApp } from '$lib/reload';
-	import { lightPendingSetting } from '$lib/settings/light';
+	import { scrollToPendingSetting } from '$lib/settings/scroll';
 	import { BUILD, buildLabel } from '$lib/build';
 	import { RELEASED, BETA, noBuildForThisMachine } from '$lib/settings/updateChannels';
 	import { formatDate } from '$lib/utils/dateUtils';
@@ -97,7 +97,7 @@
 	onMount(() => {
 		void check();
 		void loadParts();
-		return lightPendingSetting();
+		return scrollToPendingSetting();
 	});
 
 	onDestroy(() => {

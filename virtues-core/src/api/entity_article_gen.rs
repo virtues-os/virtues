@@ -20,8 +20,8 @@
 //!
 //! **The gate is consent, and it is ONE gate.** An entity has no article until
 //! someone asks for one. The thresholds that used to decide this for them
-//! (`MIN_REFS_TO_WRITE`, `MIN_NEW_REFS`) are gone: on the real box they
-//! cleared 226 entities on five months of records — hundreds of unrequested
+//! (`MIN_REFS_TO_WRITE`, `MIN_NEW_REFS`) are gone: on a server with a few
+//! months of records most entities cleared them, which meant unrequested
 //! model calls, recurring forever, with nothing in the UI to say the box was
 //! spending on them.
 //!
@@ -179,7 +179,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
     let (name, facts): (String, String) = match entity.kind.as_str() {
         "person" => {
             let row = sqlx::query(
-                "SELECT name, relationship_category, nickname, bond \
+                "SELECT name, relationship_category, bond \
                  FROM wiki_people WHERE id = $1",
             )
             .bind(&entity.id)
@@ -190,9 +190,6 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
             let mut f = String::new();
             if let Some(v) = row.get::<Option<String>, _>("relationship_category") {
                 f.push_str(&format!("- Relationship: {}\n", v));
-            }
-            if let Some(v) = row.get::<Option<String>, _>("nickname") {
-                f.push_str(&format!("- Nickname: {}\n", v));
             }
             // The owner's own sentence about what this person is to them. It
             // outranks everything the records suggest, so it leads.
@@ -262,6 +259,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
         JOIN wiki_refs er2
           ON er1.source_table = er2.source_table AND er1.source_id = er2.source_id
         WHERE er1.entity_id = $1 AND er2.entity_id <> $1
+          AND er1.role IS DISTINCT FROM 'about' AND er2.role IS DISTINCT FROM 'about'
         LIMIT 12
         "#,
     )
@@ -297,7 +295,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
         FROM wiki_days d
         JOIN wiki_day_prose dp ON dp.day_id = d.id AND dp.prose IS NOT NULL
         JOIN wiki_refs er ON date(er.occurred_at) = d.date
-        WHERE er.entity_id = $1
+        WHERE er.entity_id = $1 AND er.role IS DISTINCT FROM 'about'
         ORDER BY d.date DESC
         LIMIT 6
         "#,
@@ -408,10 +406,13 @@ fn sample_offsets(total: i64, n: i64) -> Vec<(&'static str, Vec<(i64, i64)>)> {
 /// wrote to each other in November 2024 and stopped in April 2025" is the
 /// spine of an article about a person, and without it the model cannot tell
 /// a relationship that ended from one that is going on now.
+///
+/// The span, the silence and the rhythm count records with the subject, so
+/// a conversation your server linked as being about them is left out.
 async fn arc(pool: &PgPool, entity_id: &str) -> Result<String> {
     let (first, last): (Option<chrono::NaiveDate>, Option<chrono::NaiveDate>) = sqlx::query_as(
         "SELECT min(occurred_at)::date, max(occurred_at)::date \
-         FROM wiki_refs WHERE entity_id = $1",
+         FROM wiki_refs WHERE entity_id = $1 AND role IS DISTINCT FROM 'about'",
     )
     .bind(entity_id)
     .fetch_one(pool)
@@ -438,7 +439,7 @@ async fn arc(pool: &PgPool, entity_id: &str) -> Result<String> {
                     FROM (SELECT DISTINCT occurred_at::date AS d FROM wiki_refs \
                           WHERE occurred_at IS NOT NULL) x), \
               p AS (SELECT DISTINCT occurred_at::date AS d FROM wiki_refs \
-                    WHERE entity_id = $1 AND occurred_at IS NOT NULL), \
+                    WHERE entity_id = $1 AND occurred_at IS NOT NULL AND role IS DISTINCT FROM 'about'), \
               g AS (SELECT p.d, lead(p.d) OVER (ORDER BY p.d) AS nd, \
                            lead(a.n) OVER (ORDER BY p.d) - a.n - 1 AS quiet \
                     FROM p JOIN a USING (d)) \
@@ -465,7 +466,7 @@ async fn arc(pool: &PgPool, entity_id: &str) -> Result<String> {
     let fmt = if unit == "month" { "YYYY-MM" } else { "YYYY" };
     let rhythm: Vec<(String, i64)> = sqlx::query_as(&format!(
         "SELECT to_char(date_trunc('{unit}', occurred_at), '{fmt}'), count(*) \
-         FROM wiki_refs WHERE entity_id = $1 AND occurred_at IS NOT NULL \
+         FROM wiki_refs WHERE entity_id = $1 AND occurred_at IS NOT NULL AND role IS DISTINCT FROM 'about' \
          GROUP BY 1 ORDER BY 1"
     ))
     .bind(entity_id)

@@ -5,7 +5,7 @@
 //! gate but Gemini found no speech; speech/ soft/ = must keep passing). Prints
 //! per-file speech statistics and a pass-count grid over gate parameters.
 
-#[path = "../transcription_resolution/vad.rs"]
+#[path = "../transcription-resolution/src/vad.rs"]
 mod vad;
 
 use std::path::Path;

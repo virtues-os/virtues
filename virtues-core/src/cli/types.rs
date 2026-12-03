@@ -935,11 +935,14 @@ pub enum Commands {
     #[command(hide = true)]
     SessionizeMessages,
 
-    /// Write titles, summaries and exchange headings for closed message, email
-    /// and AI chat conversations that have none, on the Lite slot, the newest
-    /// of them in the order they happened. The server does the last two weeks
-    /// by itself; this reaches further back. Each conversation is one call,
-    /// which sends its words to the Lite slot's provider.
+    /// Read the message, email and AI chat conversations that are due, on the
+    /// Lite slot, the newest of them in the order they happened: their titles,
+    /// summaries and exchange headings, the projects they belong in, and the
+    /// tasks they hold, which are offered in the Inbox. Due means quiet for an
+    /// hour and not read since it last grew. The `semantic-resolution` skill
+    /// does the last two weeks by itself; this reaches further back. Each
+    /// conversation is one call, which sends its words to the Lite slot's
+    /// provider.
     #[command(hide = true)]
     SummarizeConversations {
         /// Conversations that ended in the last this many days.

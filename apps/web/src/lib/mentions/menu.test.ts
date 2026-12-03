@@ -27,7 +27,7 @@ describe('the page @ menu', () => {
 			...people,
 			ref('page', 'g1', 'Packing list', { detail: 'Trip planning' }),
 			ref('page', 'g2', 'Birthday ideas'),
-			ref('thread', 't1', 'Trip planning'),
+			ref('project', 't1', 'Trip planning'),
 			ref('org', 'o1', 'Northwind'),
 			ref('file', 'f1', 'notes.txt'),
 		];
@@ -63,7 +63,7 @@ describe('the page @ menu', () => {
 		const results = [ref('page', 'g1', 'How to pack'), ref('person', 'p1', 'Anna Torres')];
 		expect(buildMenu(results, 'to', { now: NOW }).map((g) => g.id)).toEqual(['dates', 'people', 'work']);
 		// Equal matches keep the usual order.
-		expect(buildMenu([ref('person', 'p3', 'Frida Holm'), ref('thread', 't1', 'Friday dinners')], 'fri', { now: NOW }).map((g) => g.id)).toEqual([
+		expect(buildMenu([ref('person', 'p3', 'Frida Holm'), ref('project', 't1', 'Friday dinners')], 'fri', { now: NOW }).map((g) => g.id)).toEqual([
 			'people',
 			'work',
 			'dates',

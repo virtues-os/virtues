@@ -12,13 +12,14 @@ export type TabType =
 	// Entity namespaces (Postgres backend)
 	| 'chat' // Chat conversations: /, /chat, /chat/chat_{id}
 	| 'chat-history' // Chat history list: /chat-history
+	| 'recents' // Every chat and page, newest first: /recents
 	| 'page' // User documents: /page, /page/page_{id}
 	| 'wiki' // Wiki room (overview + entity sections): /wiki, /wiki/{section}
 	| 'person' // Wiki people: /person, /person/person_{id}
 	| 'place' // Wiki places: /place, /place/place_{id}
 	| 'org' // Wiki organizations: /org, /org/org_{id}
-	| 'thing' // Wiki things: /thing/thing_{id}
-	| 'thread' // Threads: the door at /threads, a thread at /thread/{id}
+	| 'object' // Wiki things: /object/thing_{id}
+	| 'project' // Projects: the door at /projects, a project at /project/{id}
 	| 'task' // One task's page: /task/{id}
 	| 'insight' // One note's page: /insight/{key}
 	| 'inbox' // What waits on you: /inbox

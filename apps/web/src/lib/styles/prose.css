@@ -4,8 +4,8 @@
    One stylesheet for what rendered text looks like: paragraphs, headings,
    marks, links, lists and to-dos, quotes, rules and tables. A renderer puts
    `prose` on its root; a page's editor and its version preview do
-   (lib/document/editor.ts, DocumentPreview). The plan behind it is
-   agents/plan/prose-consolidation-plan.md.
+   (lib/document/editor.ts, DocumentPreview). Why it is one
+   stylesheet, and the values it chose: agents/record/prose-stylesheet.md.
 
    Sizes, faces and line heights are the --md-* tokens (themes.css). The
    spacing is the --prose-* tokens below, so a surface tunes its rhythm by

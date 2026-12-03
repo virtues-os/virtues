@@ -239,7 +239,7 @@ pub async fn link_mentions(db: &PgPool, names: &[String]) -> Result<Vec<Mention>
          UNION ALL
          SELECT lower(name), 'org', id FROM wiki_orgs WHERE lower(name) = ANY($1)
          UNION ALL
-         SELECT lower(title), 'thing', id FROM wiki_things WHERE lower(title) = ANY($1)",
+         SELECT lower(title), 'object', id FROM wiki_objects WHERE lower(title) = ANY($1)",
     )
     .bind(&lowered)
     .fetch_all(db)
@@ -431,7 +431,7 @@ pub struct BookmarkDetail {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Mention {
     pub name: String,
-    /// The Wiki page (`/person/…`, `/place/…`, `/org/…`, `/thing/…`), or
+    /// The Wiki page (`/person/…`, `/place/…`, `/org/…`, `/object/…`), or
     /// none when no page has this exact name.
     pub route: Option<String>,
 }

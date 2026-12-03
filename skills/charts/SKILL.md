@@ -23,6 +23,10 @@ Name the columns a chart reads exactly as its line below says: `day`, `hour`,
 owner reads it: `AS "Hours asleep"`. A chart's legend and readout show those
 aliases, so `value` or `n` reads badly.
 
+Give `unit` when the values are money (`USD`, so they read $1,450) or a count
+with a word (`steps`, `km`). A length of time needs none when its column
+names hours or minutes (`AS "Hours asleep"`).
+
 ## One day
 
 When the rows are the hours of one day, give the hour as text
@@ -34,8 +38,8 @@ an interval, so the scale reads in minutes and hours.
 
 `change_over_time`: how has this changed over time?
 - `cumulative`: this period's running total against the last. step, then the
-  two totals. Give `step_kind` (day, weekday or hour) and `unit`. See
-  references/cumulative.md.
+  two totals. Give `step_kind` (day, weekday or hour), and name the two
+  totals for their periods (`AS "November"`). See references/cumulative.md.
 - `area`: the stacked area chart. The same rows as a line; drawn only when named.
 - `line`: a date or time first, then 1-3 numeric columns. Up to 199 rows.
 - `bar`: a label or period first, then 1-3 numeric columns. The fallback.
@@ -57,18 +61,21 @@ an interval, so the scale reads in minutes and hours.
 `compare_groups`: how do these groups compare, or then against now?
 - `multiples`: small multiples. panel (the group's name), the x axis and the
   value. 2 to 12 panels, in row order.
-- `dumbbell`: a category, then exactly two numbers named for the two moments.
-  Up to 20 rows.
+- `dumbbell`: a category, then exactly two numbers named for the two moments
+  (`AS "October"`, `AS "November"`), and a title that names both. Up to 20
+  rows.
 - `list`: the sorted bar list. A label, then a value, largest first, up to 20
   rows. Never use it to rank people.
 - `bar`: the fallback.
 
 `part_to_whole`: what is the total made of?
-- `share`: the 100% bar. A label, then a value, 2-8 parts of one whole.
+- `share`: the 100% bar. A label, then a value, 2-8 parts of one whole,
+  largest first. Name a leftover part Elsewhere or Other: it is drawn last, as
+  dots.
 - `waterfall`: a label, then an amount that adds (positive) or takes away
   (negative). The first row may be the start.
 - `stack`: stacked bars. The x axis, then 2-5 part columns, stacked from the
-  bottom in column order.
+  bottom in column order. Put a leftover part, such as Awake, last.
 
 `relationship`: does one measure move with another, or when in the week does it happen?
 - `scatter`: a date or label, then two numbers; or one column of times for a
@@ -85,8 +92,8 @@ an interval, so the scale reads in minutes and hours.
   to last. day, started_at and ended_at.
 
 `events`: what happened, item by item?
-- `swimlanes`: lane (the group; thread or project work too), at and what. Up to
-  12 lanes, in row order.
+- `swimlanes`: lane (the group, such as a project), at and what. Up to 12
+  lanes, in row order. Each lane is named with its latest step.
 - `lollipop`: what is due ahead. due (a date), label, and an optional amount in
   dollars. `days` (7-92, 30 if left out) sets the window, which starts today.
   Leave out items whose date has passed.

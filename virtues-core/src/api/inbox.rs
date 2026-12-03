@@ -11,10 +11,10 @@
 //!
 //! What you told your Inbox from an item's ⋯ menu ("Don't bring messages
 //! from Maya") is a rule (`app_inbox_rules`): a kind, narrowed by the
-//! person, the sender or the thread. An item a rule covers does not come in.
+//! person, the sender or the project. An item a rule covers does not come in.
 //! A bring rule ("Bring mail from David", `is_bring`) works the other way:
 //! mail from that person or sender comes in even if you never wrote in the
-//! conversation, and a rule for the whole kind or a thread does not keep it
+//! conversation, and a rule for the whole kind or a project does not keep it
 //! out.
 //!
 //! The rules, none of which needs a model:
@@ -66,8 +66,8 @@ pub struct Waiting {
     pub title: String,
     /// When the last message arrived, or when the event starts.
     pub occurred_at: DateTime<Utc>,
-    /// The active thread the person is linked to, which is the item's home.
-    pub thread_id: Option<String>,
+    /// The active project the person is linked to, which is the item's home.
+    pub project_id: Option<String>,
     /// Why it is here, in one sentence.
     pub why: String,
     /// Here only because a bring rule names its sender, so only a rule for
@@ -118,7 +118,7 @@ async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<W
     }
     out.extend(invites(pool, now).await?);
     // A rule for one person or sender settles it. Otherwise a bring rule
-    // beats a rule for the whole kind or a thread.
+    // beats a rule for the whole kind or a project.
     out.retain(|w| {
         let covering = || rules.iter().filter(|r| r.covers(w));
         if covering().any(|r| !r.bring && (r.person_id.is_some() || r.sender.is_some())) {
@@ -171,7 +171,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result
               AND s.occurred_at <= $1 AND s.deleted_at_source IS NULL
          ) mine
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE l.from_handle <> '' AND handles ? l.from_handle
             ORDER BY id LIMIT 1
          ) p ON true
@@ -201,7 +201,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result
             .unwrap_or_else(|| handle.clone());
         let turns = if with_turns { turns(pool, &conversation, now).await? } else { Vec::new() };
         let handle = handle.trim().to_string();
-        let thread_id = home(pool, person_id.as_deref()).await?;
+        let project_id = home(pool, person_id.as_deref()).await?;
         out.push(Waiting {
             key: format!("message:{conversation}:{}", r.try_get::<String, _>("id")?),
             kind: "message",
@@ -213,7 +213,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result
             sender: handle.to_lowercase(),
             who,
             person_id,
-            thread_id,
+            project_id,
             turns,
             preview: None,
             ended_at: None,
@@ -265,7 +265,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
                 l.metadata->>'gmail_id' AS gmail_id, p.id AS person_id, p.name AS person_name, wrote.yes AS wrote
          FROM last l
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE handles ? lower(trim(l.from_email)) OR emails ? lower(trim(l.from_email))
             ORDER BY id LIMIT 1
          ) p ON true
@@ -309,7 +309,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
             why,
             brought,
             open_url: gmail_id.map(|id| format!("https://mail.google.com/mail/u/0/#all/{id}")),
-            thread_id: home(pool, person_id.as_deref()).await?,
+            project_id: home(pool, person_id.as_deref()).await?,
             who,
             person_id,
             sender,
@@ -330,7 +330,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
                 p.id AS person_id, p.name AS person_name
          FROM data_calendar_event e
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE e.organizer_identifier IS NOT NULL
               AND (handles ? lower(trim(e.organizer_identifier)) OR emails ? lower(trim(e.organizer_identifier)))
             ORDER BY id LIMIT 1
@@ -357,7 +357,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
             why: format!("Here because {who} invited you and you have not answered."),
             brought: false,
             open_url: r.try_get("external_url")?,
-            thread_id: home(pool, person_id.as_deref()).await?,
+            project_id: home(pool, person_id.as_deref()).await?,
             who,
             person_id,
             sender,
@@ -371,12 +371,12 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     Ok(out)
 }
 
-/// The first active thread, in your order, that links the person.
+/// The first active project, in your order, that links the person.
 async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> {
     let Some(person) = person_id else { return Ok(None) };
     Ok(sqlx::query_scalar(
-        "SELECT t.id FROM app_threads t
-         JOIN app_thread_items i ON i.thread_id = t.id
+        "SELECT t.id FROM app_projects t
+         JOIN app_project_items i ON i.project_id = t.id
          WHERE t.state = 'active' AND i.url = '/person/' || $1
          ORDER BY t.sort_order, t.id LIMIT 1",
     )
@@ -386,7 +386,7 @@ async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> 
 }
 
 /// What you told your Inbox: don't bring this kind of item, from this
-/// person or sender, or for this thread. With none of the three it covers
+/// person or sender, or for this project. With none of the three it covers
 /// the whole kind. A bring rule (`bring`) brings mail from one person or
 /// sender instead.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -395,7 +395,7 @@ pub struct Rule {
     pub kind: String,
     pub person_id: Option<String>,
     pub sender: Option<String>,
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     /// Bring this person's mail, rather than keep it out.
     pub bring: bool,
     /// The rule in one sentence: "Don't bring messages from Maya".
@@ -408,7 +408,7 @@ impl Rule {
         self.kind == w.kind
             && self.person_id.as_ref().is_none_or(|p| w.person_id.as_ref() == Some(p))
             && self.sender.as_ref().is_none_or(|s| *s == w.sender)
-            && self.thread_id.as_ref().is_none_or(|t| w.thread_id.as_ref() == Some(t))
+            && self.project_id.as_ref().is_none_or(|t| w.project_id.as_ref() == Some(t))
     }
 }
 
@@ -421,7 +421,7 @@ pub struct NewRule {
     #[serde(default)]
     pub sender: Option<String>,
     #[serde(default)]
-    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     #[serde(default)]
     pub bring: bool,
 }
@@ -438,11 +438,11 @@ fn kind_words(kind: &str) -> &'static str {
 /// Every rule, newest first, each with its sentence.
 pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
     let rows = sqlx::query(
-        "SELECT r.id, r.kind, r.person_id, r.sender, r.thread_id, r.is_bring, r.created_at,
-                COALESCE(NULLIF(p.name, ''), NULLIF(p.nickname, '')) AS person_name, t.name AS thread_name
+        "SELECT r.id, r.kind, r.person_id, r.sender, r.project_id, r.is_bring, r.created_at,
+                NULLIF(p.name, '') AS person_name, t.name AS project_name
          FROM app_inbox_rules r
          LEFT JOIN wiki_people p ON p.id = r.person_id
-         LEFT JOIN app_threads t ON t.id = r.thread_id
+         LEFT JOIN app_projects t ON t.id = r.project_id
          ORDER BY r.created_at DESC, r.id",
     )
     .fetch_all(pool)
@@ -452,18 +452,18 @@ pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
         let kind: String = r.try_get("kind")?;
         let person_id: Option<String> = r.try_get("person_id")?;
         let sender: Option<String> = r.try_get("sender")?;
-        let thread_id: Option<String> = r.try_get("thread_id")?;
+        let project_id: Option<String> = r.try_get("project_id")?;
         let person_name: Option<String> = r.try_get("person_name")?;
-        let thread_name: Option<String> = r.try_get("thread_name")?;
+        let project_name: Option<String> = r.try_get("project_name")?;
         let bring: bool = r.try_get("is_bring")?;
         let mut sentence = format!("{} {}", if bring { "Bring" } else { "Don't bring" }, kind_words(&kind));
         if let Some(who) = person_name.or(sender.clone()) {
             sentence.push_str(&format!(" from {who}"));
         }
-        if let Some(name) = thread_name {
+        if let Some(name) = project_name {
             sentence.push_str(&format!(" for {name}"));
         }
-        out.push(Rule { id: r.try_get("id")?, kind, person_id, sender, thread_id, bring, sentence, created_at: r.try_get("created_at")? });
+        out.push(Rule { id: r.try_get("id")?, kind, person_id, sender, project_id, bring, sentence, created_at: r.try_get("created_at")? });
     }
     Ok(out)
 }
@@ -477,20 +477,20 @@ pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
     let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let person_id = clean(new.person_id);
     let sender = clean(new.sender).map(|s| s.to_lowercase());
-    let thread_id = clean(new.thread_id);
-    if new.bring && (new.kind != "email" || thread_id.is_some() || (person_id.is_none() && sender.is_none())) {
+    let project_id = clean(new.project_id);
+    if new.bring && (new.kind != "email" || project_id.is_some() || (person_id.is_none() && sender.is_none())) {
         return Err(Error::InvalidInput("Your Inbox can bring mail from one person or sender".into()));
     }
-    let mut parts = vec![new.kind.as_str(), person_id.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), thread_id.as_deref().unwrap_or("")];
+    let mut parts = vec![new.kind.as_str(), person_id.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), project_id.as_deref().unwrap_or("")];
     if new.bring {
         parts.push("bring");
     }
     let id = generate_id("inrule", &parts);
     let mut tx = pool.begin().await?;
-    if thread_id.is_none() && (person_id.is_some() || sender.is_some()) {
+    if project_id.is_none() && (person_id.is_some() || sender.is_some()) {
         sqlx::query(
             "DELETE FROM app_inbox_rules
-             WHERE kind = $1 AND is_bring <> $2 AND thread_id IS NULL
+             WHERE kind = $1 AND is_bring <> $2 AND project_id IS NULL
                AND person_id IS NOT DISTINCT FROM $3 AND sender IS NOT DISTINCT FROM $4",
         )
         .bind(&new.kind)
@@ -501,14 +501,14 @@ pub async fn add_rule(pool: &PgPool, new: NewRule) -> Result<Rule> {
         .await?;
     }
     sqlx::query(
-        "INSERT INTO app_inbox_rules (id, kind, person_id, sender, thread_id, is_bring) VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO app_inbox_rules (id, kind, person_id, sender, project_id, is_bring) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(&id)
     .bind(&new.kind)
     .bind(&person_id)
     .bind(&sender)
-    .bind(&thread_id)
+    .bind(&project_id)
     .bind(new.bring)
     .execute(&mut *tx)
     .await?;
@@ -678,12 +678,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO app_threads (id, name) VALUES ('thr_run', 'Marathon in April')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_thread_items (thread_id, url) VALUES ('thr_run', '/person/person_maya')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('thr_run', 'Marathon in April')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('thr_run', '/person/person_maya')").execute(&pool).await.unwrap();
         message(&pool, "m1", "c_run", true, "Long run?", "2030-01-07T09:00:00Z", false).await;
         message(&pool, "m2", "c_run", false, "Does Sunday work?", "2030-01-08T18:00:00Z", false).await;
         let w = &waiting_at(&pool, now).await.unwrap()[0];
-        assert_eq!((w.person_id.as_deref(), w.thread_id.as_deref(), w.sender.as_str()), (Some("person_maya"), Some("thr_run"), "+15125550101"));
+        assert_eq!((w.person_id.as_deref(), w.project_id.as_deref(), w.sender.as_str()), (Some("person_maya"), Some("thr_run"), "+15125550101"));
 
         // From the person.
         let r = add_rule(&pool, NewRule { kind: "message".into(), person_id: Some("person_maya".into()), ..Default::default() }).await.unwrap();
@@ -695,9 +695,9 @@ mod tests {
         remove_rule(&pool, &r.id).await.unwrap();
         assert_eq!(waiting_at(&pool, now).await.unwrap().len(), 1);
 
-        // For the thread, by the sender, and the whole kind.
+        // For the project, by the sender, and the whole kind.
         for new in [
-            NewRule { kind: "message".into(), thread_id: Some("thr_run".into()), ..Default::default() },
+            NewRule { kind: "message".into(), project_id: Some("thr_run".into()), ..Default::default() },
             NewRule { kind: "message".into(), sender: Some("+15125550101".into()), ..Default::default() },
             NewRule { kind: "message".into(), ..Default::default() },
         ] {

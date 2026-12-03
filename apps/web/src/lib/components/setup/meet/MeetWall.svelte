@@ -15,7 +15,7 @@
 	(`wall.talked`), each night's sleep beside your usual range, the hours
 	you write (`wall.hours`), where you went, and what's coming up. With
 	nothing from an iPhone, a card says what your server can't see yet. The
-	right side is what you're in the middle of, each thread with its
+	right side is what you're in the middle of, each project with its
 	records, what your server noticed (only finds that name a record), a
 	line from a day page, your favorites, and what runs back for years.
 	Welcome's answer orders each side (`WEEK_ORDER`, `REST_ORDER`). When one
@@ -38,16 +38,16 @@
 		SetupMeetPhoto,
 		SetupMeetWall,
 		SetupMeetYears,
-		ThreadSuggestion,
+		ProjectSuggestion,
 	} from "$lib/api/client";
 	import type { StartWith } from "$lib/settings/startWith";
 	import { parseDateSlug } from "$lib/utils/dateUtils";
 
 	interface Props {
 		meet: SetupMeet;
-		ordinary: ThreadSuggestion[];
+		ordinary: ProjectSuggestion[];
 		startWith: StartWith | null;
-		/** Get started: on to the threads, or into the app when there are none. */
+		/** Get started: on to the projects, or into the app when there are none. */
 		onstart: () => void;
 		startLabel: string;
 		/** Open a card's route, through the Setup gate's release. */
@@ -68,7 +68,7 @@
 		| { kind: "sleep"; key: string; sleep: Sleep }
 		| { kind: "map"; key: string; places: SetupMeetWall["places"] }
 		| { kind: "discovery"; key: string; discovery: SetupDiscovery }
-		| { kind: "thread"; key: string; thread: ThreadSuggestion }
+		| { kind: "project"; key: string; project: ProjectSuggestion }
 		| { kind: "quote"; key: string; text: string; route: string; label: string }
 		| { kind: "coming_up"; key: string; events: SetupMeetWall["coming_up"] }
 		| { kind: "week"; key: string; week: NonNullable<SetupMeetWall["week"]> }
@@ -90,12 +90,12 @@
 		none: ["week", "talked", "sleep", "hours", "map", "phone", "coming_up"],
 	};
 	const REST_ORDER: Record<Answer, Kind[]> = {
-		insights: ["finding", "thread", "discovery", "favorites", "quote", "people_years", "places_back"],
-		numbers: ["finding", "thread", "favorites", "discovery", "places_back", "people_years", "quote"],
-		days: ["thread", "quote", "favorites", "discovery", "people_years", "places_back", "finding"],
-		threads: ["thread", "discovery", "people_years", "favorites", "places_back", "finding", "quote"],
-		ownership: ["thread", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
-		none: ["thread", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
+		insights: ["finding", "project", "discovery", "favorites", "quote", "people_years", "places_back"],
+		numbers: ["finding", "project", "favorites", "discovery", "places_back", "people_years", "quote"],
+		days: ["project", "quote", "favorites", "discovery", "people_years", "places_back", "finding"],
+		threads: ["project", "discovery", "people_years", "favorites", "places_back", "finding", "quote"],
+		ownership: ["project", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
+		none: ["project", "favorites", "discovery", "people_years", "places_back", "finding", "quote"],
 	};
 	const answer = $derived<Answer>(startWith ?? "none");
 	/** The wall's sources only an iPhone sends. */
@@ -128,7 +128,7 @@
 	 *  back further. */
 	const restItems = $derived.by((): Item[] => {
 		const out: Item[] = [];
-		for (const t of ordinary) out.push({ kind: "thread", key: `t-${t.id}`, thread: t });
+		for (const t of ordinary) out.push({ kind: "project", key: `t-${t.id}`, project: t });
 		for (const x of compose?.discoveries ?? []) if (x.routes.length) out.push({ kind: "discovery", key: `x-${x.id}`, discovery: x });
 		if (compose?.quote) out.push({ kind: "quote", key: "quote", ...compose.quote });
 		const photos = wall?.photos ?? [];
@@ -434,14 +434,14 @@
 			<span class="s">{it.discovery.title}</span>
 			<span class="t">{it.discovery.line}</span>
 		</a>
-	{:else if it.kind === "thread"}
+	{:else if it.kind === "project"}
 		<div class="lq g">
 			<span class="k">You're in the middle of</span>
-			<span class="s">{it.thread.name}</span>
-			{#each it.thread.evidence.filter((e) => e.route).slice(0, 2) as ev (ev.route)}
+			<span class="s">{it.project.name}</span>
+			{#each it.project.evidence.filter((e) => e.route).slice(0, 2) as ev (ev.route)}
 				<a class="rc" href={ev.route} onclick={(e) => open(e, ev.route ?? "")}><span class="rt">{ev.text}</span></a>
 			{:else}
-				<span class="t clamp">{it.thread.brief}</span>
+				<span class="t clamp">{it.project.brief}</span>
 			{/each}
 		</div>
 	{:else if it.kind === "quote"}

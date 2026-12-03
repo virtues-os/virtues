@@ -789,8 +789,9 @@ const MESSAGES_MAX: i64 = 8;
 const VOICE_MAX: i64 = 6;
 /// How much of a message or a transcript a piece shows.
 const SNIPPET_CHARS: usize = 80;
-/// How long after a stay's last recorded minute it is still going on: the
-/// entity resolver rewrites the live visit every 15 minutes.
+/// How long after a stay's last recorded minute it is still going on. The
+/// live visit is rewritten after each phone sync that brings location
+/// (`skills/entity-resolution`).
 const ONGOING_SLACK_MINUTES: f64 = 20.0;
 
 /// One moment of a day and what happened inside it: arriving and leaving,
@@ -991,7 +992,7 @@ async fn threads_for(pool: &PgPool, days: &[SkyDay], key: impl Fn(&SkyDay, &Mome
     if !by_url.is_empty() {
         let urls: Vec<&String> = by_url.keys().collect();
         let rows = sqlx::query(
-            "SELECT i.url, p.id, p.name FROM app_thread_items i JOIN app_threads p ON p.id = i.thread_id \
+            "SELECT i.url, p.id, p.name FROM app_project_items i JOIN app_projects p ON p.id = i.project_id \
              WHERE i.url = ANY($1) AND p.deleted_at IS NULL AND p.archived_at IS NULL",
         )
         .bind(&urls)
@@ -1001,7 +1002,7 @@ async fn threads_for(pool: &PgPool, days: &[SkyDay], key: impl Fn(&SkyDay, &Mome
             let url: String = r.try_get("url")?;
             let id: String = r.try_get("id")?;
             for mid in by_url.get(&url).into_iter().flatten() {
-                add_thread(&mut found, format!("/thread/{id}"), r.try_get("name")?, "thread", mid);
+                add_thread(&mut found, format!("/project/{id}"), r.try_get("name")?, "project", mid);
             }
         }
     }
@@ -1084,7 +1085,7 @@ fn add_thread(found: &mut Vec<Thread>, url: String, label: String, kind: &'stati
 /// before a chat when they tie, and at most `THREADS_MAX`.
 fn rank_threads(mut threads: Vec<Thread>) -> Vec<Thread> {
     let order = |k: &str| match k {
-        "thread" => 0,
+        "project" => 0,
         "page" => 1,
         _ => 2,
     };
@@ -1402,9 +1403,9 @@ mod tests {
             kind,
             moments: (0..n).map(|i| format!("m{i}")).collect(),
         };
-        let ranked = rank_threads(vec![t("/chat/c", "chat", 2), t("/page/p", "page", 2), t("/thread/a", "thread", 1), t("/thread/b", "thread", 3)]);
+        let ranked = rank_threads(vec![t("/chat/c", "chat", 2), t("/page/p", "page", 2), t("/project/a", "project", 1), t("/project/b", "project", 3)]);
         let urls: Vec<_> = ranked.iter().map(|t| t.url.as_str()).collect();
-        assert_eq!(urls, ["/thread/b", "/page/p", "/chat/c", "/thread/a"]);
+        assert_eq!(urls, ["/project/b", "/page/p", "/chat/c", "/project/a"]);
     }
 
     #[test]
@@ -1463,8 +1464,8 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        run("INSERT INTO app_threads (id, name) VALUES ('proj_r', 'Friday review')").execute(&pool).await.unwrap();
-        run("INSERT INTO app_thread_items (thread_id, url, sort_order, role) VALUES ('proj_r', '/person/person_d', 0, 'library')")
+        run("INSERT INTO app_projects (id, name) VALUES ('proj_r', 'Friday review')").execute(&pool).await.unwrap();
+        run("INSERT INTO app_project_items (project_id, url, sort_order, role) VALUES ('proj_r', '/person/person_d', 0, 'library')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1488,7 +1489,7 @@ mod tests {
         assert_eq!(
             threads,
             [
-                ("thread", "Friday review", vec!["event:c1".to_string()]),
+                ("project", "Friday review", vec!["event:c1".to_string()]),
                 ("chat", "Menu ideas", vec!["event:c1".to_string()]),
             ]
         );

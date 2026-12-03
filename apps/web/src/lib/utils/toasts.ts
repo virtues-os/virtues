@@ -69,7 +69,7 @@ export async function refreshAfterRestore(kind: TrashedKind): Promise<void> {
 	void pinsStore.load();
 	if (kind === 'chat') await chatSessions.refresh();
 	else if (kind === 'page') await pagesStore.loadPages();
-	else if (kind === 'thread') await projectStore.load();
+	else if (kind === 'project') await projectStore.load();
 	windowShellStore.invalidateViewCache(kind === 'file' ? 'storage' : kind);
 }
 
@@ -128,7 +128,7 @@ export function notifyTrashed(opts: TrashedOptions): void {
 	});
 }
 
-const PLURAL: Record<TrashedKind, string> = { chat: 'chats', page: 'pages', thread: 'threads', file: 'files' };
+const PLURAL: Record<TrashedKind, string> = { chat: 'chats', page: 'pages', project: 'projects', file: 'files' };
 
 /**
  * Several things of one kind went to Recently deleted together, as a bulk
@@ -169,12 +169,12 @@ async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<v
 }
 
 /**
- * A thread archived. No View: archiving leaves it open in front of you, and
+ * A project archived. No View: archiving leaves it open in front of you, and
  * the fold it went to is one click down the projects list.
  */
 export function notifyEnded(id: string, name: string | null | undefined): void {
 	toast(`Archived ${quoted(name)}`, {
-		description: 'Find it under Archived in the Threads door',
+		description: 'Find it under Archived in the Projects door',
 		duration: UNDO_DURATION,
 		action: {
 			label: 'Undo',
@@ -182,7 +182,7 @@ export function notifyEnded(id: string, name: string | null | undefined): void {
 				void projectStore.unarchive(id).catch((e) => {
 					console.error('[toasts] reopen failed:', e);
 					toast.error(`Your server couldn't reopen ${quoted(name)}`, {
-						description: 'Try Reopen under Archived in the Threads door',
+						description: 'Try Reopen under Archived in the Projects door',
 					});
 				});
 			},

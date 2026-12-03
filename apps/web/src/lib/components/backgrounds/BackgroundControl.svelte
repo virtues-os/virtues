@@ -66,7 +66,8 @@
 	const caption = $derived.by(() => {
 		if (setting.kind === 'plain') return { title: 'Plain', note: 'No picture' };
 		if (setting.kind === 'site') return { title: background.siteName(setting.id) ?? 'Your site', note: 'One of your sites' };
-		if (setting.kind === 'default' || !now) return { title: 'The lake', note: 'Until you choose a background' };
+		if (!now) return { title: 'Background', note: 'Loading' };
+		if (setting.kind === 'default') return { title: now.title, note: 'Until you choose a background' };
 		return { title: now.title, note: now.collectionTitle };
 	});
 

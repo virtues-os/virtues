@@ -1,19 +1,20 @@
 <script lang="ts">
 	/**
 	 * The split page that three homes share: the Inbox, Tasks, and the
-	 * Threads page's Graph (`home`). Each home shows only its own views:
+	 * Projects page's Graph (`home`). Each home shows only its own views:
 	 *
 	 *   Inbox    List: your tasks, what your server asks you, what it
-	 *            noticed, and what it needs
+	 *            noticed, and what it needs. Table, Calendar and Map too,
+	 *            as Tasks draws them
 	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
-	 *   Threads  Graph. The Threads page draws its own List.
+	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
 	 * the right side is the thing itself: a task's page, an insight's page or
-	 * a thread. The views:
+	 * a project. The views:
 	 *
 	 *   List     one row each: Triage first (what nobody has decided about
-	 *            yet), then your things arranged by time, threads, people or
+	 *            yet), then your things arranged by time, projects, people or
 	 *            places, then "Your server". The page opens here.
 	 *   Table    every task of yours in one table, sorted by a column
 	 *   Calendar the List on the left and the week (or day, or month) on the
@@ -21,14 +22,14 @@
 	 *            shows its page there, and Escape brings back the calendar.
 	 *            A task drags from the List onto a day or an hour
 	 *   Map      the List on the left by place, and the map on the right
-	 *   Graph    a field of points, laid out by threads, time, people or places
+	 *   Graph    a field of points, laid out by projects, time, people or places
 	 *
 	 * The view is in the route (`/tasks?view=table`), so a link can open any
 	 * of them. J and K walk the things shown, Enter opens the chosen one on
 	 * its own page, and Escape lets go.
 	 *
 	 * The sidebar's Inbox and Tasks rows open their homes; TasksView and
-	 * ThreadsView draw this view with their `home`.
+	 * ProjectsView draw this view with their `home`.
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -44,8 +45,8 @@
 	import { readCapture } from '$lib/tasks/capture';
 	import { inComposition } from '$lib/utils/ime';
 	import { taskWhen } from '$lib/tasks/due';
-	import ThreadPreview from '$lib/components/threads/ThreadPreview.svelte';
-	import InsightDetail from '$lib/components/threads/InsightDetail.svelte';
+	import ProjectPreview from '$lib/components/projects/ProjectPreview.svelte';
+	import InsightDetail from '$lib/components/projects/InsightDetail.svelte';
 	import TaskDetail from '$lib/components/tasks/TaskDetail.svelte';
 	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
 	import InboxTable from '$lib/components/inbox/InboxTable.svelte';
@@ -83,11 +84,11 @@
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { dialogStore } from '$lib/stores/dialog.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
-	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { questionsStore } from '$lib/stores/questions.svelte';
-	import { threadSuggestionsStore } from '$lib/stores/thread-suggestions.svelte';
+	import { projectSuggestionsStore } from '$lib/stores/project-suggestions.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
@@ -95,7 +96,7 @@
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { insightRoute } from '$lib/components/threads/NoteBox.svelte';
+	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
@@ -114,13 +115,17 @@
 		{ id: 'graph', label: 'Graph' },
 		{ id: 'map', label: 'Map' },
 	];
-	const HOME_VIEWS: Record<Home, View[]> = { inbox: ['list'], tasks: ['list', 'table', 'calendar', 'map'], threads: ['graph'] };
-	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Threads' };
+	const HOME_VIEWS: Record<Home, View[]> = {
+		inbox: ['list', 'table', 'calendar', 'map'],
+		tasks: ['list', 'table', 'calendar', 'map'],
+		threads: ['graph'],
+	};
+	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
 	const homeLabel = HOME_LABEL[at];
-	/** The Inbox has one view, so it has no view menu. The Threads page's menu also holds its List. */
+	/** A home with one view has no view menu. The Projects page's menu also holds its List. */
 	const pickView = at === 'threads' || VIEWS.length > 1;
 	const homeRoute = `/${at}`;
 	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
@@ -174,7 +179,7 @@
 		notesStore.start();
 		attention.start();
 		void questionsStore.load();
-		void threadSuggestionsStore.load();
+		void projectSuggestionsStore.load();
 		void suggestionsStore.load();
 		if (at === 'inbox') waitingStore.start();
 		const tick = setInterval(() => (now = new Date()), 60_000);
@@ -188,8 +193,8 @@
 	});
 
 	// ── what is shown ──────────────────────────────────────────────────────
-	const activeThreads = $derived(projectStore.projects);
-	const everyThread = $derived([...projectStore.projects, ...projectStore.archived]);
+	const activeProjects = $derived(projectStore.projects);
+	const everyProject = $derived([...projectStore.projects, ...projectStore.archived]);
 	/** Whether the tasks you asked to be reminded of later are listed too, faint. */
 	let showReminded = $state(false);
 	/** Some task is out until a reminder, which an empty Inbox says, so it is not mistaken for a finished one. */
@@ -199,14 +204,14 @@
 		const times = tasksStore.open.flatMap((t) => reminderState(t, now).hiddenUntil ?? []);
 		return times.length > 0 ? new Date(Math.min(...times.map((d) => d.getTime()))) : null;
 	});
-	const nameOf = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled thread';
+	const nameOf = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled project';
 
 	const items = $derived(
 		buildItems({
 			tasks: tasksStore.open,
 			notes: tasksOnly ? [] : notesStore.items,
 			attention: tasksOnly ? [] : attention.items,
-			active: new Set(activeThreads.map((p) => p.id)),
+			active: new Set(activeProjects.map((p) => p.id)),
 			showReminded,
 			now,
 		}),
@@ -236,7 +241,7 @@
 	// ── capture ────────────────────────────────────────────────────────────
 	// One line at the top of the List: type a to-do the way you would say it
 	// and press Return. "i need to do laundry next week" becomes "Do
-	// laundry", due next Monday. With no thread and no day it waits in
+	// laundry", due next Monday. With no project and no day it waits in
 	// Triage. The field keeps focus, so several can go in one after another.
 	// On a phone the line sits at the bottom of the view, above the door bar,
 	// where a thumb reaches it.
@@ -259,17 +264,17 @@
 
 	/** What your server asks you. Only the List draws these. */
 	const asks = $derived(tasksOnly ? [] : questionsStore.items.map(questionItem));
-	/** The threads your server suggests. Only the List draws these. */
-	const suggests = $derived(tasksOnly ? [] : threadSuggestionsStore.items.map(suggestionItem));
-	/** The changes the morning pass suggests. Only the List draws these. */
+	/** The projects your server suggests. Only the List draws these. */
+	const suggests = $derived(tasksOnly ? [] : projectSuggestionsStore.items.map(suggestionItem));
+	/** The changes your server suggests. Only the List draws these. */
 	const changes = $derived(tasksOnly ? [] : suggestionsStore.items.map(changeItem));
 	/** The messages, mail and invites that wait on you. Only the Inbox lists these. */
-	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeThreads.map((p) => p.id)))) : []);
+	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeProjects.map((p) => p.id)))) : []);
 	/** The rows that are not in `items`, which only the List draws. */
 	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits]);
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
 	const listReady = $derived(
-		tasksStore.loaded && questionsStore.loaded && threadSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),
+		tasksStore.loaded && questionsStore.loaded && projectSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),
 	);
 
 	/**
@@ -328,12 +333,14 @@
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
 	/**
-	 * The Inbox is one list with no headings (`inboxItems`): only what waits
-	 * on you now, folded after its first rows. Tasks arranges its list by
-	 * time, threads, people or places (`listSections`).
+	 * The Inbox's List is one list with no headings (`inboxItems`): only what
+	 * waits on you now, folded after its first rows. Tasks, and the Inbox
+	 * beside its Calendar and Map, arrange the list by time, projects, people
+	 * or places (`listSections`), since a day or a place needs every task to
+	 * choose from.
 	 */
 	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
-		at === 'inbox'
+		at === 'inbox' && view === 'list'
 			? capSections(
 					[
 						{
@@ -350,7 +357,7 @@
 			questions: search ? asks.filter(matches) : asks,
 			suggestions: search ? [...suggests, ...changes].filter(matches) : [...suggests, ...changes],
 			arrange,
-			threads: activeThreads.map((p) => ({ id: p.id, name: nameOf(p) })),
+			projects: activeProjects.map((p) => ({ id: p.id, name: nameOf(p) })),
 			nameOf: subjectName,
 			open,
 		});
@@ -380,13 +387,13 @@
 	});
 
 	// ── your order ─────────────────────────────────────────────────────────
-	// Threads and the tasks in one are put in order by hand, under the
-	// Threads arrangement. The order of threads is your order everywhere.
+	// Projects and the tasks in one are put in order by hand, under the
+	// Projects arrangement. The order of projects is your order everywhere.
 	const orderFailed = (e: unknown) => {
 		console.error('[InboxView] saving the order failed:', e);
 		toast.error("Your server couldn't save that order", { description: 'It is back as it was. Try again' });
 	};
-	function moveThreads(ids: string[]) {
+	function moveProjects(ids: string[]) {
 		projectStore.reorder(ids).catch(orderFailed);
 	}
 	// ── later ──────────────────────────────────────────────────────────────
@@ -479,8 +486,8 @@
 		toast('Done', { description: task.title, action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) } });
 	}
 	/**
-	 * Take a task out of Triage as it is, with no thread and no day. It goes
-	 * to Later, or to "No thread" when the list is by thread.
+	 * Take a task out of Triage as it is, with no project and no day. It goes
+	 * to Later, or to "No project" when the list is by project.
 	 */
 	async function keepAsIs(task: Task) {
 		try {
@@ -492,20 +499,21 @@
 	/**
 	 * The one answer an Inbox row offers beside Later. A task has none: its
 	 * dot is its check. What your server noticed has none: reading it is
-	 * the answer.
+	 * the answer. A question about who a name means has none: its answer is
+	 * a choice among the people in its detail.
 	 */
 	function answerOf(it: InboxItem): string | null {
 		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
 		if (it.question) return 'Answer';
 		if (it.suggestion) return 'Start';
-		if (it.change) return 'Accept';
+		if (it.change) return it.change.kind === 'who' ? null : 'Accept';
 		if (it.attention) return 'Open';
 		return null;
 	}
 	function answer(it: InboxItem) {
 		if (it.waiting?.open_url) void openExternal(it.waiting.open_url);
-		else if (it.suggestion) void threadSuggestionsStore.start(it.suggestion);
-		else if (it.change) void suggestionsStore.accept(it.change);
+		else if (it.suggestion) void projectSuggestionsStore.start(it.suggestion);
+		else if (it.change && it.change.kind !== 'who') void suggestionsStore.accept(it.change);
 		else if (it.attention) openItem(it);
 		else pick(it.key);
 	}
@@ -520,7 +528,7 @@
 			if (it.waiting.open_url) menu.push({ id: 'open-app', label: 'Open', icon: 'mynaui:arrow-up-right', shortcut: 'E', action: () => answer(it) });
 			menu.push({ id: 'done', label: 'Done', icon: 'mynaui:check', shortcut: 'X', action: () => void finish(it) });
 			const w = it.waiting;
-			const home = w.thread_id ? (threadById(w.thread_id)?.name ?? null) : null;
+			const home = w.project_id ? (projectById(w.project_id)?.name ?? null) : null;
 			dontBringChoices(w, home).forEach((c, i) =>
 				dontBring.push({ id: `dont:${i}`, label: c.label, dividerBefore: i === 0, action: () => void waitingStore.dontBring(c.rule, c.label) }),
 			);
@@ -530,15 +538,13 @@
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
-				{ id: 'start', label: 'Start this thread', icon: 'mynaui:layers-three', action: () => void threadSuggestionsStore.start(s) },
-				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void threadSuggestionsStore.setAside(s) },
+				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void projectSuggestionsStore.start(s) },
+				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void projectSuggestionsStore.setAside(s) },
 			);
 		} else if (it.change) {
 			const c = it.change;
-			menu.push(
-				{ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) },
-				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
-			);
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
 		if (menu.length === 0) return;
@@ -569,19 +575,19 @@
 	/** A few things by how soon they matter, for the right side of a view that has no list of its own. */
 	const byRing = (rows: InboxItem[]) => capSections(RINGS.map((name, ring) => ({ key: `ring:${ring}`, name, rows: rows.filter((it) => it.ring === ring) })), opened);
 	const showAll = (key: string, all: boolean) => (all ? opened.add(key) : opened.delete(key));
-	const threadById = (id: string) => everyThread.find((p) => p.id === id) ?? null;
+	const projectById = (id: string) => everyProject.find((p) => p.id === id) ?? null;
 	/** The rows the list draws, in order. A folded section's rows are not drawn, so the keys skip them and the page does not open on one. */
 	const listOrder = $derived(sections.filter((s) => !shownFolded.has(s.key)).flatMap((s) => s.rows));
 
-	/** The thread a thing sits in. A task keeps its thread even when the thread is not active. */
-	function threadOf(it: InboxItem): ProjectSummary | null {
-		const id = it.task?.thread_id ?? it.threadId;
-		return (id && everyThread.find((p) => p.id === id)) || null;
+	/** The project a thing sits in. A task keeps its project even when the project is not active. */
+	function projectOf(it: InboxItem): ProjectSummary | null {
+		const id = it.task?.project_id ?? it.projectId;
+		return (id && everyProject.find((p) => p.id === id)) || null;
 	}
 
 	// ── what is chosen ─────────────────────────────────────────────────────
-	// One choice for every view: a thing, a thread, or nothing.
-	type Choice = { kind: 'rest' } | { kind: 'item'; key: string } | { kind: 'thread'; id: string };
+	// One choice for every view: a thing, a project, or nothing.
+	type Choice = { kind: 'rest' } | { kind: 'item'; key: string } | { kind: 'project'; id: string };
 	let choice = $state<Choice>({ kind: 'rest' });
 	/** Escape in the list lets go: the right side shows nothing until you choose again. */
 	let released = $state(false);
@@ -602,9 +608,9 @@
 	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map') && wide));
 	/** The Table's rows in the order it has them sorted, which it reports. */
 	let tableOrder = $state<InboxItem[]>([]);
-	/** While the calendar sits beside the List, what the pointer is on in either (`k:` a task, `t:` a thread), so both light it. */
+	/** While the calendar sits beside the List, what the pointer is on in either (`k:` a task, `t:` a project), so both light it. */
 	let link = $state<string | null>(null);
-	/** Each thread's time on that calendar, in minutes, for the List's headings. */
+	/** Each project's time on that calendar, in minutes, for the List's headings. */
 	let calMinutes = $state<ReadonlyMap<string, number>>(new Map());
 	/** What J and K walk: the things the view shows, in the order it shows them. */
 	const walked = $derived(view === 'map' && !listLeft ? todays : view === 'table' ? tableOrder : listLeft ? listOrder : items);
@@ -669,9 +675,9 @@
 	// was on the right side when it went is kept there (`current`).
 	const pickedKey = $derived(choice.kind === 'item' ? choice.key : null);
 	const picked = $derived(pickedKey ? ([...listOnly, ...items].find((it) => it.key === pickedKey) ?? null) : null);
-	const pickedThreadId = $derived(choice.kind === 'thread' ? choice.id : null);
-	const thread = $derived(pickedThreadId ? (everyThread.find((p) => p.id === pickedThreadId) ?? null) : null);
-	const atRest = $derived(!picked && !thread);
+	const pickedProjectId = $derived(choice.kind === 'project' ? choice.id : null);
+	const project = $derived(pickedProjectId ? (everyProject.find((p) => p.id === pickedProjectId) ?? null) : null);
+	const atRest = $derived(!picked && !project);
 	/**
 	 * What the right side shows. The list opens on its first row, as a mail
 	 * app opens on its first message, until you choose another or let go.
@@ -703,7 +709,7 @@
 		return now;
 	});
 	/** The calendar is beside the List only while nothing is open on the right. */
-	const linked = $derived(view === 'calendar' && wide && !current && !thread);
+	const linked = $derived(view === 'calendar' && wide && !current && !project);
 	// Opening a task takes the calendar away under the pointer, so no mouseleave comes; the light goes with it.
 	$effect(() => {
 		if (!linked) {
@@ -713,35 +719,35 @@
 	});
 
 	/**
-	 * What is open in a popover beside the calendar: a thing or a thread,
+	 * What is open in a popover beside the calendar: a thing or a project,
 	 * and what was pressed to open it, a List row, a heading or a block.
 	 */
-	type Pop = { kind: 'item'; key: string; anchor: HTMLElement } | { kind: 'thread'; id: string; anchor: HTMLElement };
+	type Pop = { kind: 'item'; key: string; anchor: HTMLElement } | { kind: 'project'; id: string; anchor: HTMLElement };
 	let pop = $state<Pop | null>(null);
 	const popItem = $derived.by(() => {
 		const p = pop;
 		return p?.kind === 'item' ? ([...listOnly, ...items].find((it) => it.key === p.key) ?? null) : null;
 	});
-	const popThread = $derived.by(() => {
+	const popProject = $derived.by(() => {
 		const p = pop;
-		return p?.kind === 'thread' ? (everyThread.find((t) => t.id === p.id) ?? null) : null;
+		return p?.kind === 'project' ? (everyProject.find((t) => t.id === p.id) ?? null) : null;
 	});
 	/** While a popover is open, what it is about lights on the calendar and in the List. */
 	const popLit = $derived(pop ? (pop.kind === 'item' ? `k:${pop.key}` : `t:${pop.id}`) : null);
 	const shownLit = $derived(popLit ?? link);
-	/** Open the popover's thing or thread on the right, where Escape brings the calendar back. */
+	/** Open the popover's thing or project on the right, where Escape brings the calendar back. */
 	function openPop() {
 		const p = pop;
 		pop = null;
 		if (!p) return;
 		released = false;
-		choice = p.kind === 'item' ? { kind: 'item', key: p.key } : { kind: 'thread', id: p.id };
+		choice = p.kind === 'item' ? { kind: 'item', key: p.key } : { kind: 'project', id: p.id };
 	}
-	/** Move the popover to another thing or thread, beside the same anchor. */
-	function popTo(next: { kind: 'item'; key: string } | { kind: 'thread'; id: string }) {
+	/** Move the popover to another thing or project, beside the same anchor. */
+	function popTo(next: { kind: 'item'; key: string } | { kind: 'project'; id: string }) {
 		if (!pop) return;
 		const anchor = pop.anchor;
-		pop = next.kind === 'item' ? { kind: 'item', key: next.key, anchor } : { kind: 'thread', id: next.id, anchor };
+		pop = next.kind === 'item' ? { kind: 'item', key: next.key, anchor } : { kind: 'project', id: next.id, anchor };
 	}
 
 	// Letting go lasts until you leave the view.
@@ -860,7 +866,7 @@
 	});
 
 	/**
-	 * A task chosen in the thread beside the list. It shows here when the
+	 * A task chosen in the project beside the list. It shows here when the
 	 * Inbox lists it; one it does not list (a finished one, say) answers
 	 * false and opens on its own page.
 	 */
@@ -871,15 +877,15 @@
 		return true;
 	}
 
-	function pickThread(id: string, el?: HTMLElement) {
-		const p = everyThread.find((t) => t.id === id);
+	function pickProject(id: string, el?: HTMLElement) {
+		const p = everyProject.find((t) => t.id === id);
 		if (linked && el && p) {
-			pop = { kind: 'thread', id, anchor: el };
+			pop = { kind: 'project', id, anchor: el };
 			return;
 		}
 		released = false;
 		if (!wide && p) openProject(p);
-		else choice = { kind: 'thread', id };
+		else choice = { kind: 'project', id };
 	}
 
 	function step(by: number) {
@@ -893,12 +899,12 @@
 		document.querySelector(`[data-inbox-key="${CSS.escape(next.key)}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 
-	/** The pager on a thread walks the threads it is listed with. */
-	function stepThread(by: number) {
-		if (!thread) return;
-		const peers = thread.archived_at ? projectStore.archived : activeThreads;
-		const i = peers.findIndex((p) => p.id === thread.id);
-		if (i >= 0) choice = { kind: 'thread', id: peers[(i + by + peers.length) % peers.length].id };
+	/** The pager on a project walks the projects it is listed with. */
+	function stepProject(by: number) {
+		if (!project) return;
+		const peers = project.archived_at ? projectStore.archived : activeProjects;
+		const i = peers.findIndex((p) => p.id === project.id);
+		if (i >= 0) choice = { kind: 'project', id: peers[(i + by + peers.length) % peers.length].id };
 	}
 
 	/**
@@ -916,7 +922,7 @@
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
 	const atEmpty = $derived(
-		!tasksOnly && view === 'list' && listReady && tasksStore.loaded && !q && !current && !thread && sections.every((s) => s.key === 'upkeep'),
+		!tasksOnly && view === 'list' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
@@ -924,7 +930,7 @@
 	 */
 	const showReader = $derived(view !== 'graph');
 	/** What D or T last asked the task page to open. It is for that task only. */
-	let ask = $state<{ prop: 'due' | 'thread'; at: number } | null>(null);
+	let ask = $state<{ prop: 'due' | 'project'; at: number } | null>(null);
 	$effect(() => {
 		void currentTaskId;
 		untrack(() => (ask = null));
@@ -933,7 +939,7 @@
 	/**
 	 * An insight leaves the Inbox once you have read it: when you move from
 	 * it to something else, or leave the Inbox, it is set aside, and it
-	 * stays on its thread's page. Reading is the answer, so it has no button.
+	 * stays on its project's page. Reading is the answer, so it has no button.
 	 */
 	let readNote: Note | null = null;
 	$effect(() => {
@@ -946,24 +952,24 @@
 
 	/** The right side starts at the top for each thing. */
 	let readerEl = $state<HTMLElement | null>(null);
-	const readerKey = $derived(current?.key ?? pickedThreadId ?? '');
+	const readerKey = $derived(current?.key ?? pickedProjectId ?? '');
 	$effect(() => {
 		void readerKey;
 		untrack(() => readerEl?.scrollTo({ top: 0 }));
 	});
 
-	// ── threads that are out of view ───────────────────────────────────────
+	// ── projects that are out of view ───────────────────────────────────────
 
-	/** A new task starts in the thread you chose, if any. */
+	/** A new task starts in the project you chose, if any. */
 	function newTaskHere() {
-		newTaskDialog.open(thread && !thread.archived_at ? { home: { kind: 'thread', id: thread.id } } : undefined);
+		newTaskDialog.open(project && !project.archived_at ? { home: { kind: 'project', id: project.id } } : undefined);
 	}
 
 	function onKey(e: KeyboardEvent) {
 		if (!active || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		// Enter on a focused button or link is that control's, not the list's.
 		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
-		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
+		if (newTaskDialog.isOpen || newProjectDialog.isOpen || dialogStore.pending) return;
 		// The Later times have the keys while they are open. Escape closes them.
 		if (later) {
 			if (e.key === 'Escape') {
@@ -978,9 +984,9 @@
 			e.preventDefault();
 			openSearch();
 		} else if ((e.key === 'd' || e.key === 't') && listLeft && wide && current?.task && !isClosed(current.task)) {
-			// Set the day or the thread of the task on the right side.
+			// Set the day or the project of the task on the right side.
 			e.preventDefault();
-			ask = { prop: e.key === 'd' ? 'due' : 'thread', at: Date.now() };
+			ask = { prop: e.key === 'd' ? 'due' : 'project', at: Date.now() };
 		} else if (e.key === 'e' && at === 'inbox' && current && !current.task && answerOf(current)) {
 			// The chosen row's answer.
 			e.preventDefault();
@@ -1012,9 +1018,9 @@
 		} else if (e.key === 'Enter' && current) {
 			e.preventDefault();
 			openItem(current);
-		} else if (e.key === 'Enter' && thread) {
+		} else if (e.key === 'Enter' && project) {
 			e.preventDefault();
-			openProject(thread);
+			openProject(project);
 		}
 	}
 
@@ -1048,12 +1054,12 @@
 	usePageActions(() => (phone ? phoneControls : pageControls), { phone: true });
 	/**
 	 * Each view, the default marked as such, then a way to make the one you
-	 * are on the default. On the Threads page the List is ThreadsView's own,
+	 * are on the default. On the Projects page the List is ProjectsView's own,
 	 * so it leads the menu and the Graph has no default to set.
 	 */
 	const viewItems = (): ContextMenuItem[] => [
 		...(at === 'threads'
-			? [{ id: 'threads-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/threads' }) } satisfies ContextMenuItem]
+			? [{ id: 'projects-list', label: 'List', role: 'menuitemradio', checked: false, action: () => windowShellStore.updateTab(tab.id, { route: '/projects' }) } satisfies ContextMenuItem]
 			: []),
 		...VIEWS.map(
 			(v): ContextMenuItem => ({
@@ -1076,7 +1082,7 @@
 	];
 	const newItems = (): ContextMenuItem[] => [
 		{ id: 'task', label: 'New task', shortcut: 'C', action: newTaskHere },
-		{ id: 'thread', label: 'New thread', shortcut: '⇧C', action: () => newProject() },
+		{ id: 'project', label: 'New project', shortcut: '⇧C', action: () => newProject() },
 	];
 
 	const near = $derived(items.filter((it) => it.ring <= 1));
@@ -1128,7 +1134,7 @@
 		{/if}
 		<div class="inbox-empty-acts">
 			<Button variant="primary" onclick={newTaskHere}>New task</Button>
-			<Button variant="secondary" onclick={() => void newProject()}>New thread</Button>
+			<Button variant="secondary" onclick={() => void newProject()}>New project</Button>
 			<TextAction onclick={() => windowShellStore.openTabFromRoute('/sources', { focusExisting: true })}>Add a source</TextAction>
 		</div>
 	</div>
@@ -1139,10 +1145,10 @@
 		<QuestionDetail question={it.question} compact onAnswer={(a) => reply(it, a)} />
 	{:else if it.suggestion}
 		{@const s = it.suggestion}
-		<SuggestionDetail suggestion={s} compact onStart={() => void threadSuggestionsStore.start(s)} onNotNow={() => void threadSuggestionsStore.setAside(s)} />
+		<SuggestionDetail suggestion={s} compact onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
 	{:else if it.change}
 		{@const c = it.change}
-		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
 	{:else if it.waiting}
 		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
@@ -1172,8 +1178,8 @@
 			<IconButton icon="mynaui:search" label="Search" shortcut="/" onclick={openSearch} />
 		{/if}
 	{/if}
-	<!-- The Inbox is one list, so it has no arrangement to choose. -->
-	{#if listLeft && at !== 'inbox'}
+	<!-- The Inbox's List is one list, so it has no arrangement to choose. -->
+	{#if listLeft && !(at === 'inbox' && view === 'list')}
 		<IconButton
 			icon="mynaui:sort"
 			label={`Arranged by ${ARRANGE_LABEL[arrange].toLowerCase()}`}
@@ -1199,7 +1205,7 @@
 
 {#snippet pageControls()}
 	<span class="acts">
-		{#if wide && !atEmpty && showReader && (current || thread)}
+		{#if wide && !atEmpty && showReader && (current || project)}
 			{#if view === 'calendar'}
 				<IconButton icon="mynaui:calendar" label="Back to the calendar" shortcut="Esc" onclick={letGo} />
 			{/if}
@@ -1268,8 +1274,8 @@
 			{:else if view === 'graph'}
 				<InboxGraph
 					{items}
-					threads={activeThreads}
-					{threadOf}
+					projects={activeProjects}
+					{projectOf}
 					picked={picked?.key ?? null}
 					lens={arrange}
 					onLens={(l) => setArrange(l)}
@@ -1278,17 +1284,17 @@
 						const it = items.find((i) => i.key === key);
 						if (it) openItem(it);
 					}}
-					onThread={pickThread}
+					onProject={pickProject}
 					onRest={() => (choice = { kind: 'rest' })}
 					onNew={newTaskHere}
 					newOnField={wide}
 				/>
 			{:else if view === 'calendar' && !wide}
-				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} /></div>
+				<div class="body"><InboxCalendar stateKey={tab.id} {items} picked={picked?.key ?? null} onPick={pick} {projectOf} projects={activeProjects} {now} /></div>
 			{:else if view === 'map' && !wide}
-				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {threadOf} />
+				<InboxMap stateKey={tab.id} {items} {now} picked={picked?.key ?? null} onPick={pick} {projectOf} />
 			{:else if view === 'table'}
-				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {threadOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
+				<InboxTable {items} bind:order={tableOrder} picked={picked?.key ?? null} {projectOf} {nameOf} onPick={pick} onDone={finish} onMenu={rowMenu} />
 			{:else if !listReady}
 				<div class="body" aria-hidden="true">
 					{#each [0, 1, 2, 3] as i (i)}<div class="placeholder"></div>{/each}
@@ -1326,16 +1332,16 @@
 						folded={shownFolded}
 						onFold={q ? undefined : setFolded}
 						picked={current?.key ?? null}
-						pickedThread={pickedThreadId}
-						{threadOf}
-						{threadById}
+						pickedProject={pickedProjectId}
+						{projectOf}
+						{projectById}
 						onPick={pick}
-						onThread={pickThread}
+						onProject={pickProject}
 						onSubject={(link) =>
 							newTabClick
 								? windowShellStore.openInNewTab(subjectUrl(link), subjectName(link))
 								: windowShellStore.openTabFromRoute(subjectUrl(link), { label: subjectName(link), focusExisting: true })}
-						onMoveThread={arrange === 'threads' ? moveThreads : undefined}
+						onMoveProject={arrange === 'threads' ? moveProjects : undefined}
 						onMoveTask={arrange === 'threads' ? moveTask : undefined}
 						onLater={(key, when) => {
 							const it = [...items, ...waits].find((x) => x.key === key);
@@ -1405,12 +1411,12 @@
 				{:else if current?.suggestion}
 					{@const s = current.suggestion}
 					<div class="block">
-						<SuggestionDetail suggestion={s} onStart={() => void threadSuggestionsStore.start(s)} onNotNow={() => void threadSuggestionsStore.setAside(s)} />
+						<SuggestionDetail suggestion={s} onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
 					</div>
 				{:else if current?.change}
 					{@const c = current.change}
 					<div class="block">
-						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onNotNow={() => void suggestionsStore.setAside(c)} />
+						<ChangeDetail change={c} onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
 					</div>
 				{:else if current?.attention}
 					{@const a = current.attention}
@@ -1429,19 +1435,19 @@
 							<span><Button variant="secondary" onclick={nameMore}>Name more places</Button></span>
 						{/if}
 					</div>
-				{:else if thread}
-					{#key thread.id}
+				{:else if project}
+					{#key project.id}
 						<div class="block">
-							<ThreadPreview {thread} onOpen={() => openProject(thread)} onStep={stepThread} onTask={pickTask} />
+							<ProjectPreview {project} onOpen={() => openProject(project)} onStep={stepProject} onTask={pickTask} />
 						</div>
 					{/key}
 				{:else if view === 'map'}
 					<!-- The list is on the left, so the right side holds the map until you choose something. -->
-					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {threadOf} /></div>
+					<div class="cal-pane"><InboxMap stateKey={tab.id} {items} {now} picked={null} onPick={pick} {projectOf} /></div>
 				{:else if view === 'calendar'}
 					<!-- The list is on the left, so the right side holds the calendar until you choose something. -->
 					<div class="cal-pane">
-						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {threadOf} threads={activeThreads} {now} lit={shownLit} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
+						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {projectOf} projects={activeProjects} {now} lit={shownLit} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
 					</div>
 				{:else if view === 'list'}
 					<!-- The list is already on the left, so the right side does not repeat it. -->
@@ -1454,7 +1460,7 @@
 					<div class="block">
 						<h2 class="h2">Closest to you</h2>
 						{#if near.length > 0}
-							<InboxList sections={byRing(near)} onShowAll={showAll} {folded} onFold={setFolded} {threadOf} {threadById} onPick={pick} onThread={pickThread} />
+							<InboxList sections={byRing(near)} onShowAll={showAll} {folded} onFold={setFolded} {projectOf} {projectById} onPick={pick} onProject={pickProject} />
 						{:else if tasksStore.loaded}
 							<p class="para">Nothing needs you today.</p>
 						{/if}
@@ -1463,23 +1469,23 @@
 				<!-- A place question is the map alone: its callout takes a name, so no chat sits under it. -->
 				{#if current && !current.task && !current.note && !current.question}
 					<ReaderChat about={current.key} placeholder="Ask about this" inset />
-				{:else if !current && thread}
-					<ReaderChat about={`thread:${thread.id}`} placeholder="Ask about this thread" inset />
+				{:else if !current && project}
+					<ReaderChat about={`project:${project.id}`} placeholder="Ask about this project" inset />
 				{/if}
 			</section>
 		{/if}
 	</Page>
 
-	{#if pop && (popItem || popThread)}
+	{#if pop && (popItem || popProject)}
 		{@const range = calendarState.views[tab.id]?.range ?? 'week'}
 		<CalendarPopover
 			anchor={pop.anchor}
 			item={popItem}
-			thread={popThread}
-			tasks={popThread ? items.filter((it) => it.task && threadOf(it)?.id === popThread.id) : []}
-			minutes={popThread ? calMinutes.get(popThread.id) : undefined}
+			project={popProject}
+			tasks={popProject ? items.filter((it) => it.task && projectOf(it)?.id === popProject.id) : []}
+			minutes={popProject ? calMinutes.get(popProject.id) : undefined}
 			rangeWord={range}
-			{threadOf}
+			{projectOf}
 			{nameOf}
 			onOpen={openPop}
 			onDone={(it) => {
@@ -1487,7 +1493,7 @@
 				void finish(it);
 			}}
 			onPickItem={(key) => popTo({ kind: 'item', key })}
-			onThread={(id) => popTo({ kind: 'thread', id })}
+			onProject={(id) => popTo({ kind: 'project', id })}
 			onClose={() => (pop = null)}
 		/>
 	{/if}

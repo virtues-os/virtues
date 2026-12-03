@@ -1,11 +1,10 @@
 <script lang="ts">
 	/**
-	 * Whether your server looks over your threads each morning. With it on,
-	 * each active thread that changed gets one look a day, which may update
-	 * where the thread stands or suggest one change in the Inbox. Each thread
-	 * has its own switch in its ⋯ menu. The server stores this one on the
-	 * assistant profile (`is_suggesting`) and reads it before each morning
-	 * (`thread_pass`).
+	 * Whether your server makes suggestions. With it on, your server may
+	 * offer one change at a time in the Inbox, from a conversation or from
+	 * something you said. The server stores this on the assistant profile
+	 * (`is_suggesting`) and checks it before it stores any suggestion
+	 * (`api::suggestions::propose`).
 	 */
 	import { onMount } from 'svelte';
 	// By path, not the `$lib` barrel, which the component tests cannot load.
@@ -20,7 +19,7 @@
 	onMount(async () => {
 		try {
 			const p = await getAssistantProfile<{ is_suggesting?: boolean }>();
-			// A server older than the setting has no morning pass to turn off.
+			// A server older than the setting has nothing to turn off.
 			if (p.is_suggesting === undefined) return;
 			on = p.is_suggesting;
 			loaded = true;
@@ -44,15 +43,15 @@
 
 {#if loaded || error}
 	<section>
-		<h2 class="settings-label">Suggestions and insights</h2>
+		<h2 class="settings-label">Suggestions</h2>
 		<p class="sec-hint">
-			Each morning your server looks over the threads that changed. It may update where a thread
-			stands or suggest one change in your Inbox. Each thread also has its own switch.
+			Your server may suggest a change in your Inbox, such as a task you mentioned. Nothing changes
+			until you accept one.
 		</p>
 		{#if loaded}
 			<div class="row">
-				<span class="name">Look over my threads each morning</span>
-				<Switch checked={on} label="Look over my threads each morning" onchange={set} />
+				<span class="name">Make suggestions</span>
+				<Switch checked={on} label="Make suggestions" onchange={set} />
 			</div>
 		{/if}
 		{#if error}

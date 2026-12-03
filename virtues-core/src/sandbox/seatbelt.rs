@@ -611,18 +611,20 @@ mod tests {
 
     /// The door is installed outside the system's folders. The profile lets
     /// the run read and start that one file, after the hidden data is
-    /// denied, and nothing else in its folder.
+    /// denied, and nothing else in its folder. The path is an invented one
+    /// that no machine has: on a Mac that runs a server the real one exists,
+    /// reached through a linked folder, which the next test covers.
     #[test]
     fn the_profile_allows_the_program_it_runs_and_nothing_beside_it() {
-        let door = "/usr/local/libexec/virtues/virtues-door";
+        let door = "/srv/install/libexec/virtues/virtues-door";
         let p = profile_for(&run_unit(), &places(), Some(Path::new(door)));
         let rule = format!("(allow file-read* process-exec (literal \"{door}\"))");
         assert!(p.lines().any(|l| l == rule), "missing {rule}:\n{p}");
         assert!(line_of(&p, &rule) > line_of(&p, "(deny file-read* file-write* (subpath \"/srv/virtues\")"));
-        assert!(!p.contains("(subpath \"/usr/local"), "not the whole folder:\n{p}");
-        assert!(!p.contains("/opt/homebrew"));
+        assert!(!p.contains("(subpath \"/srv/install"), "not the whole folder:\n{p}");
+        assert!(!p.contains("/usr/local") && !p.contains("/opt/homebrew"));
         let metadata = p.lines().find(|l| l.starts_with("(allow file-read-metadata")).unwrap();
-        for above in ["/usr/local", "/usr/local/libexec", "/usr/local/libexec/virtues"] {
+        for above in ["/srv/install", "/srv/install/libexec", "/srv/install/libexec/virtues"] {
             assert!(metadata.contains(&format!("(literal \"{above}\")")), "{above} can be looked up");
         }
 
@@ -630,6 +632,28 @@ mod tests {
         // folders, and gets no rule.
         let bare = profile_for(&run_unit(), &places(), Some(Path::new("python3")));
         assert!(!bare.contains("python3"));
+    }
+
+    /// An install reaches the door through a linked folder:
+    /// `libexec/virtues` is a link into the release's folder. `sandbox-exec`
+    /// is given the path through the link and Seatbelt compares the file it
+    /// leads to, so the rule names both, and no folder around either.
+    #[test]
+    fn a_program_reached_through_a_linked_folder_is_allowed_at_both_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("release/skills-bin")).unwrap();
+        std::fs::create_dir_all(root.join("libexec")).unwrap();
+        let file = root.join("release/skills-bin/virtues-door");
+        std::fs::write(&file, b"").unwrap();
+        std::os::unix::fs::symlink(root.join("release/skills-bin"), root.join("libexec/virtues")).unwrap();
+        let through_link = root.join("libexec/virtues/virtues-door");
+
+        let p = profile_for(&run_unit(), &places(), Some(&through_link));
+        let rule =
+            format!("(allow file-read* process-exec (literal {}) (literal {}))", quote(&file), quote(&through_link));
+        assert!(p.lines().any(|l| l == rule), "missing {rule}:\n{p}");
+        assert!(!p.contains(&format!("(subpath \"{}", root.display())), "no folder of the install is opened:\n{p}");
     }
 
     #[test]

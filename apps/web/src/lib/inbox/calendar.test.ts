@@ -1,12 +1,12 @@
-// The Inbox as a calendar. Every task, event and thread is invented.
+// The Inbox as a calendar. Every task, event and project is invented.
 import { describe, expect, it } from 'vitest';
 import type { CalendarEntry, CalendarWeek, Task } from '$lib/api/client';
-import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, snapHour, threadMinutes, whenSentence, lengthWords, wallClock, weekDays, weekEvents, type Block } from './calendar';
+import { firstHour, itemDay, layoutDay, monthDays, placeTasks, rangeLabel, shiftAnchor, snapHour, projectMinutes, whenSentence, lengthWords, wallClock, weekDays, weekEvents, type Block } from './calendar';
 import type { InboxItem } from './items';
 
-const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', threadId: null, ...over });
+const item = (over: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'task', ring: 2, title: 'Oil the hinges', meta: '', projectId: null, ...over });
 const task = (over: Partial<Task>) => ({ due_on: null, planned_at: null, ...over }) as Task;
-const block = (key: string, start: number, end: number): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId: null });
+const block = (key: string, start: number, end: number): Block => ({ key, day: '2026-11-24', start, end, title: key, projectId: null });
 
 describe('itemDay', () => {
 	it('puts a task on the day it is planned for, else its due day', () => {
@@ -82,7 +82,7 @@ describe('placeTasks', () => {
 });
 
 describe('weekEvents', () => {
-	const entry = (over: Partial<CalendarEntry>): CalendarEntry => ({ id: 'e', title: 'e', start_hour: 0, end_hour: 1, is_all_day: false, calendar_name: null, location_name: null, url: `/record/calendar_event/${over.id ?? 'e'}`, thread_id: null, ...over });
+	const entry = (over: Partial<CalendarEntry>): CalendarEntry => ({ id: 'e', title: 'e', start_hour: 0, end_hour: 1, is_all_day: false, calendar_name: null, location_name: null, url: `/record/calendar_event/${over.id ?? 'e'}`, project_id: null, ...over });
 	const week: CalendarWeek = {
 		start: '2026-11-23',
 		days: [
@@ -91,7 +91,7 @@ describe('weekEvents', () => {
 				zone: 'UTC',
 				events: [
 					entry({ id: 'trip', title: 'Lake trip', is_all_day: true, start_hour: 0, end_hour: 24 }),
-					entry({ id: 'e1', title: 'Lunch with Nick', start_hour: 13, end_hour: 14, thread_id: 'th1' }),
+					entry({ id: 'e1', title: 'Lunch with Nick', start_hour: 13, end_hour: 14, project_id: 'th1' }),
 					entry({ id: 'e2', title: 'Late show', start_hour: 0, end_hour: 1 }),
 					entry({ id: 'e3', title: 'Pick up the bread', start_hour: 15, end_hour: 15 }),
 				],
@@ -99,15 +99,15 @@ describe('weekEvents', () => {
 		],
 	};
 
-	it('puts entries with hours on the grid and all-day ones in the strip, with their active thread', () => {
+	it('puts entries with hours on the grid and all-day ones in the strip, with their active project', () => {
 		const { timed, allDay } = weekEvents(week, new Set(['th1']));
-		expect(timed.get('2026-11-24')!.map((e) => [e.title, e.start, e.end, e.threadId])).toEqual([
+		expect(timed.get('2026-11-24')!.map((e) => [e.title, e.start, e.end, e.projectId])).toEqual([
 			['Lunch with Nick', 13, 14, 'th1'],
 			['Late show', 0, 1, null],
 			['Pick up the bread', 15, 15, null],
 		]);
 		expect(allDay.get('2026-11-24')!.map((e) => [e.title, e.start, e.url])).toEqual([['Lake trip', -1, '/record/calendar_event/trip']]);
-		expect(weekEvents(week, new Set()).timed.get('2026-11-24')![0].threadId).toBeNull();
+		expect(weekEvents(week, new Set()).timed.get('2026-11-24')![0].projectId).toBeNull();
 	});
 });
 
@@ -131,15 +131,15 @@ describe('layoutDay', () => {
 	});
 });
 
-describe('threadMinutes', () => {
-	const b = (key: string, start: number, end: number, threadId: string | null): Block => ({ key, day: '2026-11-24', start, end, title: key, threadId });
-	it('adds timed tasks and events per thread, rounded to five minutes', () => {
-		const out = threadMinutes([b('a', 9, 10.5, 't1'), b('b', 14, 14.33, 't1'), b('c', 8, 9, 't2')]);
+describe('projectMinutes', () => {
+	const b = (key: string, start: number, end: number, projectId: string | null): Block => ({ key, day: '2026-11-24', start, end, title: key, projectId });
+	it('adds timed tasks and events per project, rounded to five minutes', () => {
+		const out = projectMinutes([b('a', 9, 10.5, 't1'), b('b', 14, 14.33, 't1'), b('c', 8, 9, 't2')]);
 		expect(out.get('t1')).toBe(110);
 		expect(out.get('t2')).toBe(60);
 	});
-	it('leaves out all-day tasks and things in no thread', () => {
-		const out = threadMinutes([b('a', -1, -1, 't1'), b('b', 9, 10, null)]);
+	it('leaves out all-day tasks and things in no project', () => {
+		const out = projectMinutes([b('a', -1, -1, 't1'), b('b', 9, 10, null)]);
 		expect(out.size).toBe(0);
 	});
 });

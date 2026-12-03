@@ -13,7 +13,7 @@
  *   - a day ("yesterday", "tuesday", "oct 5") gets that day, next;
  *   - a question gets Ask, next;
  *   - a query that starts a command's name ("new", "go") gets Commands;
- *   - chats, pages, threads and skills whose names match;
+ *   - chats, pages, projects and skills whose names match;
  *   - people and places whose names match;
  *   - bookmarks whose title, site or tags match, from the box;
  *   - settings whose names match (lib/settings), a few;
@@ -21,7 +21,7 @@
  *   - matches inside your records, last, because they arrive from the box
  *     after the rest and rows appearing above the selection would move it.
  *
- * A leading `#chats`, `#pages`, `#threads`, `#sites`, `#bookmarks`,
+ * A leading `#chats`, `#pages`, `#projects`, `#sites`, `#bookmarks`,
  * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
  * still work.
  */
@@ -37,7 +37,7 @@ import { parseRef } from '$lib/utils/refRoutes';
 import { isUntitled } from '$lib/refs/identity.svelte';
 import { namedDays, type NamedDay } from '$lib/search/dates';
 import { matchEntities, type EntityRow } from '$lib/search/entities.svelte';
-import { SETTINGS, titleOf, type Setting } from '$lib/settings';
+import { SETTINGS, settingRank, type Setting } from '$lib/settings';
 import type { BookmarkApi } from '$lib/bookmarks/api';
 
 /**
@@ -100,8 +100,8 @@ export type Scope = RecentKind | 'command' | 'setting' | 'bookmark';
 const SCOPES: Record<string, Scope> = {
 	chat: 'chat', chats: 'chat',
 	page: 'page', pages: 'page',
-	project: 'thread', projects: 'thread',
-	thread: 'thread', threads: 'thread',
+	project: 'project', projects: 'project',
+	thread: 'project', threads: 'project',
 	site: 'skill', sites: 'skill',
 	skill: 'skill', skills: 'skill',
 	command: 'command', commands: 'command',
@@ -169,14 +169,11 @@ function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
 		.map((x) => x.row);
 }
 
-/** Settings by match quality, then the order Settings lists them. Unscoped,
- *  only names that start a word with what was typed, so a loose match does
- *  not crowd the records. */
+/** Settings by match quality (`settingRank`, which includes the page's
+ *  name), then the order Settings lists them. Unscoped, only names that start
+ *  a word with what was typed, so a loose match does not crowd the records. */
 function settingsMatching(text: string, assistantName: string | null, minRank: number, limit: number): Setting[] {
-	return SETTINGS.map((setting, order) => {
-		const names = [titleOf(setting.title, assistantName), ...setting.words];
-		return { setting, order, rank: Math.max(...names.map((n) => matchRank(n, text))) };
-	})
+	return SETTINGS.map((setting, order) => ({ setting, order, rank: settingRank(setting, text, assistantName) }))
 		.filter((x) => x.rank >= minRank)
 		.sort((a, b) => b.rank - a.rank || a.order - b.order)
 		.slice(0, limit)
@@ -195,14 +192,14 @@ function commandsMatching(commands: Command[], text: string, limit: number): { r
 function projectAt(route: string): string | null {
 	const ref = parseRef(route);
 	if (!ref) return null;
-	if (ref.kind === 'thread') return ref.id;
+	if (ref.kind === 'project') return ref.id;
 	if (ref.kind === 'chat') return chatSessions.projectOf(ref.id);
 	if (ref.kind === 'page') return pagesStore.pages.find((p) => p.id === ref.id)?.threads?.[0]?.id ?? null;
 	return null;
 }
 
 export function projectOfRow(row: RecentRow): string | null {
-	if (row.kind === 'chat') return row.session.thread_id ?? null;
+	if (row.kind === 'chat') return row.session.project_id ?? null;
 	if (row.kind === 'page') return row.page.threads?.[0]?.id ?? null;
 	return null;
 }
@@ -218,7 +215,7 @@ function emptyGroups(here: string | null): SearchGroup[] {
 	const project = projectId ? projectStore.projects.find((p) => p.id === projectId) : null;
 	if (project && !project.archived_at) {
 		const members = rows.filter((r) => projectOfRow(r) === project.id).slice(0, HERE_ROWS);
-		const own = recentRows().find((r) => r.url === `/thread/${project.id}`);
+		const own = recentRows().find((r) => r.url === `/project/${project.id}`);
 		const hereRows = [...(own && own.url !== current ? [own] : []), ...members];
 		if (hereRows.length) {
 			groups.push({ label: `In ${project.name}`, rows: hereRows.map((record) => ({ kind: 'record', record })) });
@@ -325,7 +322,7 @@ export function contentGlyph(hit: LocalSearchHit): string {
 	return ROOMS[hit.ontology]?.glyph ?? 'atlas:sources';
 }
 
-const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', thread: 'Thread', skill: 'Site' };
+const RECORD_NOUN: Record<RecentKind, string> = { chat: 'Chat', page: 'Page', project: 'Project', skill: 'Site' };
 
 /** `content_bookmark` → "Bookmark": the kind as a noun, without the table's prefix. */
 function contentNoun(hit: LocalSearchHit): string {

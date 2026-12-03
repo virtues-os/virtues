@@ -1,4 +1,4 @@
-//! The library: bookmarks, pins, threads, the lake, recently deleted and
+//! The library: bookmarks, pins, projects, the lake, recently deleted and
 //! the visits log.
 
 use axum::{
@@ -61,8 +61,8 @@ pub fn routes() -> Router<AppState> {
             "/api/pins/:id",
             patch(update_pin_handler).delete(delete_pin_handler),
         )
-        // Recently deleted: chats, pages and threads wait here 30 days.
-        // Every chat, page and thread DELETE lands a thing here; these are
+        // Recently deleted: chats, pages and projects wait here 30 days.
+        // Every chat, page and project DELETE lands a thing here; these are
         // the only doors to a hard delete.
         .route("/api/trash", get(list_trash_handler))
         .route("/api/trash/empty", post(empty_trash_handler))
@@ -83,11 +83,12 @@ pub fn routes() -> Router<AppState> {
         .route("/api/publications/preview", get(preview_publication_handler))
         .route("/api/publications/:id/update", post(update_publication_handler))
         .route("/api/publications/:id", delete(revoke_publication_handler))
-        // Threads (`api::threads`): a thread, what has been added to it, and
-        // its graph. Items come back inside GET /api/threads/:id.
-        .route("/api/threads", get(list_threads_handler).post(create_thread_handler))
-        .route("/api/threads/week", get(thread_week_handler))
-        .route("/api/threads/reorder", put(reorder_threads_handler))
+        // Projects (`api::projects`): a project, what has been added to it, and
+        // its graph. Items come back inside GET /api/projects/:id.
+        .route("/api/projects", get(list_projects_handler).post(create_project_handler))
+        .route("/api/subjects/match", get(match_subject_handler))
+        .route("/api/projects/week", get(project_week_handler))
+        .route("/api/projects/reorder", put(reorder_projects_handler))
         .route("/api/notes", get(notes_handler))
         .route("/api/notes/:key", get(note_handler))
         .route("/api/notes/:key/dismiss", post(dismiss_note_handler).delete(restore_note_handler))
@@ -102,25 +103,25 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route("/api/inbox/notices", get(inbox_notices_handler))
         .route(
-            "/api/threads/:id",
-            get(get_thread_handler)
-                .put(update_thread_handler)
-                .delete(delete_thread_handler),
+            "/api/projects/:id",
+            get(get_project_handler)
+                .put(update_project_handler)
+                .delete(delete_project_handler),
         )
-        .route("/api/threads/:id/archive", post(archive_thread_handler))
-        .route("/api/threads/:id/unarchive", post(unarchive_thread_handler))
+        .route("/api/projects/:id/archive", post(archive_project_handler))
+        .route("/api/projects/:id/unarchive", post(unarchive_project_handler))
         .route(
-            "/api/threads/:id/items",
-            post(add_thread_item_handler).delete(remove_thread_item_handler),
+            "/api/projects/:id/items",
+            post(add_project_item_handler).delete(remove_project_item_handler),
         )
-        .route("/api/threads/:id/items/reorder", put(reorder_thread_items_handler))
-        .route("/api/threads/:id/items/role", put(set_thread_item_role_handler))
-        .route("/api/threads/:id/graph", get(thread_graph_handler))
-        // Threads your server suggests after Setup (`api::thread_suggestions`).
-        // Saying yes makes the thread; the open ones come back in GET /api/setup/meet.
-        .route("/api/thread-suggestions", get(list_thread_suggestions_handler))
-        .route("/api/thread-suggestions/:id/accept", post(crate::api::thread_suggestions::accept_handler))
-        .route("/api/thread-suggestions/:id/dismiss", post(crate::api::thread_suggestions::dismiss_handler))
+        .route("/api/projects/:id/items/reorder", put(reorder_project_items_handler))
+        .route("/api/projects/:id/items/role", put(set_project_item_role_handler))
+        .route("/api/projects/:id/graph", get(project_graph_handler))
+        // Projects your server suggests after Setup (`api::project_suggestions`).
+        // Saying yes makes the project; the open ones come back in GET /api/setup/meet.
+        .route("/api/project-suggestions", get(list_project_suggestions_handler))
+        .route("/api/project-suggestions/:id/accept", post(crate::api::project_suggestions::accept_handler))
+        .route("/api/project-suggestions/:id/dismiss", post(crate::api::project_suggestions::dismiss_handler))
 }
 
 
@@ -341,16 +342,29 @@ pub async fn resolve_refs_handler(
 }
 
 // ============================================================================
-// Threads Handlers
+// Projects Handlers
 // ============================================================================
 
-/// GET /api/threads - List the threads
-pub async fn list_threads_handler(
+#[derive(Deserialize)]
+pub struct MatchSubjectQuery {
+    name: String,
+}
+
+/// GET /api/subjects/match?name= - The subjects a new project's name matches
+pub async fn match_subject_handler(
     State(state): State<AppState>,
-    axum::extract::Query(q): axum::extract::Query<ListThreadsQuery>,
+    axum::extract::Query(q): axum::extract::Query<MatchSubjectQuery>,
+) -> Response {
+    api_response(crate::api::projects::match_subject_name(state.db.pool(), &q.name).await)
+}
+
+/// GET /api/projects - List the projects
+pub async fn list_projects_handler(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ListProjectsQuery>,
 ) -> Response {
     api_response(
-        crate::api::threads::list_threads(
+        crate::api::projects::list_projects(
             state.db.pool(),
             q.include_archived.unwrap_or(false),
             q.member.as_deref(),
@@ -360,166 +374,166 @@ pub async fn list_threads_handler(
 }
 
 #[derive(Deserialize)]
-pub struct ListThreadsQuery {
-    /// `?include_archived=true` — ended threads too, for the threads page,
+pub struct ListProjectsQuery {
+    /// `?include_archived=true` — ended projects too, for the projects page,
     /// which folds them.
     pub include_archived: Option<bool>,
-    /// `?member=/page/…` — only the threads holding that url.
+    /// `?member=/page/…` — only the projects holding that url.
     pub member: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub struct EndThreadRequest {
+pub struct EndProjectRequest {
     /// `finished` or `dropped`.
-    pub outcome: Option<crate::api::threads::Outcome>,
+    pub outcome: Option<crate::api::projects::Outcome>,
 }
 
-/// POST /api/threads/:id/archive — end a thread (kept, out of the working
+/// POST /api/projects/:id/archive — end a project (kept, out of the working
 /// view). The app archives; `finished` is still accepted from older apps.
-/// Called again on an ended thread, it changes only how it ended.
+/// Called again on an ended project, it changes only how it ended.
 ///
-/// With no body the thread is archived.
-pub async fn archive_thread_handler(
+/// With no body the project is archived.
+pub async fn archive_project_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    body: Option<Json<EndThreadRequest>>,
+    body: Option<Json<EndProjectRequest>>,
 ) -> Response {
     let outcome = body
         .and_then(|Json(request)| request.outcome)
-        .unwrap_or(crate::api::threads::Outcome::Archived);
-    match crate::api::threads::archive_thread(state.db.pool(), &id, outcome).await {
-        Ok(()) => success_message("Thread ended"),
+        .unwrap_or(crate::api::projects::Outcome::Archived);
+    match crate::api::projects::archive_project(state.db.pool(), &id, outcome).await {
+        Ok(()) => success_message("Project ended"),
         Err(e) => error_response(e),
     }
 }
 
-/// POST /api/threads/:id/unarchive
-pub async fn unarchive_thread_handler(
+/// POST /api/projects/:id/unarchive
+pub async fn unarchive_project_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
-    match crate::api::threads::unarchive_thread(state.db.pool(), &id).await {
-        Ok(()) => success_message("Thread reopened"),
+    match crate::api::projects::unarchive_project(state.db.pool(), &id).await {
+        Ok(()) => success_message("Project reopened"),
         Err(e) => error_response(e),
     }
 }
 
-/// GET /api/threads/:id - Get a single thread with its members
-pub async fn get_thread_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::threads::get_thread(state.db.pool(), &id).await)
+/// GET /api/projects/:id - Get a single project with its members
+pub async fn get_project_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::projects::get_project(state.db.pool(), &id).await)
 }
 
-/// POST /api/threads - Create a thread
-pub async fn create_thread_handler(
+/// POST /api/projects - Create a project
+pub async fn create_project_handler(
     State(state): State<AppState>,
-    Json(request): Json<crate::api::threads::CreateThreadRequest>,
+    Json(request): Json<crate::api::projects::CreateProjectRequest>,
 ) -> Response {
-    match crate::api::threads::create_thread(state.db.pool(), request).await {
-        Ok(thread) => (StatusCode::CREATED, Json(thread)).into_response(),
+    match crate::api::projects::create_project(state.db.pool(), request).await {
+        Ok(project) => (StatusCode::CREATED, Json(project)).into_response(),
         Err(e) => error_response(e),
     }
 }
 
-/// PUT /api/threads/:id - Update a thread
-pub async fn update_thread_handler(
+/// PUT /api/projects/:id - Update a project
+pub async fn update_project_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<crate::api::threads::UpdateThreadRequest>,
+    Json(request): Json<crate::api::projects::UpdateProjectRequest>,
 ) -> Response {
-    api_response(crate::api::threads::update_thread(state.db.pool(), &id, request).await)
+    api_response(crate::api::projects::update_project(state.db.pool(), &id, request).await)
 }
 
-/// DELETE /api/threads/:id - Delete a thread
-pub async fn delete_thread_handler(
+/// DELETE /api/projects/:id - Delete a project
+pub async fn delete_project_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
-    match crate::api::threads::delete_thread(state.db.pool(), &id).await {
-        Ok(_) => success_message("Thread deleted"),
+    match crate::api::projects::delete_project(state.db.pool(), &id).await {
+        Ok(_) => success_message("Project deleted"),
         Err(e) => error_response(e),
     }
 }
 
-/// POST /api/threads/:id/items - Add a member URL to a thread
-pub async fn add_thread_item_handler(
+/// POST /api/projects/:id/items - Add a member URL to a project
+pub async fn add_project_item_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<crate::api::threads::AddThreadItemRequest>,
+    Json(request): Json<crate::api::projects::AddProjectItemRequest>,
 ) -> Response {
-    match crate::api::threads::add_thread_item(state.db.pool(), &id, request).await {
+    match crate::api::projects::add_project_item(state.db.pool(), &id, request).await {
         Ok(item) => (StatusCode::CREATED, Json(item)).into_response(),
         Err(e) => error_response(e),
     }
 }
 
 #[derive(Debug, Deserialize)]
-pub struct RemoveThreadItemRequest {
+pub struct RemoveProjectItemRequest {
     pub url: String,
 }
 
-/// DELETE /api/threads/:id/items - Remove a member URL from a thread
-pub async fn remove_thread_item_handler(
+/// DELETE /api/projects/:id/items - Remove a member URL from a project
+pub async fn remove_project_item_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<RemoveThreadItemRequest>,
+    Json(request): Json<RemoveProjectItemRequest>,
 ) -> Response {
-    match crate::api::threads::remove_thread_item(state.db.pool(), &id, &request.url).await {
-        Ok(_) => success_message("Item removed from thread"),
+    match crate::api::projects::remove_project_item(state.db.pool(), &id, &request.url).await {
+        Ok(_) => success_message("Item removed from project"),
         Err(e) => error_response(e),
     }
 }
 
-/// GET /api/thread-suggestions — the open suggestions the Inbox lists.
-pub async fn list_thread_suggestions_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::thread_suggestions::list_open(state.db.pool()).await)
+/// GET /api/project-suggestions — the open suggestions the Inbox lists.
+pub async fn list_project_suggestions_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::project_suggestions::list_open(state.db.pool()).await)
 }
 
-/// PUT /api/threads/reorder — put threads in the order of the supplied ids.
-pub async fn reorder_threads_handler(
+/// PUT /api/projects/reorder — put projects in the order of the supplied ids.
+pub async fn reorder_projects_handler(
     State(state): State<AppState>,
-    Json(request): Json<crate::api::threads::ReorderThreadsRequest>,
+    Json(request): Json<crate::api::projects::ReorderProjectsRequest>,
 ) -> Response {
-    match crate::api::threads::reorder_threads(state.db.pool(), &request.ids).await {
-        Ok(_) => success_message("Threads reordered"),
+    match crate::api::projects::reorder_projects(state.db.pool(), &request.ids).await {
+        Ok(_) => success_message("Projects reordered"),
         Err(e) => error_response(e),
     }
 }
 
-/// PUT /api/threads/:id/items/reorder - Reorder thread members
-pub async fn reorder_thread_items_handler(
+/// PUT /api/projects/:id/items/reorder - Reorder project members
+pub async fn reorder_project_items_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<crate::api::threads::ReorderThreadItemsRequest>,
+    Json(request): Json<crate::api::projects::ReorderProjectItemsRequest>,
 ) -> Response {
-    match crate::api::threads::reorder_thread_items(state.db.pool(), &id, request).await {
-        Ok(_) => success_message("Thread items reordered"),
+    match crate::api::projects::reorder_project_items(state.db.pool(), &id, request).await {
+        Ok(_) => success_message("Project items reordered"),
         Err(e) => error_response(e),
     }
 }
 
-/// PUT /api/threads/:id/items/role - Set a member's role
-pub async fn set_thread_item_role_handler(
+/// PUT /api/projects/:id/items/role - Set a member's role
+pub async fn set_project_item_role_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<crate::api::threads::SetThreadItemRoleRequest>,
+    Json(request): Json<crate::api::projects::SetProjectItemRoleRequest>,
 ) -> Response {
-    match crate::api::threads::set_thread_item_role(state.db.pool(), &id, request).await {
+    match crate::api::projects::set_project_item_role(state.db.pool(), &id, request).await {
         Ok(item) => Json(item).into_response(),
         Err(e) => error_response(e),
     }
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ThreadWeekQuery {
+pub struct ProjectWeekQuery {
     /// The week's first day, `YYYY-MM-DD`. Absent: the Monday of the owner's
     /// current week.
     pub start: Option<chrono::NaiveDate>,
 }
 
-/// GET /api/threads/week - Each active thread's time by day, spent and ahead
-pub async fn thread_week_handler(
+/// GET /api/projects/week - Each active project's time by day, spent and ahead
+pub async fn project_week_handler(
     State(state): State<AppState>,
-    axum::extract::Query(q): axum::extract::Query<ThreadWeekQuery>,
+    axum::extract::Query(q): axum::extract::Query<ProjectWeekQuery>,
 ) -> Response {
     use chrono::Datelike;
     let pool = state.db.pool();
@@ -530,7 +544,7 @@ pub async fn thread_week_handler(
             today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64)
         }
     };
-    api_response(crate::api::thread_week::week(pool, start).await)
+    api_response(crate::api::project_week::week(pool, start).await)
 }
 
 /// GET /api/inbox/waiting - Messages, mail and invites that wait on you
@@ -572,7 +586,7 @@ pub async fn inbox_rules_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::inbox::rules(state.db.pool()).await)
 }
 
-/// POST /api/inbox/rules - Don't bring this kind, from this person or sender, or for this thread
+/// POST /api/inbox/rules - Don't bring this kind, from this person or sender, or for this project
 pub async fn add_inbox_rule_handler(State(state): State<AppState>, Json(body): Json<crate::api::inbox::NewRule>) -> Response {
     api_response(crate::api::inbox::add_rule(state.db.pool(), body).await)
 }
@@ -589,7 +603,7 @@ pub struct NotesQuery {
     pub set_aside: bool,
 }
 
-/// GET /api/notes - What your server noticed about your tasks and threads.
+/// GET /api/notes - What your server noticed about your tasks and projects.
 /// `?set_aside=true` lists the ones set aside, to bring one back.
 pub async fn notes_handler(State(state): State<AppState>, Query(q): Query<NotesQuery>) -> Response {
     if q.set_aside {
@@ -624,12 +638,12 @@ pub async fn unmute_note_handler(State(state): State<AppState>, Path(key): Path<
     api_response(crate::api::notes::set_muted(state.db.pool(), &key, false).await)
 }
 
-/// GET /api/threads/:id/graph - Entities referenced across the members
-pub async fn thread_graph_handler(
+/// GET /api/projects/:id/graph - Entities referenced across the members
+pub async fn project_graph_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
-    match crate::api::threads::thread_graph(state.db.pool(), &id).await {
+    match crate::api::projects::project_graph(state.db.pool(), &id).await {
         Ok(graph) => Json(graph).into_response(),
         Err(e) => error_response(e),
     }
@@ -645,7 +659,7 @@ pub async fn list_lake_streams_handler(State(state): State<AppState>) -> Respons
 }
 
 // ============================================================================
-// Recently deleted — the trash for chats, pages and threads (`api::trash`)
+// Recently deleted — the trash for chats, pages and projects (`api::trash`)
 // ============================================================================
 
 /// GET /api/trash — everything in the trash, all kinds, newest deletion first.
@@ -697,7 +711,7 @@ pub async fn empty_trash_handler(State(state): State<AppState>) -> Response {
 // Visits — the frecency log behind ⌘K (`api::visits`)
 // ============================================================================
 
-/// POST /api/visits — the owner opened a chat, page, thread or skill themselves.
+/// POST /api/visits — the owner opened a chat, page, project or skill themselves.
 pub async fn record_visit_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::visits::RecordVisitRequest>,

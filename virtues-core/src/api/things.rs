@@ -1,10 +1,11 @@
 //! A thing: a noun in the person's life that is not a person, a place or an
 //! organization.
 //!
-//! The dog. The car. The boat. The house. Something happening is a thread
-//! (`crate::api::threads`), not a thing. The person names a thing and it gets
-//! an article. Threads and tasks can sit under it (`app_threads.thing_id`,
-//! `app_tasks.thing_id`), and its page lists them.
+//! The dog. The car. The boat. The house. Something happening is a project
+//! (`crate::api::projects`), not a thing. The person names a thing and it gets
+//! an article. A project links to it as a member (`app_project_items`, url
+//! `/object/<id>`), a task sits under it (`app_tasks.object_id`), and its page
+//! lists both.
 //!
 //! A thing MAY carry dates and usually will not: `started_at` is when it came
 //! into their life, and `ended_at` when it left.
@@ -66,8 +67,8 @@ pub struct ThingFields {
 const SELECT: &str = "SELECT t.id, t.title, t.summary, t.started_at, t.ended_at, \
      t.started_precision, t.ended_precision, \
      EXISTS (SELECT 1 FROM wiki_articles a \
-              WHERE a.subject_type = 'thing' AND a.subject_id = t.id) AS has_article \
-     FROM wiki_things t";
+              WHERE a.subject_type = 'object' AND a.subject_id = t.id) AS has_article \
+     FROM wiki_objects t";
 
 pub async fn list_things(pool: &PgPool) -> Result<Vec<Thing>> {
     sqlx::query_as::<_, Thing>(&format!("{SELECT} ORDER BY t.created_at DESC"))
@@ -88,7 +89,7 @@ pub async fn get_thing(pool: &PgPool, id: &str) -> Result<Thing> {
 /// A thing with its article's prose, for its page.
 pub async fn get_thing_detail(pool: &PgPool, id: &str) -> Result<ThingDetail> {
     let thing = get_thing(pool, id).await?;
-    let prose = crate::api::wiki_articles::get_article_prose(pool, "thing", id).await?;
+    let prose = crate::api::wiki_articles::get_article_prose(pool, "object", id).await?;
     Ok(ThingDetail {
         thing,
         article_updated_at: prose.as_ref().map(|p| p.updated_at),
@@ -104,7 +105,7 @@ pub async fn create_thing(pool: &PgPool, title: &str) -> Result<Thing> {
         return Err(Error::InvalidInput("a thing needs a name".into()));
     }
     let id = generate_id(THING_PREFIX, &[title, &chrono::Utc::now().to_rfc3339()]);
-    sqlx::query("INSERT INTO wiki_things (id, title) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO wiki_objects (id, title) VALUES ($1, $2)")
         .bind(&id)
         .bind(title)
         .execute(pool)
@@ -115,7 +116,7 @@ pub async fn create_thing(pool: &PgPool, title: &str) -> Result<Thing> {
 
 pub async fn update_thing(pool: &PgPool, id: &str, f: &ThingFields) -> Result<Thing> {
     sqlx::query(
-        "UPDATE wiki_things SET \
+        "UPDATE wiki_objects SET \
              title = COALESCE($2, title), \
              summary = CASE WHEN $3::text IS NULL THEN summary \
                             ELSE NULLIF(btrim($3), '') END, \
@@ -136,7 +137,7 @@ pub async fn update_thing(pool: &PgPool, id: &str, f: &ThingFields) -> Result<Th
     .execute(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update the thing: {e}")))?;
-    crate::api::wiki_articles::retitle_article(pool, "thing", id).await?;
+    crate::api::wiki_articles::retitle_article(pool, "object", id).await?;
     get_thing(pool, id).await
 }
 
@@ -151,7 +152,7 @@ pub async fn delete_thing(pool: &PgPool, id: &str) -> Result<()> {
         .await
         .map_err(|e| Error::Database(format!("Failed to remove the thing: {e}")))?;
     let page: Option<String> = sqlx::query_scalar(
-        "DELETE FROM wiki_articles WHERE subject_type = 'thing' AND subject_id = $1 \
+        "DELETE FROM wiki_articles WHERE subject_type = 'object' AND subject_id = $1 \
          RETURNING page_id",
     )
     .bind(id)
@@ -165,7 +166,19 @@ pub async fn delete_thing(pool: &PgPool, id: &str) -> Result<()> {
             .await
             .map_err(|e| Error::Database(format!("Failed to remove the page: {e}")))?;
     }
-    sqlx::query("DELETE FROM wiki_things WHERE id = $1")
+    // Projects that linked it lose the link, and the main link with it.
+    let url = format!("/object/{id}");
+    sqlx::query("DELETE FROM app_project_items WHERE url = $1")
+        .bind(&url)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to remove the object's links: {e}")))?;
+    sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE main_subject_url = $1")
+        .bind(&url)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to remove the object's links: {e}")))?;
+    sqlx::query("DELETE FROM wiki_objects WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -192,7 +205,7 @@ pub async fn start_article(pool: &PgPool, id: &str) -> Result<String> {
         .clone()
         .unwrap_or_else(|| "Nothing written yet.".to_string());
     let created =
-        crate::api::wiki_articles::create_article(pool, "thing", id, &thing.title, &opening)
+        crate::api::wiki_articles::create_article(pool, "object", id, &thing.title, &opening)
             .await?;
     // `machine_text` stays NULL: the editor wrote none of this, and claiming
     // it would let the next pass treat the person's own summary as its own
@@ -344,7 +357,7 @@ mod tests {
         delete_thing(&pool, &t.id).await.unwrap();
         assert!(get_thing(&pool, &t.id).await.is_err());
         let articles: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM wiki_articles WHERE subject_type = 'thing'")
+            sqlx::query_scalar("SELECT count(*) FROM wiki_articles WHERE subject_type = 'object'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -361,26 +374,29 @@ mod tests {
     #[sqlx::test]
     async fn what_sat_under_a_removed_thing_stays(pool: PgPool) {
         let t = create_thing(&pool, "The house").await.unwrap();
-        sqlx::query("INSERT INTO app_threads (id, name, thing_id) VALUES ('nb_t', 'Repaint the hallway', $1)")
-            .bind(&t.id)
+        let url = format!("/object/{}", t.id);
+        sqlx::query("INSERT INTO app_projects (id, name, main_subject_url) VALUES ('nb_t', 'Repaint the hallway', $1)")
+            .bind(&url)
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_t', $1)").bind(&url).execute(&pool).await.unwrap();
         sqlx::query(
-            "INSERT INTO app_tasks (id, title, origin, thing_id) VALUES ('task_t', 'Change the furnace filter', 'owner', $1)",
+            "INSERT INTO app_tasks (id, title, origin, object_id) VALUES ('task_t', 'Change the furnace filter', 'owner', $1)",
         )
         .bind(&t.id)
         .execute(&pool)
         .await
         .unwrap();
         delete_thing(&pool, &t.id).await.unwrap();
-        let left: (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT (SELECT thing_id FROM app_threads WHERE id = 'nb_t'), \
-                    (SELECT thing_id FROM app_tasks WHERE id = 'task_t')",
+        let left: (Option<String>, Option<String>, i64) = sqlx::query_as(
+            "SELECT (SELECT main_subject_url FROM app_projects WHERE id = 'nb_t'), \
+                    (SELECT object_id FROM app_tasks WHERE id = 'task_t'), \
+                    (SELECT count(*) FROM app_project_items WHERE project_id = 'nb_t')",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(left, (None, None));
+        assert_eq!(left, (None, None, 0));
     }
 }

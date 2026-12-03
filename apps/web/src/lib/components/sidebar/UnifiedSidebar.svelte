@@ -96,10 +96,10 @@
 				run: handleNewTask,
 			},
 			{
-				// T reopens a closed tab, so a thread takes H.
-				id: "thread.new",
+				// T reopens a closed tab, so a project takes H.
+				id: "project.new",
 				keys: "mod+shift+h",
-				label: "New thread",
+				label: "New project",
 				group: "Create",
 				run: () => newProject((route, label) => windowShellStore.openTabFromRoute(route, { label })),
 			},
@@ -245,7 +245,7 @@
 	// It is fixed to the window rather than to the aside, which starts below
 	// the header and clips. Open, it runs to the window's bottom air, as the
 	// panes do. Closed, it narrows to the rail and ends just under its last
-	// glyph (the doors, then the threads), so the rail rests on the painting as
+	// glyph (the doors, then the projects), so the rail rests on the painting as
 	// an object rather than a bar. Both sizes ease on the sidebar's clock,
 	// so the glass and the words move together.
 	//
@@ -257,11 +257,11 @@
 	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
 	/** Air below the rail's last glyph: Settings' row inset. */
 	const RAIL_END_PX = 4;
-	/** Air between the last thread and Settings, with a short rule in it. */
+	/** Air between the last project and Settings, with a short rule in it. */
 	const RAIL_SETTINGS_GAP_PX = 16;
 	/** A rail row: a 32px square. */
 	const RAIL_ROW_PX = RAIL_GLASS_PX - 8;
-	/** Where the rail's rows end (the doors, then the threads), in px from
+	/** Where the rail's rows end (the doors, then the projects), in px from
 	 *  the window's top. Settings stands below them, inside the rail. */
 	let railContentEnd = $state(0);
 	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
@@ -272,11 +272,11 @@
 	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
 	function measureRail() {
 		const column = columnEl;
-		const end = column?.querySelector(".threads-zone") ?? column?.querySelector(".panel-doors");
+		const end = column?.querySelector(".projects-zone") ?? column?.querySelector(".panel-doors");
 		if (!end) return;
 		// In the rail a group's label takes no room (.railed .group-head),
 		// and while the sidebar opens or closes it is partway there, so the
-		// threads below it are moving. Leaving out whatever height it has now
+		// projects below it are moving. Leaving out whatever height it has now
 		// gives the rail's end in its closed layout at every moment, so the
 		// glass's target holds still for the whole close instead of moving on
 		// every frame.
@@ -304,12 +304,12 @@
 		const measure = () => {
 			if (!sidebarMoving) measureRail();
 		};
-		// The doors and the threads change size as they fold, and the threads
-		// mount and unmount with the first and last active thread.
+		// The doors and the projects change size as they fold, and the projects
+		// mount and unmount with the first and last active project.
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			column.querySelectorAll(".panel-doors, .threads-zone").forEach((el) => sizes.observe(el));
+			column.querySelectorAll(".panel-doors, .projects-zone").forEach((el) => sizes.observe(el));
 		};
 		const parts = new MutationObserver(() => {
 			watch();
@@ -323,7 +323,7 @@
 			parts.disconnect();
 		};
 	});
-	// The rows load after the window opens, and the threads after them, so
+	// The rows load after the window opens, and the projects after them, so
 	// the rail cannot know its height at first. Until it has measured its
 	// rows it is not shown, and until the window has settled it takes each
 	// new size at once, so it never opens full height and then shrinks.
@@ -494,7 +494,7 @@
 	// ── Moving through the column by keyboard ─────────────────────────────
 	// Up and Down step through the rows and group heads, Home and End go to
 	// the first and last. Tab still moves on to the next control as usual.
-	// Alt-arrows move a door or a thread, so only bare arrows count.
+	// Alt-arrows move a door or a project, so only bare arrows count.
 	const NAV_ROWS = ".panel-row:not(.panel-empty), .group-toggle";
 
 	function onColumnKey(e: KeyboardEvent) {
@@ -575,7 +575,7 @@
 	</div>
 
 	<!-- Settings is the sidebar's last row. Open, it stands at the window's
-	     bottom left; closed, it rises to stand under the threads, the rail's
+	     bottom left; closed, it rises to stand under the projects, the rail's
 	     last group, inside the rail's glass. It is fixed to the window, like
 	     the glass, and its bottom edge eases between the two places. The
 	     window's air caps it, as max-height caps the glass. -->
@@ -837,12 +837,12 @@
 		pointer-events: none;
 	}
 
-	/* In the rail a thread is its tile: what is in it stays out of the way. */
-	.railed :global(:is(.thread-kids, .thread-chev)) {
+	/* In the rail a project is its tile: what is in it stays out of the way. */
+	.railed :global(:is(.project-kids, .project-chev)) {
 		display: none;
 	}
 
-	/* A group's label takes no room in the rail, so the threads stand the
+	/* A group's label takes no room in the rail, so the projects stand the
 	   same 16px below the doors as the doors stand below the ∴. Closing,
 	   the label goes first and its space closes after it; opening, the
 	   space opens at once, ready for the label. */
@@ -886,25 +886,6 @@
 
 	.sidebar-glass.unmeasured {
 		opacity: 0;
-	}
-
-	/* Light's sidebar glass (themes.css, --sidebar-glass-*), in place of
-	   the app's. Dark keeps the app's glass. None and reduced transparency
-	   keep their plain surface. */
-	:global(:root:not([data-theme="asgard"])) .sidebar-glass {
-		--lq-sheen: var(--sidebar-glass-sheen);
-		--lq-specular: none;
-		--lq-rim: var(--sidebar-glass-rim);
-		--lq-lift: var(--sidebar-glass-lift);
-	}
-
-	@media not (prefers-reduced-transparency: reduce) {
-		:global(:root:not([data-theme="asgard"]):not([data-glass="none"])) .sidebar-glass {
-			--lq-fill: linear-gradient(
-				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent),
-				color-mix(in srgb, var(--color-surface) max(0%, 100% - var(--sidebar-glass-see) * var(--lq-see)), transparent));
-			--lq-filter: var(--sidebar-glass-filter);
-		}
 	}
 
 	.sidebar-column {
@@ -953,7 +934,7 @@
 	}
 
 	/* The short rule above Settings in the rail, in the middle of the 16px
-	   between it and the last thread. */
+	   between it and the last project. */
 	.sidebar-settings::before {
 		content: "";
 		position: absolute;

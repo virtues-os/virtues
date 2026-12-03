@@ -5,7 +5,7 @@
  *
  * Derived from the route and the sidebar's own lists (`sidebar/modes.ts`),
  * so a page is placed where the sidebar puts it. A view that knows more,
- * such as the thread a chat is filed in, publishes its own path with
+ * such as the project a chat is filed in, publishes its own path with
  * `paneActions.setCrumbs`.
  *
  * The parents show only when asked for: clicking the page's name opens
@@ -27,9 +27,9 @@ export interface Crumb {
 
 export type CrumbMenu = { kind: 'choices'; items: () => ContextMenuItem[] };
 
-export const threadsCrumb = (): Crumb => ({ label: 'Threads', route: '/threads' });
+export const projectsCrumb = (): Crumb => ({ label: 'Projects', route: '/projects' });
 
-export const threadCrumb = (id: string, name: string): Crumb => ({ label: name, route: `/thread/${id}` });
+export const projectCrumb = (id: string, name: string): Crumb => ({ label: name, route: `/project/${id}` });
 
 export const wikiCrumb = (): Crumb => ({ label: 'Wiki', route: '/wiki' });
 
@@ -46,7 +46,7 @@ export interface CrumbPath {
 const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page' }, glyph: 'pages' },
 	{ prefixes: ['/tasks', '/task'], root: { label: 'Tasks', route: '/tasks' }, glyph: 'tasks' },
-	{ prefixes: ['/threads', '/thread', '/insight'], root: threadsCrumb(), glyph: 'projects' },
+	{ prefixes: ['/projects', '/project', '/insight'], root: projectsCrumb(), glyph: 'projects' },
 	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites' }, glyph: 'skills' },
 ];
 
@@ -55,7 +55,7 @@ const WIKI_ENTITY_ROWS: Record<string, string> = {
 	person: '/wiki/people',
 	place: '/wiki/places',
 	org: '/wiki/orgs',
-	thing: '/wiki/things',
+	object: '/wiki/things',
 	day: '/wiki/days',
 	year: '/wiki/years',
 };

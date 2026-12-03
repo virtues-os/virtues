@@ -2,10 +2,10 @@
  * Captures from the phone's drawer: a note, a photo or a file put into the
  * Inbox to be dealt with later.
  *
- * A capture is a task of the owner's, in no thread, due today, titled
+ * A capture is a task of the owner's, in no project, due today, titled
  * "Inboxed: …", so it lands at the top of the Inbox's Today. A photo or a
  * file is stored first, in Storage's Inbox folder, and the task's notes link
- * to it. Filing it later is moving the task into a thread, or closing it.
+ * to it. Filing it later is moving the task into a project, or closing it.
  */
 import { createTask, uploadDriveFile } from '$lib/api/client';
 

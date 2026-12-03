@@ -1,11 +1,12 @@
 //! Conversations (message, email and AI chat): the conversation page, its
-//! rename, the "Part of" line on a member, and a person's conversations
+//! rename, the "Part of" line on a member, and a subject's conversations
+//! with the links your server made to what they are about
 //! (`api::conversations`). Runs of browsing open here too (`api::browsing`).
 
 use axum::{
     extract::{Path, Query, State},
     response::Response,
-    routing::get,
+    routing::{delete, get},
     Json, Router,
 };
 use chrono::{DateTime, Utc};
@@ -19,7 +20,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/conversations/:id", get(get_handler).patch(rename_handler))
         .route("/api/conversations/of/:id", get(part_of_handler))
-        .route("/api/wiki/person/:id/conversations", get(for_person_handler))
+        .route("/api/wiki/person/:id/conversations", get(for_subject_handler))
+        .route("/api/wiki/place/:id/conversations", get(for_subject_handler))
+        .route("/api/wiki/organization/:id/conversations", get(for_subject_handler))
+        .route("/api/wiki/object/:id/conversations", get(for_subject_handler))
+        .route("/api/conversations/:id/about/:subject", delete(remove_about_handler))
         .route("/api/browsing/:id", get(get_browsing_handler).patch(rename_browsing_handler))
 }
 
@@ -76,14 +81,24 @@ struct Page {
     limit: Option<i64>,
 }
 
-/// GET /api/wiki/person/:id/conversations — their conversations, newest
-/// first; `before` pages back.
-async fn for_person_handler(
+/// GET /api/wiki/{person,place,organization,object}/:id/conversations — the
+/// subject's conversations, newest first, each with the reason when your
+/// server linked it as being about them; `before` pages back.
+async fn for_subject_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(page): Query<Page>,
 ) -> Response {
     api_response(
-        crate::api::conversations::for_person(state.db.pool(), &id, page.before, page.limit.unwrap_or(20)).await,
+        crate::api::conversations::for_subject(state.db.pool(), &id, page.before, page.limit.unwrap_or(20)).await,
     )
+}
+
+/// DELETE /api/conversations/:id/about/:subject — remove your server's link
+/// from the conversation to that subject, for good.
+async fn remove_about_handler(
+    State(state): State<AppState>,
+    Path((id, subject)): Path<(String, String)>,
+) -> Response {
+    api_response(crate::api::conversations::remove_about(state.db.pool(), &id, &subject).await)
 }

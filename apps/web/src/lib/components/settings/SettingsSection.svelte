@@ -7,7 +7,7 @@
 	 * form opens a page of its own from a row (LinkRow).
 	 *
 	 * Arriving from a search result, Edit first or Changed lately, the page
-	 * scrolls to that setting's row and lights it once (`settings/focus`).
+	 * scrolls to that setting's row once (`settings/focus`).
 	 */
 	import { onMount } from 'svelte';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
@@ -34,7 +34,7 @@
 	import { getAccent, getThemeChoice, setTheme, type Accent, type ThemeChoice } from '$lib/utils/theme';
 	import { SECTIONS, findSetting, titleOf, type SectionId } from '$lib/settings';
 	import { openSettingsPage } from '$lib/settings/focus';
-	import { lightPendingSetting } from '$lib/settings/light';
+	import { scrollToPendingSetting } from '$lib/settings/scroll';
 
 	let { section: id }: { section: SectionId } = $props();
 
@@ -96,7 +96,7 @@
 
 	onMount(() => {
 		void loadAssistant();
-		return lightPendingSetting();
+		return scrollToPendingSetting();
 	});
 </script>
 

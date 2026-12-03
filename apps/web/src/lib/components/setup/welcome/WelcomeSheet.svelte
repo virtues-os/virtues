@@ -8,8 +8,8 @@
 	  - Insights: nights after a morning walk against other nights, and the
 	    three short nights that began a hard week.
 	  - Days: the day as a timeline beside its written page.
-	  - Threads: the threads the person keeps, by week, and what the server
-	    caught that is on no thread.
+	  - Projects: the projects the person keeps, by week, and what the server
+	    caught that is on no project.
 	  - Numbers: ninety days of resting heart rate with life pinned to it,
 	    and six measures against their usual range.
 	  - Ownership: the sheet goes dark and every piece gathers into the ∴.
@@ -48,7 +48,7 @@
 		MARK_CENTER,
 		sparks,
 		strip,
-		threads,
+		projects,
 		tiles,
 		weeks,
 		type PieceId,
@@ -135,7 +135,7 @@
 			'An example insight: on mornings Nick walks before nine, he sleeps about forty minutes longer, shown night by night.',
 		days: 'An example day page: the day as a timeline beside a written account of it and a photo from dinner.',
 		threads:
-			'Example threads by week with what is next on each, and things Virtues caught that are on no thread.',
+			'Example projects by week with what is next on each, and things Virtues caught that are on no project.',
 		numbers: 'Ninety days of example resting heart rate against its usual range, and six other measures.',
 		ownership: `The pieces gather into the Virtues mark. ${OWNED.join(' ')} Yours to keep, move, or delete.`,
 	};
@@ -311,12 +311,12 @@
 				</div>
 			{:else if pick === 'threads'}
 				<div class="layer">
-					<span class="t13 quiet rise4" style="left: 40px; top: 40px" style:--d=".05s">Threads, by week</span>
+					<span class="t13 quiet rise4" style="left: 40px; top: 40px" style:--d=".05s">Projects, by week</span>
 					<svg aria-hidden="true" width="672" height="720" viewBox="0 0 672 720" class="abs">
 						{#each weeks as w (w.label)}
 							<text x={w.x} y="56" class="t12 week fade3" text-anchor="middle" style:--d={s(w.d)}>{w.label}</text>
 						{/each}
-						{#each threads as th (th.name)}
+						{#each projects as th (th.name)}
 							<line x1={th.x1} y1={th.y} x2={th.x2} y2={th.y} class="span draw7" style:--d={s(th.d)} />
 							{#each th.dots as p, i (i)}
 								<circle cx={p.x} cy={th.y} r="3.5" class="ink-fill fade25" style:--d={s(p.d)} />
@@ -329,8 +329,8 @@
 							{/if}
 						{/each}
 					</svg>
-					{#each threads as th (th.name)}
-						<div class="thread rise4" style:top="{th.top}px" style:--d={s(th.d)}>
+					{#each projects as th (th.name)}
+						<div class="project rise4" style:top="{th.top}px" style:--d={s(th.d)}>
 							<span class="serif t18">{th.name}</span>
 							<span class="t13 quiet">Next · {th.next}</span>
 						</div>
@@ -740,7 +740,7 @@
 		stroke-width: 1;
 	}
 
-	/* Threads. */
+	/* Projects. */
 	.week {
 		fill: var(--color-foreground-subtle);
 	}
@@ -749,7 +749,7 @@
 		stroke-width: 1;
 		stroke-dasharray: 1200;
 	}
-	.thread {
+	.project {
 		position: absolute;
 		left: 40px;
 		width: 256px;

@@ -1,7 +1,7 @@
 /**
  * Notes from `GET /api/notes`: what your server noticed about your tasks and
- * threads. The Threads door's Insights view lists them, a preview shows the
- * ones about its thread or task, rows carry a mark, and home's notes line
+ * projects. The Projects door's Insights view lists them, a preview shows the
+ * ones about its project or task, rows carry a mark, and home's notes line
  * shows them in turn. A view that shows notes calls `start` while it is
  * mounted; the list reloads every minute while anything is watching.
  */
@@ -53,7 +53,7 @@ class NotesStore {
 		}
 	}
 
-	/** The notes about a route (`/thread/…`, `/task/…`). */
+	/** The notes about a route (`/project/…`, `/task/…`). */
 	about(url: string): Note[] {
 		return this.items.filter((n) => n.subjects.includes(url));
 	}

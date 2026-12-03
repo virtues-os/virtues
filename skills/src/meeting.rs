@@ -3,7 +3,7 @@
 //!
 //! Each vendor skill turns its API's answer into a [`Meeting`], and
 //! [`write_meetings`] stores one row per meeting. The row is marked
-//! `source_table = 'meeting'` ([`virtues::transcript::MEETING_TABLE`]), so
+//! `source_table = 'meeting'` ([`virtues_helpers::transcript::MEETING_TABLE`]), so
 //! readers that measure this server's own recorded audio leave it out.
 //!
 //! The module also holds what the three skills share around the writer: the
@@ -17,7 +17,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
-use virtues::transcript::MEETING_TABLE;
+use virtues_helpers::transcript::MEETING_TABLE;
 use virtues_helpers::dedup::{build_batch_upsert_changed_query, dedup_refs_keep_last, BATCH_SIZE};
 use virtues_helpers::SkillInput;
 

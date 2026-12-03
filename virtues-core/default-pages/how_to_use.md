@@ -1,7 +1,7 @@
 <!--
   DRAFT, awaiting the owner. He named this page; these sections were
   written from the web app's code (lib/stores/sidebarDoors.svelte.ts,
-  lib/utils/newActions.ts, tabs/views/InboxView.svelte and ThreadsView.svelte,
+  lib/utils/newActions.ts, tabs/views/InboxView.svelte and ProjectsView.svelte,
   lib/inbox/items.ts, sources/SourcesPage.svelte, lib/settings/index.ts) for
   him to rewrite or replace. A server makes this page once and never
   rewrites it, so every label here has to match the app in the release that
@@ -16,7 +16,7 @@ This page shows where things are in Virtues and what each place is for. It is yo
 
 ## Getting around
 
-The sidebar on the left is how you get around. Near its top are Create, Inbox, Pages and Wiki. Under them, Pinned holds anything you pin, and Recent lists the chats, pages and threads you opened or changed last. Settings is at the foot of the sidebar.
+The sidebar on the left is how you get around. Near its top are Create, Inbox, Pages and Wiki. Under them, Pinned holds anything you pin, and Recent lists the chats, pages and projects you opened or changed last. Settings is at the foot of the sidebar.
 
 Everything you open gets a tab. The + at the end of your tabs makes something new, and it also opens Today and Yesterday.
 
@@ -30,17 +30,17 @@ Type @ in the message box to add a page or another thing you have to the chat.
 
 A temporary chat, from Create and then New temporary chat, isn't saved, and your assistant won't remember it. Closing its tab ends it.
 
-## Your threads
+## Your projects
 
-A thread is something you're in the middle of, like planning a trip or looking for a new apartment. It holds the tasks, chats, pages and files that belong to it. To start one, choose Create, then New thread.
+A project is something you're in the middle of, like planning a trip or looking for a new apartment. It holds the tasks, chats, pages and files that belong to it. To start one, choose Create, then New project.
 
-A thread's page shows its brief, which says what the thread is for. Your assistant follows the brief in every chat in that thread. The page also lists its open tasks and draws a line from the day you started it, through what you added and finished, to what is planned. Drop a chat, a page or a file on a thread's page to add it.
+A project's page shows its brief, which says what the project is for. Your assistant follows the brief in every chat in that project. The page also lists its open tasks and draws a line from the day you started it, through what you added and finished, to what is planned. Drop a chat, a page or a file on a project's page to add it.
 
-To see every thread, choose Threads in the bar at the top of any thread's page. Active lists the threads you're following now, Passive lists the ones you keep out of the way, and Archived lists the ones you put away.
+To see every project, choose Projects in the bar at the top of any project's page. Active lists the projects you're following now, Passive lists the ones you keep out of the way, and Archived lists the ones you put away.
 
 ## Your Inbox
 
-The Inbox collects what asks something of you. Its list starts with Today. After that come Questions your server has for you, Insights it noticed about your tasks and threads, what comes This week and Later, and anything Your server needs from you. Choose an item to see it in full beside the list.
+The Inbox collects what asks something of you. Its list starts with Today. After that come Questions your server has for you, Insights it noticed about your tasks and projects, what comes This week and Later, and anything Your server needs from you. Choose an item to see it in full beside the list.
 
 The menu at the top of the list switches to other views of the same things, such as Calendar, or Map, which draws today as a route. If an insight isn't useful right now, choose Not now.
 
@@ -54,7 +54,7 @@ The Wiki also has pages for the people, places, organizations and things in your
 
 ## Pages
 
-Pages are documents you write. To make one, choose Create, then New page, or press ⌘⇧N. Pages lists every page you have, grouped by the thread each one is in. Your assistant can also write a page or edit one when you ask it to.
+Pages are documents you write. To make one, choose Create, then New page, or press ⌘⇧N. Pages lists every page you have, grouped by the project each one is in. Your assistant can also write a page or edit one when you ask it to.
 
 ## Connect more of your life
 

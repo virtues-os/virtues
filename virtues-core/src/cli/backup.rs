@@ -346,14 +346,14 @@ fn read_distro() -> Option<String> {
 /// and never written here.
 ///
 /// `VIRTUES_BACKUP_RECIPIENT`, then `backup-recipient` under the state root,
-/// then, in a debug build without one, `.backup-recipient` in the checkout
-/// (gitignored alongside `.skill-state`). Same precedence as
+/// then, in a debug build without one, `data/backup-recipient` in the
+/// checkout. Same precedence as
 /// `storage::lake::lake_root` (`paths::state_path`), and for the same reason:
 /// a hardcoded box path makes the command unusable anywhere else. `/var/lib`
 /// is root-owned, so a dev machine cannot even create the directory, and
 /// `virtues backup --output /tmp/x` would fail outright.
 pub(crate) fn recipient_path() -> PathBuf {
-    crate::paths::state_path("VIRTUES_BACKUP_RECIPIENT", "backup-recipient", "../.backup-recipient")
+    crate::paths::state_path("VIRTUES_BACKUP_RECIPIENT", "backup-recipient")
 }
 
 /// Load the recipient every backup encrypts to. Never mints — see `init_key`.
@@ -834,9 +834,12 @@ fn stream_archive_inner(
 /// directory of their own. On Linux it is the shared `/tmp`, so the name
 /// carries the uid, and [`Stage::create_in`] refuses a folder there that
 /// another user made.
+///
+/// A test build skips the data dir even when one exists
+/// (`paths::uses_installed`), and so takes the temporary directory.
 pub(crate) fn staging_root() -> PathBuf {
     let data_dir = crate::paths::data_dir();
-    if data_dir.is_dir() {
+    if crate::paths::uses_installed(&data_dir) {
         return data_dir.join("staging");
     }
     #[cfg(target_os = "linux")]

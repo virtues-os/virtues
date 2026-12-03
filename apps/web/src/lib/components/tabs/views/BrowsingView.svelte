@@ -159,7 +159,7 @@
 				<dt>In</dt>
 				<dd>
 					{#each b.threads as t, i (t.id)}
-						<a class="link" href={`/thread/${t.id}`} onclick={(e) => open(e, `/thread/${t.id}`, t.name)}>{t.name}</a
+						<a class="link" href={`/project/${t.id}`} onclick={(e) => open(e, `/project/${t.id}`, t.name)}>{t.name}</a
 						>{#if i < b.threads.length - 1}<span class="sep">,</span>{/if}
 					{/each}
 				</dd>

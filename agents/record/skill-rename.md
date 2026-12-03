@@ -9,7 +9,7 @@ The words people see had changed on 2026-11-21; this record covers the code's
 word. The shape a skill has now is in
 [build/skill-shape.md](../build/skill-shape.md). The audit that listed
 everything the old word reached is
-[applet-name-dependencies.md](applet-name-dependencies.md).
+`applet-name-dependencies.md` (removed 2026-12-01, in git history).
 
 ## What was decided first
 

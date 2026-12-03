@@ -60,6 +60,8 @@ class ContextMenuStore {
 	// Anchor-based positioning (for Floating UI)
 	anchor = $state<ContextMenuAnchor | null>(null);
 	placement = $state<ContextMenuPlacement>('bottom-start');
+	/** The menu is at least as wide as its anchor, so it reads as the anchor's own. */
+	fitAnchor = $state(false);
 
 	// Keyboard navigation state
 	focusedIndex = $state(-1);
@@ -77,18 +79,20 @@ class ContextMenuStore {
 	show(
 		pos: ContextMenuPosition,
 		items: ContextMenuItem[],
-		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement }
+		options?: { anchor?: ContextMenuAnchor; placement?: ContextMenuPlacement; fitAnchor?: boolean; focusFirst?: boolean }
 	) {
 		// Store anchor for Floating UI positioning in the provider
 		this.anchor = options?.anchor ?? null;
 		this.placement = options?.placement ?? 'bottom-start';
+		this.fitAnchor = !!options?.fitAnchor && !!options.anchor;
 
 		// Use fallback position adjustment if no anchor provided
 		const adjustedPos = this.anchor ? pos : this.adjustPosition(pos);
 
 		this.position = adjustedPos;
 		this.items = items;
-		this.focusedIndex = -1;
+		// Opened on its first row, Enter takes it: New, then Enter, is a chat.
+		this.focusedIndex = options?.focusFirst ? 0 : -1;
 		this.openSubmenuId = null;
 		this.loadingItemId = null;
 		this.visible = true;
@@ -104,6 +108,7 @@ class ContextMenuStore {
 		this.openSubmenuId = null;
 		this.loadingItemId = null;
 		this.anchor = null;
+		this.fitAnchor = false;
 	}
 
 	/**

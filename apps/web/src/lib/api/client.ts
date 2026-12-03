@@ -254,9 +254,9 @@ export function apiSend<T>(method: string, path: string, jsonBody?: unknown): Pr
  * process on a paired Mac reaches the box as that Mac through the app's
  * loopback port, and only the app holds the device's key: revealing a password
  * or a key, adding a device or minting a pair code, changing the AI key or auto
- * top-up, the terminal, and an admin turn with the Allow on its commands. {@link apiSendProven} and {@link requestProven} call the
- * ordinary routes; the terminal socket and the chat stream take
- * {@link ownerProof} and {@link ownerProofHeaders} directly.
+ * top-up, and the terminal. {@link apiSendProven} and {@link requestProven}
+ * call the ordinary routes; the terminal socket takes {@link ownerProof}
+ * directly.
  *
  * The box issues a one-time nonce, and the app signs it with the method and
  * path (`plugin:reach|owner_proof_sign`); the key never reaches this page.
@@ -297,7 +297,7 @@ export async function ownerProof(method: string, path: string): Promise<string |
  * The owner proof header for `method` on `path` under `/api`, or none where
  * {@link ownerProof} returns none.
  */
-export async function ownerProofHeaders(method: string, path: string): Promise<Record<string, string>> {
+async function ownerProofHeaders(method: string, path: string): Promise<Record<string, string>> {
 	const proof = await ownerProof(method, `${API_BASE}${path}`);
 	return proof ? { 'X-Virtues-Owner-Proof': proof } : {};
 }
@@ -681,7 +681,7 @@ export function applyUpdate(): Promise<ApplyUpdateResponse> {
 export interface Pin {
 	id: string;
 	url: string;
-	/** `chat`, `page`, `thread`, a wiki kind, `web`, or `route`. */
+	/** `chat`, `page`, `project`, a wiki kind, `web`, or `route`. */
 	kind?: string;
 	/** The thing's name now. */
 	title?: string;
@@ -1165,7 +1165,7 @@ export interface AttentionItem {
 	route: string;
 }
 
-/** What your server noticed about your tasks and threads (`api/notes.rs`).
+/** What your server noticed about your tasks and projects (`api/notes.rs`).
  *  Worked out on each read, so a note goes once its condition clears. */
 export interface Note {
 	key: string;
@@ -1175,7 +1175,7 @@ export interface Note {
 	text: string;
 	/** The note in a few words, for a row in a list. An older server sends none. */
 	title?: string;
-	/** What it is about (`/thread/…`, `/task/…`); the first is the one it is listed under. */
+	/** What it is about (`/project/…`, `/task/…`); the first is the one it is listed under. */
 	subjects: string[];
 	/** The first subject's name. */
 	about: string;
@@ -1188,16 +1188,16 @@ export interface Note {
 	until: string;
 }
 
-/** A calendar entry a note rests on, with the thread it is filed in. */
+/** A calendar entry a note rests on, with the project it is filed in. */
 export interface NoteEvent {
 	id: string;
 	title: string;
 	started_at: string;
 	ended_at: string;
-	thread_id: string;
-	thread_name: string;
-	thread_icon: string | null;
-	thread_color: string | null;
+	project_id: string;
+	project_name: string;
+	project_icon: string | null;
+	project_color: string | null;
 }
 
 /** One note and what it rests on, for its page (`GET /api/notes/:key`). */
@@ -1210,7 +1210,7 @@ export interface NoteDetail extends Note {
 	/** How it was found. */
 	found_by: string;
 	events: NoteEvent[];
-	task: { id: string; title: string; due_on: string; thread_id: string; thread_name: string } | null;
+	task: { id: string; title: string; due_on: string; project_id: string; project_name: string } | null;
 	/** What acting on it would change, under a heading ("If you move it"). */
 	remedy_title: string;
 	remedy: string;
@@ -1218,7 +1218,7 @@ export interface NoteDetail extends Note {
 	raised_at: string | null;
 	/** What happened to it, oldest first. */
 	history: { kind: 'raised' | 'set_aside' | 'brought_back'; occurred_at: string }[];
-	/** "Fewer like this" is on for its kind and threads. */
+	/** "Fewer like this" is on for its kind and projects. */
 	is_muted: boolean;
 	/** The "Fewer like this" choice, in words. */
 	mute_label: string;
@@ -1245,7 +1245,7 @@ export function restoreNote(key: string): Promise<void> {
 	return apiSend<void>('DELETE', `/notes/${encodeURIComponent(key)}/dismiss`);
 }
 
-/** Fewer like this: stop raising this kind of note for its threads, or start again. */
+/** Fewer like this: stop raising this kind of note for its projects, or start again. */
 export function setNoteMuted(key: string, muted: boolean): Promise<void> {
 	return apiSend<void>(muted ? 'POST' : 'DELETE', `/notes/${encodeURIComponent(key)}/mute`);
 }
@@ -1275,8 +1275,8 @@ export interface Waiting {
 	title: string;
 	/** When the last message arrived, or when the event starts. */
 	occurred_at: string;
-	/** The active thread the person is linked to. */
-	thread_id: string | null;
+	/** The active project the person is linked to. */
+	project_id: string | null;
 	/** Why it is here, in one sentence. */
 	why: string;
 	/** Here only because you asked to bring mail from its sender. */
@@ -1312,14 +1312,14 @@ export function unmarkWaiting(key: string): Promise<void> {
 
 /**
  * What you told your Inbox: don't bring this kind of item, from this person
- * or sender, or for this thread. With none of the three it covers the kind.
+ * or sender, or for this project. With none of the three it covers the kind.
  */
 export interface InboxRule {
 	id: string;
 	kind: Waiting['kind'];
 	person_id: string | null;
 	sender: string | null;
-	thread_id: string | null;
+	project_id: string | null;
 	/** Bring this person's mail, rather than keep it out. Mail only, from one person or sender. */
 	bring: boolean;
 	/** "Don't bring messages from Maya", "Bring mail from David Okafor". */
@@ -1327,7 +1327,7 @@ export interface InboxRule {
 	created_at: string;
 }
 
-export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'thread_id' | 'bring'>>;
+export type NewInboxRule = Pick<InboxRule, 'kind'> & Partial<Pick<InboxRule, 'person_id' | 'sender' | 'project_id' | 'bring'>>;
 
 export function getInboxRules(): Promise<InboxRule[]> {
 	return apiGet<InboxRule[]>('/inbox/rules');
@@ -2021,7 +2021,7 @@ export async function purgeDriveFile(fileId: string): Promise<void> {
 // Recently deleted — chats, pages and projects (`api::trash` on the box)
 // ============================================================================
 
-export type TrashKind = 'chat' | 'page' | 'thread';
+export type TrashKind = 'chat' | 'page' | 'project';
 
 export interface TrashItem {
 	kind: TrashKind;
@@ -2057,7 +2057,7 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'thread' | 'skill';
+export type VisitKind = 'chat' | 'page' | 'project' | 'skill';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -2282,7 +2282,7 @@ export function deleteChat(chatId: string): Promise<{ deleted: boolean }> {
 // and takes more than one step. It ends finished or archived, and can sit under
 // a thing. It gathers entities, chats, and pages as URL-native members and
 // carries an icon, a color and a brief (`instructions`).
-// A chat lives in at most one thread (see `updateChat`'s `threadId`).
+// A chat lives in at most one project (see `updateChat`'s `threadId`).
 // =============================================================================
 
 /** Core Project row (no counts). Returned by create/update. */
@@ -2294,22 +2294,19 @@ export interface Project {
 	/** A cover picture's url, as a page has. Absent from a box below API 7. */
 	cover_url?: string | null;
 	instructions: string | null;
-	/** What the thread aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
+	/** What the project aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
 	target_on?: string | null;
 	/** Which span `target_on` starts. Set whenever `target_on` is. */
-	target_span?: ThreadTargetSpan | null;
-	/** What the thread is mainly about: a person, place, organization or thing, as its ref url. Absent from a box below API 11. */
+	target_span?: ProjectTargetSpan | null;
+	/** The main link: the subject the project is mainly about, as its ref url. It is the one you chose, or else the first subject linked; absent on a project with no links. Absent from a server below API 11. */
 	main_subject_url?: string | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 10). Absent from a box below API 6; read it through `threadState`. */
-	state?: ThreadState;
-	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
+	/** `backlog`, `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 13). Absent from a box below API 6; read it through `projectState`. */
+	state?: ProjectState;
+	/** How it ended, set with `archived_at`. Sent for older apps; read `projectState` instead. */
 	outcome?: 'finished' | 'dropped' | null;
-	/** The thing it sits under and that thing's name. Absent from a box older than the fields. */
-	thing_id?: string | null;
-	thing_title?: string | null;
 	/** Where it stands, in one to three sentences, and when that was written. */
 	current_status?: string | null;
 	current_status_at?: string | null;
@@ -2317,11 +2314,13 @@ export interface Project {
 	current_status_by?: 'you' | 'server' | null;
 	/** The refs the status cites, in order. */
 	current_status_refs?: string[];
-	/** How far a chat in the thread reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
+	/** How far a chat in the project reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
 	answers_from?: number;
-	/** Suggestions and insights for this thread. */
-	is_suggesting?: boolean;
-	/** Sent for older apps: true when `state` is background. Read `threadState` instead. */
+	/** What the project aims for, in your words. Absent from a server below API 13. */
+	goal?: string | null;
+	/** Virtues Tracking. On only with a goal and a target. Nothing on the server reads it yet. */
+	is_tracking?: boolean;
+	/** Sent for older apps: true when `state` is backlog. Read `projectState` instead. */
 	is_backlog?: boolean;
 	/** Adding is automatic: your server also files what it is sure belongs. */
 	is_adding_automatic?: boolean;
@@ -2329,29 +2328,45 @@ export interface Project {
 	updated_at: string;
 }
 
-/** How a thread ended: finished, or archived (put away without finishing). */
+/** How a project ended: finished, or archived (put away without finishing). */
 export type ProjectOutcome = 'finished' | 'archived';
 
-/** A thread's lifecycle. */
-export type ThreadState = 'active' | 'background' | 'finished' | 'archived';
+/** A project's lifecycle. */
+export type ProjectState = 'backlog' | 'active' | 'finished' | 'archived';
 
-/** The span a thread's target covers (`$lib/threads/target`). */
-export type ThreadTargetSpan = 'day' | 'week' | 'month' | 'season';
+/** The span a project's target covers (`$lib/projects/target`). */
+export type ProjectTargetSpan = 'day' | 'week' | 'month' | 'season';
 
 /**
- * A thread's state, from `state`, or worked out from the fields a box below
+ * A project's state, from `state`, or worked out from the fields a box below
  * API 6 sends instead. `dropped` is the word for archived on a box below API 7.
  */
-export function threadState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ThreadState {
-	if (t.state) return (t.state as string) === 'dropped' ? 'archived' : t.state;
+export function projectState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ProjectState {
+	if ((t.state as string) === 'dropped') return 'archived';
+	if ((t.state as string) === 'background') return 'backlog';
+	if (t.state) return t.state;
 	if (t.archived_at) return t.outcome === 'dropped' ? 'archived' : 'finished';
-	return t.is_backlog ? 'background' : 'active';
+	return t.is_backlog ? 'backlog' : 'active';
 }
 
 /** List-view summary — adds member and chat counts. */
 export interface ProjectSummary extends Project {
 	item_count: number;
 	chat_count: number;
+	/** Every subject linked, as ref urls in the order added. Absent from a server below API 14. */
+	link_urls?: string[];
+}
+
+/** A subject whose whole name a new project's name matches. */
+export interface SubjectMatch {
+	url: string;
+	kind: 'person' | 'place' | 'organization' | 'object';
+	name: string;
+}
+
+/** GET /api/subjects/match — the subjects you already have under this name. */
+export function matchSubjectName(name: string): Promise<SubjectMatch[]> {
+	return apiGet<SubjectMatch[]>('/subjects/match', { name });
 }
 
 /**
@@ -2369,7 +2384,7 @@ export interface ProjectItem {
 	sort_order: number;
 	role: ProjectItemRole;
 	added_at: string;
-	/** `user` (you filed it), `magnet`, or `model` (filed into a thread set to Adding: Automatic). Absent from an older box. */
+	/** `user` (you filed it), `magnet`, or `model` (filed into a project set to Adding: Automatic). Absent from an older box. */
 	added_by?: 'user' | 'magnet' | 'model';
 	/** Why the model filed it, one line. */
 	reason?: string | null;
@@ -2378,7 +2393,7 @@ export interface ProjectItem {
 	kind?: string;
 	/** Drive files only: `extraction_status` as stored. */
 	status?: string;
-	/** Records only: when it happened, so a thread's line puts it on its own day. */
+	/** Records only: when it happened, so a project's line puts it on its own day. */
 	occurred_at?: string;
 }
 
@@ -2404,7 +2419,7 @@ export interface ProjectGraph {
 	edges: ProjectGraphEdge[];
 }
 
-/** GET /api/threads/:id — a Project plus its ordered members. */
+/** GET /api/projects/:id — a Project plus its ordered members. */
 /** A chat filed in a project, as the project's own detail lists it. */
 export interface ProjectChat {
 	id: string;
@@ -2425,92 +2440,94 @@ export interface ProjectDetail extends Project {
 	tasks_also_about?: Task[];
 }
 
-/** One day of a thread's week: minutes spent and minutes ahead. */
-export interface ThreadWeekDay {
+/** One day of a project's week: minutes spent and minutes ahead. */
+export interface ProjectWeekDay {
 	date: string;
 	done_minutes: number;
 	ahead_minutes: number;
 }
 
-/** An active thread's week, day by day. */
-export interface ThreadWeek {
+/** An active project's week, day by day. */
+export interface ProjectWeek {
 	id: string;
 	name: string;
 	icon: string | null;
 	accent_color: string | null;
-	days: ThreadWeekDay[];
+	days: ProjectWeekDay[];
 }
 
-/** GET /api/threads/week — each active thread's time over seven days. */
+/** GET /api/projects/week — each active project's time over seven days. */
 export interface Week {
 	start: string;
 	today: string;
-	threads: ThreadWeek[];
-	/** Recorded minutes in no thread, one per day. */
+	threads: ProjectWeek[];
+	/** Recorded minutes in no project, one per day. */
 	unfiled_minutes: number[];
 }
 
 /** The week from `start` (`YYYY-MM-DD`), or the owner's current week. */
-export function getThreadWeek(start?: string): Promise<Week> {
-	return apiGet<Week>('/threads/week', start ? { start } : {});
+export function getProjectWeek(start?: string): Promise<Week> {
+	return apiGet<Week>('/projects/week', start ? { start } : {});
 }
 
-/** GET /api/threads — all Projects with counts. */
+/** GET /api/projects — all Projects with counts. */
 export async function listProjects(opts?: {
 	includeArchived?: boolean;
 	/** Only the projects holding this member url (a page asking where it is filed). */
 	member?: string;
 }): Promise<{ threads: ProjectSummary[] }> {
-	return apiGet<{ threads: ProjectSummary[] }>('/threads', {
+	return apiGet<{ threads: ProjectSummary[] }>('/projects', {
 		include_archived: opts?.includeArchived ? 'true' : undefined,
 		member: opts?.member,
 	});
 }
 
-/** PUT /api/threads/reorder — your order of threads, most significant first. */
-export async function reorderThreads(ids: string[]): Promise<void> {
-	await apiSend('PUT', '/threads/reorder', { ids });
+/** PUT /api/projects/reorder — your order of projects, most significant first. */
+export async function reorderProjects(ids: string[]): Promise<void> {
+	await apiSend('PUT', '/projects/reorder', { ids });
 }
 
 /**
- * POST /api/threads/:id/archive — end a thread as finished or archived.
- * Reversible; no confirm needed. Sent again for an ended thread, it changes
+ * POST /api/projects/:id/archive — end a project as finished or archived.
+ * Reversible; no confirm needed. Sent again for an ended project, it changes
  * only how it ended.
  *
  * Archived goes over the wire as `dropped`, the word every box takes.
  * TODO(2026-11-28): send `archived` once MIN_BOX_API is 7 or more.
  */
 export function archiveProject(id: string, outcome: ProjectOutcome): Promise<void> {
-	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/archive`, {
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/archive`, {
 		outcome: outcome === 'archived' ? 'dropped' : outcome,
 	});
 }
 
-/** POST /api/threads/:id/unarchive — reopen it. */
+/** POST /api/projects/:id/unarchive — reopen it. */
 export function unarchiveProject(id: string): Promise<void> {
-	return apiSend<void>('POST', `/threads/${encodeURIComponent(id)}/unarchive`);
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/unarchive`);
 }
 
-/** GET /api/threads/:id — a Project with its ordered members. */
+/** GET /api/projects/:id — a Project with its ordered members. */
 export async function getProject(id: string): Promise<ProjectDetail> {
-	const p = await apiGet<ProjectDetail>(`/threads/${encodeURIComponent(id)}`);
+	const p = await apiGet<ProjectDetail>(`/projects/${encodeURIComponent(id)}`);
 	return { ...p, tasks: p.tasks?.map(taskIn), tasks_also_about: p.tasks_also_about?.map(taskIn) };
 }
 
-/** POST /api/threads — create a Project. */
+/** POST /api/projects — create a Project. */
 export function createProject(body: {
 	name: string;
 	icon?: string | null;
 	accent_color?: string | null;
-	/** Start it under this thing. */
-	thing_id?: string | null;
+	/** A subject to link it to from the start, as its ref url. */
+	main_subject_url?: string | null;
+	/** What it aims for. */
+	goal?: string | null;
 }): Promise<Project> {
-	return apiSend<Project>('POST', '/threads', body);
+	return apiSend<Project>('POST', '/projects', body);
 }
 
 /**
- * PUT /api/threads/:id — update a Project. For the nullable fields
- * (`icon`/`accent_color`/`instructions`/`thing_id`): omit the key to leave
+ * PUT /api/projects/:id — update a Project. For the nullable fields
+ * (`icon`/`accent_color`/`instructions`): omit the key to leave
  * unchanged, send `null` to clear, send a value to set.
  */
 export function updateProject(
@@ -2523,48 +2540,48 @@ export function updateProject(
 		instructions?: string | null;
 		/** A day inside the target's span; null removes the target. */
 		target_on?: string | null;
-		target_span?: ThreadTargetSpan;
+		target_span?: ProjectTargetSpan;
 		main_subject_url?: string | null;
 		sort_order?: number;
-		thing_id?: string | null;
 		current_status?: string | null;
-		state?: ThreadState;
-		is_backlog?: boolean;
+		state?: ProjectState;
 		is_adding_automatic?: boolean;
 		answers_from?: number;
-		is_suggesting?: boolean;
+		/** null removes the goal, which also turns tracking off. */
+		goal?: string | null;
+		is_tracking?: boolean;
 	}
 ): Promise<Project> {
-	return apiSend<Project>('PUT', `/threads/${encodeURIComponent(id)}`, patch);
+	return apiSend<Project>('PUT', `/projects/${encodeURIComponent(id)}`, patch);
 }
 
-/** The first words of one thing in a thread: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
+/** The first words of one thing in a project: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
 export interface ItemPreview {
 	title?: string;
 	question?: string;
 	text: string;
 }
 
-/** GET /api/threads/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
-export function getThreadPreviews(id: string): Promise<Record<string, ItemPreview>> {
-	return apiGet<Record<string, ItemPreview>>(`/threads/${encodeURIComponent(id)}/previews`);
+/** GET /api/projects/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
+export function getProjectPreviews(id: string): Promise<Record<string, ItemPreview>> {
+	return apiGet<Record<string, ItemPreview>>(`/projects/${encodeURIComponent(id)}/previews`);
 }
 
-/** One span of time spent in the app on a thread's tabs. */
-export interface ThreadTimeSpan {
-	thread_id: string;
+/** One span of time spent in the app on a project's tabs. */
+export interface ProjectTimeSpan {
+	project_id: string;
 	started_at: string;
 	ended_at: string;
 }
 
-/** POST /api/threads/time — spans the week counts as time spent. */
-export function recordThreadTime(device_id: string, spans: ThreadTimeSpan[]): Promise<{ stored: number }> {
-	return apiSend<{ stored: number }>('POST', '/threads/time', { device_id, spans });
+/** POST /api/projects/time — spans the week counts as time spent. */
+export function recordProjectTime(device_id: string, spans: ProjectTimeSpan[]): Promise<{ stored: number }> {
+	return apiSend<{ stored: number }>('POST', '/projects/time', { device_id, spans });
 }
 
-/** DELETE /api/threads/:id */
+/** DELETE /api/projects/:id */
 export async function deleteProject(id: string): Promise<void> {
-	await apiSend('DELETE', `/threads/${encodeURIComponent(id)}`);
+	await apiSend('DELETE', `/projects/${encodeURIComponent(id)}`);
 }
 
 // =============================================================================
@@ -2592,42 +2609,42 @@ export interface ViewEntity {
 // no separate GET.)
 // =============================================================================
 
-/** POST /api/threads/:id/items — add a member URL to a Project. */
+/** POST /api/projects/:id/items — add a member URL to a Project. */
 export function addProjectItem(projectId: string, url: string): Promise<ProjectItem> {
-	return apiSend<ProjectItem>('POST', `/threads/${encodeURIComponent(projectId)}/items`, {
+	return apiSend<ProjectItem>('POST', `/projects/${encodeURIComponent(projectId)}/items`, {
 		url: sanitizeUrl(url),
 	});
 }
 
-/** DELETE /api/threads/:id/items — remove a member URL from a Project. */
+/** DELETE /api/projects/:id/items — remove a member URL from a Project. */
 export async function removeProjectItem(projectId: string, url: string): Promise<void> {
-	await apiSend('DELETE', `/threads/${encodeURIComponent(projectId)}/items`, { url });
+	await apiSend('DELETE', `/projects/${encodeURIComponent(projectId)}/items`, { url });
 }
 
-/** PUT /api/threads/:id/items/reorder — set the member order by URL. */
+/** PUT /api/projects/:id/items/reorder — set the member order by URL. */
 export async function reorderProjectItems(projectId: string, urls: string[]): Promise<void> {
-	await apiSend('PUT', `/threads/${encodeURIComponent(projectId)}/items/reorder`, { urls });
+	await apiSend('PUT', `/projects/${encodeURIComponent(projectId)}/items/reorder`, { urls });
 }
 
-/** PUT /api/threads/:id/items/role — set what a member is to the project. */
+/** PUT /api/projects/:id/items/role — set what a member is to the project. */
 export function setProjectItemRole(
 	projectId: string,
 	url: string,
 	role: ProjectItemRole
 ): Promise<ProjectItem> {
-	return apiSend<ProjectItem>('PUT', `/threads/${encodeURIComponent(projectId)}/items/role`, {
+	return apiSend<ProjectItem>('PUT', `/projects/${encodeURIComponent(projectId)}/items/role`, {
 		url,
 		role,
 	});
 }
 
 /**
- * GET /api/threads/:id/graph — entities referenced across the members.
+ * GET /api/projects/:id/graph — entities referenced across the members.
  * Built only from things explicitly filed or linked (`[@ref]`); nothing is
  * inferred, so an entity merely mentioned inside a PDF will not appear.
  */
 export function getProjectGraph(projectId: string): Promise<ProjectGraph> {
-	return apiGet<ProjectGraph>(`/threads/${encodeURIComponent(projectId)}/graph`);
+	return apiGet<ProjectGraph>(`/projects/${encodeURIComponent(projectId)}/graph`);
 }
 
 // =============================================================================
@@ -2647,7 +2664,7 @@ export interface Page {
 	title: string;
 	/** Markdown either way: for a block page, the export of its tree. */
 	content: string;
-	thread_id: string | null;
+	project_id: string | null;
 	icon: string | null;
 	/** `--cat-*` token key ('orange', 'emerald'), never a hex. Migration 0079. */
 	icon_color: string | null;
@@ -2691,7 +2708,7 @@ export interface PageSummary {
 	title: string;
 	/** The first line of text after the title, plain. Empty when the page has no text. */
 	excerpt: string;
-	/** The open threads that hold this page. A page can be in several. */
+	/** The open projects that hold this page. A page can be in several. */
 	threads: { id: string; name: string }[];
 	icon: string | null;
 	icon_color: string | null;
@@ -2716,7 +2733,7 @@ export type TaskActor = 'owner' | 'assistant';
 export type TaskStatus = 'open' | 'active' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
-/** Something a task is about: a thread or a subject. */
+/** Something a task is about: a project or a subject. */
 /** A time you asked to be reminded of a task, and when you asked. */
 export interface TaskReminder {
 	id: string;
@@ -2725,7 +2742,7 @@ export interface TaskReminder {
 }
 
 export interface TaskLink {
-	kind: 'thread' | 'person' | 'place' | 'org' | 'thing';
+	kind: 'project' | 'person' | 'place' | 'org' | 'object';
 	id: string;
 }
 
@@ -2740,8 +2757,8 @@ export interface Task {
 	 *  it is the block the task fills. Independent of `due_on`. */
 	planned_at: string | null;
 	/** Its home, one at most of these five. Absent fields: a box older than them. */
-	thread_id: string | null;
-	thing_id?: string | null;
+	project_id: string | null;
+	object_id?: string | null;
 	person_id?: string | null;
 	place_id?: string | null;
 	org_id?: string | null;
@@ -2754,7 +2771,7 @@ export interface Task {
 	duration_minutes?: number | null;
 	is_duration_estimated?: boolean;
 	/**
-	 * You said the task is fine with no thread and no day, so the Inbox's
+	 * You said the task is fine with no project and no day, so the Inbox's
 	 * Triage section leaves it out. Absent from a server older than the field.
 	 */
 	is_triaged?: boolean;
@@ -2796,8 +2813,8 @@ export interface NewTask {
 	notes?: string | null;
 	due_on?: string | null;
 	planned_at?: string | null;
-	thread_id?: string | null;
-	thing_id?: string | null;
+	project_id?: string | null;
+	object_id?: string | null;
 	person_id?: string | null;
 	place_id?: string | null;
 	org_id?: string | null;
@@ -2820,8 +2837,8 @@ export type TaskPatch = Partial<
 		| 'status'
 		| 'due_on'
 		| 'planned_at'
-		| 'thread_id'
-		| 'thing_id'
+		| 'project_id'
+		| 'object_id'
 		| 'person_id'
 		| 'place_id'
 		| 'org_id'
@@ -2859,7 +2876,7 @@ async function taskOut<T extends { planned_at?: string | null }>(body: T): Promi
 
 export async function listTasks(
 	status: 'open' | 'closed' | 'all' = 'open',
-	filter: { thread_id?: string; thing_id?: string } = {},
+	filter: { project_id?: string; object_id?: string } = {},
 ): Promise<Task[]> {
 	return (await apiGet<Task[]>('/tasks', { status, ...filter })).map(taskIn);
 }
@@ -2902,7 +2919,7 @@ export interface RefSearchResult {
 	url: string;
 	mime_type?: string;
 	/** The line under the name, by kind: how you know a person, a place's
-	 *  address, an organization's relationship or type, the thread a page or
+	 *  address, an organization's relationship or type, the project a page or
 	 *  chat is in. A box older than this field omits it. */
 	detail?: string | null;
 	/** A person's picture as stored, usually a box path. A box older than this field omits it. */
@@ -3001,8 +3018,8 @@ export interface CalendarEntry {
 	location_name: string | null;
 	/** The record it opens. */
 	url: string;
-	/** The thread it is filed in, itself or through a person on it. */
-	thread_id: string | null;
+	/** The project it is filed in, itself or through a person on it. */
+	project_id: string | null;
 }
 
 export interface CalendarDay {
@@ -3045,11 +3062,11 @@ export function getSkyMoment(date: string, id: string): Promise<SkyMomentDetail>
 	return apiGet<SkyMomentDetail>(`/sky/moment/${encodeURIComponent(date)}?id=${encodeURIComponent(id)}`);
 }
 
-/** A thread, page or chat a day's moments belong to (`api::sky::Thread`). */
+/** A project, page or chat a day's moments belong to (`api::sky::Thread`). */
 export interface SkyThread {
 	url: string;
 	label: string;
-	kind: "thread" | "page" | "chat";
+	kind: "project" | "page" | "chat";
 	/** The ids of the moments it links to. */
 	moments: string[];
 }
@@ -3088,10 +3105,10 @@ export function getPage(id: string): Promise<Page> {
 export function createPage(
 	title: string,
 	content: string = '',
-	thread_id: string | null = null,
+	project_id: string | null = null,
 	options?: { icon?: string; cover_url?: string; tags?: string }
 ): Promise<Page> {
-	return apiSend<Page>('POST', '/pages', { title, content, threadId: thread_id, ...options });
+	return apiSend<Page>('POST', '/pages', { title, content, threadId: project_id, ...options });
 }
 
 /**
@@ -3128,7 +3145,7 @@ export function updatePage(
 	updates: {
 		title?: string;
 		content?: string;
-		thread_id?: string | null;
+		project_id?: string | null;
 		icon?: string | null;
 		icon_color?: string | null;
 		cover_url?: string | null;
@@ -3568,9 +3585,9 @@ export function markChatSeen(id: string): Promise<unknown> {
 export function setChatTitle<T = unknown>(body: Record<string, unknown>): Promise<T> {
 	return apiSend<T>('POST', '/chats/title', body);
 }
-/** Say no to the thread your server suggested for this chat. It is never suggested for it again. */
-export function declineThreadSuggestion(chatId: string): Promise<unknown> {
-	return apiSend('POST', `/chats/${encodeURIComponent(chatId)}/thread-suggestion/decline`, {});
+/** Say no to the project your server suggested for this chat. It is never suggested for it again. */
+export function declineProjectSuggestion(chatId: string): Promise<unknown> {
+	return apiSend('POST', `/chats/${encodeURIComponent(chatId)}/project-suggestion/decline`, {});
 }
 export function cancelChat<T = unknown>(chatId: string): Promise<T> {
 	return apiSend<T>('POST', '/chat/cancel', { chatId });
@@ -3581,10 +3598,8 @@ export function compactChat<T = unknown>(id: string, force = true): Promise<T> {
 export function getChatPermissions<T = unknown>(id: string): Promise<T> {
 	return apiGet<T>(`/chats/${encodeURIComponent(id)}/permissions`);
 }
-/** Allowing an admin command (a `sudo:` grant) takes the owner proof. */
 export function addChatPermission<T = unknown>(id: string, body: { entity_id: string } & Record<string, unknown>): Promise<T> {
-	const send = body.entity_id.startsWith('sudo:') ? apiSendProven : apiSend;
-	return send<T>('POST', `/chats/${encodeURIComponent(id)}/permissions`, body);
+	return apiSend<T>('POST', `/chats/${encodeURIComponent(id)}/permissions`, body);
 }
 export function removeChatPermission<T = unknown>(id: string, entityId: string): Promise<T> {
 	return apiSend<T>(
@@ -3870,7 +3885,7 @@ export function revokePublication(id: string): Promise<Publication> {
 // The setup pass runs once, on the server. Setup asks for it as the person
 // leaves Connections and again at Meet yourself, and the server starts it
 // only the first time. It writes the last two weeks of day pages, computes
-// findings against the person's own history, and suggests threads, in one
+// findings against the person's own history, and suggests projects, in one
 // list (`suggestions.ordinary`; the server's `sensitive` is always empty).
 
 export type SetupPassState = 'not_started' | 'running' | 'done';
@@ -3900,16 +3915,16 @@ export interface SetupFinding {
 	chart: SetupFindingChart | null;
 }
 
-export interface ThreadSuggestionEvidence {
+export interface ProjectSuggestionEvidence {
 	text: string;
 	route: string | null;
 }
 
-export interface ThreadSuggestion {
+export interface ProjectSuggestion {
 	id: string;
 	name: string;
 	brief: string;
-	evidence: ThreadSuggestionEvidence[];
+	evidence: ProjectSuggestionEvidence[];
 }
 
 export interface SetupMeet {
@@ -3927,12 +3942,12 @@ export interface SetupMeet {
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
-	suggestions: { ordinary: ThreadSuggestion[] };
+	suggestions: { ordinary: ProjectSuggestion[] };
 	/** The wall's cards your server reads from its own tables, and how far
 	 *  it has read each source. A server older than the wall sends none. */
 	wall?: SetupMeetWall;
 	/** What the compose step wrote, once: the first read, a pull quote,
-	 *  first tasks per suggested thread, and the skill's discoveries. A
+	 *  first tasks per suggested project, and the skill's discoveries. A
 	 *  server older than the wall sends none. */
 	compose?: SetupMeetCompose;
 }
@@ -4041,35 +4056,44 @@ export function getSetupReadiness(): Promise<SetupReadiness> {
 	return apiGet<SetupReadiness>('/setup/readiness');
 }
 
-/** GET /api/thread-suggestions: the open suggestions the Inbox lists. */
-export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
-	return apiGet<ThreadSuggestion[]>('/thread-suggestions');
+/** GET /api/project-suggestions: the open suggestions the Inbox lists. */
+export function listProjectSuggestions(): Promise<ProjectSuggestion[]> {
+	return apiGet<ProjectSuggestion[]>('/project-suggestions');
 }
 
-/** Make the suggested thread, and from Meet yourself the first tasks kept
+/** Make the suggested project, and from Meet yourself the first tasks kept
  *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
-export function acceptThreadSuggestion(id: string, taskIds?: string[]): Promise<{ thread_id: string; route: string }> {
-	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
+export function acceptProjectSuggestion(id: string, taskIds?: string[]): Promise<{ project_id: string; route: string }> {
+	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
 }
 
 /** Set the suggestion aside. */
-export function dismissThreadSuggestion(id: string): Promise<Record<string, never>> {
-	return apiSend('POST', `/thread-suggestions/${encodeURIComponent(id)}/dismiss`);
+export function dismissProjectSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/dismiss`);
 }
 
 /**
- * A change the morning pass offers for one thread: add a task, file a record
- * into the thread, or archive a thread that has gone quiet. Accepting does it.
+ * A change your server offers: add a task, file a record into a project, or
+ * archive a project that has gone quiet. Accepting does it.
  */
 export interface Suggestion {
 	id: string;
-	kind: 'task' | 'file' | 'archive';
-	/** The thread it is about. A task your server was unsure you asked for has none. */
-	thread_id: string | null;
-	thread_name: string | null;
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. */
+	kind: 'task' | 'file' | 'archive' | 'who';
+	/** The project it is about. A task your server was unsure you asked for has none. */
+	project_id: string | null;
+	project_name: string | null;
 	sentence: string;
 	evidence: { text: string; route: string }[];
-	payload: { title?: string; due_on?: string; route?: string };
+	payload: {
+		title?: string;
+		due_on?: string;
+		route?: string;
+		/** For `who`: the first name asked about. */
+		word?: string;
+		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
+		options?: { person_id: string; name: string; why: string }[];
+	};
 	/** When it stops mattering, if it does. */
 	until: string | null;
 	created_at: string;
@@ -4080,8 +4104,13 @@ export function listSuggestions(): Promise<Suggestion[]> {
 	return apiGet<Suggestion[]>('/suggestions');
 }
 
+/** Answer a `who` question: the person the name means, or null for someone else. */
+export function answerSuggestion(id: string, personId: string | null): Promise<{ person_id: string | null; read_again: number }> {
+	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/answer`, { person_id: personId });
+}
+
 /** Accept: your server does what the suggestion says. */
-export function acceptSuggestion(id: string): Promise<{ kind: Suggestion['kind']; task_id?: string; thread_id: string }> {
+export function acceptSuggestion(id: string): Promise<{ kind: Suggestion['kind']; task_id?: string; project_id: string }> {
 	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/accept`);
 }
 

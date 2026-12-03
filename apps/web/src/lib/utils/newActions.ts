@@ -7,7 +7,6 @@
  */
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
-import { sidebarDoors, type DoorId } from '$lib/stores/sidebarDoors.svelte';
 import { shortcuts } from '$lib/shortcuts/registry.svelte';
 import { newProject } from '$lib/utils/projectActions';
 import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -29,7 +28,7 @@ export function newTask(): void {
 
 /**
  * A new tab beside the active one in `paneId`. A route already open in a tab
- * (Threads, the wiki) brings that tab to the front instead of doubling it.
+ * (Projects, the wiki) brings that tab to the front instead of doubling it.
  */
 export function inNewTab(paneId?: 'left' | 'right'): Opener {
 	return (route, label) => {
@@ -42,14 +41,14 @@ export function inNewTab(paneId?: 'left' | 'right'): Opener {
 	};
 }
 
-/** Each door's list, for the menu's Go to. New chat is the menu's first row. */
-const DOOR_ROUTES: Partial<Record<DoorId, string>> = {
-	pages: '/page',
-	threads: '/inbox',
-	tasks: '/tasks',
-	wiki: '/wiki',
-	storage: '/bookmarks',
-};
+/** The places the menu's Go to lists. Tasks, Pages and Bookmarks have no door in the sidebar. */
+const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
+	{ id: 'inbox', label: 'Inbox', glyph: 'inbox', route: '/inbox' },
+	{ id: 'tasks', label: 'Tasks', glyph: 'tasks', route: '/tasks' },
+	{ id: 'pages', label: 'Pages', glyph: 'pages', route: '/page' },
+	{ id: 'wiki', label: 'Wiki', glyph: 'wiki', route: '/wiki' },
+	{ id: 'bookmarks', label: 'Bookmarks', glyph: 'bookmarks', route: '/bookmarks' },
+];
 
 /**
  * A day's page, `daysAgo` before today. Dated, as an open day tab's route
@@ -62,49 +61,44 @@ function dayPageRoute(daysAgo: number): string {
 }
 
 /**
- * Everything you can make, each with its shortcut: the sidebar's Create
- * menu, and the first rows of the tab strip's + menu. `paneId` is where a
- * new chat opens; `open` is where everything else does.
+ * Everything you can make, each with its shortcut. The sidebar's New menu
+ * shows the four kinds by their nouns alone, since New is the row above
+ * them. The tab strip's + menu and search say "New chat" and so on.
+ * `paneId` is where a new chat opens; `open` is where everything else does.
  */
-export function createMenuItems(open: Opener, paneId?: 'left' | 'right'): ContextMenuItem[] {
-	return [
+export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: { nouns?: boolean } = {}): ContextMenuItem[] {
+	const label = (noun: string) => (opts.nouns ? noun : `New ${noun.toLowerCase()}`);
+	const items: ContextMenuItem[] = [
 		{
 			id: 'new-chat',
-			label: 'New chat',
-			icon: 'atlas:new-chat',
+			label: label('Chat'),
+			icon: opts.nouns ? 'atlas:chats' : 'atlas:new-chat',
 			shortcut: shortcuts.format('mod+n'),
 			action: () => void windowShellStore.newChat(paneId),
 		},
 		{
-			id: 'new-temporary-chat',
-			label: 'New temporary chat',
-			icon: 'mynaui:incognito',
-			shortcut: shortcuts.format('mod+shift+i'),
-			action: () => open('/?temporary=1', 'Temporary chat'),
-			dividerAfter: true,
-		},
-		{
 			id: 'new-page',
-			label: 'New page',
+			label: label('Page'),
 			icon: 'atlas:pages',
 			shortcut: shortcuts.format('mod+shift+n'),
 			action: () => newPage(open),
 		},
 		{
 			id: 'new-task',
-			label: 'New task',
+			label: label('Task'),
 			icon: 'atlas:tasks',
 			shortcut: shortcuts.format('mod+shift+e'),
 			action: () => newTask(),
 		},
 		{
-			id: 'new-thread',
-			label: 'New thread',
+			id: 'new-project',
+			label: label('Project'),
 			icon: 'atlas:projects',
 			shortcut: shortcuts.format('mod+shift+h'),
 			action: () => newProject(open),
 		},
 	];
+	return items;
 }
 
 /**
@@ -113,10 +107,22 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right'): Contex
  * (Mac only, so the caller says whether it is there) and the sidebar's
  * doors. Search has its own button in the window's corner, so it is not
  * offered here.
+ *
+ * A temporary chat is a switch in a new chat's composer, so the menu does
+ * not list it. Search does (`temporary`), so typing its name still finds it.
  */
-export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { browser: boolean }): ContextMenuItem[] {
+export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { browser: boolean; temporary?: boolean }): ContextMenuItem[] {
 	const open = inNewTab(paneId);
 	const made = createMenuItems(open, paneId);
+	if (opts.temporary) {
+		made.splice(1, 0, {
+			id: 'new-temporary-chat',
+			label: 'New temporary chat',
+			icon: 'mynaui:incognito',
+			shortcut: shortcuts.format('mod+shift+i'),
+			action: () => open('/?temporary=1', 'Temporary chat'),
+		});
+	}
 	made[made.length - 1].dividerAfter = true;
 	const items: ContextMenuItem[] = [
 		...made,
@@ -154,12 +160,7 @@ export function newTabMenuItems(paneId: 'left' | 'right' | undefined, opts: { br
 			id: 'go-to',
 			label: 'Go to',
 			icon: 'mynaui:compass',
-			submenu: sidebarDoors.all.flatMap((door) => {
-				const route = DOOR_ROUTES[door.id];
-				return route
-					? [{ id: `go-${door.id}`, label: door.label, icon: `atlas:${door.glyph}`, action: () => open(route, door.label) }]
-					: [];
-			}),
+			submenu: GO_TO.map((p) => ({ id: `go-${p.id}`, label: p.label, icon: `atlas:${p.glyph}`, action: () => open(p.route, p.label) })),
 		},
 	);
 

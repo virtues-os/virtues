@@ -3,7 +3,7 @@
 **Built 2026-09-08/16, unreleased.** After the founder's letter, getting
 started is a single chat instead of a page of steps. This supersedes
 `agents/plan/getting-started-plan.md` (deleted) and the seven-step Home page
-before it ([archived](../archive/getting-started-page-plan.md)).
+before it (archived).
 
 Setup — pairing, the airlock, claiming the box — is a different subject and
 stays with [onboarding-paradigm](../archive/onboarding-paradigm.md). This document

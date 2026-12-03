@@ -78,9 +78,6 @@ const RECUT_SLACK: Duration = Duration::hours(48);
 /// never writes again.
 const CLOSE_AFTER_QUIET: Duration = Duration::hours(48);
 
-/// How often the background pass runs.
-pub(super) const TICK: std::time::Duration = std::time::Duration::from_secs(900);
-
 /// A pass reads rows changed since the last pass started, less this, so a row
 /// committed while the last pass was reading is not missed.
 pub(super) const SINCE_SLACK: Duration = Duration::minutes(5);
@@ -1071,13 +1068,13 @@ mod tests {
                  VALUES ('message_session:' || $1 || ':0', 'message_session', $1, 'm', 0, 'Invented words', 2, 'h', now())",
                 vec![id.clone()],
             ),
-            ("INSERT INTO app_threads (id, name) VALUES ('t_1', 'Dinners'), ('t_2', 'Trips')", vec![]),
+            ("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Dinners'), ('t_2', 'Trips')", vec![]),
             (
-                "INSERT INTO app_thread_items (thread_id, url, sort_order, role, added_by, reason) VALUES ('t_1', $1, 0, 'library', 'model', 'about dinner')",
+                "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, reason) VALUES ('t_1', $1, 0, 'library', 'model', 'about dinner')",
                 vec![route.clone()],
             ),
             (
-                "INSERT INTO app_suggestions (id, key, kind, thread_id, sentence, evidence, payload, status) \
+                "INSERT INTO app_suggestions (id, key, kind, project_id, sentence, evidence, payload, status) \
                  VALUES ('s_1', 'k_1', 'file', 't_2', 'File this here: an invented reason', \
                          jsonb_build_array(jsonb_build_object('text', 'Invented', 'route', $1::text)), \
                          jsonb_build_object('route', $1::text), 'open')",
@@ -1098,7 +1095,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(searchable, 0, "out of search until it is embedded again from what is left");
-        let reason: Option<String> = sqlx::query_scalar("SELECT reason FROM app_thread_items").fetch_one(&pool).await.unwrap();
+        let reason: Option<String> = sqlx::query_scalar("SELECT reason FROM app_project_items").fetch_one(&pool).await.unwrap();
         assert_eq!(reason, None, "the item stays, without the model's reason");
         let open: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
         assert_eq!(open, 0, "a suggestion written from the deleted words goes");

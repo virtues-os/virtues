@@ -142,7 +142,7 @@
 	 *  become the background when it finishes. */
 	let wanted: string | null = null;
 	/** The background button that is pressed: a download under way, else the
-	 *  setting. The lake, before anyone picks, is none of them. */
+	 *  setting. Before anyone picks, home shows the default and none is pressed. */
 	const backgroundOn = $derived.by(() => {
 		if (downloading) return downloading;
 		const s = parseSetting(background.setting);

@@ -7,6 +7,7 @@ How this period is going against the same point of the last one. Columns:
 2. this period's running total through the end of that step;
 3. the last period's running total through the same step.
 
-Name the two totals as they should read (`AS "This month"`, `AS "Last month"`)
-and give `unit` (USD, or a word such as steps or km). A total is null on steps
-this period has not reached yet. Each step appears once, up to 31 rows.
+Name the two totals for their periods (`AS "November"`, `AS "October"`, or
+`AS "This week"` when no name fits): the chart writes each name at the end of
+its line. Give `unit` (USD, or a word such as steps or km). A total is null on
+steps this period has not reached yet. Each step appears once, up to 31 rows.

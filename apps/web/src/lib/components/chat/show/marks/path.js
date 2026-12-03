@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/path.js in the design folder).
+// Ported from the dot labs chart kit (charts/path.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -12,15 +12,18 @@
    route as a dotted line layer on the box's atlas (charts/entries/path.json says how), and the geometry here (the
    projection, the nearest point on the route, the time at any point along it, where the end labels go) ports to it.
    - The points are joined in time order. The route is a line of primary dots 4.4px apart, from a ring at the start
-     to a filled dot at the end, each labelled with its time in the chart's mono. Labels take the side of their mark
-     that is clear of the route, of the plot's edge and of each other, so a loop that ends where it began stays
+     to a filled dot at the end, each labelled with its time in the 11px label sans. Labels take the side of their
+     mark that is clear of the route, of the plot's edge and of each other, so a loop that ends where it began stays
      readable.
    - The projection is Web Mercator, as the atlas uses, fitted to the route with one scale for both axes, north up.
      A scale bar sits at the bottom left, in feet and miles for a reader in the United States and meters and
      kilometers elsewhere.
+   - At rest the readout gives the day, the span of the clock and how far the route went in how long: "Tue, Nov 10
+     12:16 to 1:06 PM  2.4 mi in 50 min". The two times share their AM or PM when they can.
    - Rest anywhere along the route: a dot follows the nearest point on it, and the readout gives the time there,
-     read between the two points around it, with the time and distance from the start. Tab to the map and use the
-     left and right arrow keys to step through the points; Home and End jump to the ends and Escape clears.
+     read between the two points around it, with the time and distance from the start ("25 min, 1.2 mi"). Tab to
+     the map and use the left and right arrow keys to step through the points; Home and End jump to the ends and
+     Escape clears.
    - In the frame the route draws itself from the start as the frame's sweep crosses the plot, so the movement replays
      once in the time the chart takes to arrive. Under reduced motion it is there at once.
 
@@ -69,12 +72,7 @@ function fmtDistance(m) {
   if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
   return `${m < 10000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} km`;
 }
-function fmtElapsed(ms) {
-  const total = Math.round(ms / 60000);
-  if (total < 60) return `${total} min`;
-  const h = Math.floor(total / 60), m = total % 60;
-  return m ? `${h} h ${m} m` : `${h} h`;
-}
+const fmtElapsed = (ms) => kit.formatDuration(ms / 60000);
 /* A scale bar's length: the longest round distance that fits in `px` at `mpp` meters a pixel. */
 function scaleFor(px, mpp) {
   const ft = imperial();
@@ -89,6 +87,11 @@ function scaleFor(px, mpp) {
 }
 
 const fmtDay = (t) => t.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+/* "12:16 to 1:06 PM" when both times end the same way, "11:40 AM to 12:30 PM" when they do not. */
+function fmtRange(a, b) {
+  const ta = kit.formatTime(a), tb = kit.formatTime(b), sa = ta.match(/\s*\D+$/), sb = tb.match(/\s*\D+$/);
+  return sa && sb && sa[0] === sb[0] ? `${ta.slice(0, -sa[0].length)} to ${tb}` : `${ta} to ${tb}`;
+}
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 function haversine(a, b) {
@@ -189,7 +192,7 @@ export function mount(el, output, options = {}) {
   /* Each end's time goes on the side of its mark that is clear of the route, the edges and the other label. */
   function placeLabels() {
     const ctx = canvas.getContext('2d');
-    ctx.font = `9.5px ${tokens.mono}`;
+    ctx.font = kit.labelFont(tokens);
     const P = M.pts, S = G.S, b = G.b, n = S.length;
     const along = (from, dir) => {
       /* the route's direction from an end, looked at about 24px along it */
@@ -207,7 +210,7 @@ export function mount(el, output, options = {}) {
     /* each end's candidate spots, each scored on its own: off the plot, over the route or over the other mark */
     const options = ends.map((e) => {
       const [mx, my] = S[e.at];
-      const w = ctx.measureText(e.text).width, h = 10;
+      const w = ctx.measureText(e.text).width, h = kit.LABEL_PX + 1;
       const list = [];
       for (const far of [0, 7]) {
         for (const [dx, dy] of DIRS) {
@@ -281,7 +284,7 @@ export function mount(el, output, options = {}) {
     ctx.fillRect(sx, sy, G.scale.px, 1);
     ctx.fillRect(sx, sy - 3, 1, 4);
     ctx.fillRect(sx + G.scale.px - 1, sy - 3, 1, 4);
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -315,7 +318,7 @@ export function mount(el, output, options = {}) {
     const endG = p < 1 ? 0 : !live || reduced() || endAt === null ? 1 : kit.clamp(kit.stepSpring(clock - endAt, 0.32, 0.25), 0, 1.2);
     if (endG > 0) { ctx.fillStyle = kit.rgba(col); ctx.beginPath(); ctx.arc(s1x, s1y, END_R * endG, 0, TAU); ctx.fill(); }
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -323,7 +326,7 @@ export function mount(el, output, options = {}) {
     G.labels.forEach((l, k) => {
       if (labelA[k] <= 0) return;
       ctx.globalAlpha = labelA[k];
-      ctx.fillText(l.text, l.x0, l.y1 - 1.5);
+      ctx.fillText(l.text, l.x0, l.y1 - 2.5);
     });
     ctx.restore();
 
@@ -347,10 +350,8 @@ export function mount(el, output, options = {}) {
     if (P.length < 2) { kit.setReadout(parts.readout, []); return; }
     if (hover === null || !G) {
       const a = P[0].t, b = P[P.length - 1].t;
-      const span = sameDay(a, b)
-        ? [{ when: fmtDay(a) }, { label: '', value: `${kit.formatTime(a)} to ${kit.formatTime(b)}` }]
-        : [{ when: `${fmtDay(a)} to ${fmtDay(b)}` }, { label: '', value: `${kit.formatTime(a)} to ${kit.formatTime(b)}` }];
-      kit.setReadout(parts.readout, span.concat([{ label: '', value: fmtDistance(M.total) }]));
+      const when = sameDay(a, b) ? fmtDay(a) : `${fmtDay(a)} to ${fmtDay(b)}`;
+      kit.setReadout(parts.readout, [{ when }, { label: fmtRange(a, b) }, { label: '', value: `${fmtDistance(M.total)} in ${fmtElapsed(b - a)}` }]);
       return;
     }
     const a = at(hover);

@@ -78,6 +78,24 @@ export const STARTER_STYLES: ImageStyle[] = [watercolorsStarter as unknown as Im
 /** Every built-in style, in the order the pickers list them. */
 export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, ...STARTER_STYLES];
 
+/** The style home shows until one is chosen: Watercolors, changing daily.
+ *  The app ships its starter, so it draws before the server answers and on
+ *  a server that can download nothing. */
+export const DEFAULT_STYLE = 'watercolors';
+
+/**
+ * Downloaded styles whose pictures fill the window. The window shows a
+ * picture only along its bottom edge, under the sidebar and the page, so
+ * these are not offered, and a setting that names one shows the default.
+ * The catalog still lists them, and a server that has one keeps its folder.
+ */
+const FULL_WINDOW_STYLES = new Set(['oil-paintings', 'photographs']);
+
+/** Whether the pickers offer this style and a setting may name it. */
+export function isOffered(style: string): boolean {
+	return !FULL_WINDOW_STYLES.has(style);
+}
+
 export function isBuiltin(style: string): boolean {
 	return BUILTIN_STYLES.some((s) => s.style === style);
 }

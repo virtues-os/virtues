@@ -127,13 +127,13 @@ impl Units {
 pub enum StartWith {
     Insights,
     Days,
-    Threads,
+    Projects,
     Numbers,
     Ownership,
 }
 
 impl StartWith {
-    pub const ALL: [Self; 5] = [Self::Insights, Self::Days, Self::Threads, Self::Numbers, Self::Ownership];
+    pub const ALL: [Self; 5] = [Self::Insights, Self::Days, Self::Projects, Self::Numbers, Self::Ownership];
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|v| v.as_str() == s)
@@ -159,7 +159,7 @@ impl StartWith {
         match self {
             Self::Insights => "insights",
             Self::Days => "days",
-            Self::Threads => "threads",
+            Self::Projects => "threads",
             Self::Numbers => "numbers",
             Self::Ownership => "ownership",
         }

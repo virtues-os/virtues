@@ -1,9 +1,11 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are the places every box has (Create, Inbox, Tasks, Pages, Wiki,
- * Bookmarks). Threads have no door: the sidebar lists them under their own
- * heading, which opens the Threads page. Their arrangement is the owner's: an order and a set of
+ * The doors are New, Search, Inbox and Wiki. Tasks, Pages and Bookmarks have
+ * no door: Tasks' views are in the Inbox, the Recents row opens every chat
+ * and page, and the Wiki lists Bookmarks. Projects have no door either: the
+ * sidebar lists them under their own row, which opens the Projects page.
+ * Their arrangement is the owner's: an order and a set of
  * hidden doors, saved on the profile (`sidebar_doors`, migration 0058) so
  * every device shows the same sidebar. Setup is not a door here: it shows
  * while setup is unfinished and leaves when it is done.
@@ -17,7 +19,7 @@
  */
 import { getProfile, updateProfile, type Profile } from '$lib/api/client';
 
-export type DoorId = 'new-chat' | 'pages' | 'threads' | 'tasks' | 'wiki' | 'storage';
+export type DoorId = 'new-chat' | 'search' | 'threads' | 'wiki';
 
 export interface Door {
 	id: DoorId;
@@ -28,16 +30,12 @@ export interface Door {
 
 export const DOORS: readonly Door[] = [
 	// Its id predates the menu: saved arrangements name it 'new-chat'.
-	{ id: 'new-chat', label: 'Create', glyph: 'plus' },
+	{ id: 'new-chat', label: 'New', glyph: 'plus' },
+	{ id: 'search', label: 'Search', glyph: 'search' },
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
-	{ id: 'tasks', label: 'Tasks', glyph: 'tasks' },
-	{ id: 'pages', label: 'Pages', glyph: 'pages' },
 	// Sites has no door for now; /sites still opens from ⌘K and links.
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki' },
-	// Its id predates Bookmarks: saved arrangements name it 'storage'. The
-	// door opens Bookmarks; the rest of Storage is reached from its pages.
-	{ id: 'storage', label: 'Bookmarks', glyph: 'bookmarks' },
 ];
 
 const byId = new Map(DOORS.map((d) => [d.id, d]));
