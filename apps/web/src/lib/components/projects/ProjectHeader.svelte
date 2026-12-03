@@ -1,22 +1,20 @@
 <script lang="ts">
 	/**
 	 * The top of a project's page, under its cover: the tile, the name edited
-	 * in place, and the property table: Goal, Description and Links, labels
-	 * on the left in muted text.
+	 * in place, and the property table: Goal and Links, labels on the left
+	 * in muted text.
 	 *
 	 * - **Goal** is the goal in your words, and after them the end
 	 *   date (a day, week, month or season, `$lib/projects/target`) as a
 	 *   pill. Once there is a goal and no date, the pill is an outlined
 	 *   "End date". A date past is a plain date.
-	 * - **Description** shows on one line and opens in full on a click, where
-	 *   it is edited. Smart folder and chats in the project read it.
 	 * - **Links** are the people, places, organizations and objects its items
 	 *   link, the main one first in darker text. A name opens its menu: open
 	 *   it, make it the main link, or take it out of the project when the
 	 *   project holds it directly.
 	 *
-	 * The controls are the Smart folder switch, Ask (a chat about the project,
-	 * beside it), Add, and More, which holds the cover, icon and color,
+	 * The controls are Ask (a chat about the project, beside it), Add, and
+	 * More, which holds the cover, icon and color,
 	 * whether chats answer only from this project, Archive and Delete. In a
 	 * project's own tab they sit in the page bar, or on a phone in its top
 	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
@@ -37,7 +35,6 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { Button, IconButton, Input } from '$lib';
 	import { Popover } from '$lib/floating';
-	import Switch from '$lib/components/settings/Switch.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
@@ -48,7 +45,7 @@
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { deleteProject, endProject, memberIcon, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
-	import { tick, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 
 	let {
 		project: given,
@@ -62,9 +59,6 @@
 		onNewPage,
 		onUpload,
 		onPick,
-		onSetUpSmartFolder,
-		settingUp = false,
-		onCancelSetUp,
 	}: {
 		project: ProjectDetail;
 		/** The people, places, organizations and things its items link. */
@@ -83,12 +77,6 @@
 		onUpload: () => void;
 		/** Opens the picker for something you already have, or a link. */
 		onPick: (e: MouseEvent) => void;
-		/** Opens Smart folder's setup, for a project that turns it on with only a name. */
-		onSetUpSmartFolder?: () => void;
-		/** The setup is open, so the switch shows on: you turned it on, and the setup is finishing it. */
-		settingUp?: boolean;
-		/** Turning the switch off while the setup is open closes the setup. */
-		onCancelSetUp?: () => void;
 	} = $props();
 
 	/**
@@ -105,21 +93,16 @@
 	});
 
 	let nameDraft = $state('');
-	let briefDraft = $state('');
 	let nameFocused = $state(false);
-	let briefOpen = $state(false);
-	let briefEl: HTMLTextAreaElement | undefined = $state();
 	let goalDraft = $state('');
 	let goalOpen = $state(false);
 	$effect(() => {
 		if (!nameFocused) nameDraft = project.name;
-		if (!briefOpen) briefDraft = project.instructions ?? '';
 		if (!goalOpen) goalDraft = project.goal ?? '';
 	});
 
 	type Patch = {
 		name?: string;
-		instructions?: string | null;
 		icon?: string | null;
 		accent_color?: string | null;
 		cover_url?: string | null;
@@ -129,7 +112,6 @@
 		answers_from?: number;
 		goal?: string | null;
 		is_tracking?: boolean;
-		is_adding_automatic?: boolean;
 	};
 	async function save(patch: Patch) {
 		try {
@@ -152,7 +134,7 @@
 	}
 
 	/**
-	 * Grows the description with its text where the browser lacks
+	 * Grows the goal with its text where the browser lacks
 	 * `field-sizing: content` (Firefox, older Safari).
 	 */
 	function autosize(node: HTMLTextAreaElement, _text: string) {
@@ -164,22 +146,6 @@
 		fit();
 		node.addEventListener('input', fit);
 		return { update: fit, destroy: () => node.removeEventListener('input', fit) };
-	}
-
-	/** The description opens in full where it was, with the caret at its end. */
-	async function openBrief() {
-		if (ended) return;
-		briefOpen = true;
-		await tick();
-		briefEl?.focus();
-		const end = briefEl?.value.length ?? 0;
-		briefEl?.setSelectionRange(end, end);
-	}
-
-	async function commitBrief() {
-		briefOpen = false;
-		const brief = briefDraft.trim() || null;
-		if (brief !== (project.instructions ?? null)) await save({ instructions: brief });
 	}
 
 	async function commitGoal() {
@@ -203,21 +169,11 @@
 
 	// A server keeps only the fields it knows, so the page offers only those.
 	let boxApi = $state(0);
-	/** Smart folder as a switch, and tracking with no target date, came with API 16. */
-	const SWITCHES_MIN_API = 16;
 	$effect(() => {
 		void boxApiVersion().then((v) => (boxApi = v ?? 0));
 	});
 
 	// ── the properties ───────────────────────────────────────────────────
-	// Smart folder turns off at any time. A project with a goal turns it on
-	// with the plain switch. One with only a name is set up by example first
-	// (`ProjectSmartFolder`, from API 19); an older server cannot do that, so
-	// there the switch needs a goal.
-	const SETUP_MIN_API = 19;
-	const needsSetup = $derived(boxApi >= SETUP_MIN_API && !project.is_adding_automatic && !project.goal && project.look_back == null);
-	const canSmartFolder = $derived(!!project.is_adding_automatic || !!project.goal || boxApi >= SETUP_MIN_API);
-
 	// The end date: a date you set, shown as written. The picker starts on
 	// the date's day, or today, and offers the four spans that day sits in.
 	const target = $derived(targetOf(project));
@@ -297,25 +253,9 @@
 	const inline = $derived(!inBar || !bar.inToolbar);
 </script>
 
-<!-- Smart folder, Ask, Add and More. -->
+<!-- Ask, Add and More. -->
 {#snippet controls()}
 	<div class="actions">
-		{#if boxApi >= SWITCHES_MIN_API && !ended}
-			<label class="switch-row" data-tip={canSmartFolder ? undefined : 'Smart folder needs a goal'}>
-				<span>Smart folder</span>
-				<Switch
-					small
-					checked={!!project.is_adding_automatic || settingUp}
-					label="Smart folder"
-					disabled={!canSmartFolder}
-					onchange={(next) => {
-						if (next && needsSetup && onSetUpSmartFolder) onSetUpSmartFolder();
-						else if (!next && settingUp && !project.is_adding_automatic) onCancelSetUp?.();
-						else void save({ is_adding_automatic: next });
-					}}
-				/>
-			</label>
-		{/if}
 		{#if !ended}
 			<button type="button" class="tool" onclick={ask}><Icon icon="mynaui:message" width="14" />Ask</button>
 			<Popover placement="bottom-end" offset={4}>
@@ -532,38 +472,6 @@
 		</dd>
 	</div>
 	<div class="prop">
-		<dt>Description</dt>
-		<dd>
-			{#if briefOpen}
-				<textarea
-					bind:this={briefEl}
-					class="field"
-					bind:value={briefDraft}
-					use:autosize={briefDraft}
-					rows="1"
-					placeholder="What is this project for?"
-					aria-label="Description"
-					onblur={commitBrief}
-					onkeydown={(e) => {
-						if (e.key === 'Escape') {
-							briefDraft = project.instructions ?? '';
-							e.currentTarget.blur();
-						} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-							e.preventDefault();
-							e.currentTarget.blur();
-						}
-					}}
-				></textarea>
-			{:else if ended}
-				<p class="field">{project.instructions ?? ''}</p>
-			{:else}
-				<button type="button" class="field line" class:empty={!project.instructions} aria-label="Description. Press to edit" onclick={openBrief}
-					>{project.instructions || 'What is this project for?'}</button
-				>
-			{/if}
-		</dd>
-	</div>
-	<div class="prop">
 		<dt>Links</dt>
 		<dd class="links">
 			{#each shownLinks as link (link.url)}
@@ -682,18 +590,6 @@
 		gap: 4px;
 		margin-left: 8px;
 	}
-	/* Smart folder: its name, then its switch, a little apart from the buttons. */
-	.switch-row {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		height: 34px;
-		padding: 0 8px;
-		margin-right: 8px;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
 	.tool {
 		display: inline-flex;
 		align-items: center;
@@ -760,15 +656,8 @@
 		color: var(--color-foreground);
 		white-space: pre-wrap;
 	}
-	.field::placeholder,
-	.field.empty {
+	.field::placeholder {
 		color: var(--color-foreground-subtle);
-	}
-	/* The description at rest: one line, opened in full by a click. */
-	.field.line {
-		white-space: nowrap;
-		text-overflow: ellipsis;
-		cursor: text;
 	}
 	/* The date drops under the goal when both do not fit on one line, so the goal keeps its words together. */
 	.goal-cell {

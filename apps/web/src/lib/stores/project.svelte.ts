@@ -10,7 +10,6 @@
  */
 
 import { sameData } from '$lib/utils/sameData';
-import { toast } from 'svelte-sonner';
 import {
 	listProjects,
 	getProject,
@@ -192,8 +191,6 @@ export class ProjectStore {
 
 	/**
 	 * POST /api/projects — create, refresh the list, return the new Project.
-	 * Why it exists and automatic adding are not part of the create
-	 * request, so a second request sets them when they are given.
 	 */
 	async create(
 		name: string,
@@ -201,38 +198,16 @@ export class ProjectStore {
 			icon?: string | null;
 			accent_color?: string | null;
 			main_subject_url?: string | null;
-			instructions?: string | null;
 			goal?: string | null;
-			is_adding_automatic?: boolean;
 		},
 	): Promise<Project> {
-		let project = await createProject({
+		const project = await createProject({
 			name,
 			icon: opts?.icon,
 			accent_color: opts?.accent_color,
 			main_subject_url: opts?.main_subject_url,
 			goal: opts?.goal,
-			// A server from API 19 keeps the description as it makes the project,
-			// so it does not draft one of its own. An older one ignores it here.
-			description: opts?.instructions,
 		});
-		const rest = {
-			...(opts?.instructions && project.instructions !== opts.instructions ? { instructions: opts.instructions } : {}),
-			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
-		};
-		// The project exists once the first call succeeds. If the rest fails it
-		// is still returned, and the toast says what did not save, so a retry
-		// does not make a second project.
-		if (Object.keys(rest).length > 0) {
-			try {
-				project = await updateProject(project.id, rest);
-			} catch (e) {
-				console.error('[projectStore] the new project was made but its settings did not save:', e);
-				toast.error(`"${name}" was created, but its other settings didn't save`, {
-					description: 'Open it to set them again',
-				});
-			}
-		}
 		await this.load();
 		return project;
 	}
@@ -245,13 +220,11 @@ export class ProjectStore {
 			icon?: string | null;
 			accent_color?: string | null;
 			cover_url?: string | null;
-			instructions?: string | null;
 			/** A day inside the target's span; null removes the target (`$lib/projects/target`). */
 			target_on?: string | null;
 			target_span?: TargetSpan;
 			main_subject_url?: string | null;
 			sort_order?: number;
-			is_adding_automatic?: boolean;
 			answers_from?: number;
 			goal?: string | null;
 			is_tracking?: boolean;

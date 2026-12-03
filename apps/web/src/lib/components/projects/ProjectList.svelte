@@ -6,13 +6,19 @@
 	 *
 	 * All lists, in order: the tasks your server suggests for the project,
 	 * its open tasks, everything you made or added (pages, chats, files,
-	 * links), then the latest few records Smart folder gathered. The rest of
+	 * links), then the latest few records your server filed here. The rest of
 	 * those are under Records. The people, places and organizations a project
 	 * links are not rows here: the Links property names them.
 	 *
+	 * Records is a timeline (`timeGroups`): what is still ahead, then this
+	 * week, last week and each earlier month, newest first. Each record has
+	 * its date in the margin, its name and a line of its own words. It looks
+	 * like the day page's event timeline. It has one form and one order, so
+	 * the options button is hidden there and nothing is dragged into place.
+	 *
 	 * A suggested task (`changes`) is a row with "Suggested by Virtues",
 	 * which opens what it rests on, then Add and Not now. Nothing changes
-	 * until you accept. A row Smart folder added carries the star, with why
+	 * until you accept. A row your server filed carries the star, with why
 	 * it was added in its hover, and Remove.
 	 *
 	 * How it is shown comes from the options button after search
@@ -57,6 +63,7 @@
 	import { dueLabel } from '$lib/tasks/due';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
+	import { timeGroups } from '$lib/projects/timeline';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
@@ -99,9 +106,9 @@
 		status?: string;
 		/** Has a row in `app_project_items`, so it takes part in the order. */
 		ordered: boolean;
-		/** Smart folder added it, rather than you. */
+		/** Your server filed it here, rather than you. */
 		gathered: boolean;
-		/** Why Smart folder added it, when it says. */
+		/** Why your server filed it here, when it says. */
 		filedBecause?: string;
 	}
 
@@ -151,7 +158,7 @@
 		{ id: 'links', label: 'Links' },
 		{ id: 'records', label: 'Records' },
 	];
-	/** How many of the records Smart folder gathered All shows, newest first. */
+	/** How many of the records your server filed All shows, newest first. */
 	const GATHERED_IN_ALL = 3;
 
 	/** Which kinds are listed. It starts at All each time the page opens. */
@@ -264,11 +271,16 @@
 
 	// ── what is listed, and in what order ──────────────────────────────────
 	const arrange = $derived(projectViewPrefs.arrange);
-	/** Records Smart folder gathered. All keeps only the newest few, after what you made. */
+	/** Records your server filed. All keeps only the newest few, after what you made. */
 	const isGathered = (r: Row) => r.gathered && RECORDS.has(r.group);
-	const shown = $derived.by(() => {
+	const kept = $derived.by(() => {
 		const groups = SHOWN[show];
-		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+		return rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+	});
+	/** Records, grouped by when they happened. Null under every other pill. */
+	const timeline = $derived(show === 'records' ? timeGroups(kept) : null);
+	const shown = $derived.by(() => {
+		if (timeline) return timeline.flatMap((g) => g.rows);
 		const sorted = arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
 		if (show !== 'all' || q) return sorted;
 		const latest = sorted
@@ -309,12 +321,25 @@
 		const sameYear = d.getFullYear() === new Date().getFullYear();
 		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
 	}
+	/** A date for the timeline's margin, which has no room for a year. The group's name gives the year of an earlier one. */
+	function monthDay(iso: string): string {
+		return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+	}
 	/** What is said after a name, quietly: a draft, or how reading a file is going. */
 	function aside(r: Row): string | null {
 		if (r.role === 'manuscript') return 'Your draft';
 		if (r.status === 'pending' || r.status === 'extracting') return 'Reading…';
 		if (r.status === 'no_text') return 'No text layer';
 		return null;
+	}
+
+	/** A record's own words on one line: the line the search matched, or its first words. */
+	function wordsOf(r: Row): string | null {
+		const snippet = whereOf(r)?.snippet;
+		if (snippet) return snippet;
+		const p = previews[r.url];
+		const text = (p?.text || p?.question || '').replace(/\s+/g, ' ').trim();
+		return text && text !== r.title ? text.slice(0, 200) : null;
 	}
 
 	/** A file that is a picture shows itself, as it does on a desktop. */
@@ -405,7 +430,7 @@
 	let settleUntil = 0;
 	const SETTLE_MS = 120;
 	const icons = $derived(projectViewPrefs.showAs === 'icons');
-	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
+	const canOrder = $derived(!readonly && !q && arrange !== 'recent' && show !== 'records');
 
 	async function saveOrder(urls: string[]) {
 		try {
@@ -510,9 +535,13 @@
 	}
 
 	function rowKey(e: KeyboardEvent, r: Row, peers: Row[]) {
+		// While the peek is open its keys are the window's, wherever focus is.
+		if (peeking) return;
 		if (e.key === ' ') {
-			// A button's own Space would open the row; here it peeks.
+			// A button's own Space would open the row; here it peeks. The window's
+			// handler skips a key that was already taken, so the peek opens here.
 			e.preventDefault();
+			peeking = r.url;
 			return;
 		}
 		const i = peers.findIndex((x) => x.url === r.url);
@@ -602,9 +631,11 @@
 				}}
 			/>
 		</div>
+		<!-- Records has one form and one order. The button keeps its place, so search does not move. -->
+		<span class="options" class:gone={show === 'records'}>
 		<Popover placement="bottom-end" offset={4}>
 			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" onclick={toggle} />
+				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" disabled={show === 'records'} onclick={toggle} />
 			{/snippet}
 			{#snippet children()}
 				<div class="menu" role="menu" aria-label="List options">
@@ -627,6 +658,7 @@
 				</div>
 			{/snippet}
 		</Popover>
+		</span>
 	</div>
 
 	{#if showTasks}
@@ -646,6 +678,19 @@
 		{/if}
 	{:else if shown.length === 0 && !taskHit}
 		<p class="empty">{q ? `Nothing in this project matches “${query.trim()}”.` : 'Nothing of that kind is in this project.'}</p>
+	{:else if timeline}
+		<div class="timeline">
+			{#each timeline as g (g.label)}
+				<section aria-label={g.label}>
+					<h3 class="when">{g.label}</h3>
+					<ul class="entries">
+						{#each g.rows as r (r.url)}
+							<li>{@render entry(r, shown)}</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
+		</div>
 	{:else if icons}
 		<ul class="icons" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
@@ -790,6 +835,41 @@
 	<span class="m">{day(r.at)}</span>
 {/snippet}
 
+<!-- A record on the timeline: its date in the margin, a ring on the line,
+     then its name over a line of its own words. -->
+{#snippet entry(r: Row, peers: Row[])}
+	{@const words = wordsOf(r)}
+	<span class="date" title={day(r.at)}>{monthDay(r.at)}</span>
+	<span class="rail" aria-hidden="true"><span class="dot"></span></span>
+	<div class="body">
+		<button
+			type="button"
+			class="row entry"
+			data-url={r.url}
+			draggable="true"
+			ondragstart={(e) => onDragStart(e, r)}
+			ondragend={endDrag}
+			onmouseenter={() => (hovered = r.url)}
+			onmouseleave={() => (hovered = null)}
+			onclick={() => onOpen(r.url)}
+			oncontextmenu={(e) => menu(r, e)}
+			onkeydown={(e) => rowKey(e, r, peers)}
+			onkeyup={rowKeyUp}
+		>
+			<Icon icon={r.icon} width="16" />
+			<span class="t"
+				><span class="name">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+				>{#if words}<span class="snip"
+						>{#each marked(words) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+					>{/if}</span
+			>
+		</button>
+		{#if r.gathered && !readonly}
+			<span class="remove"><TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span>
+		{/if}
+	</div>
+{/snippet}
+
 {#if peekRow}
 	{@const p = previews[peekRow.url]}
 	{@const picture = pictureOf(peekRow)}
@@ -827,6 +907,9 @@
 								: 'Open it to see what is inside.'}
 						</p>
 					{/if}
+				{/if}
+				{#if peekRow.gathered}
+					<p class="because">Added by Virtues{peekRow.filedBecause ? `: ${peekRow.filedBecause}` : ''}.</p>
 				{/if}
 			</div>
 		</div>
@@ -880,9 +963,13 @@
 		flex: 0 1 216px;
 		min-width: 0;
 	}
+	.options,
 	.bar :global(.popover-trigger) {
 		display: inline-flex;
 		flex: none;
+	}
+	.options.gone {
+		visibility: hidden;
 	}
 	.menu {
 		display: flex;
@@ -902,6 +989,10 @@
 		}
 		.search {
 			flex: 1 1 160px;
+		}
+		/* Search has its own row here, so the hidden button gives its place back. */
+		.options.gone {
+			display: none;
 		}
 	}
 	.empty {
@@ -1004,7 +1095,7 @@
 	.rows li.snippet .row > :global(svg) {
 		margin-top: 4px;
 	}
-	/* The star on a row Smart folder added; Remove waits until you point at the row. */
+	/* The star on a row your server filed; Remove waits until you point at the row. */
 	.star {
 		display: inline-flex;
 		flex: none;
@@ -1016,6 +1107,104 @@
 	}
 	.rows li:hover .remove,
 	.rows li:focus-within .remove {
+		display: inline-flex;
+	}
+	/* Records as a timeline: the date in the margin and one line down the
+	   column with a ring at each record, as the day page's events have. */
+	.timeline section + section {
+		margin-top: 24px;
+	}
+	.when {
+		/* Over the names: the date column, the line's column, the row's inset. */
+		margin: 8px 0 4px 88px;
+		font-family: var(--font-sans);
+		font-weight: 400;
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+	}
+	.entries {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.entries li {
+		display: flex;
+		align-items: stretch;
+	}
+	.date {
+		flex: 0 0 52px;
+		padding-top: 8px;
+		text-align: right;
+		white-space: nowrap;
+		font-size: var(--text-small);
+		line-height: 24px;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-muted);
+	}
+	/* The line runs through each ring, and stops at a group's first and last. */
+	.rail {
+		display: flex;
+		flex: 0 0 24px;
+		flex-direction: column;
+		align-items: center;
+	}
+	.rail::before,
+	.rail::after {
+		content: '';
+		width: 1px;
+		background: var(--color-border);
+	}
+	.rail::before {
+		flex: 0 0 16px;
+	}
+	.rail::after {
+		flex: 1 1 auto;
+	}
+	.entries li:first-child .rail::before,
+	.entries li:last-child .rail::after {
+		background: transparent;
+	}
+	.dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		box-sizing: border-box;
+		border: 1.5px solid var(--color-foreground-subtle);
+		border-radius: var(--radius-full);
+	}
+	.body {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		flex: 1 1 auto;
+		min-width: 0;
+		padding-right: 12px;
+		border-radius: var(--radius-md);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.body:hover,
+	.body:has(.row:focus-visible) {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.row.entry {
+		align-items: flex-start;
+		height: auto;
+		padding: 8px 0 8px 12px;
+	}
+	.row.entry > :global(svg) {
+		margin-top: 4px;
+	}
+	.entry .snip {
+		line-height: 20px;
+	}
+	.body .remove {
+		margin-top: 8px;
+		line-height: 24px;
+	}
+	.body:hover .remove,
+	.body:focus-within .remove {
 		display: inline-flex;
 	}
 	.sub {
@@ -1339,6 +1528,14 @@
 		max-width: 100%;
 		border-radius: var(--radius-sm);
 	}
+	/* Why your server added it, under its words. */
+	.sheet-body .because {
+		margin: 16px 0 0;
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
 
 	/* Narrow (a phone, or one side of a split): rows take a thumb. */
 	@container (max-width: 700px) {
@@ -1369,6 +1566,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.row,
 		.cell,
+		.body,
 		.rows li,
 		.icons li {
 			transition: none;
