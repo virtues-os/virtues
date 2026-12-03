@@ -1,6 +1,7 @@
 # The project page, the New project dialog, and tasks in the Inbox
 
-**Status:** designed on 2026-12-02, not built. The design is the Claude
+**Status:** designed on 2026-12-02. Step 1 of the build order, part of the
+server model, is built (221cdf73c); the screens are not. The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
 project page, five states of it (no goal and tracking off, a goal with no
@@ -193,11 +194,13 @@ Delete this page when the work ships.
 ## Build order
 
 1. **The server model,** from
-   [threads-plan.md](threads-plan.md#the-model-from-2026-12-01): no state
-   or status but an Archive action, both switches off until a goal and on
-   with one, tracking turning Smart folder on, no "add this record?"
-   suggestion, the description your server drafts once, and Smart folder's
-   first sync with its two choices. The screens below read all of it.
+   [threads-plan.md](threads-plan.md#the-model-from-2026-12-01). Built in
+   221cdf73c: no state or status but an Archive action, both switches off
+   until a goal and on with one, tracking turning Smart folder on, and no
+   "add this record?" or "archive this project?" suggestion (the removals
+   Smart folder must respect have their own table). Not built yet: the
+   description your server drafts once, and Smart folder's first sync with
+   its two choices. The screens below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel.
 3. **The New project dialog,** which reuses the page's fields and the
@@ -208,9 +211,6 @@ Delete this page when the work ships.
 ## Open
 
 - The copy marked as the designer's choice above.
-- The ontology's Description row and its statement 7 still say your server
-  updates the description each night. Fix them once the server-model work
-  in `ontology.md` is committed, so two writers are not in that file.
 
 Settled on 2026-12-02, in the owner's answers:
 

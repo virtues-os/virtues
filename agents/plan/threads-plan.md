@@ -75,11 +75,15 @@ fine while there are no users, with every schema change still a migration.
   second round).** In the first round the owner removed the description
   ("rm it entirely imo, even from the projects page later on"). With a goal
   now optional he asked what Smart folder reads, and chose a note your
-  server writes, to be called Description. Your server writes a few lines
-  from the name, the main link, the goal and what the person added by hand,
-  updates them each night, and shows them on the page, where the person can
-  edit them. A chat in the project is given the description and the goal.
-  Not built: `instructions` is still text the person typed.
+  server writes, to be called Description. Later that day he was unsure
+  about a nightly rewrite ("im not 100% sure on the model writing the
+  projects desc overnight tbh") and chose "Written once, then yours": your
+  server drafts a few lines from the name, the main link and the goal when
+  the project is made or Smart folder is turned on, never rewrites them,
+  and suggests an update when the goal or the main link changes. The
+  description shows on the page, where the person can edit it. A chat in
+  the project is given the description and the goal. Not built:
+  `instructions` is still text the person typed.
 - **Smart folder needs direction before it adds anything (2026-12-02,
   second round).** The owner, about a project that has only a name, such
   as "Model trains": "There needs to be some direction correct?" Without
@@ -88,8 +92,10 @@ fine while there are no users, with every schema change still a migration.
   folder starts by itself. Turned on for a project with only a name, your
   server first shows the description it drafted and a sample of what fits,
   and adds nothing until the person accepts the description or fixes it.
-  It asks this once, and again only when the description would match a
-  very large share of the person's records.
+  The first sync asks how far back and how close, with both proposed by
+  your server, and says roughly how many records would come in
+  ([project-page-plan.md](project-page-plan.md#open) has the owner's
+  words).
 - **Both switches are off for a new project and turn on by themselves when
   it is given a goal (2026-12-02, second round).** The owner: "smart folder
   and tracking off, but auto on if has goal". The person can turn either
@@ -106,9 +112,10 @@ fine while there are no users, with every schema change still a migration.
   projects pull against each other.
 - **In the sidebar a project opens in place and lists its chats and pages
   (2026-12-02, second round).** Its tasks, records and files are on its page.
-  The sidebar shows the first seven projects in the person's order, and a
-  row named All projects opens the Projects page with the rest. There is no
-  limit on how many projects a person has. This confirms a choice that
+  The sidebar shows the first seven projects in the person's order, and the
+  Projects section row opens the Projects page with the rest. The owner, to
+  the sidebar session: "yes but no all projects row, user can hit projects
+  to get there". There is no limit on how many projects a person has. This confirms a choice that
   [sidebar-new-chat-plan.md](sidebar-new-chat-plan.md) lists as the
   designer's, and it removes that page's "Only active projects are listed".
 - **Two words name every connection: main link and link.** The main link is
@@ -351,9 +358,9 @@ Still open after those answers:
     pressing Create accepts them. Its layout is not settled and is on the
     design canvas named in
     [project-shaping-plan.md](project-shaping-plan.md).
-15. **Whose words win in a description.** Your server rewrites it each
-    night and the person can edit it. What happens to the person's edit at
-    the next rewrite is not decided.
+15. **Whose words win in a description. Settled 2026-12-02:** the
+    person's. Your server drafts the description once and never rewrites
+    it.
 16. **What the `archive` kind of suggestion becomes. Settled 2026-12-02:**
     it goes. The owner: "Drop it". Your server never suggests archiving a
     project, and archiving is only an action the person takes. Migration
