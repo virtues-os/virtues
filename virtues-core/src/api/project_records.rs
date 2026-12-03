@@ -519,7 +519,104 @@ async fn shortlist(
         let merged = if lists.len() == 1 { lists.remove(0) } else { rrf_merge(lists, RRF_K, PER_SEARCH as usize) };
         groups.push(merged.into_iter().filter(|hit| !skip.contains(&Source::of_record(&hit.record_type, &hit.record_id))).collect());
     }
-    describe(pool, interleave(groups, max)).await
+    let candidates = describe(pool, interleave(groups, max)).await?;
+    one_per_series(pool, candidates, skip).await
+}
+
+/// The table of calendar events, whose rows may be instances of a series.
+const EVENT_TABLE: &str = "data_calendar_event";
+
+/// Keep one instance of each repeating calendar event: the next one still to
+/// come, or the latest when none is. A project takes a series once
+/// ([`link_series_instances`] adds its later instances as they happen), so
+/// the model reads it once. A series with an instance in `settled` is left
+/// out whole.
+async fn one_per_series(pool: &PgPool, candidates: Vec<Candidate>, settled: &HashSet<Source>) -> Result<Vec<Candidate>> {
+    let of_events = |sources: &mut dyn Iterator<Item = &Source>| -> Vec<String> {
+        sources.filter(|s| s.table == EVENT_TABLE).map(|s| s.id.clone()).collect()
+    };
+    let ids = of_events(&mut candidates.iter().map(|c| &c.source));
+    if ids.is_empty() {
+        return Ok(candidates);
+    }
+    let rows = sqlx::query("SELECT id, series_id, started_at FROM data_calendar_event WHERE id = ANY($1) AND series_id IS NOT NULL")
+        .bind(&ids)
+        .fetch_all(pool)
+        .await?;
+    let mut series: HashMap<String, (String, DateTime<Utc>)> = HashMap::with_capacity(rows.len());
+    for r in rows {
+        series.insert(r.try_get("id")?, (r.try_get("series_id")?, r.try_get("started_at")?));
+    }
+    if series.is_empty() {
+        return Ok(candidates);
+    }
+    let settled: HashSet<String> = sqlx::query_scalar(
+        "SELECT DISTINCT series_id FROM data_calendar_event WHERE id = ANY($1) AND series_id IS NOT NULL",
+    )
+    .bind(of_events(&mut settled.iter()))
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+
+    // Ahead sorts before past, the soonest first ahead and the latest first past.
+    let now = Utc::now();
+    let rank = |at: DateTime<Utc>| if at >= now { (0, at - now) } else { (1, now - at) };
+    let mut best: HashMap<&str, (&str, DateTime<Utc>)> = HashMap::new();
+    for (id, (series_id, at)) in &series {
+        let kept = best.entry(series_id.as_str()).or_insert((id.as_str(), *at));
+        if rank(*at) < rank(kept.1) {
+            *kept = (id.as_str(), *at);
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .filter(|c| match series.get(&c.source.id).filter(|_| c.source.table == EVENT_TABLE) {
+            Some((series_id, _)) => !settled.contains(series_id) && best.get(series_id.as_str()).is_some_and(|b| b.0 == c.source.id),
+            None => true,
+        })
+        .collect())
+}
+
+/// Add the instances of a repeating calendar event that have happened since
+/// your server added the series to a project, with the same reason. Nothing
+/// is added for a series you took an instance of out of that project, and
+/// nothing for an instance you added yourself. Returns how many were added.
+pub async fn link_series_instances(pool: &PgPool) -> Result<usize> {
+    let rows = sqlx::query(
+        "SELECT r.entity_id, e.id, e.started_at, r.reason \
+         FROM (SELECT DISTINCT ON (r.entity_id, first.series_id) r.entity_id, first.series_id, r.reason, r.created_at \
+               FROM wiki_refs r \
+               JOIN data_calendar_event first ON first.id = r.source_id AND first.series_id IS NOT NULL \
+               WHERE r.entity_type = $1 AND r.role = $2 AND r.source_table = $3 \
+                 AND COALESCE(r.made_by, 'model') = 'model' \
+               ORDER BY r.entity_id, first.series_id, r.created_at) r \
+         JOIN data_calendar_event e ON e.series_id = r.series_id \
+         WHERE e.started_at > r.created_at AND e.started_at <= now() AND e.deleted_at_source IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM wiki_refs have \
+                            WHERE have.entity_id = r.entity_id AND have.role = $2 \
+                              AND have.source_table = $3 AND have.source_id = e.id) \
+           AND NOT EXISTS (SELECT 1 FROM wiki_ref_removals x \
+                            JOIN data_calendar_event gone ON gone.id = x.source_id \
+                            WHERE x.entity_id = r.entity_id AND x.source_table = $3 AND gone.series_id = r.series_id) \
+         ORDER BY e.started_at",
+    )
+    .bind(PROJECT)
+    .bind(ROLE)
+    .bind(EVENT_TABLE)
+    .fetch_all(pool)
+    .await?;
+    let mut linked = 0;
+    for r in rows {
+        let project_id: String = r.try_get("entity_id")?;
+        let source = Source { table: EVENT_TABLE.to_string(), id: r.try_get("id")?, exchange: None };
+        let reason: Option<String> = r.try_get("reason")?;
+        // absent-ok: a series added with no reason gives its instances none.
+        if link_by_model(pool, &project_id, &source, reason.as_deref().unwrap_or_default(), Some(r.try_get("started_at")?)).await? {
+            linked += 1;
+        }
+    }
+    Ok(linked)
 }
 
 /// Give each search hit its page, title and the words the judge reads. A
@@ -1017,12 +1114,21 @@ pub struct FiledNew {
 /// The single records search has indexed since `through`, oldest first. A
 /// record is read when it becomes searchable, which for a photo or a saved
 /// link is after its description is written. Records dated more than
-/// [`NEW_RECORD_DAYS`] ago are left out.
+/// [`NEW_RECORD_DAYS`] ago are left out. So is an instance of a repeating
+/// calendar event when an earlier run already read an instance of its
+/// series: a series is read once.
 async fn new_records(pool: &PgPool, through: &ReadThrough) -> Result<(Vec<SearchResult>, Option<ReadThrough>)> {
     let rows = sqlx::query(
         "SELECT id, record_type, record_id, title, preview, occurred_at, created_at FROM search_embeddings \
          WHERE chunk_index = 0 AND record_type = ANY($1) AND (created_at, id) > ($2, $3) \
            AND (occurred_at IS NULL OR occurred_at >= now() - make_interval(days => $4)) \
+           AND NOT (record_type = 'calendar_event' AND EXISTS ( \
+               SELECT 1 FROM data_calendar_event me \
+               JOIN data_calendar_event sib ON sib.series_id = me.series_id AND sib.id <> me.id \
+               JOIN search_embeddings seen ON seen.record_type = 'calendar_event' AND seen.record_id = sib.id \
+                                          AND seen.chunk_index = 0 \
+               WHERE me.id = search_embeddings.record_id AND (seen.created_at, seen.id) <= ($2, $3) \
+                 AND sib.started_at >= now() - make_interval(days => $4))) \
          ORDER BY created_at, id LIMIT $5",
     )
     .bind(SINGLE_TYPES.map(str::to_string).to_vec())
@@ -1084,6 +1190,9 @@ async fn ask_filings(pool: &PgPool, prompt: &str, records: usize, projects: usiz
 /// run read. The first run starts from now, because earlier records belong
 /// to a look back. With no project, nothing is read and the new records are
 /// passed over: a project made later looks back over them.
+/// A repeating calendar event is read once, by one instance, and the
+/// instances that happen after it is added follow it into the project
+/// ([`link_series_instances`]).
 /// A model call that fails leaves `through` where it was, so the same
 /// records are read again next run.
 pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) -> Result<FiledNew> {
@@ -1097,11 +1206,12 @@ pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) 
         *through = Some(ReadThrough { at: now, id: String::new() });
         return Ok(FiledNew::default());
     }
+    // Before anything is read, so a model call that fails does not hold it up.
+    let mut filed = link_series_instances(pool).await?;
     let (hits, last) = new_records(pool, &from).await?;
-    let Some(last) = last else { return Ok(FiledNew::default()) };
-    let records = describe(pool, hits).await?;
+    let Some(last) = last else { return Ok(FiledNew { read: 0, filed }) };
+    let records = one_per_series(pool, describe(pool, hits).await?, &HashSet::new()).await?;
 
-    let mut filed = 0;
     for group in records.chunks(JUDGE_BATCH * JUDGE_AT_ONCE) {
         let prompts: Vec<(String, &[Candidate])> = group.chunks(JUDGE_BATCH).map(|batch| (file_prompt(&folders, batch), batch)).collect();
         let calls = prompts.iter().map(|(prompt, batch)| ask_filings(pool, prompt, batch.len(), folders.len()));
@@ -1725,5 +1835,90 @@ mod tests {
         projects::archive_project(&pool, &p.id).await.unwrap();
         assert_eq!(ask_about_removals(&pool, &p.id).await.unwrap(), None);
         assert_eq!(take_removals(&pool, &p.id).await.unwrap().len(), 3);
+    }
+
+    async fn event(pool: &PgPool, id: &str, title: &str, series: Option<&str>, starts: &str) {
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider, series_id) \
+             VALUES ($1, $2, now() + $4::interval, now() + $4::interval, $1, 'google_calendar', 'google', $3)",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(series)
+        .bind(starts)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn pages(candidates: &[Candidate]) -> Vec<String> {
+        candidates.iter().map(|c| c.source.page()).collect()
+    }
+
+    /// The model reads one instance of a repeating event: the next one to
+    /// come. A series with an instance already in the project, or taken out
+    /// of it, is not read at all. Other records pass through in order.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_series_is_offered_once(pool: PgPool) {
+        event(&pool, "ev_past", "Tile crew check-in", Some("cal:crew"), "-7 days").await;
+        event(&pool, "ev_next", "Tile crew check-in", Some("cal:crew"), "1 day").await;
+        event(&pool, "ev_later", "Tile crew check-in", Some("cal:crew"), "8 days").await;
+        event(&pool, "ev_club", "Model train club", Some("cal:club"), "2 days").await;
+        event(&pool, "ev_club_old", "Model train club", Some("cal:club"), "-5 days").await;
+        event(&pool, "ev_visit", "Tile shop visit", None, "3 days").await;
+        let offered = || {
+            ["ev_past", "ev_later", "ev_visit", "ev_next", "ev_club"]
+                .map(|id| candidate(&format!("/record/calendar_event/{id}"), "calendar_event", id, None))
+                .to_vec()
+        };
+
+        let kept = one_per_series(&pool, offered(), &HashSet::new()).await.unwrap();
+        assert_eq!(pages(&kept), ["/record/calendar_event/ev_visit", "/record/calendar_event/ev_next", "/record/calendar_event/ev_club"]);
+
+        let settled = HashSet::from([Source::of_record("calendar_event", "ev_club_old")]);
+        let kept = one_per_series(&pool, offered(), &settled).await.unwrap();
+        assert_eq!(pages(&kept), ["/record/calendar_event/ev_visit", "/record/calendar_event/ev_next"]);
+    }
+
+    /// After your server adds a repeating event to a project, the instances
+    /// that happen later follow it, with the same reason. Instances from
+    /// before it was added and instances still to come do not. Taking one
+    /// instance out stops the series for that project.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn later_instances_follow_a_series_into_its_project(pool: PgPool) {
+        let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
+        event(&pool, "ev_before", "Tile crew check-in", Some("cal:crew"), "-7 days").await;
+        event(&pool, "ev_first", "Tile crew check-in", Some("cal:crew"), "-2 days").await;
+        event(&pool, "ev_ahead", "Tile crew check-in", Some("cal:crew"), "5 days").await;
+        assert!(file_by_model(&pool, &p.id, "/record/calendar_event/ev_first", "The tile crew").await.unwrap());
+        assert_eq!(link_series_instances(&pool).await.unwrap(), 0);
+
+        // The series was added three days ago, and an instance happened since.
+        sqlx::query("UPDATE wiki_refs SET created_at = now() - interval '3 days'").execute(&pool).await.unwrap();
+        event(&pool, "ev_since", "Tile crew check-in", Some("cal:crew"), "-1 day").await;
+        assert_eq!(link_series_instances(&pool).await.unwrap(), 1);
+        let since = records(&pool, &p.id).await.into_iter().find(|r| r.0.ends_with("ev_since")).expect("the later instance is in the project");
+        assert_eq!((since.1.as_str(), since.2.as_deref()), ("model", Some("The tile crew")));
+        assert_eq!(records(&pool, &p.id).await.len(), 2);
+        assert_eq!(link_series_instances(&pool).await.unwrap(), 0);
+
+        projects::remove_project_item(&pool, &p.id, "/record/calendar_event/ev_since").await.unwrap();
+        event(&pool, "ev_today", "Tile crew check-in", Some("cal:crew"), "-1 hour").await;
+        assert_eq!(link_series_instances(&pool).await.unwrap(), 0, "a series you took an instance of out stays out");
+    }
+
+    /// An instance of a series is not read as a new record when an earlier
+    /// run already read another instance of it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_instance_of_a_series_already_read_is_not_new(pool: PgPool) {
+        event(&pool, "ev_a", "Tile crew check-in", Some("cal:crew"), "1 day").await;
+        event(&pool, "ev_b", "Tile crew check-in", Some("cal:crew"), "8 days").await;
+        event(&pool, "ev_c", "Model train club", Some("cal:club"), "2 days").await;
+        indexed(&pool, "calendar_event", "ev_a", "Tile crew check-in", "1 day", "-1 hour").await;
+        indexed(&pool, "calendar_event", "ev_b", "Tile crew check-in", "8 days", "10 minutes").await;
+        indexed(&pool, "calendar_event", "ev_c", "Model train club", "2 days", "10 minutes").await;
+
+        let (hits, _) = new_records(&pool, &ReadThrough { at: Utc::now(), id: String::new() }).await.unwrap();
+        assert_eq!(hits.iter().map(|h| h.record_id.as_str()).collect::<Vec<_>>(), ["ev_c"]);
     }
 }

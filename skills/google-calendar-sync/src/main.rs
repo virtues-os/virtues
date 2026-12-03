@@ -5,6 +5,13 @@
 //! Google's calendar API). On first run there's no token; we query the
 //! last 90 days + future and store the returned `nextSyncToken`.
 //!
+//! A repeating event comes back as its instances, for decades ahead when it
+//! has no end. Only the instances near today are stored
+//! (`virtues_helpers::calendar`), and `transform::write_events` leaves the
+//! rest out. A sync token reports changes, and an instance coming near is
+//! not a change, so once a day each calendar's newly near days are fetched
+//! by date (`Fetch::Window`). `window_at` in state holds when.
+//!
 //! Not every calendar is fetched on every run. The calendar list is fetched
 //! once a day. Calendars Google publishes (holidays and the like) are checked
 //! once a day, and a calendar with no changes for a week is checked hourly
@@ -62,6 +69,11 @@ const MAX_PAGES: u32 = 20;
 /// How far back a full sync reaches. Only applies when there is no usable
 /// cursor — normal runs are deltas, which are unbounded in age.
 const FULL_SYNC_LOOKBACK_DAYS: i64 = 90;
+/// How often a calendar's newly near days are fetched by date.
+const WINDOW_EVERY_SECS: i64 = 86_400;
+/// The window fetch starts this far before where the last one ended, so a
+/// run that came late leaves no gap.
+const WINDOW_OVERLAP_SECS: i64 = 86_400;
 /// People rarely add or remove a calendar, so the list is fetched once a day.
 const CALENDAR_LIST_EVERY_SECS: i64 = 86_400;
 /// Calendars Google publishes (holidays, sports, moon phases) change a few
@@ -137,6 +149,7 @@ async fn main() -> Result<()> {
 
     let mut checked_at = int_map(&input.config, "checked_at");
     let mut changed_at = int_map(&input.config, "changed_at");
+    let mut window_at = int_map(&input.config, "window_at");
     let push = Push::from_config(&input.config);
     let mut watches: HashMap<String, Watch> = input
         .config
@@ -161,6 +174,29 @@ async fn main() -> Result<()> {
             .get("id")
             .and_then(|v| v.as_str())
             .unwrap_or("primary");
+
+        // Instances of a series that came near since the last window fetch.
+        // The first one reads the whole window, because the rows a full sync
+        // stored may predate the horizon.
+        let last_window = window_at.get(cal_id).copied();
+        if !sync_tokens.contains_key(cal_id) {
+            // A full sync is about to read everything from 90 days ago on.
+            window_at.insert(cal_id.to_string(), now);
+        } else if last_window.is_none_or(|at| now - at >= WINDOW_EVERY_SECS - DUE_SLACK_SECS) {
+            let horizon = virtues_helpers::calendar::SERIES_AHEAD_DAYS * 86_400;
+            let from = last_window.map_or(now, |at| at + horizon - WINDOW_OVERLAP_SECS);
+            let access_role = cal.get("accessRole").and_then(|v| v.as_str());
+            let window = Fetch::Window { from, to: now + horizon };
+            match sync_pages(&client, &access_token, &pool, &storage, cal_id, access_role, window).await {
+                Ok((written, _)) => {
+                    total_written += written;
+                    window_at.insert(cal_id.to_string(), now);
+                }
+                // The sync below still runs, and the window is tried again
+                // next run.
+                Err(e) => tracing::warn!(calendar = cal_id, error = %e, "calendar window fetch failed"),
+            }
+        }
 
         // A calendar seen for the first time starts out active.
         let changed = *changed_at.entry(cal_id.to_string()).or_insert(now);
@@ -249,7 +285,7 @@ async fn main() -> Result<()> {
     // Drop entries for calendars that are no longer listed.
     let listed: std::collections::HashSet<&str> =
         calendars.iter().filter_map(|c| c.get("id").and_then(|v| v.as_str())).collect();
-    for m in [&mut checked_at, &mut changed_at, &mut watch_failed_at] {
+    for m in [&mut checked_at, &mut changed_at, &mut watch_failed_at, &mut window_at] {
         m.retain(|k, _| listed.contains(k.as_str()));
     }
     sync_tokens.retain(|k, _| listed.contains(k.as_str()));
@@ -259,12 +295,20 @@ async fn main() -> Result<()> {
             stop_watch(&client, &access_token, &w).await;
         }
     }
+    // Instances stored before the horizon existed, or by an older build.
+    match virtues::api::calendar::trim_series(&pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "removed instances of repeating events beyond the horizon"),
+        Err(e) => tracing::warn!(error = %e, "could not trim repeating events"),
+    }
+
     input.config["watches"] = serde_json::json!(watches);
     input.config["watch_failed_at"] = serde_json::json!(watch_failed_at);
 
     input.config["sync_tokens"] = serde_json::json!(sync_tokens);
     input.config["checked_at"] = serde_json::json!(checked_at);
     input.config["changed_at"] = serde_json::json!(changed_at);
+    input.config["window_at"] = serde_json::json!(window_at);
 
     let attempted = calendars.len() - skipped;
     let synced = attempted.saturating_sub(failures.len());
@@ -440,17 +484,14 @@ async fn sync_calendar(
     access_role: Option<&str>,
     prior_sync_token: Option<&str>,
 ) -> Result<(usize, Option<String>)> {
-    match sync_pages(
-        client, token, db, storage, calendar_id, access_role, prior_sync_token,
-    )
-    .await
-    {
+    let fetch = prior_sync_token.map_or(Fetch::Full, Fetch::Changes);
+    match sync_pages(client, token, db, storage, calendar_id, access_role, fetch).await {
         Err(e) if prior_sync_token.is_some() && is_token_expired(&e) => {
             tracing::warn!(
                 calendar = calendar_id,
                 "syncToken expired (410 Gone) — discarding it and resyncing in full"
             );
-            sync_pages(client, token, db, storage, calendar_id, access_role, None).await
+            sync_pages(client, token, db, storage, calendar_id, access_role, Fetch::Full).await
         }
         other => other,
     }
@@ -461,6 +502,20 @@ fn is_token_expired(err: &anyhow::Error) -> bool {
     virtues_skills::http_status(err) == Some(reqwest::StatusCode::GONE)
 }
 
+/// What one read of a calendar's events asks Google for.
+#[derive(Clone, Copy)]
+enum Fetch<'a> {
+    /// Everything from `FULL_SYNC_LOOKBACK_DAYS` ago on. The first sync, and
+    /// the recovery from an expired token.
+    Full,
+    /// What changed since the sync token.
+    Changes(&'a str),
+    /// The events between two instants, in epoch seconds. Google does not
+    /// allow dates beside a sync token, so this returns no token and leaves
+    /// the stored one as it is.
+    Window { from: i64, to: i64 },
+}
+
 async fn sync_pages(
     client: &reqwest::Client,
     token: &str,
@@ -468,9 +523,9 @@ async fn sync_pages(
     storage: &virtues::storage::Storage,
     calendar_id: &str,
     access_role: Option<&str>,
-    prior_sync_token: Option<&str>,
+    fetch: Fetch<'_>,
 ) -> Result<(usize, Option<String>)> {
-    let full_sync = prior_sync_token.is_none();
+    let full_sync = matches!(fetch, Fetch::Full);
     let since = (chrono::Utc::now() - chrono::Duration::days(FULL_SYNC_LOOKBACK_DAYS)).to_rfc3339();
 
     let mut written = 0usize;
@@ -490,12 +545,11 @@ async fn sync_pages(
             ("maxResults", PAGE_SIZE.to_string()),
             ("singleEvents", "true".to_string()),
         ]);
-        if let Some(t) = prior_sync_token {
-            req = req.query(&[("syncToken", t)]);
-        } else {
-            // First sync, or post-410 recovery: bound the window.
-            req = req.query(&[("timeMin", since.clone())]);
-        }
+        req = match fetch {
+            Fetch::Changes(t) => req.query(&[("syncToken", t)]),
+            Fetch::Full => req.query(&[("timeMin", since.clone())]),
+            Fetch::Window { from, to } => req.query(&[("timeMin", rfc3339(from)), ("timeMax", rfc3339(to))]),
+        };
         if let Some(p) = &page_token {
             req = req.query(&[("pageToken", p.clone())]);
         }
@@ -527,8 +581,10 @@ async fn sync_pages(
             page_token = Some(np.to_string());
             continue;
         }
-        if let Some(nst) = resp.get("nextSyncToken").and_then(|v| v.as_str()) {
-            next_sync_token = Some(nst.to_string());
+        // A window fetch's token would describe the window, and the stored
+        // one describes the calendar.
+        if !matches!(fetch, Fetch::Window { .. }) {
+            next_sync_token = resp.get("nextSyncToken").and_then(|v| v.as_str()).map(String::from);
         }
         ran_out_of_pages = false;
         break;
@@ -566,6 +622,10 @@ async fn sync_pages(
     }
 
     Ok((written, next_sync_token))
+}
+
+fn rfc3339(epoch_secs: i64) -> String {
+    chrono::DateTime::from_timestamp(epoch_secs, 0).unwrap_or_else(chrono::Utc::now).to_rfc3339()
 }
 
 /// Mark rows in the resynced window that Google no longer returns as deleted.

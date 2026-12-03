@@ -294,7 +294,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         category: "calendar",
         key_columns: &["title", "description", "calendar_name", "status", "response_status", "organizer_identifier", "attendee_identifiers", "location_name", "started_at", "ended_at", "is_all_day"],
         join_hint: Some("JOIN wiki_refs er ON er.source_table = 'data_calendar_event' AND er.source_id = data_calendar_event.id"),
-        note: Some("attendee_identifiers are raw handles; people via wiki_refs role attendee"),
+        note: Some("attendee_identifiers are raw handles; people via wiki_refs role attendee; a repeating event's instances share series_id and are stored only 60 days ahead"),
     });
 
     // ============================================================================

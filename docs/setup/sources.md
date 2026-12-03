@@ -42,7 +42,10 @@ yet. Your iPhone sends more than any account.
 - **Mac:** messages, the apps you use and your browsing, collected by the
   Virtues desktop app. What it may read depends on the permissions you grant
   in System Settings on that Mac.
-- **Google:** your mail and calendar.
+- **Google:** your mail and calendar. A repeating event is stored up to 60
+  days ahead, and each later time it happens is stored as it comes near. An
+  event that happens once is stored however far ahead it is. Outlook's and
+  the iPhone's calendars follow the same rule.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.
 - **Banks:** spending, balances and investments, through Plaid.
@@ -123,7 +126,9 @@ a favorite photo is new, a model provider reads the names of your projects
 with the note of what belongs in each, and each new record's kind, date,
 title and first words. It says which project a record
 is clearly about, and your server adds it there with the reason. Most
-records belong to no project and are added nowhere. If you remove one from
+records belong to no project and are added nowhere. A repeating calendar
+event is read once. If it goes into a project, each later time it happens
+is added to that project too. If you remove one from
 a project, your server won't add it there again. When you have removed
 three or more, a model provider reads the project's name, goal and note
 and the kinds and titles of the records you removed, and says whether they

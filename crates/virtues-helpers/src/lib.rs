@@ -6,6 +6,7 @@
 //! ```text
 //! virtues_helpers::crypto       AES-256-GCM, HMAC, OAuth state primitives
 //! virtues_helpers::auth         OAuth state signing, proxy exchange, Vault writes
+//! virtues_helpers::calendar     which instances of a repeating event are stored
 //! virtues_helpers::contract     SkillInput / SkillOutput wire format
 //! virtues_helpers::db           DB pool from env, batch upsert helpers
 //! virtues_helpers::dedup        SQL builders for batch ON CONFLICT inserts
@@ -28,6 +29,7 @@
 pub mod auth;
 pub mod bookmarks;
 pub mod box_env;
+pub mod calendar;
 pub mod contract;
 pub mod conversations;
 pub mod crypto;

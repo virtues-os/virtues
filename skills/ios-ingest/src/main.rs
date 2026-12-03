@@ -82,6 +82,10 @@ async fn main() -> Result<()> {
             )
             .await?;
             let written = eventkit::write_events(&db, &recs).await?;
+            // The phone sends every instance of a repeating event for three
+            // years ahead. Only the ones near today stay stored.
+            virtues::api::calendar::mark_ios_series(&db).await?;
+            virtues::api::calendar::trim_series(&db).await?;
             (format!("events: {} written", written), written)
         }
         "contacts" => {
