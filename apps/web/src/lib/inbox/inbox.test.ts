@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink, Waiting } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { buildItems, changeItem, inboxItems, listSections, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { allTaskItems, buildItems, changeItem, doneItem, inboxItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -695,5 +695,38 @@ describe('the Inbox holds only what waits on you now', () => {
 		expect(waitingItem(w, new Set(['thr_run'])).projectId).toBe('thr_run');
 		expect(waitingItem(w, new Set()).projectId).toBeNull();
 		expect(waitingItem(waiting({ kind: 'invite' }), new Set()).glyph).toBe('mynaui:calendar');
+	});
+
+	it('puts each row under its kind pill, with what your server raised under Virtues', () => {
+		const [t] = buildItems({ tasks: [task({ due_on: '2026-03-12' })], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(pillOf(t)).toBe('tasks');
+		expect(pillOf(waitingItem(waiting({}), new Set()))).toBe('messages');
+		expect(pillOf(waitingItem(waiting({ kind: 'email' }), new Set()))).toBe('email');
+		expect(pillOf(waitingItem(waiting({ kind: 'invite' }), new Set()))).toBe('invites');
+		const ask = changeItem({ id: 'sug_1', kind: 'who', sentence: 'Who is Sam?', project_id: null, project_name: null, payload: {}, evidence: [] } as never);
+		expect(pillOf(ask)).toBe('virtues');
+	});
+
+	it('lists every open task under All tasks, the ones with a day first in day order, set-for-later ones too', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'none', title: 'Buy stamps', is_triaged: true }),
+				task({ id: 'fri', title: 'Book the movers', due_on: '2026-03-13' }),
+				task({ id: 'mon', title: 'Send the lease', due_on: '2026-03-09' }),
+				task({ id: 'away', title: 'Renew the passport', reminders: [{ id: 'r1', remind_at: '2026-03-20T09:00:00Z' }] as never }),
+			],
+			notes: [],
+			attention: [],
+			active: new Set(),
+			showReminded: true,
+			now: NOW,
+		});
+		expect(allTaskItems(items).map((it) => it.key)).toEqual(['task:mon', 'task:fri', 'task:none', 'task:away']);
+	});
+
+	it('lists a finished task under Done with the day it was finished', () => {
+		const it = doneItem(task({ id: 'fin', status: 'done', closed_at: '2026-03-11T10:00:00', project_id: 'thr_run' }), new Set(['thr_run']));
+		expect(it).toMatchObject({ key: 'task:fin', kind: 'task', done: true, projectId: 'thr_run' });
+		expect(it.meta).toMatch(/Mar 11/);
 	});
 });

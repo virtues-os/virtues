@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseRoute } from './registry';
 
 /**
- * The Inbox, Tasks and Projects each answer their own addresses. A type that
+ * The Inbox and Projects each answer their own addresses, and Tasks opens the Inbox. A type that
  * is in `tabRegistry` but missing from `parseRoute`'s order falls back to a
  * new chat, so each home is routed here.
  */
@@ -14,12 +14,19 @@ describe('the three homes route to their own tabs', () => {
 		expect(parseRoute('/inbox?view=graph')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
 	});
 
-	it('opens Tasks in its four views, and the old Timeline and week addresses in Map and Calendar', () => {
-		expect(parseRoute('/tasks')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks' });
-		expect(parseRoute('/tasks?view=table')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks?view=table' });
-		expect(parseRoute('/tasks?view=letter')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks' });
-		expect(parseRoute('/tasks?view=week')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks?view=calendar' });
-		expect(parseRoute('/timeline/2026-03-04')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks?view=map' });
+	it('keeps the List filter in the address, and drops it for another view', () => {
+		expect(parseRoute('/inbox?filter=later')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?filter=later' });
+		expect(parseRoute('/inbox?filter=waiting')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
+		expect(parseRoute('/inbox?filter=soon')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox' });
+		expect(parseRoute('/inbox?view=table&filter=done')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=table' });
+	});
+
+	it('opens Tasks as the Inbox: All tasks, its views, and the old Timeline and week addresses in Map and Calendar', () => {
+		expect(parseRoute('/tasks')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?filter=tasks' });
+		expect(parseRoute('/tasks?view=table')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=table' });
+		expect(parseRoute('/tasks?view=letter')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?filter=tasks' });
+		expect(parseRoute('/tasks?view=week')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=calendar' });
+		expect(parseRoute('/timeline/2026-03-04')).toMatchObject({ type: 'inbox', normalizedRoute: '/inbox?view=map' });
 	});
 
 	it('opens a task under Tasks and the Projects page in List or Graph', () => {

@@ -42,7 +42,17 @@ const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/Settin
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
-const TasksView: ViewLoader = () => import('$lib/components/tabs/views/TasksView.svelte');
+
+/**
+ * The Inbox's address for a view and a filter, each left out at its
+ * default: the List, and Waiting. A filter belongs to the List, so another
+ * view drops it.
+ */
+function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
+	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
+	const f = !v && filter && ['later', 'tasks', 'done'].includes(filter) ? filter : null;
+	return v ? `/inbox?view=${v}` : f ? `/inbox?filter=${f}` : '/inbox';
+}
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
@@ -1004,15 +1014,17 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
 	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
-	// and Map (`?view=table`).
+	// and Map (`?view=table`), and its List has four filters (`?filter=later`,
+	// `tasks`, `done`; Waiting is the default).
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
-		parse: (_path, params) => {
-			const view = params?.get('view');
-			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
-			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
-		},
+		parse: (_path, params) => ({
+			type: 'inbox',
+			label: 'Inbox',
+			icon: 'mynaui:inbox',
+			normalizedRoute: inboxRoute(params?.get('view'), params?.get('filter')),
+		}),
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',
@@ -1021,26 +1033,25 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASKS: /tasks. Every open task, in List, Table, Calendar or Map
-	// (`?view=map`). The sidebar's Tasks row opens it. The day on a map is
-	// its Map view, so the address the Timeline page had (`/timeline`, and
-	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// TASKS: /tasks. Tasks live in the Inbox, so this address opens the
+	// Inbox's All tasks, or the view it names (`?view=map`). The address the
+	// Timeline page had (`/timeline`, `/timeline/YYYY-MM-DD`) opens the Map,
+	// and an old link to the week view opens the Calendar. A tab saved as
+	// Tasks comes back as the Inbox.
 	// ========================================================================
 	tasks: {
 		match: (path) =>
 			/^\/tasks(\/(assistant|all))?$/.test(path) || path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
 		parse: (path, params) => {
-			// An old link to the week view opens the Calendar, which replaced it.
 			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
 			const view = asked === 'week' ? 'calendar' : asked;
-			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
-			return { type: 'tasks', label: 'Tasks', icon: 'atlas:tasks', normalizedRoute: `/tasks${query}` };
+			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute(view, 'tasks') };
 		},
-		serialize: () => 'tasks',
-		deserialize: () => '/tasks',
-		icon: 'atlas:tasks',
-		defaultLabel: 'Tasks',
-		component: TasksView,
+		serialize: () => 'inbox',
+		deserialize: () => '/inbox?filter=tasks',
+		icon: 'mynaui:inbox',
+		defaultLabel: 'Inbox',
+		component: InboxView,
 	},
 
 	// ========================================================================

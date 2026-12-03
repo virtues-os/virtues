@@ -2,7 +2,8 @@
 
 **Status:** designed on 2026-12-02. Step 1 of the build order, part of the
 server model, is built (221cdf73c). Step 2, the project page, is built on
-2026-12-03 except the Smart folder panel; the dialog and the Inbox are not.
+2026-12-03 (ac035e11f) except the Smart folder panel. Step 4, the Inbox, is
+built on 2026-12-03 except "Checked off by Virtues". The dialog is not.
 The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
@@ -206,11 +207,28 @@ Delete this page when the work ships.
 - `NewProjectDialog.svelte` asks for a glyph and color, a name and an
   optional goal, has a chip for the linked subject, and offers a second
   chip when the name matches a subject. It shares its frame with New task.
-- `InboxView.svelte` is the split page. Its List shows Triage first, then
-  your things arranged by time, projects, people or places, then "Your
-  server". The Inbox also has Table, Calendar and Map, and `TasksView`
-  still exists. Nothing in the Inbox draws kind pills or the Waiting,
-  Later, All tasks and Done filter.
+- **The Inbox is built** (`InboxView.svelte`, `InboxList.svelte`,
+  `ChangeDetail.svelte`, `lib/inbox/items.ts`). Its List has the filter
+  (Waiting, Later, All tasks, Done) at its top, kept in the route
+  (`/inbox?filter=tasks`). Waiting has the kind pills (All, Tasks, Messages,
+  Email, Invites, Virtues). All tasks and Done name each task's project
+  before its day. A task your server suggested keeps the star. A suggested
+  task's page and a question's page follow the boards. `TasksView` is gone:
+  `/tasks` opens All tasks, and its views open the Inbox's.
+- **The Inbox, built differently from the boards until the owner says
+  otherwise:**
+  - An empty Waiting keeps the background painting, with "Nothing is
+    waiting on you." and "What you set for later is under Later."
+  - Rows keep the marks they had (a plus for a suggested task, a question
+    mark for a question) instead of the dashed ring and the star.
+  - A row shows one answer beside Later, such as Add for a suggested task;
+    Not now is on its page.
+  - The pills show over Waiting once it holds two kinds, and a pill with
+    nothing in it hides.
+  - Later lists the tasks you set for later. A message or an email set for
+    later leaves the list until it comes back.
+- **Not built in the Inbox:** "Checked off by Virtues" with Undo, for the
+  same reason as on the project page.
 
 ## Build order
 
@@ -229,7 +247,8 @@ Delete this page when the work ships.
 3. **The New project dialog,** which reuses the page's fields and the
    rail's two sections.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and
-   question pages, then removing `TasksView`.
+   question pages, then removing `TasksView`. Built on 2026-12-03 except
+   the "Checked off by Virtues" mark.
 
 ## Open
 

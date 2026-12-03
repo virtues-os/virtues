@@ -1,21 +1,20 @@
 <script lang="ts">
 	/**
-	 * The split page that three homes share: the Inbox, Tasks, and the
-	 * Projects page's Graph (`home`). Each home shows only its own views:
+	 * The split page that two homes share: the Inbox and the Projects page's
+	 * Graph (`home`). Each home shows only its own views:
 	 *
-	 *   Inbox    List: your tasks, what your server asks you, what it
-	 *            noticed, and what it needs. Table, Calendar and Map too,
-	 *            as Tasks draws them
-	 *   Tasks    List, Table, Calendar and Map: your tasks and nothing else
+	 *   Inbox    List, Table, Calendar and Map. Tasks live here: the List's
+	 *            filter has All tasks, and `/tasks` opens it there
 	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and
 	 * the right side is the thing itself: a task's page, an insight's page or
 	 * a project. The views:
 	 *
-	 *   List     one row each: Triage first (what nobody has decided about
-	 *            yet), then your things arranged by time, projects, people or
-	 *            places, then "Your server". The page opens here.
+	 *   List     one row each, under a filter at its top: Waiting (what waits
+	 *            on you now, with kind pills: All, Tasks, Messages, Email,
+	 *            Invites and Virtues), Later (the tasks you set for later),
+	 *            All tasks, and Done. The page opens on Waiting.
 	 *   Table    every task of yours in one table, sorted by a column
 	 *   Calendar the List on the left and the week (or day, or month) on the
 	 *            right; choosing a thing opens a popover beside it, Open
@@ -24,12 +23,12 @@
 	 *   Map      the List on the left by place, and the map on the right
 	 *   Graph    a field of points, laid out by projects, time, people or places
 	 *
-	 * The view is in the route (`/tasks?view=table`), so a link can open any
-	 * of them. J and K walk the things shown, Enter opens the chosen one on
+	 * The view and the List's filter are in the route (`/inbox?view=table`,
+	 * `/inbox?filter=tasks`), so a link can open any of them. J and K walk the things shown, Enter opens the chosen one on
 	 * its own page, and Escape lets go.
 	 *
-	 * The sidebar's Inbox and Tasks rows open their homes; TasksView and
-	 * ProjectsView draw this view with their `home`.
+	 * The sidebar's Inbox row opens it; ProjectsView draws this view with
+	 * `home` set to its Graph.
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
@@ -76,8 +75,17 @@
 		INBOX_SHOWN,
 		reorderValues,
 		RINGS,
+		allTaskItems,
+		doneItem,
+		FILTERS,
+		FILTER_LABEL,
+		PILLS,
+		PILL_LABEL,
+		pillOf,
 		type Arrangement,
+		type InboxFilter,
 		type InboxItem,
+		type InboxPill,
 	} from '$lib/inbox/items';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { PlaceAnswer } from '$lib/inbox/questions';
@@ -105,7 +113,7 @@
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
 
-	type Home = 'inbox' | 'tasks' | 'threads';
+	type Home = 'inbox' | 'threads';
 	let { tab, active = false, home = 'inbox' }: { tab: Tab; active?: boolean; home?: Home } = $props();
 
 	type View = 'list' | 'table' | 'calendar' | 'graph' | 'map';
@@ -118,10 +126,9 @@
 	];
 	const HOME_VIEWS: Record<Home, View[]> = {
 		inbox: ['list', 'table', 'calendar', 'map'],
-		tasks: ['list', 'table', 'calendar', 'map'],
 		threads: ['graph'],
 	};
-	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', tasks: 'Tasks', threads: 'Projects' };
+	const HOME_LABEL: Record<Home, string> = { inbox: 'Inbox', threads: 'Projects' };
 	/** The home a view draws never changes once it is drawn. */
 	const at = untrack(() => home);
 	const VIEWS = ALL_VIEWS.filter((v) => HOME_VIEWS[at].includes(v.id));
@@ -129,10 +136,8 @@
 	/** A home with one view has no view menu. The Projects page's menu also holds its List. */
 	const pickView = at === 'threads' || VIEWS.length > 1;
 	const homeRoute = `/${at}`;
-	/** Where this home keeps a choice on your server: `inbox_arrange`, `tasks_arrange`, and so on. */
+	/** Where this home keeps a choice on your server: `inbox_arrange`, `threads_arrange`, and so on. */
 	const pref = (name: string) => `${at}_${name}`;
-	/** Tasks shows your tasks alone; the Inbox and the Graph also show what your server raises. */
-	const tasksOnly = at === 'tasks';
 	/**
 	 * The view a home opens on when its link names none: its first view until
 	 * you make another the default from the view menu. Your server keeps it
@@ -171,6 +176,27 @@
 		windowShellStore.updateTab(tab.id, { route: `${homeRoute}?view=${next}` });
 	}
 
+	/** What the List shows: Waiting, Later, All tasks or Done. It is in the route, as the view is. */
+	const filter = $derived.by<InboxFilter>(() => {
+		const f = new URLSearchParams(tab.route.split('?')[1] ?? '').get('filter');
+		return FILTERS.includes(f as InboxFilter) ? (f as InboxFilter) : 'waiting';
+	});
+	/** The Inbox's List, where the filter and the pills apply. */
+	const filtered = $derived(at === 'inbox' && view === 'list');
+	function setFilter(next: InboxFilter) {
+		closeSearch();
+		pill = 'all';
+		windowShellStore.updateTab(tab.id, { route: next === 'waiting' ? homeRoute : `${homeRoute}?filter=${next}` });
+	}
+	/** Which kind Waiting shows. It starts at All, and again whenever the filter changes. */
+	let pill = $state<InboxPill>('all');
+	$effect(() => {
+		// Done lists the finished tasks, which load only when asked for.
+		if (filtered && filter === 'done' && !tasksStore.closedLoaded) {
+			tasksStore.loadClosed().catch((e) => console.error('[InboxView] loading finished tasks failed:', e));
+		}
+	});
+
 	/** The time, read again each minute, so a thing moves to Today when its day comes. */
 	let now = $state(new Date());
 
@@ -196,10 +222,15 @@
 	// ── what is shown ──────────────────────────────────────────────────────
 	const activeProjects = $derived(projectStore.projects);
 	const everyProject = $derived([...projectStore.projects, ...projectStore.archived]);
-	/** Whether the tasks you asked to be reminded of later are listed too, faint. */
-	let showReminded = $state(false);
+	/**
+	 * Whether the tasks you asked to be reminded of later are listed too,
+	 * faint. The List's Later and All tasks list them; the other views ask
+	 * from their arrange menu.
+	 */
+	let remindedAsked = $state(false);
+	const showReminded = $derived(filtered ? filter === 'later' || filter === 'tasks' : remindedAsked);
 	/** Some task is out until a reminder, which an empty Inbox says, so it is not mistaken for a finished one. */
-	const anyReminded = $derived(!showReminded && tasksStore.open.some((t) => reminderState(t, now).hiddenUntil !== null));
+	const anyReminded = $derived(tasksStore.open.some((t) => reminderState(t, now).hiddenUntil !== null));
 	/** When the next task set for later comes back. */
 	const nextBack = $derived.by(() => {
 		const times = tasksStore.open.flatMap((t) => reminderState(t, now).hiddenUntil ?? []);
@@ -210,8 +241,8 @@
 	const items = $derived(
 		buildItems({
 			tasks: tasksStore.open,
-			notes: tasksOnly ? [] : notesStore.items,
-			attention: tasksOnly ? [] : attention.items,
+			notes: notesStore.items,
+			attention: attention.items,
 			active: new Set(activeProjects.map((p) => p.id)),
 			showReminded,
 			now,
@@ -264,15 +295,24 @@
 	}
 
 	/** What your server asks you. Only the List draws these. */
-	const asks = $derived(tasksOnly ? [] : questionsStore.items.map(questionItem));
+	const asks = $derived(questionsStore.items.map(questionItem));
 	/** The projects your server suggests. Only the List draws these. */
-	const suggests = $derived(tasksOnly ? [] : projectSuggestionsStore.items.map(suggestionItem));
+	const suggests = $derived(projectSuggestionsStore.items.map(suggestionItem));
 	/** The changes your server suggests. Only the List draws these. */
-	const changes = $derived(tasksOnly ? [] : suggestionsStore.items.map(changeItem));
+	const changes = $derived(suggestionsStore.items.map(changeItem));
 	/** The messages, mail and invites that wait on you. Only the Inbox lists these. */
 	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeProjects.map((p) => p.id)))) : []);
+	/** The tasks you finished, newest first, which Done lists. */
+	const doneRows = $derived(
+		filtered && filter === 'done'
+			? tasksStore.closed
+					.filter((t) => t.status === 'done')
+					.sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? ''))
+					.map((t) => doneItem(t, new Set(activeProjects.map((p) => p.id))))
+			: [],
+	);
 	/** The rows that are not in `items`, which only the List draws. */
-	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits]);
+	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits, ...doneRows]);
 	// Looking at the Inbox is what clears its sidebar dot: what shows while it
 	// is in front is seen, including what arrives while you read.
 	$effect(() => {
@@ -341,22 +381,33 @@
 
 	/** The sections you asked to see all of, by key. Each of the others shows its first few rows. */
 	const opened = new SvelteSet<string>();
+	/** What Waiting holds before the pills narrow it: only what waits on you now. */
+	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }));
+	/** The pills Waiting shows: All, and each kind it holds. The one chosen stays. */
+	const pills = $derived(PILLS.filter((p) => p === 'all' || p === pill || waitingRows.some((it) => pillOf(it) === p)));
+	/** The rows of the List's filter, one list with no headings. */
+	function filterRows(f: InboxFilter): InboxItem[] {
+		if (f === 'later') return items.filter((it) => it.task && it.reminded);
+		if (f === 'tasks') return allTaskItems(items);
+		if (f === 'done') return doneRows;
+		return pill === 'all' ? waitingRows : waitingRows.filter((it) => pillOf(it) === pill);
+	}
 	/**
-	 * The Inbox's List is one list with no headings (`inboxItems`): only what
-	 * waits on you now, folded after its first rows. Tasks, and the Inbox
-	 * beside its Calendar and Map, arrange the list by time, projects, people
-	 * or places (`listSections`), since a day or a place needs every task to
+	 * The Inbox's List is one list with no headings: Waiting is folded after
+	 * its first rows, and the other filters show every row. The Inbox beside
+	 * its Calendar and Map arranges the list by time, projects, people or
+	 * places (`listSections`), since a day or a place needs every task to
 	 * choose from.
 	 */
 	const sectionsFor = (open: ReadonlySet<string>, search = q) =>
-		at === 'inbox' && view === 'list'
+		filtered
 			? capSections(
 					[
 						{
-							key: 'inbox',
+							key: filter === 'waiting' ? 'inbox' : `filter:${filter}`,
 							name: '',
-							cap: INBOX_SHOWN,
-							rows: inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }).filter((it) => !search || matches(it)),
+							cap: filter === 'waiting' ? INBOX_SHOWN : Infinity,
+							rows: filterRows(filter).filter((it) => !search || matches(it)),
 						},
 					],
 					open,
@@ -515,7 +566,7 @@
 		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
 		if (it.question) return 'Answer';
 		if (it.suggestion) return 'Start';
-		if (it.change) return it.change.kind === 'who' ? null : 'Accept';
+		if (it.change) return it.change.kind === 'who' ? null : 'Add';
 		if (it.attention) return 'Open';
 		return null;
 	}
@@ -552,7 +603,7 @@
 			);
 		} else if (it.change) {
 			const c = it.change;
-			if (c.kind !== 'who') menu.push({ id: 'accept', label: 'Accept', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
 			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
@@ -926,12 +977,12 @@
 	 * The List is empty: nothing of yours is waiting at all, today or later.
 	 * Then the whole Inbox shows your background, with the capture line over
 	 * it. What your server needs to keep running is not yours to sort, so it
-	 * does not count; a quiet button on the picture opens it. Tasks with no
-	 * tasks says so in its list instead (`noTasks`).
+	 * does not count; a quiet button on the picture opens it. The other
+	 * filters say so in their list instead.
 	 */
 	const upkeepRows = $derived(sections.find((s) => s.key === 'upkeep')?.rows ?? []);
 	const atEmpty = $derived(
-		!tasksOnly && view === 'list' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
+		filtered && filter === 'waiting' && pill === 'all' && listReady && tasksStore.loaded && !q && !current && !project && sections.every((s) => s.key === 'upkeep'),
 	);
 	/**
 	 * Whether the right side is drawn. The Graph shows a chosen thing on its
@@ -1087,8 +1138,19 @@
 		...ARRANGEMENTS.map(
 			(a): ContextMenuItem => ({ id: a, label: ARRANGE_LABEL[a], role: 'menuitemradio', checked: a === arrange, action: () => setArrange(a) }),
 		),
-		{ id: 'reminded', label: 'Show tasks set for later', role: 'menuitemcheckbox', checked: showReminded, dividerBefore: true, action: () => void (showReminded = !showReminded) },
+		{ id: 'reminded', label: 'Show tasks set for later', role: 'menuitemcheckbox', checked: remindedAsked, dividerBefore: true, action: () => void (remindedAsked = !remindedAsked) },
 	];
+	const filterItems = (): ContextMenuItem[] =>
+		FILTERS.map((f): ContextMenuItem => ({ id: f, label: FILTER_LABEL[f], role: 'menuitemradio', checked: f === filter, action: () => setFilter(f) }));
+	/** Waiting and All tasks start with the capture line; Later and Done list what is already there. */
+	const takesCapture = $derived(!filtered || filter === 'waiting' || filter === 'tasks');
+	/** What a filter or a pill with nothing in it says. */
+	const EMPTY_FILTER: Record<Exclude<InboxFilter, 'waiting'> | 'pill', string> = {
+		pill: 'Nothing of this kind is waiting on you.',
+		later: 'Nothing is set for later.',
+		tasks: 'You have no open tasks.',
+		done: 'Tasks you finish show up here.',
+	};
 	const newItems = (): ContextMenuItem[] => [
 		{ id: 'task', label: 'New task', shortcut: 'C', action: newTaskHere },
 		{ id: 'project', label: 'New project', shortcut: '⇧C', action: () => newProject() },
@@ -1130,6 +1192,25 @@
 	</div>
 {/snippet}
 
+<!-- The head of the Inbox's List: the filter, then over Waiting the kind
+     pills, once there are two kinds to choose between. -->
+{#snippet listHead()}
+	{#if filtered}
+		<div class="filter-row">
+			<button type="button" class="filter" class:lq={atEmpty} aria-haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
+				{FILTER_LABEL[filter]}<Icon icon="mynaui:chevron-down" width="12" />
+			</button>
+		</div>
+		{#if filter === 'waiting' && (pills.length > 2 || pill !== 'all')}
+			<div class="pills" role="tablist" aria-label="Kind">
+				{#each pills as p (p)}
+					<button type="button" role="tab" class="pill" aria-selected={pill === p} onclick={() => (pill = p)}>{PILL_LABEL[p]}</button>
+				{/each}
+			</div>
+		{/if}
+	{/if}
+{/snippet}
+
 <!-- An Inbox with nothing in it: what it is for, and the ways to start. -->
 {#snippet emptyInbox()}
 	<div class="inbox-empty">
@@ -1138,7 +1219,7 @@
 		{#if anyReminded}
 			<p class="para">
 				{#if nextBack}The next one comes back {remindPhrase(nextBack, now)}.{/if}
-				<TextAction inline onclick={() => (showReminded = true)}>Show tasks set for later</TextAction>.
+				What you set for later is under <TextAction inline onclick={() => setFilter('later')}>Later</TextAction>.
 			</p>
 		{/if}
 		<div class="inbox-empty-acts">
@@ -1236,16 +1317,11 @@
 		<div class="empty-scene" transition:fade>
 			<Background position="70% 100%" />
 			<div class="zero-words">
+				<p class="zero-line lq">Nothing is waiting on you.</p>
 				{#if upkeepRows.length > 0}
-					<p class="zero-line lq">Nothing needs you today.</p>
 					<button type="button" class="zero-note lq" onclick={() => pick(upkeepRows[0].key)}>Your server needs a look</button>
 				{:else if anyReminded}
-					<p class="zero-line lq">Nothing needs you now.</p>
-					<button type="button" class="zero-note lq" onclick={() => (showReminded = true)}>
-						{nextBack ? `The next one comes back ${remindPhrase(nextBack, now)}` : 'Show tasks set for later'}
-					</button>
-				{:else}
-					<p class="zero-line lq">Nothing needs you today.</p>
+					<button type="button" class="zero-note lq" onclick={() => setFilter('later')}>What you set for later is under Later.</button>
 				{/if}
 			</div>
 		</div>
@@ -1309,26 +1385,24 @@
 					{#each [0, 1, 2, 3] as i (i)}<div class="placeholder"></div>{/each}
 				</div>
 			{:else if atEmpty}
-				<!-- The background fills the Inbox (below the bar); the capture
-				     line stays, so there is always a way to add one. -->
-				<div class="body">{#if !phone}{@render captureLine(false)}{/if}</div>
-			{:else if sections.length === 0 && tasksStore.loaded && !q && tasksOnly}
-				<!-- No open tasks: the capture line stays where the list starts, so
-				     the next task goes in the same way. -->
+				<!-- The background fills the Inbox (below the bar); the filter
+				     and the capture line stay, so there is always a way to the
+				     rest and a way to add one. -->
+				<div class="body">{@render listHead()}{#if !phone}{@render captureLine(false)}{/if}</div>
+			{:else if sections.length === 0 && tasksStore.loaded && !q && filtered && (filter !== 'waiting' || pill !== 'all')}
+				<!-- A filter or a pill with nothing in it says so where its rows
+				     would start, under the same head. -->
 				<div class="body listed">
-					{#if !phone}{@render captureLine(false)}{/if}
-					<p class="clear">
-						You have no open tasks.
-						{#if anyReminded}
-							<TextAction inline onclick={() => (showReminded = true)}>Show tasks set for later</TextAction>
-						{/if}
-					</p>
+					{@render listHead()}
+					{#if !phone && takesCapture}{@render captureLine(false)}{/if}
+					<p class="clear">{EMPTY_FILTER[filter === 'waiting' ? 'pill' : filter]}</p>
 				</div>
 			{:else if sections.length === 0 && tasksStore.loaded && !q}
 				{@render emptyInbox()}
 			{:else}
 				<div class="body listed">
-					{#if view === 'list' && !phone}{@render captureLine(false)}{/if}
+					{@render listHead()}
+					{#if view === 'list' && !phone && takesCapture}{@render captureLine(false)}{/if}
 					{#if q && sections.every((s) => s.key === 'upkeep')}
 						<p class="clear">Nothing in the list matches “{query.trim()}”.</p>
 					{/if}
@@ -1337,6 +1411,7 @@
 					{/if}
 					<InboxList
 						{sections}
+						projectNames={filtered && (filter === 'tasks' || filter === 'done')}
 						onShowAll={q ? undefined : showAll}
 						folded={shownFolded}
 						onFold={q ? undefined : setFolded}
@@ -1371,7 +1446,7 @@
 				</div>
 			{/if}
 
-			{#if phone && view === 'list' && listReady && !loadFailed}
+			{#if phone && view === 'list' && listReady && !loadFailed && takesCapture}
 				<div class="capture-dock">{@render captureLine(true)}</div>
 			{/if}
 		</div>
@@ -1462,7 +1537,7 @@
 					<!-- The list is already on the left, so the right side does not repeat it. -->
 					{#if sections.length > 0}
 						<p class="reader-empty">Choose something to see it here.</p>
-					{:else if listReady && tasksStore.loaded && !q && !tasksOnly}
+					{:else if listReady && tasksStore.loaded && !q}
 						{@render emptyInbox()}
 					{/if}
 				{:else}
@@ -1644,6 +1719,64 @@
 			width: 34px;
 			opacity: 0;
 		}
+	}
+	/* The List's head: the filter, a quiet button with its name, and under
+	   it the kind pills. */
+	.filter-row {
+		display: flex;
+		align-items: center;
+		margin: -4px 0 8px;
+	}
+	.filter {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 28px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-label);
+		color: var(--color-foreground);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.filter :global(svg) {
+		color: var(--color-foreground-muted);
+	}
+	.filter:hover {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.pills {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		margin: 0 0 12px;
+	}
+	.pill {
+		height: 24px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.pill:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	.pill[aria-selected='true'] {
+		background: var(--fill-bg);
+		color: var(--color-foreground);
 	}
 	/* The capture line: a row like the others, with a field for a title. */
 	.capture {
