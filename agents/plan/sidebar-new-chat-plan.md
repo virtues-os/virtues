@@ -1,7 +1,7 @@
 # Sidebar, New menu and new chat
 
-**Status:** designed on 2026-12-02. Steps 1 to 6 are built and step 7 is
-not. The design is one board, the master copy, on a Claude Design canvas:
+**Status:** designed on 2026-12-02. Steps 1 to 6 and the top row are built
+and step 7 is not. The design is one board, the master copy, on a Claude Design canvas:
 <https://claude.ai/artifact/74YrNN5wPDWwKhhRURgH5L#artboard-NewChat>. The
 canvas is private to the owner. Press Play on the board and it works: the
 sidebar folds, the New menu opens, the composer takes a message and dictation.
@@ -31,18 +31,24 @@ around projects.
 ## Decided by the owner, 2026-12-02
 
 Sidebar
-- The doors are New, Search, Inbox and Wiki. Tasks, Pages and Bookmarks leave
+- The doors are New, Inbox and Wiki. Tasks, Pages and Bookmarks leave
   the sidebar ("rm tasks", "rm pages too", "rm bookmarks (its navvable from
   wiki)").
 - "New" replaces "Create".
-- Search is a row that opens the search palette the app has today, unchanged.
+- Search is an icon in the sidebar's top row, left of the icon that hides
+  the sidebar, "so it doesnt take up room in the sidebar vertical list". It
+  opens the search palette the app has today. This replaced the Search row
+  decided earlier the same day.
+- The top row is "∴ Virtues" with a chevron and opens a menu: your server's
+  name and version first, then Settings, Sources, Devices and Help (chosen
+  from canvas option "A with B inside it"). Settings has no row in the open
+  sidebar; the collapsed rail keeps its Settings glyph, since the rail has
+  no menu.
 - Projects and Recents are section rows with the same height, corner and
   hover fill as an item row. The label is "Recents".
 - There is no Pinned section ("no more pinned in sidebar, pinned things go
   to the top of 'recents' with a pin icon mark filled in on the right").
   This replaced the Pinned section row decided earlier the same day.
-- The search glass at the top right of the sidebar is gone, since Search is
-  a row.
 - The sidebar lists the first seven active projects, in your order, and
   nothing in it scrolls on its own. There is no "All projects" row ("no all
   projects row, user can hit projects to get there"). ⌘1 to ⌘7 open them.
@@ -51,7 +57,6 @@ Sidebar
 - Projects is a section row like Recents, and its projects are not
   indented. A door that also folds was drawn and rejected.
 - The Recents row opens all recents, and its chevron folds the list.
-- Settings is a row at the foot.
 - Inbox shows a dot when something is waiting.
 - People cannot add sections. A drop at the bottom of the list that made a
   section, and then one that made a project, were both drawn and removed.
@@ -186,6 +191,14 @@ headline.
    it. With no pins the first one is made from a row's menu. The collapsed
    sidebar does not show pins, since it does not show Recents. The drags
    were run with scripted drag events in a browser, not by hand.
+**Top row. Built 2026-12-02.** The ∴, "Virtues" and a chevron open the
+   server menu: the owner's first name and "server", with the server's
+   version under it (it opens Updates), then Settings, Sources, Devices and
+   Help. Search and Hide the sidebar are icons at the row's end. The ∴ and
+   the name are in the rows' grey, the dots are r 2.5 rather than the app
+   icon's 3, and the ∴ stands on the icons' column. Search left the doors.
+   The open sidebar's Settings row is gone; the rail keeps its glyph. In
+   the Mac app the ∴ is a square before the two icons, which was not run.
 7. **Dots.** Needs a record of what a person has seen, which is new state on
    the server and a migration.
 

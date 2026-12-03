@@ -8,10 +8,10 @@
 	 *
 	 * Doors first, then groups, and the order is the order of reach:
 	 *
-	 *   doors     New, Search, Inbox, Wiki. The verb, the way to anything,
-	 *             then the two places. Each place is one row that opens its
-	 *             overview; neither lists its contents here. Search opens
-	 *             the ⌘K palette. Tasks are in the Inbox, with their Table,
+	 *   doors     New, Inbox, Wiki. The verb, then the two places. Each
+	 *             place is one row that opens its overview; neither lists
+	 *             its contents here. Search is an icon in the top row
+	 *             (WindowHeader). Tasks are in the Inbox, with their Table,
 	 *             Calendar and Map; pages are under Recents.
 	 *   Projects  every active project, in your order. A project row takes a
 	 *             dropped row or tab, which files it there.
@@ -73,7 +73,6 @@
 	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
 	import { createMenuItems } from '$lib/utils/newActions';
-	import { search } from '$lib/stores/search.svelte';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
@@ -715,13 +714,12 @@
 	}
 
 	/**
-	 * What each door does. New opens its menu and Search the palette; the
-	 * Inbox and the Wiki open their front pages. No door shows a count: what
+	 * What each door does. New opens its menu; the Inbox and the Wiki open
+	 * their front pages. No door shows a count: what
 	 * is on a page does not nag from the sidebar.
 	 */
 	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
 		'new-chat': { open: openCreateMenu },
-		search: { open: () => search.show(), key: 'mod+k' },
 		threads: { open: openInbox },
 		wiki: { open: openWiki },
 	};
@@ -1015,8 +1013,7 @@
 </script>
 
 <!-- The doors sit in the flow above the groups, told apart from them by air,
-     not a rule. They wear Atlas like every nav door in the shell. The
-     Search door opens the ⌘K palette. -->
+     not a rule. They wear Atlas like every nav door in the shell. -->
 <div
 	class="panel-doors"
 	class:making={createOpen}
@@ -1043,7 +1040,7 @@
 			class:dragging={draggingDoorId === door.id}
 			class:stale-hover={staleHover}
 			class:open={door.id === 'new-chat' && createOpen}
-			role={door.id === 'new-chat' || door.id === 'search' ? 'button' : 'link'}
+			role={door.id === 'new-chat' ? 'button' : 'link'}
 			aria-haspopup={door.id === 'new-chat' ? 'menu' : undefined}
 			tabindex="0"
 			data-tip={railed ? door.label : undefined}

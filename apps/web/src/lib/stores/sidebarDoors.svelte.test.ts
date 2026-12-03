@@ -16,10 +16,10 @@ const ids = (doors: { id: string }[]) => doors.map((d) => d.id);
 describe('arranging the doors', () => {
 	it('keeps the saved order, skips ids this build does not know, and puts a missing door at its shipped place', () => {
 		// 'tasks', 'projects' and 'pages' are ids this build does not know, so
-		// they are skipped. Search and Inbox are missing from that save, so
-		// each lands after the door before it in the shipped order: Search
-		// after New, Inbox after Search.
-		expect(ids(arrange(['wiki', 'tasks', 'projects', 'new-chat', 'pages', 'wiki']))).toEqual(['wiki', 'new-chat', 'search', 'threads']);
+		// they are skipped, and so is 'search', a door that became an icon.
+		// Inbox is missing from that save, so it lands after the door before
+		// it in the shipped order, New.
+		expect(ids(arrange(['wiki', 'tasks', 'search', 'new-chat', 'pages', 'wiki']))).toEqual(['wiki', 'new-chat', 'threads']);
 	});
 
 	it('is the shipped arrangement when nothing was saved', () => {
@@ -29,14 +29,14 @@ describe('arranging the doors', () => {
 	it('moves among the shown doors and leaves a hidden door where it was', async () => {
 		await sidebarDoors.reset();
 		await sidebarDoors.setHidden('threads', true);
-		// Shown: new-chat, search, wiki. Wiki to the top.
-		await sidebarDoors.move(2, 0);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat', 'search']);
-		expect(ids(sidebarDoors.all)).toEqual(['wiki', 'new-chat', 'threads', 'search']);
+		// Shown: new-chat, wiki. Wiki to the top.
+		await sidebarDoors.move(1, 0);
+		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat']);
+		expect(ids(sidebarDoors.all)).toEqual(['wiki', 'threads', 'new-chat']);
 		await sidebarDoors.setHidden('threads', false);
-		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'new-chat', 'threads', 'search']);
+		expect(ids(sidebarDoors.visible)).toEqual(['wiki', 'threads', 'new-chat']);
 		expect(saved.at(-1)).toEqual({
-			sidebar_doors: { order: ['wiki', 'new-chat', 'threads', 'search'], hidden: [] },
+			sidebar_doors: { order: ['wiki', 'threads', 'new-chat'], hidden: [] },
 		});
 	});
 });

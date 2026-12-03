@@ -570,15 +570,14 @@
 		</nav>
 
 		<SidebarFooter collapsed={isCollapsed} />
-		<!-- Room at the column's foot for Settings, which stands there. -->
-		<div class="settings-room" aria-hidden="true"></div>
 	</div>
 
-	<!-- Settings is the sidebar's last row. Open, it stands at the window's
-	     bottom left; closed, it rises to stand under the projects, the rail's
-	     last group, inside the rail's glass. It is fixed to the window, like
-	     the glass, and its bottom edge eases between the two places. The
-	     window's air caps it, as max-height caps the glass. -->
+	<!-- Settings is the rail's last row, under the projects, inside the
+	     rail's glass. The open sidebar has no Settings row: its top row's
+	     menu holds Settings (HeaderMark), so the row fades out as the
+	     sidebar opens and back in once it has closed. It is fixed to the
+	     window, like the glass. The window's air caps it, as max-height
+	     caps the glass. -->
 	<button
 		type="button"
 		class="sidebar-settings"
@@ -593,6 +592,8 @@
 			: undefined}
 		onclick={openSettings}
 		aria-label="Settings"
+		aria-hidden={!isCollapsed}
+		tabindex={isCollapsed ? 0 : -1}
 		aria-current={inSettings ? "page" : undefined}
 		data-tip={isCollapsed ? "Settings" : undefined}
 		data-tip-key={isCollapsed ? "mod+," : undefined}
@@ -893,13 +894,6 @@
 		z-index: 1;
 	}
 
-	/* Settings' row, its 4px inset from the glass's bottom, and 4px of air
-	   above it. */
-	.settings-room {
-		flex: none;
-		height: calc(var(--sidebar-interactive-height) + 8px);
-	}
-
 	/* Laid out as a sidebar row (HomePanel's .panel-row): the glyph 8px in,
 	   then the label. Closed, it is a rail row, a 32px square with the
 	   glyph in the middle. */
@@ -929,8 +923,20 @@
 			color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.sidebar-settings.unmeasured {
+	.sidebar-settings.unmeasured,
+	.sidebar-settings:not(.railed) {
 		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* Back once the rail has formed, after its glass has drawn in. */
+	.sidebar-settings.railed:not(.unmeasured) {
+		transition:
+			width var(--motion-sidebar) var(--ease-sidebar),
+			bottom var(--motion-sidebar) var(--ease-sidebar),
+			opacity 200ms var(--ease-premium) 160ms,
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	/* The short rule above Settings in the rail, in the middle of the 16px
@@ -1063,7 +1069,7 @@
 	}
 
 	/* Inside the glass: the rows stand 4px in from its sides, then each
-	   row's 10px, so icons start 14px in, open as in the rail, and no
+	   row's 8px, so icons start 12px in, open as in the rail, and no
 	   glyph moves sideways as the sidebar opens or closes. The ∴ above
 	   them stands on the same column (HeaderMark), 9px under the glass's
 	   top. The first door stands 16px below the ∴'s row, the air above a

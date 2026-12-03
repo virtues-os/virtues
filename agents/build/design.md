@@ -555,24 +555,24 @@ that constant too.
 
 From left to right:
 
-- **The ∴** (`HeaderMark`) opens and closes the sidebar (⌘B). It sits on the
-  sidebar's glass. Closed, it is the top of the rail. Open, it widens into
-  the sidebar's first row: the ∴ on the column of the rows' icons and
-  "Virtues" in the serif where their labels start. Pointing at it turns the
-  three dots into a column with a hairline beside them, the sidebar's own
-  glyph. It never lights or moves on its own. In the Mac app, where the
-  window's buttons take the start of the row, it is a square with no name.
+- **The ∴** (`HeaderMark`), in the sidebar's grey, on the sidebar's glass.
+  Closed, it is the top of the rail and shows the sidebar (⌘B); pointing at
+  it turns the three dots into a column with a hairline beside them, the
+  sidebar's own glyph. Open, it widens into the sidebar's first row: the ∴
+  on the column of the rows' icons, "Virtues" in the serif where their
+  labels start, and a chevron. That row opens the server menu
+  (`serverMenu.ts`): your server's name and version, then Settings,
+  Sources, Devices and Help. At the row's end stand two icons, Search (⌘K)
+  and Hide the sidebar (⌘B). In the Mac app, where the window's buttons take
+  the start of the row, the ∴ is a square with no name, before those icons.
 - **The tabs**, one strip per pane, starting at that pane's edge.
-- **The corner** (`HeaderCorner`): Search, Sources and Settings as glass
-  buttons. Search opens the palette, as ⌘K does. It searches everything, so
-  it lives here and not on a page.
 
 ### Sidebar
 
 Closed, the sidebar is a floating glass rail `--rail-w` wide that
 fits its icons. Open, it is a full-height panel of regular glass. Both reach
-up into the header row. Every row stands 4px in from the glass with 10px of
-padding, open or closed, so icons and the ∴ sit 14px in and nothing moves
+up into the header row. Every row stands 4px in from the glass with 8px of
+padding, open or closed, so icons and the ∴ sit 12px in and nothing moves
 sideways when it toggles. Closing shrinks the width and the height together.
 
 Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
