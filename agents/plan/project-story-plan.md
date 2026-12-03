@@ -5,7 +5,8 @@ Nothing is built. The design is the board "Project page: the abstract in
 the heading, Story and Records as pills" on the Claude Design canvas
 "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Every name on it is
-invented.
+invented. The board is behind in one place: it shows "What this project is
+about" in the More menu, and the owner has since removed the description.
 
 This plan says what the owner decided, what the designer chose and he has
 not confirmed, how a record reaches a project, how a section of the story
@@ -50,11 +51,13 @@ records become the story's sources.
 ### Decided by the owner, 2026-12-03
 
 - **The abstract is in the heading, always.** It is a few sentences on
-  where the project stands, in the slot under the properties. Before the
-  project has a story, the slot shows the description the person wrote.
-- **The properties are Goal and Links.** The Description row is gone from
-  the heading. The description is in the More menu as "What this project
-  is about", where the person reads and changes it.
+  where the project stands, in the slot under the properties.
+- **The properties are Goal and Links, and there is no description.** "I
+  think we should remove the description entirely. Keep the goal." A
+  project shows its goal, the abstract and the story, because more than
+  that is "way too much text". It is not in the heading and not in the
+  More menu. He had first agreed to move it to More, and this replaces
+  that.
 - **The pills are All, Tasks, Pages, Chats, Records and Story.** All lists
   only what the person made or added. Records is the timeline. Story is
   the dated sections. A long story no longer pushes the tasks down.
@@ -80,8 +83,28 @@ records become the story's sources.
 
 ## How a record reaches a project
 
+The owner, 2026-12-03, asked whether a new record still comes into a
+project by itself: "But they do, and this is my frustration with this is,
+do the records get added at the points of ELT on their own, being at the
+semantic resolution or other process? We could have a micro project
+resolution process with or skill within semantic resolution or entity
+resolution, or similar, I think, to the entity pages themselves." And:
+"There should be no more quasi weirdness of a smart folder."
+
+So a record reaches a project in three ways:
+
+- **Your server files it** as it reads the record, for every project. This
+  is the rest of this section.
+- **A chat adds it.** "Through chat, maybe there's a tool to add things to
+  it as needed, or update the story or edit the story."
+- **The person adds it.**
+
+Virtues Tracking keeps notes of its own and shows only a headline: "if the
+gather is needed for the virtues tracking, it should be a part of virtues
+tracking and not really centered in the main UI view."
+
 The Records pill is a view. What fills it is the resolution step each kind
-of record already goes through. The owner, 2026-12-03: "in the resolution
+of record already goes through. The owner: "in the resolution
 processes for all the records in the app, such as semantic resolution,
 which I would take here to be the most critical for the story, but also
 the aggregation of the sessionized heart rates, for example, that wouldn't
@@ -97,8 +120,10 @@ events, transactions, saved links, documents and photo favorites
 (`smart_folder::file_new_records`). It shows the Lite slot the list of
 projects and files each record into the ones it is clearly about, with a
 reason (`projects::file_by_model`). The list is only the projects with
-Smart folder on (`summaries::smart_folders`). With the story on for every
-project, the list becomes every project that has a description.
+Smart folder on before API 21, and every project that is not archived
+from API 21 (`summaries::open_projects`). Fit is judged against the
+project's name, its goal and a note the page does not show, which is
+today's description text (`app_projects.instructions`).
 
 ### Records without words (the designer's proposal, not confirmed)
 
@@ -190,7 +215,7 @@ One editor writes every article of the wiki (the `wiki-editor` skill and
 | His word | What it means here | Passes | Does not |
 |---|---|---|---|
 | A change point | Something about the project is different from before. | The organizers move the talk from the morning to the afternoon. | A second email confirming the same time. |
-| Relevant | It bears on the goal or on what the description says the project is. | A dry run that ran four minutes long, for a talk with a time limit. | A message from the same person about dinner. |
+| Relevant | It bears on the goal or on what the project was set up to gather. | A dry run that ran four minutes long, for a talk with a time limit. | A message from the same person about dinner. |
 | Significant | A first, a last, a decision or a commitment. | The slides are finished. The train is booked. | The fifth small edit to the outline in a week. |
 | Serendipitous | Two records connect in a way the person may not have seen. | The venue's parking closes the day of the talk, and the task still says "drive". | Two records that share only a date. |
 
@@ -230,21 +255,43 @@ a day's events, and Records draws many kinds of record across weeks.
 
 ## What the code has today
 
-- The project page lists gathered records as rows with a star, under a
-  Records pill, and keeps the three newest under All (`ProjectList.svelte`).
-- The Smart folder switch is in the page bar, its setup by example is
-  `ProjectSmartFolder.svelte`, and the New project dialog has a Smart
-  folder switch. These are to be removed.
-- The Description row is in the heading (`ProjectHeader.svelte`).
-- Your server gathers only for a project whose Smart folder is on
-  (`app_projects.is_adding_automatic`). A goal turns it on; a project with
-  only a name is set up by example. The condition is read where a finished
-  conversation is filed (`sessionize/summaries.rs`, `api/projects.rs`) and
-  in `api/smart_folder.rs`, where the look back claims a project and the
-  removals question is asked.
-- The look back over earlier records runs only after the setup's start
-  (`smart_folder::start`), which also records how far back. A project
-  that never goes through the setup has no look back.
+- Under All the project page keeps the three newest gathered records as
+  rows with a star (`ProjectList.svelte`). Under Records they are a
+  timeline (`timeGroups` in `lib/projects/timeline.ts`), which is build
+  step 1.
+- The web has no Smart folder switch, no setup panel, and no description
+  on the project page, in the New project dialog or on the Projects list.
+  A project's heading is Goal and Links.
+- `TODO(2026-12-03)`: `client.ts` still has `draftProjectDescription`,
+  `previewSmartFolder` and `startSmartFolder`, which nothing calls.
+  Another session had the file open when the callers were removed. They
+  go with the server's routes.
+- The Inbox still shows a `description` suggestion with the description it
+  proposes (`ChangeDetail.svelte`). It goes when the server stops raising
+  that suggestion.
+- While your server reads earlier records for a project, the page says so
+  and asks again every two seconds for up to three minutes
+  (`ProjectPage.svelte`, from `look_back` and `looked_back_at`).
+- From API 21 your server files records into every project that is not
+  archived or deleted, and reads no switch (`summaries::open_projects`,
+  `projects::file_by_model`, `api/smart_folder.rs`). A project is judged
+  by its name, its goal and its note (`app_projects.instructions`), and by
+  the name and the goal alone when it has no note.
+- A project made through `POST /api/projects` looks back over the last
+  year by itself (`smart_folder::start_for_new`): your server drafts the
+  note when there is none, sets `look_back` to `year`, and runs the look
+  back. This starts just after the request answers, so the first read of
+  a new project has `look_back` null. A look back that fails is tried
+  again every five minutes for a day.
+- A project that existed before API 21 has no look back unless one was
+  started in the old setup, and the web no longer offers one. New records
+  are still filed into it. The owner decided on 2026-12-03 that it stays
+  so: asked whether existing projects get one look back on upgrade, he
+  answered "No, new ones only".
+- The `is_adding_automatic` column, its rules with tracking, and the
+  preview, start and draft routes still answer. They are to be removed
+  now that the web calls none of them.
+- A chat in a project is still given the note with the goal.
 - No workout, night of sleep, heart rate session, step count or location
   visit is filed into a project. The look back and the filing of new
   records cover conversations, calendar events, transactions, saved links,
@@ -258,10 +305,14 @@ a day's events, and Records draws many kinds of record across weeks.
 
 1. **Records as a timeline.** Web only. This is the view, and it shows
    the records your server already files, through the previews route.
-2. **The heading and the switches.** Remove the Smart folder switch, its
-   panel and the dialog's switch. Move the description to More. Your
-   server gathers for every project that has a description. This needs
-   the server to stop depending on the switch.
+2. **The heading and the switches.** On the server (API 21), resolution
+   files records into every project that is not archived and reads no
+   switch, and a new project looks back over the last year by itself. The
+   web
+   half is done: the Smart folder switch, its setup panel, the dialog's
+   switch and the description are removed, and the web calls neither the
+   preview nor the start route. The server can now remove those routes and
+   the switch's column.
 3. **Show the test works, by hand, before any prompt.** The wiki's notes
    plan set the same condition ([wiki-notes-plan.md](wiki-notes-plan.md)).
    On a copy of real data, take three projects and write by hand the
@@ -294,15 +345,28 @@ a day's events, and Records draws many kinds of record across weeks.
   records across at least two days. Not confirmed.
 - **How often a project is due.** The editor takes up a year or an object
   page every seven days and any other page every thirty (`due_articles`).
-  A project someone is working on changes faster. The pick: checked each
-  night, written only when the test passes.
-- **What "Write its story" turns off.** The writing only, or the gathering
+  A project someone is working on changes faster. The owner asked: "Do we
+  run a light agent every night to see if the record needs to be updated,
+  and if there's enough dirty material or new material in the marginalia
+  or notes, then it is updated?" That is the pick: checked each night,
+  written only when the test passes. He has not confirmed it as a
+  decision.
+- **Whether a step at setup stays where the person corrects what fits.**
+  The owner said earlier that they "can refine the gather a little bit
+  more like our mockups show", and later that there should be no Smart
+  folder. With the look back running by itself, the person can still take
+  a record out on the Records timeline.
+- **What the heading shows before there is a story.** Today a new project
+  has its goal and its links and nothing under them.
+- **Where text typed into the description goes.** Some of it is standing
+  directions for chats in the project. The server session proposes moving
+  it into the hidden note, so nothing a person wrote is lost.
+- **What a chat in the project is given.** Today it gets the description
+  with the goal. It would get the goal and the abstract.
+- **What "Write its story" turns off.** The writing only, or the filing
   as well. With only the writing off, Records still fills.
-- **What becomes of the setup by example and the look back.** With
-  gathering on for every project, correcting what fits may shrink to
-  editing "What this project is about", or stay as a way to check it.
-- **Whether a chat in the project is given the abstract** with the goal
-  and the description.
+- **The chat tool.** What it can add, and how the person sees that a chat
+  changed the story.
 - **What it costs.** A story costs more than filing a record. It has to
   be measured on real projects before it ships, against the budget the
   owner set for insights.
