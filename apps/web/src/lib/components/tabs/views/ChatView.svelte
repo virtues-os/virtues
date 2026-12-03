@@ -3579,10 +3579,12 @@
 	}
 	/* A reply's bold and its tables are prose.css's, under `.prose--essay`,
 	   which the reply's wrapper carries in this layout. */
-	/* Your turn reads in the same serif as the reply, in its bubble. */
+	/* Your turn reads in the same serif and size as the reply, in its bubble,
+	   so a name you mention is the same size as the reply's mention of it.
+	   The size follows Settings, Text size. */
 	.page-container.essay .message-wrapper[data-role="user"] :global(.user-message-content) {
 		font-family: var(--font-serif);
-		font-size: 1.125rem;
+		font-size: var(--md-article-size);
 		line-height: 1.45;
 	}
 	/* The created page card closes the turn, under the answer, so the page
