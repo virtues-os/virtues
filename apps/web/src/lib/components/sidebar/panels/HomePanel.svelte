@@ -1004,6 +1004,13 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
+	/** The pin at a pinned row's end unpins it, so it takes one click. */
+	function unpinFromRow(e: MouseEvent, pin: Pin) {
+		e.preventDefault();
+		e.stopPropagation();
+		pinsStore.remove(pin.id).catch(() => toast.error("Your server couldn't unpin that", { description: 'Nothing changed. Try again' }));
+	}
+
 	function showMenuFromButton(e: MouseEvent, items: ContextMenuItem[]) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -1554,6 +1561,9 @@
 								<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
 									<AtlasIcon name="more" size={14} bare />
 								</button>
+								<button type="button" class="row-action" aria-label="Unpin" data-tip="Unpin" onclick={(e) => unpinFromRow(e, pin)}>
+									<Icon icon="mynaui:pin-solid" width="12" style="color: inherit" />
+								</button>
 							</span>
 						</div>
 					</div>
@@ -1957,13 +1967,15 @@
 	}
 	/* The pin at a pinned row's end, in the faintest ink, so it marks the
 	   row without drawing the eye. A pin has no glyph of its own, so its
-	   title starts where every Recents title does. The row's control takes
-	   the pin's place under the pointer. */
+	   title starts where every Recents title does. Under the pointer the
+	   Unpin control takes its place, centered on the same spot so the pin
+	   does not move, with More to its left. */
 	.pin-mark {
 		display: grid;
 		place-items: center;
 		flex: none;
 		margin-left: auto;
+		margin-right: 2px;
 		color: var(--color-foreground-disabled);
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
@@ -2280,6 +2292,11 @@
 	   20px and is gone 50px from the row's end, under the controls. */
 	.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
 		mask-image: linear-gradient(to left, transparent 50px, #000 70px);
+	}
+	/* A pinned row has two controls, More and Unpin, so its title fades
+	   one control further from the end. */
+	.pin-row.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
+		mask-image: linear-gradient(to left, transparent 76px, #000 96px);
 	}
 
 	/* A control is as tall as the row allows: it sits 3px inside the row's
