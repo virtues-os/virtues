@@ -111,13 +111,14 @@
 <!-- A press inside the panel would otherwise take the focus from the field. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="skills-panel" bind:this={panelEl} onmousedown={(e) => e.preventDefault()}>
+	<p class="panel-title" id="{uid}-title">Skills</p>
 	<div
 		class="skills-list"
 		class:fade={!atEnd}
 		bind:this={listEl}
 		onscroll={updateFade}
 		role="listbox"
-		aria-label="Skills"
+		aria-labelledby="{uid}-title"
 	>
 		{#each matches as s, i (s.name)}
 			<button
@@ -183,6 +184,14 @@
 		gap: 0.125rem;
 		width: 100%;
 		min-width: 0;
+	}
+
+	/* The panel's name, in the type of a group's name in the list. */
+	.panel-title {
+		margin: 0;
+		padding: 0.125rem 0.5rem 0.25rem;
+		font-size: 0.75rem;
+		color: var(--color-foreground-subtle);
 	}
 
 	/* The same fixed height as the @ list, so the tray does not change size
