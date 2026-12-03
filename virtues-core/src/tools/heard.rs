@@ -6,17 +6,15 @@
 //! skills: "Virtues, log two glasses of water" (slice 7 of the plan below).
 //! Called with no `skill`, it lists the skills that can take a request: the
 //! ones the owner made, or had the assistant make, that are on, have a
-//! prompt, run no program and do not run once for each project. Called with
-//! one, it starts that skill with the words as its message and returns; the
+//! prompt and run no program. Called with one, it starts that skill with the words as its message and returns; the
 //! skill's run does the rest.
 //!
 //! The always-on mic can be anyone near the phone, so a run started this way
 //! may only add. It is offered the tools that read and the one that adds rows
 //! to the skill's own tables, and that tool takes an INSERT into those
 //! tables alone (`ToolContext::add_only`, `tools_for_add_only_run`). A
-//! program is not held to that, and neither is a pass over each project, so
-//! the runner refuses to start either from speech
-//! (`skill_runner::said_aloud`). A skill that needs more than adding to do
+//! program is not held to that, so the runner refuses to start one from
+//! speech (`skill_runner::said_aloud`). A skill that needs more than adding to do
 //! its job says so in its run, and does nothing.
 //!
 //! # `suggest_task`
@@ -64,8 +62,8 @@ pub struct Listener {
 
 /// The owner's own skills that can take a request: made by them or by the
 /// assistant for them, on, and with a prompt to read the request. One that
-/// runs a program, or once for each project, is left out: a run started by
-/// speech may only add, and neither of those is held to that. `command` is a
+/// runs a program is left out: a run started by speech may only add, and a
+/// program is not held to that. `command` is a
 /// JSON list in text; anything but none or an empty one counts as a program.
 pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
     Ok(sqlx::query_as::<_, Listener>(
@@ -73,7 +71,6 @@ pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
           WHERE owner IN ('user', 'ai') AND enabled AND archived_at IS NULL \
             AND agent IS NOT NULL AND btrim(agent) <> '' \
             AND (command IS NULL OR btrim(command) IN ('', '[]', 'null')) \
-            AND config->>'each' IS DISTINCT FROM 'thread' \
           ORDER BY name",
     )
     .fetch_all(pool)

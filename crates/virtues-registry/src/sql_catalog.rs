@@ -166,7 +166,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         description: "Exercise and workout sessions",
         category: "health",
         key_columns: &["workout_type", "started_at", "ended_at", "duration_minutes", "calories_burned", "distance_km", "avg_heart_rate", "max_heart_rate"],
-        join_hint: Some("JOIN wiki_refs er ON er.source_table = 'data_health_workout' AND er.source_id = data_health_workout.id JOIN wiki_places ON er.entity_id = wiki_places.id AND er.entity_type = 'place'"),
+        join_hint: None,
         note: None,
     });
     m.insert("data_health_active_energy", TableMetadata {

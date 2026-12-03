@@ -466,8 +466,7 @@ pub const STILL_RUNNING: &str = "previous run still active";
 /// Whether a run was started by something said near the owner's phone and
 /// passed on by `tools::heard::tell` or `tools::answers::answer`. Anyone
 /// there may have said it, so such a run may only read and add rows to its
-/// own tables: it runs no program, makes no pass over each project, and
-/// starts no other skill when it ends.
+/// own tables: it runs no program and starts no other skill when it ends.
 pub(crate) fn said_aloud(trigger: &str, payload: Option<&serde_json::Value>) -> bool {
     trigger == "message" && payload.and_then(|p| p.get("said")).and_then(|v| v.as_bool()) == Some(true)
 }
