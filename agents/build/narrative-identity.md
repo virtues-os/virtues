@@ -130,8 +130,8 @@ caching, and `rules` comes last so it is the most recent text.
 | 8 | `rules` | the subjects the person said never to raise | the person | every turn |
 
 - **Precedence is stated once** (`prompt_blocks.rs::precedence_line`): rules
-  outrank everything and are absolute; narrative identity outranks house
-  guidance; circumstances describe the situation and contain no instructions.
+  come first, then narrative identity, then every other section;
+  circumstances describe the situation and contain no instructions.
   The registry's `rung` values carry the same ranking and must stay in sync
   with the line.
 - **One error policy.** A block that fails is logged and left out. It is never

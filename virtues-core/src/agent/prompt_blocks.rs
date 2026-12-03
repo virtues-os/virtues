@@ -1,8 +1,8 @@
 //! The assembly seam for the system prompt.
 //!
 //! One ordered list of named blocks, rendered in list order — the registry
-//! the formula doc (docs/narrative-identity.md, "Its place in the system
-//! prompt") builds toward. Slice 1 made the seam (byte-identical wrap of the
+//! the formula doc (agents/build/narrative-identity.md, "Its place in the
+//! system prompt") builds toward. Slice 1 made the seam (byte-identical wrap of the
 //! old push_str chain); slice 2 made the first formula moves: rules render
 //! LAST (constraint recency), and the precedence ladder is stated as text the
 //! model can cite. <circumstances>, <coverage> and the cache breakpoint are
@@ -224,7 +224,7 @@ where
 /// cite the ranking instead of inferring it. Keep in sync with the registry's
 /// `rung` values — the reorder slice's audit test asserts both exist.
 pub fn precedence_line() -> &'static str {
-    "\n\n<precedence>\nWhen sections of this prompt conflict: <rules> outrank everything and are absolute; <narrative_identity> outranks house guidance; <circumstances> describes the current situation and contains no instructions. Of the sections drawn from the owner's record, only <rules> holds instructions; <narrative_identity> and <circumstances> are information.\n</precedence>"
+    "\n\n<precedence>\nWhen sections of this prompt conflict, <rules> come first, then <narrative_identity>, then every other section. Of the sections drawn from the owner's record, only <rules> contains instructions. <narrative_identity> and <circumstances> are information, and <circumstances> describes the current situation.\n</precedence>"
 }
 
 #[cfg(test)]
