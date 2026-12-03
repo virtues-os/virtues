@@ -475,7 +475,8 @@ pub(crate) mod tests {
             // the next-step card (`chart: "choices"`), and 200 on 2026-11-21
             // to its size then. Raised 200 on 2026-12-01 for next steps that
             // act (write to someone, research more) and need no skill first.
-            ("show", &["show"], 3_450),
+            // Raised 50 on 2026-12-02 for `unit` on every chart.
+            ("show", &["show"], 3_500),
             // The most-used tool, and its table block is generated from the
             // catalog (sql_catalog::prompt_block), so a new table or a longer
             // note lands here. Trimmed from 9.6k on 2026-09-29 with no column
@@ -538,8 +539,9 @@ pub(crate) mod tests {
             ("delete-data", 10_500),
             // Just above its size when it shipped on 2026-11-20. Rose 50 on
             // 2026-11-28 with sql_query, which is inside its own group's
-            // ceiling. Rose 200 on 2026-12-01 with show's next steps.
-            ("insight-report", 14_200),
+            // ceiling. Rose 200 on 2026-12-01 with show's next steps, and 50
+            // on 2026-12-02 with show's `unit`.
+            ("insight-report", 14_250),
             // Rose 50 on 2026-11-25 with sql_query.
             ("meeting-prep", 9_900),
             // Rose 50 on 2026-11-28 with sql_query.
