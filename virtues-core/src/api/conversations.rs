@@ -265,6 +265,19 @@ fn weekday(day: NaiveDate) -> &'static str {
     }
 }
 
+/// The page of the day `at` falls on in `tz`, where a recorded conversation
+/// opens: it has no page of its own.
+fn day_route(at: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
+    let day = at.with_timezone(&tz).date_naive();
+    crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+}
+
+/// The day's page a recorded conversation that started at `at` opens on.
+pub(crate) async fn recording_route(pool: &PgPool, at: DateTime<Utc>) -> Result<String> {
+    let tz = Zones::default().of(pool, at).await?;
+    Ok(day_route(at, tz))
+}
+
 /// Day zones by local date, so a list asks once per day.
 #[derive(Default)]
 struct Zones(HashMap<NaiveDate, chrono_tz::Tz>);
@@ -779,6 +792,7 @@ pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String
            SELECT id, title, started_at FROM data_message_session \
            UNION ALL SELECT id, COALESCE(title, subject), started_at FROM data_email_session \
            UNION ALL SELECT id, title, started_at FROM data_ai_chat_session \
+           UNION ALL SELECT id, title, started_at FROM data_audio_session \
          ) s ON s.id = COALESCE(r.to_id, asked.id)",
     )
     .bind(ids)
@@ -954,8 +968,7 @@ pub async fn for_subject(
         let kind: String = r.try_get("kind")?;
         let tz = zones.of(pool, at).await?;
         let route = if kind == "audio" {
-            let day = at.with_timezone(&tz).date_naive();
-            crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+            day_route(at, tz)
         } else {
             format!("/conversation/{id}")
         };

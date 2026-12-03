@@ -170,6 +170,8 @@ const SESSION_TABLES: [(&str, &str); 4] = [
     ("csess_", "data_ai_chat_session"),
     ("aud_", "data_audio_session"),
 ];
+/// A recorded conversation's table. It has no page of its own.
+const RECORDING_TABLE: &str = "data_audio_session";
 /// A run of browsing opens on `/browsing/<id>`.
 const BROWSING_TABLE: &str = "data_browsing_session";
 
@@ -330,6 +332,7 @@ fn as_item(source: &Source, made_by: &str, reason: Option<String>, at: Option<Da
         kind: None,
         status: None,
         occurred_at: at.map(Timestamp::from),
+        open_url: None,
     }
 }
 
@@ -414,8 +417,14 @@ pub async fn records_of(pool: &PgPool, project_id: &str) -> Result<Vec<ProjectIt
     for r in rows {
         let source = Source { table: r.try_get("source_table")?, id: r.try_get("source_id")?, exchange: r.try_get("exchange_id")? };
         let made_by: Option<String> = r.try_get("made_by")?;
+        let at: Option<DateTime<Utc>> = r.try_get("occurred_at")?;
         // absent-ok: a link with no maker recorded is one your server made.
-        out.push(as_item(&source, made_by.as_deref().unwrap_or("model"), r.try_get("reason")?, r.try_get("occurred_at")?, r.try_get("created_at")?));
+        let mut item = as_item(&source, made_by.as_deref().unwrap_or("model"), r.try_get("reason")?, at, r.try_get("created_at")?);
+        // A recorded conversation opens on its day's page.
+        if let (RECORDING_TABLE, Some(at)) = (source.table.as_str(), at) {
+            item.open_url = Some(crate::api::conversations::recording_route(pool, at).await?);
+        }
+        out.push(item);
     }
     Ok(out)
 }
@@ -1436,6 +1445,23 @@ mod tests {
         let trains = create_project(&pool, named("Model trains")).await.unwrap();
         let claimed = claim(&pool, &trains.id).await.unwrap().expect("a project with only a name");
         assert_eq!(claimed.brief.queries(), ["Model trains"], "with no note, the name is what is searched for");
+    }
+
+    /// A recorded conversation in a project is named by its conversation
+    /// page and opens on its day's page, since it has no page of its own.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_recording_opens_on_its_day(pool: PgPool) {
+        let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
+        let talk = Source::of_record("audio_session", "aud_walk");
+        let thread = Source::of_record("message_session", "msess_tile");
+        assert!(link_by_model(&pool, &p.id, &talk, "The walk-through", Some(at("2026-10-03T15:00:00Z"))).await.unwrap());
+        assert!(link_by_model(&pool, &p.id, &thread, "The tile order", Some(at("2026-10-02T15:00:00Z"))).await.unwrap());
+        let listed = records_of(&pool, &p.id).await.unwrap();
+        assert_eq!(listed[0].url, "/conversation/aud_walk", "its page is still how it is named and taken out");
+        assert!(listed[0].open_url.as_deref().is_some_and(|u| u.starts_with("/day/day_2026-10-0")), "{:?}", listed[0].open_url);
+        assert_eq!(listed[1].open_url, None, "a written conversation opens on its own page");
+        projects::remove_project_item(&pool, &p.id, "/conversation/aud_walk").await.unwrap();
+        assert_eq!(records_of(&pool, &p.id).await.unwrap().len(), 1);
     }
 
     /// The look back files the close matches with their reasons, and nothing

@@ -193,6 +193,11 @@ pub struct ProjectItem {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<Timestamp>,
+    /// Where the item opens when that is not its `url`: a recorded
+    /// conversation has no page of its own and opens on its day's page.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

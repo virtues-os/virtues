@@ -2388,6 +2388,8 @@ export interface ProjectItem {
 	status?: string;
 	/** Records only: when it happened, so a project's line puts it on its own day. */
 	occurred_at?: string;
+	/** Where it opens when that is not `url`: a recorded conversation opens on its day's page. */
+	open_url?: string;
 }
 
 /** One entity referenced across a project's members. */
