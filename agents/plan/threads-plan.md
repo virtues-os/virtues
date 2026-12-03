@@ -36,8 +36,9 @@ from the items dated 2026-12-02. That day had two rounds. In the first the
 owner required a goal with an end date, merged the two switches into one and
 put a general interest in a folder in Pinned. In the second he reversed all
 three and removed states. The items below give the second round's decisions, and
-[the ontology](../build/ontology.md#object-project-task) lists them as seven
-statements. Slices
+[the ontology](../build/ontology.md#object-project-task) lists them as nine
+statements. The screens are designed in
+[project-page-plan.md](project-page-plan.md). Slices
 24 to 29 are built on `wave` and have not
 run on a real server; the rest is not built. On the same day the owner chose
 a new goal field over reusing the description, and said breaking changes are

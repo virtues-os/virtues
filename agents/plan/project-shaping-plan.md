@@ -91,9 +91,10 @@ Settled:
 8. When the name matches a subject the person has a page for, a line
    offers to link the project to it.
 
-Not settled: the layout of the full dialog, and how the shape is shown:
-pills, a sentence read back, or the term laid out as a grid. The canvas has
-all three.
+The dialog's layout is drawn and described in
+[project-page-plan.md](project-page-plan.md#the-new-project-dialog). The
+shape is shown as the goal read back in a sentence with parts you can tap,
+with no pills. That is the designer's choice and not yet confirmed.
 
 ## The wording
 
@@ -252,8 +253,9 @@ Return only this JSON.
    [Open after 2026-12-01](threads-plan.md#open-after-2026-12-01).
 2. How large "a very large share of your records" is, which is when your
    server shows the description again before adding.
-3. The layout of the full dialog, and whether the project's page shows the
-   same fields with the same components, so the two do not drift apart.
+3. Whether the dialog and the project's page share one component for
+   their fields, so the two do not drift apart. The layout of both is in
+   [project-page-plan.md](project-page-plan.md).
 4. What one use of the help costs. It runs several times while someone
    types, so it has to be measured before it ships.
 5. The lines marked draft in the wording table.

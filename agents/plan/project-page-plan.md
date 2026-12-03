@@ -1,0 +1,221 @@
+# The project page, the New project dialog, and tasks in the Inbox
+
+**Status:** designed on 2026-12-02, not built. The design is the Claude
+Design canvas "Project page with tracking", private to the owner:
+<https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
+project page, five states of it (no goal and tracking off, a goal with no
+end date, Smart folder turned on for a project with only a name, a narrow
+window, searching), the New project dialog in three states, and three Inbox
+boards (what waits on you, nothing waiting and all tasks, a question from
+Virtues). Every name on the canvas is invented.
+
+Build from the boards. This page says what the owner decided, what is the
+designer's choice and not yet confirmed, what the code has today, and the
+order to build in. The model these screens draw is in the
+[ontology](../build/ontology.md) and in
+[threads-plan.md](threads-plan.md#the-model-from-2026-12-01). The help that
+reads a goal is in [project-shaping-plan.md](project-shaping-plan.md).
+Delete this page when the work ships.
+
+## What each persona gets
+
+- **Narrative seeker:** a project opens with its goal and description in
+  words, insights are sentences, and every suggestion shows the line it
+  came from.
+- **Quantified self:** the chart, what is counted and where they stand sit
+  beside the list on every visit, and a goal with no end date gets a
+  weekly chart.
+- **Tech prosumer:** a property table, kind pills, search inside the
+  project and a list that fits one screen, close to the tools they know.
+- **Recovery:** a project with no goal shows no chart and no counts. The
+  weekly chart counts weeks that met the line and never a run of days. Past
+  dates are plain dates, and an empty Inbox says so with no count.
+- **Data sovereign:** Smart folder shows the records it would add before it
+  adds any, and every row it added carries a mark and a Remove.
+
+## The project page
+
+### Decided by the owner, 2026-12-02
+
+- **The top of the page is a property table** with Goal, Description and
+  Links, labels on the left in muted text and no icons. The owner: "I love
+  how Claude does their, or another Markdown editor like Obsidian, their
+  metadata look", then "rm icons from goal/description/links".
+- **Tasks and what the project holds come high on the page.** He called
+  that part "incredibly important" and asked to "get this more above the
+  fold".
+- **The list sits beside a rail.** Four layouts were drawn. He answered
+  "ohh I like v3 a bit", the list beside a rail, and had the others
+  cleared.
+- **The rail is titled Virtues Tracking and holds only tracking:** what
+  your server looks for, the chart, where you stand, and insights. The
+  owner: "I love the idea of virtues tracking being on the right side for
+  itself, should we title it as such". Goal, Description and Links stay in
+  the main column.
+- **The Virtues Tracking switch sits beside the rail's title, and the Smart
+  folder switch is in the page bar.** He first moved both switches to the
+  page bar ("I'm bringing the 2 toggles for virtues tracking and smart
+  folder to the top next to ask and add"), then answered "Yes, into the
+  rail" for tracking.
+- **Search inside the project sits at the end of the kind pills,** and the
+  page bar has no search. His suggestion: "maybe rm the search bar from the
+  top toolbard and add it above or below the all/tasks/pages filter".
+- **The ask box leaves the page.** "Asking about the conference talk is
+  cool, but maybe it's not needed."
+- **One Links row.** The main link comes first in darker text, and its
+  hover says Main link. A filled primary-color main link was drawn at his
+  suggestion and removed: "its too distracting".
+- **The list has no section headers, rules or group labels, and the
+  description has no "Written by Virtues".** He removed each of these on
+  the board by hand.
+
+### The designer's choices, not confirmed
+
+- An Ask button in the page bar takes the place of the ask box.
+- Insights are a sentence in EB Garamond with a small source line, two at
+  most in the rail.
+- "All" lists open tasks, then what the person made, then what Smart folder
+  added, each added row marked with a star. A suggested task is a row with
+  Add and Not now. There is no "Show all": the list is the main column and
+  scrolls.
+- A kind pill hides when there is nothing of that kind.
+- A task Virtues checked off shows the star and Undo, and its source is in
+  the hover.
+- The description shows on one line and opens in full on click.
+- The chart is a burn-up for a goal with a date. For a goal judged each
+  week with no end date, it is a bar for each recent week against the line,
+  every week one color and the current week lighter, with a caption such as
+  "3 or more in 5 of the last 7 weeks".
+- States:
+  - **No goal:** no rail, and one column centered at 860px.
+  - **A goal with tracking off:** the rail keeps only its title, the switch
+    and "Turn it on to see your progress toward the goal." The switch stays
+    in one place and the list does not change width.
+  - **Smart folder turned on for a project with only a name:** the
+    description becomes an editable draft in place, and a panel under the
+    properties shows the first few records that would come in, with Cancel
+    and Start adding. Nothing is added before Start adding.
+  - **A narrow window:** the rail folds into one row with a small chart
+    that opens it, search becomes an icon, and "Suggested by Virtues"
+    shrinks to the star.
+  - **Searching:** matches are highlighted in titles, and a record that
+    matched in its body shows a one-line snippet.
+
+## The New project dialog
+
+### Decided by the owner, 2026-12-02
+
+- **A full dialog builds the project.** He ruled out a short one ("not a
+  short dialog for sure") and chose "Full modal instead" over making
+  "Untitled project" at once.
+
+### The designer's choices, not confirmed
+
+- Two panes. The left holds the name, then Goal, Description and Links,
+  the same three fields as the page's property table. The right shows what
+  your server will do under the same two titles the page uses, each with
+  its switch beside it.
+- With a goal, Virtues Tracking shows the goal read back as a sentence with
+  parts you can tap, "Example of your chart" and what is counted. With
+  Smart folder on, it shows the first records that would come in and
+  "Nothing is added until you create the project."
+- A switch that is off gets one quiet line: "Needs a goal. It turns on when
+  you add one." or "Off. Your server adds nothing to this project."
+- No shape pills and no underlines in the goal field. The sentence read
+  back does that job.
+
+## Tasks in the Inbox
+
+### Decided by the owner, 2026-12-02
+
+- Tasks live in the Inbox, pills at the top filter it by kind, and a filter
+  on the left shows everything, including what is set for later. The
+  ontology's Inbox row has his words.
+- **The pill for what your server raises is named Virtues.** It holds
+  questions, suggestions, insights and problems only you can fix. He
+  answered "Yes, keep it".
+
+### The designer's choices, not confirmed
+
+- The Inbox stays a split page: the list on the left, the item's own page
+  on the right.
+- The filter is a button at the top of the list with four choices:
+  Waiting, Later, All tasks and Done. Waiting holds what waits on you, with
+  tasks due today or before.
+- The pills are All, Tasks, Messages, Email, Invites and Virtues.
+- One flat list. Rows are quiet at rest, and the hovered and selected rows
+  show their two answers. A past date is a plain date.
+- A task Virtues checked off stays grayed with Undo until the end of the
+  day.
+- A suggestion's page says "Suggested by Virtues", where it came from, its
+  project, due date and links, and the line it came from, with Add task and
+  Not now.
+- A question's page shows the conversation it came from, the line that
+  mentions the name, up to two people with one reason each and "Someone
+  new", then Not now.
+- With nothing waiting, the list says "Nothing is waiting on you." and
+  "What you set for later is under Later." with no count.
+- All tasks lists every task with its project and date. It replaces the
+  Tasks view.
+
+## Drawn and not chosen
+
+- The chart beside the insights between the properties and the list (v1),
+  progress as a property row with insights as list rows (v2), and the
+  annotated chart as the header (v4). Earlier versions of the canvas keep
+  them.
+- Do not bring back: a filled primary-color main link, icons beside the
+  property labels, or headers, rules and group labels in the list.
+
+## What the code has today
+
+- `ProjectPage.svelte` is one column: an optional cover; the header
+  (`ProjectHeader.svelte`), with the tile, the name, the description on
+  one line and a line of facts that holds the state menu (Active, Finished,
+  Archived), the target date and the links, main one first; an ask box;
+  then one table (`ProjectList.svelte`) of insights, open tasks and every
+  page, file, link and chat. The Virtues Tracking switch is in the header,
+  and View, Arrange, Filter, Find, Add and the settings menu sit in the
+  page bar.
+- `NewProjectDialog.svelte` asks for a glyph and color, a name and an
+  optional goal, has a chip for the linked subject, and offers a second
+  chip when the name matches a subject. It shares its frame with New task.
+- `InboxView.svelte` is the split page. Its List shows Triage first, then
+  your things arranged by time, projects, people or places, then "Your
+  server". The Inbox also has Table, Calendar and Map, and `TasksView`
+  still exists.
+- Nothing draws kind pills, the Waiting, Later, All tasks and Done filter,
+  the rail, a "Suggested by Virtues" mark on a task, or a "Checked off by
+  Virtues" row.
+
+## Build order
+
+1. **The server model,** from
+   [threads-plan.md](threads-plan.md#the-model-from-2026-12-01): no state
+   or status but an Archive action, both switches off until a goal and on
+   with one, tracking turning Smart folder on, no "add this record?"
+   suggestion, and the description your server writes each night. The
+   screens below read all of it.
+2. **The project page:** the property table, the list with its pills and
+   search, the rail and its states, and the Smart folder panel.
+3. **The New project dialog,** which reuses the page's fields and the
+   rail's two sections.
+4. **The Inbox:** the filter, the pills, the two marks, the suggestion and
+   question pages, then removing `TasksView`.
+
+## Open
+
+- Whose words win when your server rewrites a description the person
+  edited, how broad a description can be before your server shows it again
+  before adding, and what the old archive suggestion becomes. They are
+  items 15 and 16 in
+  [threads-plan.md](threads-plan.md#open-after-2026-12-01) and item 2 in
+  [project-shaping-plan.md](project-shaping-plan.md#open).
+- Whether "All" includes the records Smart folder gathered, or keeps them
+  under the Records pill with only the latest few in "All".
+- The copy marked as the designer's choice above.
+
+## Not drawn
+
+Dark, the phone, a project with hundreds of records, the full rail opened
+from the narrow strip, an insight's own page, and archiving a project.
