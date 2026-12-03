@@ -171,7 +171,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet newProject()}
+{#snippet newProjectButton()}
 	<Button variant="secondary" icon="mynaui:plus" onclick={() => newProject()} tip="New project" tipKey="c">New project</Button>
 {/snippet}
 {#snippet heading()}
@@ -180,7 +180,7 @@
 	<PageHeading
 		title="Projects"
 		description="Each project gathers the chats, pages, events and emails about one part of your life."
-		actions={newProject}
+		actions={newProjectButton}
 	/>
 {/snippet}
 
