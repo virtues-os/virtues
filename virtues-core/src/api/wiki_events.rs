@@ -29,7 +29,8 @@ pub struct TemporalEvent {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    #[serde(rename = "source_record_types")]
+    // The wire name stays `source_ontologies`: released apps and stored chats read it.
+    #[serde(rename = "source_ontologies", alias = "source_record_types")]
     pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
@@ -79,7 +80,8 @@ pub struct CreateTemporalEventRequest {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    #[serde(rename = "source_record_types")]
+    // The wire name stays `source_ontologies`: released apps and stored chats read it.
+    #[serde(rename = "source_ontologies", alias = "source_record_types")]
     pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
@@ -490,6 +492,29 @@ pub async fn delete_auto_events_for_day<'e>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app reads and writes an event's sources as `source_ontologies`.
+    #[test]
+    fn an_event_keeps_its_wire_name_for_sources() {
+        let event: TemporalEvent = serde_json::from_value(serde_json::json!({
+            "id": "e1",
+            "day_id": "d1",
+            "start_time": "2026-01-01T09:00:00Z",
+            "end_time": "2026-01-01T10:00:00Z",
+            "auto_label": null,
+            "auto_location": null,
+            "user_label": null,
+            "user_location": null,
+            "user_notes": null,
+            "source_ontologies": ["calendar_event"],
+            "created_at": "2026-01-01T09:00:00Z",
+            "updated_at": "2026-01-01T09:00:00Z"
+        }))
+        .unwrap();
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["source_ontologies"][0], "calendar_event");
+        assert!(json.get("source_record_types").is_none());
+    }
 
     /// A day annotated before the owner was left out of `entities` still
     /// lists them; the day page drew them as a companion in their own event.

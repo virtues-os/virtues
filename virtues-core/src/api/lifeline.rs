@@ -434,7 +434,8 @@ pub struct DayMeasure {
     pub kind: String,
     /// The registry record type it reads (`health_sleep`) and that record type's
     /// display name: where the number comes from.
-    #[serde(rename = "record_type")]
+    // The wire name stays `ontology`: released apps and stored chats read it.
+    #[serde(rename = "ontology")]
     pub record_type: String,
     pub source: String,
     /// The day's value. `None` when nothing was collected that day, which is
