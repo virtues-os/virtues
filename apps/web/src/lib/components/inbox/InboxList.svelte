@@ -719,6 +719,7 @@
 	.list.dragging :global(*) {
 		cursor: grabbing !important;
 		user-select: none;
+		-webkit-user-select: none;
 	}
 	section.lifted .open,
 	.row.lifted {
@@ -731,6 +732,11 @@
 		align-items: center;
 		gap: 4px;
 		margin: 0 0 4px;
+		/* A group's heading is dragged to reorder, and a press that moves
+		   before the drag begins would select its name as text instead,
+		   which WebKit tries first. */
+		user-select: none;
+		-webkit-user-select: none;
 		font-family: var(--font-serif);
 		font-size: var(--text-lead);
 		font-weight: 400;
