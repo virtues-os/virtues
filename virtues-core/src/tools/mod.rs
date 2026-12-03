@@ -266,6 +266,9 @@ pub(crate) fn tools_for_mcp() -> Vec<(virtues_registry::tools::ToolConfig, bool)
     virtues_registry::tools::default_tools()
         .into_iter()
         .filter(|tool| MCP_TOOLS.contains(&tool.id.as_str()))
+        // An outside agent cannot load the new-skill skill, so its skill
+        // tool carries the setup guide.
+        .map(|tool| if tool.id == "skill" { virtues_registry::tools::skill_tool_for_mcp() } else { tool })
         .map(|tool| {
             let reads_only = CLI_TOOLS.contains(&tool.id.as_str());
             (tool, reads_only)

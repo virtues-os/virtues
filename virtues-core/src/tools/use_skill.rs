@@ -223,17 +223,19 @@ mod tests {
     }
 
     /// The four shipped chat skills are also the assistant's, so chat on
-    /// any box lists them; deep research and the code skills are not.
+    /// any box lists them, and so is new-skill, which holds the guide the
+    /// skill tool's setup sends chat to; deep research and the code skills
+    /// are not.
     #[test]
     fn chat_lists_the_shipped_skills_the_assistant_may_load() {
         let def = definition().expect("shipped skills are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();
-        for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review"] {
+        for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"] {
             assert!(names.contains(&serde_json::json!(name)), "{name} is not listed: {names:?}");
             let r = execute(&serde_json::json!({ "name": name }), None).unwrap();
             assert!(!r.data["instructions"].as_str().unwrap().is_empty(), "{name}");
         }
-        for name in ["deep-research", "new-skill", "wiki-editor", "day-summary-eod"] {
+        for name in ["deep-research", "wiki-editor", "day-summary-eod"] {
             assert!(!names.contains(&serde_json::json!(name)), "{name} is listed");
         }
         // A skill's own turn reads its own files and nothing of another's.
