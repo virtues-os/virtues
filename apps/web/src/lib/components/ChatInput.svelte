@@ -20,7 +20,7 @@
 	import { canDictate, canDictateOnPhone, startPhoneDictation, stopPhoneDictation } from "$lib/tauri/bridge";
 	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
-	import { canDictateInBrowser, startBrowserDictation, stopBrowserDictation } from "$lib/dictation/browser";
+	import { canDictateInBrowser } from "$lib/dictation/browserSupport";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
 	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
@@ -453,10 +453,16 @@
 	// hears follows whatever the box held when it began.
 	let phoneMic = $state(false);
 	let session = 0;
-	const startListening = (onWords: (text: string | null, final: boolean) => void) =>
-		browserMic ? startBrowserDictation(onWords) : startPhoneDictation(onWords);
+	// A tab's listening code loads on the first press of the mic, so it is not
+	// part of what loads before the composer first paints.
+	let browserDictation: typeof import("$lib/dictation/browser") | null = null;
+	async function startListening(onWords: (text: string | null, final: boolean) => void) {
+		if (!browserMic) return startPhoneDictation(onWords);
+		browserDictation ??= await import("$lib/dictation/browser");
+		return browserDictation.startBrowserDictation(onWords);
+	}
 	function stopListening() {
-		if (browserMic) stopBrowserDictation();
+		if (browserMic) browserDictation?.stopBrowserDictation();
 		else void stopPhoneDictation();
 	}
 	async function toggleListening() {

@@ -9,33 +9,13 @@
  * `agents/build/privacy-boundary.md` lists it.
  */
 
-import { isTauri } from '$lib/utils/platform';
+import { recognizer, type Recognition } from './browserSupport';
 
-/** The part of the Web Speech API used here. TypeScript's DOM types leave it out. */
-interface Recognition extends EventTarget {
-	continuous: boolean;
-	interimResults: boolean;
-	lang: string;
-	start(): void;
-	stop(): void;
-	abort(): void;
-}
 interface ResultEvent extends Event {
 	results: ArrayLike<ArrayLike<{ transcript: string }>>;
 }
 interface ErrorEvent extends Event {
 	error: string;
-}
-
-function recognizer(): (new () => Recognition) | null {
-	if (typeof window === 'undefined' || isTauri) return null;
-	const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
-	return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-/** Whether this browser tab can dictate. Firefox, for one, cannot. */
-export function canDictateInBrowser(): boolean {
-	return recognizer() !== null;
 }
 
 const FAILURES: Record<string, string> = {
