@@ -12,8 +12,11 @@ artifact, and this page lists only the decisions.
 
 Read this first. Each word has one meaning, and the sections below give the
 detail. "Not built" marks what the owner decided on 2026-12-01 and
+2026-12-02 and
 [threads-plan.md](../plan/threads-plan.md#the-model-from-2026-12-01) still
-has to build.
+has to build. The decisions of 2026-12-02 about projects, tasks and the
+Inbox replace everything earlier that disagrees with them, including what
+this page said earlier that day.
 
 | Word | What it means | In code today |
 |---|---|---|
@@ -23,33 +26,36 @@ has to build.
 | **Place** | Somewhere you go. | `wiki_places` |
 | **Organization** | A company, a school or a team. | `wiki_orgs` |
 | **Object** | A particular physical thing, such as a car or a boat. | `wiki_objects`. Rust and web identifiers still say thing. |
-| **Project** | Something you mean to get done or keep to. An Active project has a goal and the date it ends, so no project runs forever. One with no goal yet waits in Backlog. A project cannot hold a project. | `app_projects`. The request field `threadId` and the response field `threads` still say thread. The server does not require a goal yet. |
-| **Goal** | What a project aims for, with the date it ends. An Active project must have one (owner, 2026-12-02). A goal can be judged once at its date, or each day, week or month until that date. | `app_projects.goal`. `instructions` held a description, which the owner removed on 2026-12-02; the column is not dropped yet. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
-| **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end (always a date, with or without a day, week or month the goal is judged in until then). Your server reads it from the goal, and the person can change any part (owner, 2026-12-02). | Not built. A goal is free text with one date. The design is in [project-shaping-plan.md](../plan/project-shaping-plan.md). |
-| **Virtues Tracking** | The one switch on a project. On, your server links the records, chats, messages and transcripts that fit the goal, and shows progress and insights for it. When it turns on, your server looks back once over the records since the project started. It is on when a project starts Active, and it can be turned off (owner, 2026-12-02). | `app_projects.is_tracking`, which needs `goal` and `target_on` and which nothing reads yet. Adding is still its own column, `is_adding_automatic`, which only the filing of conversations reads. Progress, insights and the look-back are not built. |
+| **Project** | A folder you make for something in your life: a remodel, a race, a class or an interest. It needs only a name. It keeps your chats, pages, tasks, files and records about that thing together. A goal is optional. A project has no state and no status, and you archive one you are done with (owner, 2026-12-02). A project cannot hold a project. | `app_projects`. The request field `threadId` and the response field `threads` still say thread. `state` still has four values and the page still offers them, and `current_status` is still a column. Archiving is `archived_at`. |
+| **Priority** | The order of your projects, which you set by dragging. A project higher in the list matters more to you than the ones below it. It is a loose signal kept for later: your server may use it when two projects pull against each other, and nothing reads it yet (owner, 2026-12-02). The sidebar shows the first seven in this order. | `app_projects.sort_order`, which orders the list today. Nothing on the server reads it as priority, and the sidebar has no limit. |
+| **Goal** | What a project aims for, in your own sentence. A project needs one only for Virtues Tracking. An end date is optional (owner, 2026-12-02). A goal can be judged once, or each day, week or month. | `app_projects.goal`. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
+| **Description** | A few lines on what a project is about. Your server writes it from the project's name, main link and goal and from what you added by hand, updates it each night, and shows it on the project's page, where you can edit it. Smart folder works from it, and a chat in the project is given it with the goal (owner, 2026-12-02). Nobody has to write one. | `app_projects.instructions`, which today is text the person typed and which every chat in the project is given. Nothing on the server writes one. |
+| **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end. The end is optional: a date, a day, week or month the goal is judged in, both, or neither. Your server reads the shape from the goal, and the person can change any part (owner, 2026-12-02). | Not built. A goal is free text with one date. The design is in [project-shaping-plan.md](../plan/project-shaping-plan.md). |
+| **Virtues Tracking** | A switch on a project that has a goal. On, your server shows progress and insights toward the goal. It measures and does not gather: adding records to a project is Smart folder, which is a different switch. It is off for a new project and turns on by itself when the project is given a goal. Turning it on turns Smart folder on, because tracking cannot run while Smart folder is off (owner, 2026-12-02). | `app_projects.is_tracking`, which today needs both `goal` and `target_on` and turns on by itself when a project has both. The date is no longer required. Nothing reads the switch yet, nothing ties it to Smart folder, and progress and insights are not built. |
+| **Smart folder** | A switch on a project, called Magnet until 2026-12-02. On, your server adds the records and conversations that fit the project's description, and the first time it is turned on it looks back over earlier records. Off, your server adds nothing and suggests nothing. There is no setting between the two. It is off for a new project and turns on by itself when the project is given a goal. Turned on for a project with only a name, it first shows the description your server drafted and a sample of what fits, and adds nothing until you accept the description or fix it (owner, 2026-12-02). | `app_projects.is_adding_automatic`, which only the filing of conversations reads. With it off, filing a conversation still raises a `file` suggestion, which this decision removes. Filing reads `instructions` as typed. The look-back, the drafted description and the step that shows it first are not built. |
 | **Progress** | What Virtues Tracking shows. For a goal with a date, it is what is done and what is left. For a goal judged each period, it is how many recent periods met the line. It never shows a run of days. | Not built. |
-| **State** | Backlog, Active, Finished or Archived. Only a project has one. Backlog is a project not defined yet: later, not now. It is not a place to keep things. | `state` |
-| **Status** | One to three sentences on where a project stands. It is separate from the state. | `current_status`, with who wrote it. Nothing on the server writes one. The Projects list shows it. |
 | **Link** | A task, a project or a record points at a subject or a project. It can have none or several. | `app_project_items`, `app_task_links`, `wiki_refs`, and `object_id` on a task |
 | **Main link** | The one link where something belongs and counts once. For a project the app picks it: you, the only link, or the first one added. For a task it is the project or subject it sits under. | `main_subject_url` for a project: the server reads back the one you chose, or else the first subject linked. The home columns on `app_tasks` for a task. |
-| **Task** | One step. Its main link is a project or a subject, or you when it has neither. | `app_tasks` |
-| **Record** | One row from a source: something that happened, or something planned such as a calendar entry. | `data_*` |
-| **Suggestion** | A change your server proposes, which you answer with one tap. | `app_suggestions` |
+| **Task** | One step. Its main link is a project or a subject, or you when it has neither. Tasks are in the Inbox, and there is no Tasks page. Your server checks a task off only when a record plainly shows it was done; the row then says Checked off by Virtues, links to the record and offers Undo. A task Virtues suggested stays marked as suggested by Virtues for as long as it exists (owner, 2026-12-02). | `app_tasks`. `origin` says who made it: `owner`, `chat` or `assistant`. The `/tasks` page still exists, nothing checks a task off for you, and no row shows the mark. |
+| **Record** | One row from a source: something that happened, or something planned such as a calendar entry. A record or a session belongs in a project when one fits. Signal never does. | `data_*` |
+| **Suggestion** | A change your server proposes, which you answer with one tap. A task is the usual one. Your server never suggests adding a record to a project: Smart folder adds it, or nothing does. | `app_suggestions`, with the kinds `task`, `file`, `archive` and `who`. `file` is the kind the 2026-12-02 decision removes. |
 | **Insight** | A sentence your server tells you, with its evidence. | Two SQL rules in `api/notes.rs`. The rest is planned in [thread-agent-plan.md](../plan/thread-agent-plan.md). |
 | **Page** | A document. Your own pages are in Pages, and a subject's or a day's page is in the Wiki. | `app_pages` for your own, `wiki_articles` for the Wiki's |
 | **Chat** | An exchange of messages between you and your assistant. | `app_chats` |
 | **File** | Something you uploaded or saved. | `app_drive_files` |
 | **Source** | A connection that brings records in, such as your calendar or your phone. | the sync and import skills that `skills/sources.toml` lists |
 | **Conversation** | A session where people talk: messages, an email thread, a recording, or a chat from another assistant. It is the word people see for a session. | `data_message_session`, `data_email_session`, `data_ai_chat_session` and `data_audio_session`. `data_browsing_session` is a session and not a conversation. |
-| **Inbox** | The list of what is waiting on you. A thing leaves when you answer it, or when life answers for you. | open `app_suggestions`, with `app_inbox_marks` and `app_inbox_rules` |
-| **Pin** | A shortcut you keep in the sidebar. A folder in Pinned holds pins for a general interest: one level deep, with no goal, state or tracking. | `app_pins`. Folders are not built. |
+| **Inbox** | Where everything that waits on you is, your tasks included. Pills at the top filter it by kind. A thing leaves when you answer it, set it for later, or life answers for you. A filter on the left shows everything, including what you set for later, so your tasks can still be reached when nothing is waiting (owner, 2026-12-02). | open `app_suggestions` and `app_tasks`, with `app_inbox_marks` and `app_inbox_rules`. The Inbox draws the List, Table, Calendar and Map. The pills and the filter on the left are not built. |
+| **Pin** | A shortcut you keep in the sidebar. | `app_pins` |
 
-Words we do not use: thread and thing (replaced on 2026-12-01), Magnet, Adding
-and a project's description (merged or removed on 2026-12-02), aim and end
-as words beside goal, telos for a project's end, entity for a subject,
-subject for a day, year, chapter or life page, topic, folder as a kind of
-project, cancelled as a state, and home, also about, parent and child, and
-involves for a connection.
+Words we do not use: thread and thing (replaced on 2026-12-01); Magnet and
+Adding (the word is Smart folder since 2026-12-02); Backlog, Active,
+Finished or any other state shown on a project, and a project's status
+(removed on 2026-12-02; a project can be archived, and nothing shows that
+as a state); a folder in Pinned (a general interest is a
+project); aim and end as words beside goal; telos for a project's end;
+entity for a subject; subject for a day, year, chapter or life page; topic;
+and home, also about, parent and child, and involves for a connection.
 
 ## Principles the data and the app rest on
 
@@ -61,33 +67,39 @@ These hold for the schema and for what a person sees.
    2026-11-24 and 2026-11-25). A main link is never missing: when your server
    cannot place something, the main link is a default, and your server
    proposes a better one for the person to confirm. The default is you, for a
-   project, a task, a session or a record alike (owner, 2026-12-02). Projects
-   and tasks have main links today. A chat has at most one project, and
-   pages, files and records have no main link yet.
+   project, a task, a session or a record alike (owner, 2026-12-02). The aim
+   is that a record or a session has a project as its main link whenever one
+   fits (owner, 2026-12-02). Projects and tasks have main links today. A chat
+   has at most one project, and pages, files and records have no main link
+   yet.
 2. **Signal is not a node.** Signal is the raw readings a source sends: a
    heart-rate reading, a GPS point or a five-minute audio slice. It gets no
    links. Sessionizing rolls signal up into sessions, such as a conversation,
    a stay at a place or a run of browsing, and a session is the first thing
    that gets a main link. A reading belongs to its session by its time, so
-   no link is stored for it. The sessionizers are in
+   no link is stored for it, and signal is never put in a project: its
+   session is. The sessionizers are in
    `virtues-core/src/sessionize/` and call no model. The read of a
    finished conversation is in the same folder (`summaries.rs`, `about.rs`)
    and does call one (see [Resolution](#resolution)).
 3. **Time is free.** Every record has a time, so it falls in a day, a year and
    a chapter without a stored link. Links are only for meaning.
-4. **Only a project has a state and a goal.** A subject has a page and no
-   state, so a person's page never shows Active or Finished. A project is
-   Backlog, Active, Finished or Archived, and only a project with a goal can
-   be tracked or finished.
-5. **What your server writes cites records.** A day page, a summary, an
-   insight or a project's status points back to the records it rests on, and
-   text a model wrote carries the provenance *generated* (see
-   [Provenance](#provenance)).
-6. **Your server proposes and the person decides.** Only the person makes a
-   project or names an object. Your server can suggest one, and the person
-   answers with one tap. Your server files something into a project without
-   asking only when the project's Virtues Tracking is on. It never names a value
-   for the person.
+4. **Only a project has a goal, and neither a subject nor a project has a
+   state.** A subject has a page, so a person's page never shows Active or
+   Finished. A project is a folder (owner, 2026-12-02): it is not Backlog,
+   Active or Finished, and the order of the list says which projects matter
+   most. A goal is optional, and only a project with a goal can be tracked.
+5. **What your server writes cites records.** A day page, a summary or an
+   insight points back to the records it rests on, and text a model wrote
+   carries the provenance *generated* (see [Provenance](#provenance)).
+6. **Your server acts on its own only where a switch is on, and what it
+   does stays marked as its work.** A project's switches are off until the
+   person turns one on or gives the project a goal. Only the person makes a project or names
+   an object, and your server can suggest one. Your server adds a record to
+   a project only when that project's Smart folder is on, and then it does
+   not ask. It suggests tasks and checks a task off when it can see the task
+   was done, and a task it suggested stays marked as suggested by Virtues
+   (owner, 2026-12-02). It never names a value for the person.
 
 ## The three axes
 
@@ -165,11 +177,11 @@ Time says how long a thing is. **Tense** says what the system does with it.
 - **Future items are grouped by what closes them, not by how long they
   last.** Their purpose is to allow a comparison later: when a planned date
   arrives, the system can check whether it happened. All four kinds reduce to
-  one primitive, the **commitment**: a body, a horizon, and the two ways a
-  project closes, *finished* and *archived*. An **aspiration** is not a
+  one primitive, the **commitment**: a body, a horizon, and the two ways it
+  closes, done or dropped. An **aspiration** is not a
   future-tense item at all. It never starts or finishes; it is part of the
   life page, as a direction.
-- Two rules. First, the **task** list (the Tasks page, `app_tasks`) is where
+- Two rules. First, the **task** list (in the Inbox, `app_tasks`) is where
   commitments become visible, and it never nags: no badges, no counts, no
   reminder the person did not ask for. A commitment that slips is just data
   about the person. Second, the system never offers a grade unprompted (it
@@ -260,8 +272,8 @@ object is linked only by an about link.
 ## Object, project, task
 
 Subjects are nouns: people, places, organizations and objects. A project is
-something the person does or keeps. A task is one step. A record is something
-that happened.
+a folder the person makes for something in their life. A task is one step. A
+record is something that happened.
 
 The words changed on 2026-12-01: "thing" became **object** and "thread"
 became **project**. The tables, columns, HTTP paths and routes below use the
@@ -292,20 +304,62 @@ the uncitable gap below. A
 general interest or an area of life is not an object and gets no wiki page.
 A pet is not an object either: it is a row in `wiki_people`.
 
-A **project** is something the person means to get done or keep to:
-finishing a kitchen remodel, training for a race, or studying three mornings
-a week until spring. There is one kind. An Active project has a goal and the
-date it ends (owner, 2026-12-02), so no project runs forever. The goal is
-judged once at that date, or each day, week or month until it. A habit is a
-project of the second sort: when its date comes the project finishes, and
-the routine can go on without it. A project with no goal yet waits in
-Backlog, which means later and not now. Virtues Tracking gives a project
-progress and insights. The person makes a project, or says yes when the
-server suggests one. It ends when the person finishes or archives it: `state`
-becomes `finished` or `archived`, and `archived_at` says when. It holds
-tasks, records, and the pages, chats and files the person made or kept. It is
-not a subject: it has no place on the timeline and gets no article of its
-own yet.
+A **project** is a folder the person makes for something in their life
+(owner, 2026-12-02): a kitchen remodel, training for a race, a class, or an
+interest such as model trains. There is one kind, and it needs only a name.
+It keeps together the tasks, records, pages, chats and files about that
+thing. The person makes a project, or says yes when the server suggests one.
+It is not a subject: it has no place on the timeline and gets no article of
+its own yet.
+
+These nine statements replace what this page said before the second round of
+decisions on 2026-12-02, and each is the owner's.
+
+1. **A project is a folder.** It does not have to be something to finish. A
+   general interest is a project with no goal. The wiki has no topics, and
+   Pinned has no folders.
+2. **A goal is optional, and so is its end date.** A project needs a goal for
+   one thing, which is Virtues Tracking. "An Active project needs a goal
+   with an end date" no longer holds.
+3. **A project has no state and no status.** Backlog, Active, Finished and
+   Archived are gone as states, and so is the status line. The person
+   archives a project they are done with: it leaves the sidebar, Smart
+   folder stops adding to it, nothing shows a state, and it can be brought
+   back from the Projects page.
+4. **Virtues Tracking and Smart folder are two switches.** They were merged
+   into one earlier on 2026-12-02 and are apart again. Smart folder
+   gathers: on, your server adds the records and conversations that fit.
+   Virtues Tracking measures: on, your server shows progress toward the
+   goal, so it needs one. Tracking cannot run while Smart folder is off, so
+   turning tracking on turns Smart folder on. A project has neither, Smart
+   folder alone, or both.
+5. **Smart folder is on or off.** Off, your server adds nothing to the
+   project and does not suggest adding anything. The setting that asked
+   before adding is gone.
+6. **Both switches are off for a new project, and both turn on by
+   themselves when the project is given a goal.** The person can turn
+   either off, or turn Smart folder on with no goal.
+7. **Smart folder works from the project's description, which your server
+   writes.** It writes a few lines from the name, the main link, the goal
+   and what the person added by hand, updates them each night, and shows
+   them on the page under the word Description, where the person can edit
+   them. A goal is enough direction to start. For a project with only a
+   name, your server shows the description it drafted and a sample of what
+   fits before it adds anything, so a project named after a broad interest
+   does not fill with every record that mentions it. It asks this once,
+   and again only when the description would match a very large share of
+   the person's records. A chat in the project is given the description
+   and the goal.
+8. **Projects have a priority, which is their order.** The person drags
+   projects into order, and a project higher in the list matters more than
+   the ones below it. No number or label says so. It is a loose signal
+   kept for later, for when two projects pull against each other, and
+   nothing reads it yet.
+9. **In the sidebar a project opens in place and lists its chats and
+   pages.** Its tasks, records and files are on its page. The sidebar
+   shows the first seven projects in the person's order, and a row named
+   All projects opens the Projects page with the rest. There is no limit
+   on how many projects a person has.
 
 What is not a project, and where it goes:
 
@@ -314,13 +368,11 @@ What is not a project, and where it goes:
 | a particular person, place, organization or object | a subject, with its page in the Wiki. A project can link to it. |
 | one step | a task |
 | something to keep handy | a pin |
-| something with no goal yet | a project in Backlog, whose first task is to define the goal |
-| a general interest, such as model trains | a folder in Pinned (owner, 2026-12-02). The wiki has no topics. Not built. |
 
-Your assistant is meant to use this table when it helps someone shape a
-project: it asks for the part of the goal that is missing, says what it can
-count from the person's records. It never advises against tracking. That
-help is not built.
+Your assistant is meant to use this table when someone makes a project, and
+to help when they give one a goal: it asks for the part that is missing for
+tracking and says what it can count from the person's records. It never
+advises against tracking. That help is not built.
 
 A project can link to any number of subjects, or to none. One link is the
 **main link**: the person when there are no links, the only link when there
@@ -336,9 +388,14 @@ routes are `/projects` and `/project/{id}`. A project's links are the subjects
 among its `app_project_items`, and `main_subject_url` stores the main link the
 person chose; the server reads back that one, or else the first subject
 linked. The goal is `goal`,
-`instructions` is the removed description, and the target is `target_on`
-with `target_span`. The server does not yet refuse an Active project that
-has no goal. A
+`instructions` is the description, and the target is `target_on`
+with `target_span`. The order is `sort_order`, Smart folder is
+`is_adding_automatic` and Virtues Tracking is `is_tracking`. Four things in
+the code are older than the 2026-12-02 decisions: `state` still has
+`backlog`, `active`, `finished` and `archived`, where only archiving
+survives, as `archived_at`; `is_tracking` is refused without a date;
+`current_status` is still stored; and the description is typed by the
+person and never written by the server. A
 message or email conversation is `conversation_id`, which is unrelated. The
 unit was called **notebook**, then **project** from 2026-09-21, then
 **thread** from 2026-11-17 to 2026-12-01, so an older commit message or
@@ -353,6 +410,21 @@ person finishes it, so one occurrence is open at a time and a missed one
 never piles up. What recurs on fixed dates is a recurring calendar event.
 Tasks are the person's own list; work the server does on a schedule is a
 skill.
+
+Three decisions of 2026-12-02 change where a task is and who touches it.
+
+1. **Tasks are in the Inbox, and there is no Tasks page.** Pills at the top
+   of the Inbox filter it by kind of item. A filter on the left shows every
+   task, including the ones set for later, so they can be reached when the
+   Inbox is empty. The `/tasks` page still exists in code.
+2. **Your server checks a task off when a record plainly shows it was
+   done.** The row then says Checked off by Virtues, links to the record,
+   and offers Undo. When the record is not plain, the task stays open.
+   Nothing does this today.
+3. **A task Virtues suggested keeps its mark.** It arrives as a suggestion,
+   and after the person accepts it, and after it is done, it still says it
+   was suggested by Virtues. `origin` records who made a task, and no row
+   shows it yet.
 
 Two words name every connection (owner, 2026-12-01). The **main link** is the
 one place something belongs: the project or subject a task sits under, and
