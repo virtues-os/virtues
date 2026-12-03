@@ -106,7 +106,7 @@ export async function startBrowserDictation(
 		const early: Float32Array[] = [];
 		capture.port.onmessage = (e: MessageEvent<Float32Array>) => early.push(e.data);
 		audio.createMediaStreamSource(mic).connect(capture);
-		session = await request<Session>('/api/dictation/token', { method: 'POST' });
+		session = await request<Session>('/dictation/token', { method: 'POST' });
 		const resample = resampler(audio.sampleRate, session.sample_rate);
 		capture.port.onmessage = (e: MessageEvent<Float32Array>) => send(resample(e.data));
 		for (const block of early) send(resample(block));
