@@ -509,8 +509,17 @@ export async function mintFaceToken(
 	return request(`/skills/${encodeURIComponent(skillId)}/view-token`);
 }
 
-export function listSkills(): Promise<Skill[]> {
-	return apiGet<Skill[]>('/skills');
+/**
+ * A server from before `/api/skills` listed skills answers this path with the
+ * composer menu, an object, and a 200. Every caller filters the result, so
+ * anything but a list is a failed request here.
+ */
+export async function listSkills(): Promise<Skill[]> {
+	const list = await apiGet<unknown>('/skills');
+	if (!Array.isArray(list)) {
+		throw new Error('Your server sent no list of skills. It may be older than this app.');
+	}
+	return list as Skill[];
 }
 
 export function getSkill(id: string): Promise<Skill> {
