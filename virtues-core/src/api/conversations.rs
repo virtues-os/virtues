@@ -616,7 +616,7 @@ fn read_attachments(value: Option<&serde_json::Value>) -> Vec<Attachment> {
 async fn people(pool: &PgPool, ids: &[String], exchanges: &[Exchange]) -> Result<Vec<Person>> {
     if !ids.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, ''), id) AS name \
+            "SELECT id, COALESCE(NULLIF(name, ''), id) AS name \
              FROM wiki_people WHERE id = ANY($1) ORDER BY 2",
         )
         .bind(ids)

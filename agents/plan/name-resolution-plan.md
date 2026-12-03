@@ -97,7 +97,9 @@ A table of aliases replaces the jsonb lists:
 conversations with your partner, from your answer. An alias you made may be
 as short as two characters. Every reader of the old lists moves to the table
 in the same change: search, the send-iMessage tool, the day writer, the
-candidate finder, the wiki API and the alias editor.
+candidate finder, the wiki API and the alias editor. `wiki_people.nickname`
+was a second place for one of a person's other names. Migration 0154 turns
+any value in it into an alias and drops the column.
 
 ## Step 4: the question in the Inbox
 

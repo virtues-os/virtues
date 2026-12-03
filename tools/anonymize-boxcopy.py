@@ -17,7 +17,7 @@ WHAT IT DOES
   1. Assigns every person, place and organization a fictional identity, keyed on
      row id so the mapping is stable across runs of the same snapshot. Real names
      are read at runtime and never written anywhere but this database.
-  2. Rewrites the entity tables themselves: names, aliases, nicknames, handles,
+  2. Rewrites the entity tables themselves: names, handles,
      emails (@example.com), phones (+1512555xxxx), addresses, social handles,
      notes and generated articles.
   3. Shifts every coordinate by one constant delta, chosen so the centroid of
@@ -259,10 +259,9 @@ def main():
         first, last = fake.split()
         email = jarr(f"{first.lower()}.{last.lower()}@example.com")
         phone = jarr(f"+1512555{(abs(hash(rid)) % 9000) + 1000}")
-        alias = jarr(first)
         stmts.append(
-            f"update wiki_people set name={q(fake)}, nickname={q(first)}, "
-            f"emails={email}, phones={phone}, aliases={alias}, "
+            f"update wiki_people set name={q(fake)}, "
+            f"emails={email}, phones={phone}, "
             f"handles='[]'::jsonb, metadata='{{}}'::jsonb, content=null, "
             f"instagram=null, facebook=null, linkedin=null, x=null, "
             f"birthday=null, picture=null where id={q(rid)}")
@@ -270,12 +269,15 @@ def main():
         stmts.append(
             f"update wiki_places set name={q(fake)}, "
             f"address={q(fake + ', Chicago, IL')}, google_place_id=null, "
-            f"metadata='{{}}'::jsonb, content=null, aliases={jarr(fake)} "
+            f"metadata='{{}}'::jsonb, content=null "
             f"where id={q(rid)}")
     for rid, (real, fake) in maps["org"].items():
         stmts.append(
             f"update wiki_orgs set name={q(fake)}, metadata='{{}}'::jsonb, "
-            f"content=null, aliases={jarr(fake)} where id={q(rid)}")
+            f"content=null where id={q(rid)}")
+    # Aliases are rows of their own, and every one is something a real person
+    # answers to.
+    stmts.append("delete from wiki_aliases")
     print(f"  rewriting {len(stmts)} entity rows")
     for i in range(0, len(stmts), 200):
         psql(db, ";\n".join(stmts[i:i + 200]), tuples=False)

@@ -501,10 +501,8 @@ pub fn label_fits(label: &str, names: &[String]) -> bool {
     })
 }
 
-/// Every name a subject answers to: its own, its nickname, its aliases.
-///
-/// Aliases that hold everywhere come from `wiki_aliases`; `nickname` exists
-/// only on people, which is why this is per-table rather than one query.
+/// Every name a subject answers to: its own and the aliases that hold
+/// everywhere.
 async fn known_names(
     pool: &sqlx::PgPool,
     table: &str,
@@ -523,17 +521,6 @@ async fn known_names(
     };
     let mut names = vec![name];
     names.extend(aliases);
-    if table == "wiki_people" {
-        if let Ok(Some(n)) = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT nickname FROM wiki_people WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        {
-            names.extend(n);
-        }
-    }
     Ok(names.into_iter().filter(|n| !n.trim().is_empty()).collect())
 }
 
@@ -1800,8 +1787,14 @@ mod tests {
     #[sqlx::test]
     async fn a_real_id_under_the_wrong_name_is_reported(pool: sqlx::PgPool) {
         sqlx::query(
-            "INSERT INTO wiki_people (id, name, nickname) \
-             VALUES ('person_a', 'Nick', NULL), ('person_b', 'David Okafor', 'Dave')",
+            "INSERT INTO wiki_people (id, name) VALUES ('person_a', 'Nick'), ('person_b', 'David Okafor')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO wiki_aliases (id, entity_type, entity_id, alias, made_by) \
+             VALUES ('alias_dave', 'person', 'person_b', 'Dave', 'you')",
         )
         .execute(&pool)
         .await
@@ -1813,7 +1806,7 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("David Okafor"), "{}", problems[0]);
 
-        // And the honest versions of the same sentence, including the nickname
+        // And the honest versions of the same sentence, including an alias
         // and a first name, are left alone.
         for text in [
             "You met [David Okafor](/person/person_b) for lunch.",

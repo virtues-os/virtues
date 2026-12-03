@@ -294,8 +294,8 @@ pub struct Answer {
     pub continues: Option<String>,
     /// The projects it is about. The prompt says "projects"; an answer in the
     /// older "threads" words is read the same.
-    #[serde(default, rename = "projects", alias = "threads")]
-    pub threads: Vec<ThreadMatch>,
+    #[serde(default, alias = "threads")]
+    pub projects: Vec<ProjectMatch>,
     #[serde(default)]
     pub tasks: Vec<TaskAnswer>,
     /// The subjects it is about, from the candidates it was shown.
@@ -305,10 +305,10 @@ pub struct Answer {
 
 /// A project the model says a conversation is about.
 #[derive(Debug, Deserialize, PartialEq)]
-pub struct ThreadMatch {
+pub struct ProjectMatch {
     /// The handle the prompt gave it: "P1".
-    #[serde(rename = "project", alias = "thread")]
-    pub thread: String,
+    #[serde(alias = "thread")]
+    pub project: String,
     /// The exchange it is about, numbered from 1, or None for all of it.
     #[serde(default)]
     pub exchange: Option<usize>,
@@ -332,35 +332,35 @@ fn lenient_day<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Op
     Ok(v.and_then(|v| v.as_str().and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())))
 }
 
-/// An active thread as the Lite call is shown it: its name and what belongs
-/// in it (`instructions`). Nothing else about the thread is sent.
+/// An active project as the Lite call is shown it: its name and what belongs
+/// in it (`instructions`). Nothing else about the project is sent.
 #[derive(Debug, Clone)]
-struct ThreadHint {
+struct ProjectHint {
     id: String,
     name: String,
     instructions: Option<String>,
     is_automatic: bool,
 }
 
-/// The most threads one call is shown.
-const THREADS_SHOWN: i64 = 30;
+/// The most projects one call is shown.
+const PROJECTS_SHOWN: i64 = 30;
 
 /// The longest reason kept, in characters.
 const REASON_MAX: usize = 140;
 
-/// Your active threads, in your order.
-async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
+/// Your active projects, in your order.
+async fn active_projects(pool: &PgPool) -> Result<Vec<ProjectHint>> {
     let rows = sqlx::query(
         "SELECT id, name, instructions, is_adding_automatic FROM app_projects \
          WHERE state = 'active' AND deleted_at IS NULL AND archived_at IS NULL \
          ORDER BY sort_order, created_at LIMIT $1",
     )
-    .bind(THREADS_SHOWN)
+    .bind(PROJECTS_SHOWN)
     .fetch_all(pool)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        out.push(ThreadHint {
+        out.push(ProjectHint {
             id: r.try_get("id")?,
             name: r.try_get("name")?,
             instructions: r.try_get("instructions")?,
@@ -371,33 +371,33 @@ async fn active_threads(pool: &PgPool) -> Result<Vec<ThreadHint>> {
 }
 
 /// The prompt's "Your projects" part, each project with its handle.
-fn threads_block(threads: &[ThreadHint]) -> String {
-    if threads.is_empty() {
+fn projects_block(projects: &[ProjectHint]) -> String {
+    if projects.is_empty() {
         return "\nYour projects: none. Answer projects as [].\n".into();
     }
     let mut out = String::from("\nYour projects (a name, then what belongs in it):\n");
-    for (n, t) in threads.iter().enumerate() {
+    for (n, t) in projects.iter().enumerate() {
         let about = t.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty());
         out.push_str(&format!("P{}. {}{}\n", n + 1, t.name.trim(), about.map(|a| format!(": {a}")).unwrap_or_default()));
     }
     out
 }
 
-/// File the conversation where the model said it belongs: into a thread set
+/// File the conversation where the model said it belongs: into a project set
 /// to Adding: Automatic directly, into any other as a `file` suggestion
 /// through the gate. A failure is logged; the title is already written.
-async fn file_into_threads(
+async fn file_into_projects(
     pool: &PgPool,
     session_id: &str,
     label: &str,
-    matches: &[ThreadMatch],
-    threads: &[ThreadHint],
+    matches: &[ProjectMatch],
+    projects: &[ProjectHint],
     exchanges: &[Exchange],
 ) {
     use crate::api::suggestions::{propose, Evidence, Kind as SuggestionKind, NewSuggestion, Payload};
     let mut seen = std::collections::HashSet::new();
     for m in matches {
-        let Some(t) = m.thread.trim().strip_prefix(['P', 'T']).and_then(|n| n.parse::<usize>().ok()).and_then(|n| threads.get(n.wrapping_sub(1))) else {
+        let Some(t) = m.project.trim().strip_prefix(['P', 'T']).and_then(|n| n.parse::<usize>().ok()).and_then(|n| projects.get(n.wrapping_sub(1))) else {
             continue;
         };
         if !seen.insert(t.id.clone()) {
@@ -425,7 +425,7 @@ async fn file_into_threads(
             .map(|_| ())
         };
         if let Err(e) = result {
-            tracing::warn!(thread = %t.id, error = %e, "a conversation was not filed");
+            tracing::warn!(project = %t.id, error = %e, "a conversation was not filed");
         }
     }
 }
@@ -461,12 +461,12 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     };
     // A re-cut between choosing it and reading it removed it.
     let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(None) };
-    let threads = active_threads(pool).await?;
+    let projects = active_projects(pool).await?;
     let (words, people) = super::about::words_and_people(pool, kind.table(), &session.id).await?;
     let shared = subjects.shared_first_names(&words, &people);
     let choice = super::about::choose(pool, &shared, &people).await?;
     let candidates = subjects.candidates_with(&words, &people, &choice.chosen);
-    let prompt = format!("{prompt}{}{}", threads_block(&threads), super::about::block(&candidates));
+    let prompt = format!("{prompt}{}{}", projects_block(&projects), super::about::block(&candidates));
 
     let ask = |prompt: String| async move {
         crate::virtues_api::completion::system_completion(
@@ -577,7 +577,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     )
     .await?;
     tx.commit().await?;
-    file_into_threads(pool, &session.id, &answer.title, &answer.threads, &threads, &exchanges).await;
+    file_into_projects(pool, &session.id, &answer.title, &answer.projects, &projects, &exchanges).await;
     let tasks = offer_tasks(pool, kind, &session.id, session.ended_at, &answer.tasks).await;
     let questions = ask_who(pool, kind, &session.id, session.ended_at, &choice.unsure).await;
     Ok(Some(Read { tasks, links, questions }))
@@ -977,7 +977,7 @@ fn guesses_pronouns(a: &Answer) -> bool {
     const GENDERED: &[&str] = &["he", "she", "him", "her", "his", "hers", "himself", "herself"];
     std::iter::once(a.summary.as_str())
         .chain(a.continues.as_deref())
-        .chain(a.threads.iter().map(|t| t.reason.as_str()))
+        .chain(a.projects.iter().map(|t| t.reason.as_str()))
         .chain(a.tasks.iter().map(|t| t.title.as_str()))
         .chain(a.about.iter().map(|m| m.reason.as_str()))
         .any(|text| text.split(|c: char| !c.is_alphabetic()).any(|w| GENDERED.contains(&w.to_lowercase().as_str())))
@@ -1010,7 +1010,7 @@ pub fn read_answer(reply: &str) -> Result<Answer> {
         *h = h.trim().trim_end_matches('.').to_string();
     }
     a.continues = a.continues.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
-    a.threads.retain_mut(|t| {
+    a.projects.retain_mut(|t| {
         t.reason = t.reason.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
         !t.reason.is_empty() && t.reason.chars().count() <= REASON_MAX
     });
@@ -1141,7 +1141,7 @@ mod tests {
             summary: summary.into(),
             headings: vec![],
             continues: continues.map(Into::into),
-            threads: vec![],
+            projects: vec![],
             tasks: vec![],
             about: vec![],
         };
@@ -1151,21 +1151,21 @@ mod tests {
     }
 
     #[test]
-    fn threads_come_with_handles_and_reasons_are_cleaned() {
+    fn projects_come_with_handles_and_reasons_are_cleaned() {
         let hints = vec![
-            ThreadHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
-            ThreadHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
+            ProjectHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
+            ProjectHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
         ];
-        let block = threads_block(&hints);
+        let block = projects_block(&hints);
         assert!(block.contains("Your projects"), "{block}");
         assert!(block.contains("P1. The lease: Renting the Elm flat\nP2. Hiking\n"), "{block}");
-        assert!(threads_block(&[]).contains("none"));
+        assert!(projects_block(&[]).contains("none"));
 
         let reply = r#"{"title": "Lease", "summary": "You talked.", "threads": [
             {"thread": "T1", "exchange": 2, "reason": "  about   the deposit. "},
             {"thread": "T2", "exchange": null, "reason": ""}]}"#;
         let a = read_answer(reply).unwrap();
-        assert_eq!(a.threads, vec![ThreadMatch { thread: "T1".into(), exchange: Some(2), reason: "about the deposit".into() }]);
+        assert_eq!(a.projects, vec![ProjectMatch { project: "T1".into(), exchange: Some(2), reason: "about the deposit".into() }]);
     }
 
     /// Tasks are cleaned, an empty or overlong one dropped, a due that is not
@@ -1178,7 +1178,7 @@ mod tests {
             "tasks": [{"title": " Send Nick the slides. ", "due": "2026-12-04"}, {"title": "Book the room", "due": "Friday"},
                       {"title": ""}, {"title": "Call David Okafor", "due": null}, {"title": "Print the handout"}]}"#;
         let a = read_answer(reply).unwrap();
-        assert_eq!(a.threads, vec![ThreadMatch { thread: "P1".into(), exchange: None, reason: "the talk".into() }]);
+        assert_eq!(a.projects, vec![ProjectMatch { project: "P1".into(), exchange: None, reason: "the talk".into() }]);
         assert_eq!(
             a.tasks,
             vec![
@@ -1447,23 +1447,23 @@ mod db_tests {
     }
 
     #[sqlx::test]
-    async fn a_match_files_into_an_automatic_thread_and_suggests_into_another(pool: PgPool) {
+    async fn a_match_files_into_an_automatic_project_and_suggests_into_another(pool: PgPool) {
         for sql in [
             "INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        let threads = active_threads(&pool).await.unwrap();
-        assert_eq!(threads.len(), 2);
-        let auto = threads.iter().position(|t| t.id == "t_auto").unwrap() + 1;
-        let ask = threads.iter().position(|t| t.id == "t_ask").unwrap() + 1;
+        let projects = active_projects(&pool).await.unwrap();
+        assert_eq!(projects.len(), 2);
+        let auto = projects.iter().position(|t| t.id == "t_auto").unwrap() + 1;
+        let ask = projects.iter().position(|t| t.id == "t_ask").unwrap() + 1;
         let exchanges = vec![Exchange { id: "exch_1".into(), started_at: at("2026-03-03T19:00:00Z"), ended_at: at("2026-03-03T19:05:00Z") }];
         let matches = vec![
-            ThreadMatch { thread: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
-            ThreadMatch { thread: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
-            ThreadMatch { thread: "T99".into(), exchange: None, reason: "a thread that does not exist".into() },
+            ProjectMatch { project: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
+            ProjectMatch { project: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
+            ProjectMatch { project: "T99".into(), exchange: None, reason: "a project that does not exist".into() },
         ];
-        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
 
         let filed: Vec<(String, String, Option<String>)> =
             sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = 't_auto'").fetch_all(&pool).await.unwrap();
@@ -1472,16 +1472,16 @@ mod db_tests {
             sqlx::query_as("SELECT kind, project_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
         assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
         let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_ask'").fetch_one(&pool).await.unwrap();
-        assert_eq!(none, 0, "a thread not set to Automatic only gets a suggestion");
+        assert_eq!(none, 0, "a project not set to Automatic only gets a suggestion");
 
         // You take the filing out. A later title call that matches the same
-        // thread does not put it back, and the set-aside filing does not use
-        // up the thread's suggestion for the day.
+        // project does not put it back, and the set-aside filing does not use
+        // up the project's suggestion for the day.
         crate::api::threads::remove_thread_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
-        file_into_threads(&pool, "msess_1", "Planning dinner", &matches, &threads, &exchanges).await;
+        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
         // The next title call matches the whole conversation this time.
-        let whole = vec![ThreadMatch { thread: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
-        file_into_threads(&pool, "msess_1", "Planning dinner", &whole, &threads, &exchanges).await;
+        let whole = vec![ProjectMatch { project: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
+        file_into_projects(&pool, "msess_1", "Planning dinner", &whole, &projects, &exchanges).await;
         let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
@@ -1741,7 +1741,7 @@ mod about_eval {
             "audio" => audio_prompt(&session, &[(start, words(c))], tz),
             other => panic!("unknown conversation kind {other} in the evaluation file"),
         };
-        format!("{body}{}{}", threads_block(&[]), super::super::about::block(candidates))
+        format!("{body}{}{}", projects_block(&[]), super::super::about::block(candidates))
     }
 
     #[test]

@@ -312,7 +312,7 @@ async fn fetch_names(
     // the id — it looks like a rendering bug.
     let sql = match kind {
         "person" => {
-            "SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, ''), id) \
+            "SELECT id, COALESCE(NULLIF(name, ''), id) \
              FROM wiki_people WHERE id = ANY($1)"
         }
         "place" => "SELECT id, COALESCE(NULLIF(name, ''), id) FROM wiki_places WHERE id = ANY($1)",

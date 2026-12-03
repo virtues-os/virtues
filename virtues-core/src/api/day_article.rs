@@ -554,21 +554,20 @@ pub(crate) async fn assemble(
     Ok(DayInput { user_prompt: p, writer_context: w, chunks, messages, people, owner, thread_with })
 }
 
-/// The owner's names: their person record's name, its first word, their
-/// nickname and aliases, in that order, without repeats.
+/// The owner's names: their person record's name, its first word and their
+/// aliases, in that order, without repeats.
 pub(crate) async fn owner_names(pool: &PgPool, self_id: &str) -> Result<Vec<String>> {
-    let row: Option<(String, Option<String>, Vec<String>)> = sqlx::query_as(&format!(
-        "SELECT p.name, p.nickname, {} FROM wiki_people p WHERE p.id = $1",
+    let row: Option<(String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.name, {} FROM wiki_people p WHERE p.id = $1",
         crate::api::aliases::list_sql("p.id")
     ))
     .bind(self_id)
     .fetch_optional(pool)
     .await?;
-    let Some((name, nickname, aliases)) = row else { return Ok(Vec::new()) };
+    let Some((name, aliases)) = row else { return Ok(Vec::new()) };
     let full = clean_name(&name);
     let mut names = vec![full.clone()];
     names.extend(full.split_whitespace().next().map(str::to_string));
-    names.extend(nickname.map(|n| clean_name(&n)));
     names.extend(aliases.iter().map(|a| clean_name(a)));
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| !n.is_empty() && seen.insert(n.to_lowercase()));

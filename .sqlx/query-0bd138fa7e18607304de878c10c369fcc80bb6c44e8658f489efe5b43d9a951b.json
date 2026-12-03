@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE wiki_people\n        SET\n            name = COALESCE($2, name),\n            content = COALESCE($3, content),\n            picture = COALESCE($4, picture),\n            cover_image = COALESCE($5, cover_image),\n            emails = COALESCE($6, emails),\n            phones = COALESCE($7, phones),\n            birthday = COALESCE($8, birthday),\n            died_on = COALESCE($14, died_on),\n            died_precision = COALESCE($15, died_precision),\n            bond = COALESCE($16, bond),\n            instagram = COALESCE($9, instagram),\n            facebook = COALESCE($10, facebook),\n            linkedin = COALESCE($11, linkedin),\n            x = COALESCE($12, x),\n            relationship_category = COALESCE($13, relationship_category),\n            updated_at = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Date",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Date",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0bd138fa7e18607304de878c10c369fcc80bb6c44e8658f489efe5b43d9a951b"
+}

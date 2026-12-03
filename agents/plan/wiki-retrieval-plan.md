@@ -48,7 +48,7 @@ person filter returns wiki rows.
 ## Step 2: wiki results come first in every search
 
 **Built (84a2d1f0): the deterministic rows,** in `search/wiki_first.rs`. When
-the queries name a subject (by full name, nickname or alias; a first name only
+the queries name a subject (by full name or alias; a first name only
 when it is unique and nothing matched in full) or pass it as `entities`, its
 article appears first under `from_your_wiki`, or a card with its id when it
 has none. A date range of a week or less brings those days' articles. The
@@ -62,7 +62,7 @@ similarity alone ranked the wrong things.
 ## Step 3: subject stubs (not built)
 
 A subject without an article gets an embedding-only stub, with no model call:
-name, nickname, aliases, handles, relationship, and anything the owner has
+name, aliases, handles, relationship, and anything the owner has
 written on the subject. Leave out co-occurring subjects: subjects almost never
 share a record, and sharing a day is noise for a stub.
 

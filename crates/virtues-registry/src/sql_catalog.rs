@@ -527,7 +527,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     m.insert("wiki_people", TableMetadata {
         description: "The people in the owner's life, resolved to one row each",
         category: "wiki_entity",
-        key_columns: &["name", "emails", "phones", "relationship_category", "nickname", "bond", "birthday", "died_on"],
+        key_columns: &["name", "emails", "phones", "relationship_category", "bond", "birthday", "died_on"],
         join_hint: None,
         note: None,
     });

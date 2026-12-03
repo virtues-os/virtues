@@ -171,7 +171,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result
               AND s.occurred_at <= $1 AND s.deleted_at_source IS NULL
          ) mine
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE l.from_handle <> '' AND handles ? l.from_handle
             ORDER BY id LIMIT 1
          ) p ON true
@@ -265,7 +265,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
                 l.metadata->>'gmail_id' AS gmail_id, p.id AS person_id, p.name AS person_name, wrote.yes AS wrote
          FROM last l
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE handles ? lower(trim(l.from_email)) OR emails ? lower(trim(l.from_email))
             ORDER BY id LIMIT 1
          ) p ON true
@@ -330,7 +330,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
                 p.id AS person_id, p.name AS person_name
          FROM data_calendar_event e
          LEFT JOIN LATERAL (
-            SELECT id, COALESCE(NULLIF(name, ''), NULLIF(nickname, '')) AS name FROM wiki_people
+            SELECT id, NULLIF(name, '') AS name FROM wiki_people
             WHERE e.organizer_identifier IS NOT NULL
               AND (handles ? lower(trim(e.organizer_identifier)) OR emails ? lower(trim(e.organizer_identifier)))
             ORDER BY id LIMIT 1
@@ -439,7 +439,7 @@ fn kind_words(kind: &str) -> &'static str {
 pub async fn rules(pool: &PgPool) -> Result<Vec<Rule>> {
     let rows = sqlx::query(
         "SELECT r.id, r.kind, r.person_id, r.sender, r.project_id, r.is_bring, r.created_at,
-                COALESCE(NULLIF(p.name, ''), NULLIF(p.nickname, '')) AS person_name, t.name AS project_name
+                NULLIF(p.name, '') AS person_name, t.name AS project_name
          FROM app_inbox_rules r
          LEFT JOIN wiki_people p ON p.id = r.person_id
          LEFT JOIN app_projects t ON t.id = r.project_id

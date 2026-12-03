@@ -45,7 +45,7 @@ struct Named {
     id: String,
     name: String,
     relation: Option<String>,
-    /// Name, nickname and aliases, each as lowercase words.
+    /// Name and aliases, each as lowercase words.
     phrases: Vec<Vec<String>>,
     /// A person's first name, when their name has more than one word. Weaker
     /// than a full match, because first names repeat and some are also places.
@@ -198,18 +198,18 @@ fn pick_subjects<'a>(named: &'a [Named], queries: &[String], entities: &[String]
 /// referenced first. Under a thousand rows on a real box, read per search.
 async fn load_names(pool: &PgPool) -> anyhow::Result<Vec<Named>> {
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, String, String, Option<String>, Vec<String>, Option<String>)> =
+    let rows: Vec<(String, String, String, Vec<String>, Option<String>)> =
         sqlx::query_as(&format!(
             "WITH s AS (
-               SELECT 'person' AS kind, id, name, nickname,
+               SELECT 'person' AS kind, id, name,
                       relationship_category AS relation FROM wiki_people
                UNION ALL
-               SELECT 'place', id, name, NULL, category FROM wiki_places
+               SELECT 'place', id, name, category FROM wiki_places
                UNION ALL
-               SELECT 'organization', id, name, NULL,
+               SELECT 'organization', id, name,
                       COALESCE(relationship_type, organization_type) FROM wiki_orgs
              )
-             SELECT s.kind, s.id, s.name, s.nickname, {aliases}, s.relation
+             SELECT s.kind, s.id, s.name, {aliases}, s.relation
              FROM s
              LEFT JOIN (SELECT entity_id, count(*) AS n FROM wiki_refs WHERE role IS DISTINCT FROM 'about' GROUP BY entity_id) r
                ON r.entity_id = s.id
@@ -221,9 +221,8 @@ async fn load_names(pool: &PgPool) -> anyhow::Result<Vec<Named>> {
 
     Ok(rows
         .into_iter()
-        .map(|(kind, id, name, nickname, aliases, relation)| {
+        .map(|(kind, id, name, aliases, relation)| {
             let mut phrases = vec![words(&name)];
-            phrases.extend(nickname.as_deref().map(words));
             phrases.extend(aliases.iter().map(|a| words(a)));
             phrases.retain(|p| !p.is_empty());
             let name_words = words(&name);

@@ -33,7 +33,6 @@ export interface WikiPersonApi {
 	linkedin: string | null;
 	x: string | null;
 	relationship_category: string | null;
-	nickname: string | null;
 	notes: string | null;
 	/** Surfaces this entity also answers to (migration 0037). */
 	aliases: string[];

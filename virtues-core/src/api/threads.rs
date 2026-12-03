@@ -1,3 +1,6 @@
+// TODO(2026-12-02): migrate this module's names (functions, types, the file) from
+// thread to project. The schema, the app and its callers in `api/suggestions.rs`
+// and `sessionize/` already say project.
 //! Threads: something happening in the person's life that they are following.
 //!
 //! A thread unfolds and is not settled: raising a round, getting back to the
@@ -1330,8 +1333,8 @@ pub struct SubjectMatch {
     pub name: String,
 }
 
-/// The subjects the person already has under this name: a person by name,
-/// nickname or alias, a place or organization by name or alias, an object by
+/// The subjects the person already has under this name: a person by name
+/// or alias, a place or organization by name or alias, an object by
 /// title. The match is the whole name, ignoring case, and no model is asked,
 /// so a name that matches nothing gets no hint. The new-project dialog offers
 /// to link the project to what this returns.
@@ -1343,7 +1346,7 @@ pub async fn match_subject_name(pool: &PgPool, name: &str) -> Result<Vec<Subject
     let alias = |table: &str| crate::api::aliases::match_sql(&format!("{table}.id"), "$1");
     sqlx::query_as::<_, SubjectMatch>(&format!(
         "SELECT '/person/' || id AS url, 'person' AS kind, name FROM wiki_people \
-          WHERE lower(name) = lower($1) OR lower(nickname) = lower($1) OR {people} \
+          WHERE lower(name) = lower($1) OR {people} \
          UNION ALL \
          SELECT '/place/' || id, 'place', name FROM wiki_places WHERE lower(name) = lower($1) OR {places} \
          UNION ALL \

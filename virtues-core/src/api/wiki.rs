@@ -54,7 +54,6 @@ pub struct WikiPerson {
     pub x: Option<String>,
     // Metadata
     pub relationship_category: Option<String>,
-    pub nickname: Option<String>,
     /// The AUTHORED line about what this person means — one sentence, the
     /// owner's verbatim, never inferred. Recency says who is around; only
     /// this says who matters. Rendered above every observed stat.
@@ -184,7 +183,6 @@ pub struct UpdateWikiPersonRequest {
     pub linkedin: Option<String>,
     pub x: Option<String>,
     pub relationship_category: Option<String>,
-    pub nickname: Option<String>,
     /// One sentence, theirs verbatim — see WikiPerson::bond.
     pub bond: Option<String>,
     // `notes` retired to wiki_notes (migration 0082). The column still exists —
@@ -241,7 +239,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
             id, name, content, picture, cover_image,
             emails, phones, birthday, died_on, died_precision, instagram,
             facebook, linkedin, x,
-            relationship_category, nickname, bond,
+            relationship_category, bond,
             created_at, updated_at
         FROM wiki_people
         WHERE id = $1
@@ -277,7 +275,6 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
         linkedin: row.linkedin,
         x: row.x,
         relationship_category: row.relationship_category,
-        nickname: row.nickname,
         bond: row.bond,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -619,15 +616,14 @@ pub async fn update_person(
             emails = COALESCE($6, emails),
             phones = COALESCE($7, phones),
             birthday = COALESCE($8, birthday),
-            died_on = COALESCE($15, died_on),
-            died_precision = COALESCE($16, died_precision),
-            bond = COALESCE($17, bond),
+            died_on = COALESCE($14, died_on),
+            died_precision = COALESCE($15, died_precision),
+            bond = COALESCE($16, bond),
             instagram = COALESCE($9, instagram),
             facebook = COALESCE($10, facebook),
             linkedin = COALESCE($11, linkedin),
             x = COALESCE($12, x),
             relationship_category = COALESCE($13, relationship_category),
-            nickname = COALESCE($14, nickname),
             updated_at = now()
         WHERE id = $1
         "#,
@@ -644,7 +640,6 @@ pub async fn update_person(
         req.linkedin,
         req.x,
         req.relationship_category,
-        req.nickname,
         req.died_on,
         req.died_precision,
         req.bond

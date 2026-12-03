@@ -55,7 +55,7 @@ async function fetchByType(type: string, id: string): Promise<RefSummary | null>
 			if (p.ref_count) facts.push({ label: "Interactions", value: String(p.ref_count) });
 			return {
 				type,
-				name: p.name || p.nickname || id,
+				name: p.name || id,
 				subtitle: p.relationship_category || undefined,
 				facts,
 				avatarUrl: p.picture || undefined,

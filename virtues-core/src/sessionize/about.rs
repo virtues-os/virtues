@@ -208,8 +208,7 @@ impl Subjects {
                 "person",
                 "SELECT t.id, t.name, ARRAY(SELECT a.alias FROM wiki_aliases a \
                                             WHERE a.entity_id = t.id AND a.with_person_id IS NULL \
-                                              AND (length(a.alias) >= 3 OR a.made_by IN ('you', 'answer'))) \
-                        || ARRAY_REMOVE(ARRAY[CASE WHEN length(t.nickname) >= 3 THEN t.nickname END], NULL) AS aliases \
+                                              AND (length(a.alias) >= 3 OR a.made_by IN ('you', 'answer'))) AS aliases \
                  FROM wiki_people t \
                  WHERE t.id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1)",
             ),

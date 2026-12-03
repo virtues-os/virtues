@@ -406,7 +406,6 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
            died_on = COALESCE(k.died_on, a.died_on), \
            died_precision = CASE WHEN k.died_on IS NULL THEN a.died_precision ELSE k.died_precision END, \
            relationship_category = COALESCE(k.relationship_category, a.relationship_category), \
-           nickname = COALESCE(k.nickname, a.nickname), \
            picture = COALESCE(k.picture, a.picture), \
            cover_image = COALESCE(k.cover_image, a.cover_image), \
            metadata = a.metadata || k.metadata || jsonb_build_object( \
@@ -618,7 +617,7 @@ pub async fn set_home_place(pool: &PgPool, place_id: String) -> Result<()> {
 pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String) -> Result<String> {
     let person = sqlx::query!(
         r#"
-        SELECT name, emails, phones, handles, nickname,
+        SELECT name, emails, phones, handles,
                metadata, content
         FROM wiki_people WHERE id = $1
         "#,
@@ -645,9 +644,6 @@ pub async fn reclassify_person_as_organization(pool: &PgPool, person_id: String)
     metadata.insert("emails".into(), person.emails);
     metadata.insert("phones".into(), person.phones);
     metadata.insert("handles".into(), person.handles);
-    if let Some(n) = person.nickname {
-        metadata.insert("nickname".into(), serde_json::json!(n));
-    }
 
     let mut tx = pool
         .begin()

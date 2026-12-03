@@ -303,9 +303,6 @@
 				<input bind:this={pictureInput} type="file" accept="image/*" hidden onchange={onPicturePicked} />
 				<div class="person-heading">
 					<h1 class="person-title" data-page-heading>{page.name}</h1>
-					{#if page.nickname && page.nickname !== page.name}
-						<p class="person-subtitle">"{page.nickname}"</p>
-					{/if}
 					<div class="person-meta">
 						<span class="meta-badge">{relationship}</span>
 						{#if lifespan}
@@ -629,12 +626,6 @@
 		color: var(--color-foreground);
 		margin: 0;
 		line-height: 1.3;
-	}
-
-	.person-subtitle {
-		font-size: 1rem;
-		color: var(--color-foreground-muted);
-		margin: 0.25rem 0 0;
 	}
 
 	.person-meta {

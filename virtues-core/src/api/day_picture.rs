@@ -554,7 +554,7 @@ fn first_name(full: &str) -> Option<String> {
 }
 
 /// Every name the day's people and the owner go by: each name in full, its
-/// first word, nicknames and aliases. A deny list: a common word that is
+/// first word and aliases. A deny list: a common word that is
 /// also someone's name costs a picture, never a leak.
 async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<String>> {
     let linked: Vec<String> = PERSON_LINK
@@ -562,8 +562,8 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
         .filter_map(|c| Some(c.get(2)?.as_str().to_string()))
         .collect();
     let (start, end) = crate::timezone::day_window(pool, date).await?;
-    let rows: Vec<(String, Option<String>, Vec<String>)> = sqlx::query_as(&format!(
-        "SELECT p.name, p.nickname, {} FROM wiki_people p \
+    let rows: Vec<(String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.name, {} FROM wiki_people p \
          WHERE p.id = ANY($1) \
             OR p.id = (SELECT self_person_id FROM app_user_profile LIMIT 1) \
             OR p.id IN (SELECT entity_id FROM wiki_refs \
@@ -576,11 +576,10 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
     .fetch_all(pool)
     .await?;
     let mut names = Vec::new();
-    for (name, nickname, aliases) in rows {
+    for (name, aliases) in rows {
         let full = crate::api::day_article::clean_name(&name);
         names.extend(first_name(&full));
         names.push(full);
-        names.extend(nickname.map(|n| crate::api::day_article::clean_name(&n)));
         names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
     }
     Ok(names)

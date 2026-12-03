@@ -1155,7 +1155,7 @@ pub async fn search_refs(
                CASE WHEN name ILIKE $2 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
                     THEN 0 ELSE 1 END as relevance
         FROM wiki_people
-        WHERE name ILIKE $1 OR nickname ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
+        WHERE name ILIKE $1 OR EXISTS (SELECT 1 FROM wiki_aliases a WHERE a.entity_id = wiki_people.id AND a.with_person_id IS NULL AND lower(a.alias) = lower($4))
         UNION ALL
         SELECT id, name, 'place' as entity_type, 'ri:map-pin-line' as icon,
                NULL as mime_type,

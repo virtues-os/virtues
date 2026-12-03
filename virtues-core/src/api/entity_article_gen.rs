@@ -179,7 +179,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
     let (name, facts): (String, String) = match entity.kind.as_str() {
         "person" => {
             let row = sqlx::query(
-                "SELECT name, relationship_category, nickname, bond \
+                "SELECT name, relationship_category, bond \
                  FROM wiki_people WHERE id = $1",
             )
             .bind(&entity.id)
@@ -190,9 +190,6 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
             let mut f = String::new();
             if let Some(v) = row.get::<Option<String>, _>("relationship_category") {
                 f.push_str(&format!("- Relationship: {}\n", v));
-            }
-            if let Some(v) = row.get::<Option<String>, _>("nickname") {
-                f.push_str(&format!("- Nickname: {}\n", v));
             }
             // The owner's own sentence about what this person is to them. It
             // outranks everything the records suggest, so it leads.
