@@ -261,7 +261,7 @@ pub const PREPARE_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// whole mechanism exists to avoid.
 pub const PREPARE_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Local hour the nightly pass starts, in the box's own timezone. Before the
+/// Local hour the nightly pass starts, in the owner's home timezone. Before the
 /// 04:00 backup skill, so the night's backup captures the release the box
 /// will actually run tomorrow — and the activation takes its own pre-migration
 /// dump regardless.
@@ -324,17 +324,33 @@ pub fn spawn_auto_update() -> Result<bool> {
     Ok(true)
 }
 
-/// The next nightly slot strictly after `now`: [`NIGHTLY_HOUR`] local, plus
-/// this box's fixed offset into the jitter window.
-///
-/// The box's system timezone, the same one `home_timezone` is read from, so
-/// "3 AM" is the owner's night. A DST gap at that hour falls back to UTC for
-/// that one night rather than skipping it.
-fn next_nightly(now: chrono::DateTime<chrono::Utc>, jitter_secs: i64) -> chrono::DateTime<chrono::Utc> {
-    use chrono::{Duration, TimeZone};
-    let tz: chrono_tz::Tz = crate::timezone::system_timezone()
+/// The zone "3 AM" is read in: the home timezone saved in the profile, which
+/// the owner sets in Settings. The OS clock is only a fallback, because a box
+/// installed from a stock image usually keeps it on UTC, which put the pass in
+/// the owner's evening.
+async fn nightly_zone(pool: &sqlx::PgPool) -> chrono_tz::Tz {
+    let saved = match crate::api::profile::get_timezone(pool).await {
+        Ok(tz) => tz,
+        Err(e) => {
+            tracing::warn!(error = %e, "update: couldn't read the home timezone; using the system clock");
+            None
+        }
+    };
+    saved
+        .or_else(crate::timezone::system_timezone)
         .and_then(|name| name.parse().ok())
-        .unwrap_or(chrono_tz::UTC);
+        .unwrap_or(chrono_tz::UTC)
+}
+
+/// The next nightly slot strictly after `now`: [`NIGHTLY_HOUR`] in `tz`, plus
+/// this box's fixed offset into the jitter window. A DST gap at that hour
+/// falls back to UTC for that one night rather than skipping it.
+fn next_nightly(
+    now: chrono::DateTime<chrono::Utc>,
+    tz: chrono_tz::Tz,
+    jitter_secs: i64,
+) -> chrono::DateTime<chrono::Utc> {
+    use chrono::{Duration, TimeZone};
     let local = now.with_timezone(&tz);
     let mut day = local.date_naive();
     loop {
@@ -359,7 +375,7 @@ fn next_nightly(now: chrono::DateTime<chrono::Utc>, jitter_secs: i64) -> chrono:
 /// that doesn't auto-fetch, or isn't a real install at all, is a box that
 /// carries on exactly as before. The only visible consequence of this loop
 /// working is that an update someone chooses to install is already on disk.
-pub fn spawn() {
+pub fn spawn(pool: sqlx::PgPool) {
     tokio::spawn(async move {
         tokio::time::sleep(PREPARE_FIRST_DELAY).await;
         loop {
@@ -386,7 +402,9 @@ pub fn spawn() {
     let jitter = rand::random_range(0..NIGHTLY_JITTER_SECS);
     tokio::spawn(async move {
         loop {
-            let at = next_nightly(chrono::Utc::now(), jitter);
+            // Read every night, so a home timezone changed in Settings
+            // moves the next pass without a restart.
+            let at = next_nightly(chrono::Utc::now(), nightly_zone(&pool).await, jitter);
             // Wake at least hourly and re-check the wall clock: a monotonic
             // sleep of many hours drifts from it across a suspend or a clock
             // step, and the whole point is to land at night.
@@ -440,10 +458,21 @@ mod tests {
     fn next_nightly_is_strictly_after_now_and_within_a_day() {
         for h in 0..24 {
             let now = Utc.with_ymd_and_hms(2026, 9, 24, h, 17, 0).unwrap();
-            let at = next_nightly(now, 600);
+            let at = next_nightly(now, chrono_tz::UTC, 600);
             assert!(at > now);
             assert!(at - now <= chrono::Duration::hours(25));
         }
+    }
+
+    #[test]
+    fn next_nightly_lands_at_three_in_the_given_zone() {
+        use chrono::Timelike;
+        let tz = chrono_tz::America::Chicago;
+        // 21:00 in Chicago, after a UTC 3 AM would already have passed.
+        let now = Utc.with_ymd_and_hms(2026, 12, 3, 3, 0, 0).unwrap();
+        let at = next_nightly(now, tz, 0).with_timezone(&tz);
+        assert_eq!((at.hour(), at.minute()), (NIGHTLY_HOUR, 0));
+        assert_eq!(at.date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap());
     }
 }
 

@@ -250,10 +250,10 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // `crate::maintenance::sweeper`.
     crate::maintenance::sweeper::spawn(pool.clone());
 
-    // Release preparation: on the stable channel, fetch + preflight the next
-    // release ahead of time so installing it is a restart rather than a
-    // download. Never activates anything — see `api::updates`.
-    crate::api::updates::spawn();
+    // Release preparation and the nightly auto-update pass. On the stable
+    // channel, fetch + preflight the next release ahead of time; at 3 AM in
+    // the owner's home timezone, install it. See `api::updates`.
+    crate::api::updates::spawn(pool.clone());
 
     // Pair-code rotator: keeps a fresh universal standing pair code alive at all
     // times (with an overlap window) so the panel and `virtues pair` always have
