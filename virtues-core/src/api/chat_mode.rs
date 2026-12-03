@@ -490,8 +490,10 @@ pub(crate) mod tests {
             // same day for the chats, tasks and threads tables. Raised 50 on
             // 2026-11-25 for the photo favorites table's new name. Raised 200
             // on 2026-11-30 for the message conversation and exchange tables,
-            // less the task columns removed with agent tasks.
-            ("sql_query", &["sql_query"], 7_900),
+            // less the task columns removed with agent tasks. Raised 300 on
+            // 2026-12-02 for the aliases table and the about role on
+            // wiki_refs.
+            ("sql_query", &["sql_query"], 8_200),
             // Mode-only tools, each set just above its 2026-09-29 size.
             ("dispatch", &["dispatch_subagents"], 3_300),
             ("interview", &["write_it_up"], 1_500),
@@ -510,9 +512,10 @@ pub(crate) mod tests {
         // 900 more the same day with sql_query, show and pages. Rose 300 on
         // 2026-11-22 with the skills group. Rose 1,100 on 2026-12-01 for
         // `offer_skill` listing deep research, and 200 more the same day with
-        // show's next steps. The rest sit just above their 2026-09-29 size.
+        // show's next steps. Rose 300 on 2026-12-02 with sql_query. The rest
+        // sit just above their 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
-            ("chat", 33_050),
+            ("chat", 33_350),
             ("interview", 1_500),
             ("getting_started", 2_200),
             ("local", 0),
@@ -521,29 +524,29 @@ pub(crate) mod tests {
             // review just above its size when it shipped on 2026-10-28. New
             // skill is the skill tool alone, so it follows that group's
             // ceiling. Each mode with sql_query rose 200 on 2026-11-30 with
-            // that group.
+            // that group, and 300 on 2026-12-02 with it again.
             // Each mode with sql_query rose 150 on 2026-11-17 with that
             // group, and 300 on 2026-11-21 with it again, then about 500 more
             // the same day (insight report also with show); deep research 100
             // more on 2026-11-16. Each mode with
             // create_page rose 150 more on 2026-11-18 for its `layout`.
-            ("clarity-review", 8_450),
-            ("deep-research", 14_800),
+            ("clarity-review", 8_750),
+            ("deep-research", 15_100),
             // sql_query, search and delete_data. Just above its size when it
             // shipped on 2026-11-18.
             // Rose 50 on 2026-11-28 with sql_query's threads columns.
-            ("delete-data", 10_200),
+            ("delete-data", 10_500),
             // Just above its size when it shipped on 2026-11-20. Rose 50 on
             // 2026-11-28 with sql_query, which is inside its own group's
             // ceiling. Rose 200 on 2026-12-01 with show's next steps.
-            ("insight-report", 13_900),
+            ("insight-report", 14_200),
             // Rose 50 on 2026-11-25 with sql_query.
-            ("meeting-prep", 9_600),
+            ("meeting-prep", 9_900),
             // Rose 50 on 2026-11-28 with sql_query.
-            ("morning-brief", 9_900),
+            ("morning-brief", 10_200),
             ("new-skill", 3_850),
-            ("trip-planner", 10_450),
-            ("weekly-review", 10_150),
+            ("trip-planner", 10_750),
+            ("weekly-review", 10_450),
         ];
 
         let size = |t: &serde_json::Value| serde_json::to_string(t).unwrap().chars().count();

@@ -546,11 +546,11 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         note: None,
     });
     m.insert("wiki_aliases", TableMetadata {
-        description: "Other words a person, place or organization answers to, such as a nickname or initials",
+        description: "Other words a person, place or organization answers to, such as a nickname or initials. A row with with_person_id holds only in conversations with that person, and one without it holds everywhere. made_by is you, contacts, answer or earlier",
         category: "wiki_entity",
-        key_columns: &["entity_type", "entity_id", "alias", "with_person_id", "made_by"],
+        key_columns: &["entity_type", "entity_id", "alias", "with_person_id"],
         join_hint: Some("JOIN wiki_people ON wiki_aliases.entity_id = wiki_people.id"),
-        note: Some("match with lower(alias) = lower('…'); a row with with_person_id holds only in conversations with that person, and one without it holds everywhere; made_by is you, contacts, answer or earlier"),
+        note: Some("lower(alias) = lower('…'); with_person_id set: only in conversations with that person"),
     });
 
     // ============================================================================
@@ -604,7 +604,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         category: "wiki_reference",
         key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,
-        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant, or about. An about row links a conversation (a data_*_session row) to a subject it is about, with the model's reason; it is not contact, so leave role = 'about' out when counting how often you saw or heard from someone"),
+        note: Some("the ONLY path from a data_* row to a person/place/org; role: sender, recipient, attendee, location, merchant, about. about: what a data_*_session conversation is about, with a reason; not contact, so leave it out of contact counts"),
     });
 
     m
@@ -661,14 +661,15 @@ mod tests {
     }
 
     /// The block sits in every turn. The budget is the size of the prose
-    /// list it replaced plus the columns, and a line for each table added
-    /// since (photos, listening, purchases, threads, chats) — if it grows
-    /// past this, something is being rendered that belongs in `get_schema`.
+    /// list it replaced plus the columns, a line for each table added since
+    /// (photos, listening, purchases, threads, chats, aliases) and the
+    /// `about` role on `wiki_refs` — if it grows past this, something is
+    /// being rendered that belongs in `get_schema`.
     #[test]
     fn prompt_block_stays_within_budget() {
         let block = prompt_block();
         assert!(
-            block.len() < 6_000,
+            block.len() < 6_300,
             "prompt block is {} bytes; descriptions or join hints leaking in?",
             block.len()
         );
