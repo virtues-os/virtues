@@ -1782,7 +1782,8 @@
 	.capture {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		/* 16px after the plus, so what you type starts where the rows' titles do. */
+		gap: 16px;
 		min-height: 36px;
 		margin: 0 -12px 16px;
 		padding: 0 12px;

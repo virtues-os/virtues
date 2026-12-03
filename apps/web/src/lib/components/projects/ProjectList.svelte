@@ -1054,7 +1054,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		height: 40px;
+		height: 36px;
 		margin: 0 -12px;
 		padding: 0 12px;
 	}

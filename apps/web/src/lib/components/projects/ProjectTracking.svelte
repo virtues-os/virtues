@@ -335,7 +335,7 @@
 	.rail {
 		display: flex;
 		flex-direction: column;
-		padding: 8px 0 0 32px;
+		padding: 12px 0 0 32px;
 		border-left: 1px solid var(--color-border-subtle, var(--color-border));
 	}
 	.head {
@@ -354,6 +354,8 @@
 	}
 	.off,
 	.looks {
+		/* Two even lines, so the date is not left alone on the second. */
+		text-wrap: balance;
 		margin: 6px 0 0;
 		font-size: var(--text-small);
 		line-height: 20px;

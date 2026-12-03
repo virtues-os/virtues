@@ -14,8 +14,9 @@
 	 * has, a line under the name offers to link the project to it. The first
 	 * link is the main one.
 	 *
-	 * Closing keeps the draft until it is empty or the project is made.
-	 * ⌘Return creates from anywhere in the dialog.
+	 * Cancel and the close button throw the draft away. Escape and a click
+	 * outside keep it, so a slip does not lose what you wrote. ⌘Return
+	 * creates from anywhere in the dialog.
 	 */
 	import Modal from '$lib/components/Modal.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -168,6 +169,13 @@
 		}
 	}
 
+	/** Cancel and the close button: you meant to stop, so the next open starts empty. */
+	function discard() {
+		draft = blank(null);
+		passed = null;
+		newProjectDialog.close();
+	}
+
 	function onKeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();
@@ -186,7 +194,7 @@
 		<div class="build">
 			<div class="top">
 				<span class="label">New project</span>
-				<IconButton icon="mynaui:x" label="Close" onclick={() => newProjectDialog.close()} />
+				<IconButton icon="mynaui:x" label="Close" onclick={discard} />
 			</div>
 
 			<div class="name-row">
@@ -253,7 +261,7 @@
 			</div>
 
 			<div class="foot">
-				<Button variant="ghost" onclick={() => newProjectDialog.close()}>Cancel</Button>
+				<Button variant="ghost" onclick={discard}>Cancel</Button>
 				<Button loading={saving} disabled={!draft.name.trim()} onclick={create}>Create project</Button>
 			</div>
 		</div>
