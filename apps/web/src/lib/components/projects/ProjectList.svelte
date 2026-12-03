@@ -15,9 +15,10 @@
 	 * until you accept. A row Smart folder added carries the star, with why
 	 * it was added in its hover, and Remove.
 	 *
-	 * How it is shown comes from the More menu (`projectViewPrefs`): as lines
-	 * or as icons, and in your order or newest first. Tasks stay lines in
-	 * every view, since a task is checked off and an icon is opened.
+	 * How it is shown comes from the options button after search
+	 * (`projectViewPrefs`): as lines or as icons, in your order or newest
+	 * first, and with finished tasks or without. Tasks stay lines in every
+	 * view, since a task is checked off and an icon is opened.
 	 *
 	 * Your order is `app_project_items.sort_order`, highest first: a new thing
 	 * arrives at the top, a chat with no row of its own sits at the end, and a
@@ -43,8 +44,11 @@
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
+	import MenuItem from '$lib/components/MenuItem.svelte';
+	import SearchField from '$lib/components/SearchField.svelte';
+	import { Popover } from '$lib/floating';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
-	import { TextAction } from '$lib';
+	import { IconButton, TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -224,7 +228,7 @@
 
 	// ── search ─────────────────────────────────────────────────────────────
 	let query = $state('');
-	let findEl: HTMLInputElement | undefined = $state();
+	let findEl = $state<HTMLInputElement | null>(null);
 	const q = $derived(query.trim().toLowerCase());
 
 	/** Where a row answers the query: in its name, or in its first words. */
@@ -583,35 +587,43 @@
 				<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
 			{/each}
 		</div>
-		<label class="search" class:filled={!!query}>
-			<Icon icon="mynaui:search" width="14" />
-			<input
-				bind:this={findEl}
+		<div class="search">
+			<SearchField
 				bind:value={query}
-				type="search"
+				bind:input={findEl}
 				placeholder="Search this project"
-				aria-label="Search this project"
 				aria-keyshortcuts="/"
 				onkeydown={(e) => {
-					if (e.key === 'Escape') {
-						e.preventDefault();
-						query = '';
-						e.currentTarget.blur();
-					}
+					// Esc clears what you typed; with nothing typed it lets go of the field.
+					if (e.key === 'Escape' && !query) findEl?.blur();
 				}}
 			/>
-			{#if query}
-				<button
-					type="button"
-					class="clear"
-					aria-label="Clear the search"
-					onclick={() => {
-						query = '';
-						findEl?.focus();
-					}}><Icon icon="mynaui:x" width="12" /></button
-				>
-			{/if}
-		</label>
+		</div>
+		<Popover placement="bottom-end" offset={4}>
+			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
+				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" onclick={toggle} />
+			{/snippet}
+			{#snippet children()}
+				<div class="menu" role="menu" aria-label="List options">
+					<MenuItem role="menuitemradio" icon="mynaui:list" checked={projectViewPrefs.showAs === 'lines'} label="As lines"
+						onclick={() => projectViewPrefs.set({ showAs: 'lines' })} />
+					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={projectViewPrefs.showAs === 'icons'} label="As icons"
+						onclick={() => projectViewPrefs.set({ showAs: 'icons' })} />
+					<div class="menu-gap"></div>
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'order'} label="In your order"
+						onclick={() => projectViewPrefs.set({ arrange: 'order' })} />
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'recent'} label="Newest first"
+						onclick={() => projectViewPrefs.set({ arrange: 'recent' })} />
+					<div class="menu-gap"></div>
+					<MenuItem
+						role="menuitemcheckbox"
+						checked={projectViewPrefs.finished}
+						label="Finished tasks"
+						onclick={() => projectViewPrefs.set({ finished: !projectViewPrefs.finished })}
+					/>
+				</div>
+			{/snippet}
+		</Popover>
 	</div>
 
 	{#if showTasks}
@@ -827,7 +839,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		margin-bottom: 6px;
+		margin-bottom: 8px;
 	}
 	.pills {
 		display: flex;
@@ -858,81 +870,35 @@
 		background: var(--fill-bg);
 		color: var(--color-foreground);
 	}
+	/* Search is the app's search field, at a fixed width beside the pills.
+	   In a narrow column it takes the row under them. */
 	.search {
 		display: flex;
-		align-items: center;
-		gap: 8px;
 		flex: 0 1 216px;
 		min-width: 0;
-		height: 28px;
-		padding: 0 6px 0 12px;
-		border: 1px solid transparent;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		color: var(--color-foreground-muted);
-		cursor: text;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			border-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.search:focus-within,
-	.search.filled {
-		border-color: var(--color-border);
-		background: var(--color-page);
-	}
-	.search :global(svg) {
+	.bar :global(.popover-trigger) {
+		display: inline-flex;
 		flex: none;
 	}
-	.search input {
-		flex: 1 1 0;
-		min-width: 0;
-		height: 24px;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		outline: none;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground);
+	.menu {
+		display: flex;
+		flex-direction: column;
+		min-width: 200px;
+		padding: 4px;
 	}
-	.search input::placeholder {
-		color: var(--color-foreground-subtle);
+	.menu-gap {
+		height: 4px;
 	}
-	.search input::-webkit-search-cancel-button {
-		display: none;
-	}
-	.clear {
-		display: grid;
-		place-items: center;
-		flex: none;
-		width: 18px;
-		height: 18px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	/* In a narrow column search folds to its glass until you use it. */
 	@container (max-width: 560px) {
+		.bar {
+			flex-wrap: wrap;
+		}
+		.pills {
+			flex-basis: 100%;
+		}
 		.search {
-			flex: 0 0 auto;
-			width: 28px;
-			padding: 0 6px;
-		}
-		.search input {
-			width: 0;
-		}
-		.search:focus-within,
-		.search.filled {
 			flex: 1 1 160px;
-			width: auto;
-			padding: 0 6px 0 12px;
-		}
-		.search:focus-within input,
-		.search.filled input {
-			width: auto;
 		}
 	}
 	.empty {

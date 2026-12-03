@@ -196,8 +196,11 @@ Delete this page when the work ships.
   - An insight's source line is when it matters and its one action, since
     a note does not name the record it came from.
   - How the list is shown (as lines or icons, your order or newest first,
-    finished tasks) moved from three page-bar buttons into More. "By kind"
-    is gone: the pills do that.
+    finished tasks) is an options button after search, on the owner's word
+    (2026-12-03). "By kind" is gone: the pills do that.
+  - Search is the app's shared search field. "Answers from" is one check
+    in More, "Answer only from this project", and no longer a slider
+    (owner, 2026-12-03).
 - **Not built yet:**
   - The Smart folder panel. Your server does not yet draft a description
     or run the first sync, so the Smart folder switch still needs a goal.

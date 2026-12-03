@@ -16,8 +16,8 @@
 	 *   project holds it directly.
 	 *
 	 * The controls are the Smart folder switch, Ask (a chat about the project,
-	 * beside it), Add, and More, which holds how the list is shown, the
-	 * cover, icon and color, how far chats reach, Archive and Delete. In a
+	 * beside it), Add, and More, which holds the cover, icon and color,
+	 * whether chats answer only from this project, Archive and Delete. In a
 	 * project's own tab they sit in the page bar, or on a phone in its top
 	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
 	 * they sit beside the name, with what the view adds (`extra`). The
@@ -42,7 +42,6 @@
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ProjectTarget } from '$lib/projects/target';
-	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -262,11 +261,10 @@
 	}
 
 	// ── settings ─────────────────────────────────────────────────────────
-	// Answers from: 0 is only this project, 100 is everything with no boost.
-	let reach = $state(50);
-	$effect(() => {
-		reach = Math.round((project.answers_from ?? 0.5) * 100);
-	});
+	// A chat in the project answers from everything you have, with the
+	// project's own things first (`answers_from` 0.5), or from the project
+	// alone (0). Your server keeps a number; the page offers the two.
+	const onlyHere = $derived((project.answers_from ?? 0.5) <= 0.05);
 
 	// No confirm: a trip to Recently deleted, with the Undo in the toast. The
 	// page it was on goes, so the window lands on the list.
@@ -336,23 +334,6 @@
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
 				<div class="menu" role="menu" aria-label="More">
-					<div class="menu-label">Show</div>
-					<MenuItem role="menuitemradio" icon="mynaui:list" checked={projectViewPrefs.showAs === 'lines'} label="As lines"
-						onclick={() => projectViewPrefs.set({ showAs: 'lines' })} />
-					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={projectViewPrefs.showAs === 'icons'} label="As icons"
-						onclick={() => projectViewPrefs.set({ showAs: 'icons' })} />
-					<div class="gap"></div>
-					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'order'} label="In your order"
-						onclick={() => projectViewPrefs.set({ arrange: 'order' })} />
-					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'recent'} label="Newest first"
-						onclick={() => projectViewPrefs.set({ arrange: 'recent' })} />
-					<MenuItem
-						role="menuitemcheckbox"
-						checked={projectViewPrefs.finished}
-						label="Finished tasks"
-						onclick={() => projectViewPrefs.set({ finished: !projectViewPrefs.finished })}
-					/>
-					<div class="gap rule"></div>
 					{#if !ended && boxApi >= 7}
 						<MenuItem
 							icon="mynaui:image"
@@ -374,25 +355,13 @@
 							iconOpen = true;
 						}}
 					/>
-					{#if boxApi >= 6}
-						<div class="gap"></div>
-						<div class="reach">
-							<div class="reach-head">
-								<label class="reach-label" for={`reach-${project.id}`}>Answers from</label>
-								<output class="reach-num" for={`reach-${project.id}`}>{reach}</output>
-							</div>
-							<input
-								id={`reach-${project.id}`}
-								type="range"
-								min="0"
-								max="100"
-								step="1"
-								bind:value={reach}
-								aria-valuetext={reach <= 5 ? 'This project only' : reach >= 95 ? 'Everything' : `${reach}`}
-								onchange={() => save({ answers_from: reach / 100 })}
-							/>
-							<div class="reach-ends" aria-hidden="true"><span>This project</span><span>Everything</span></div>
-						</div>
+					{#if boxApi >= 6 && !ended}
+						<MenuItem
+							role="menuitemcheckbox"
+							checked={onlyHere}
+							label="Answer only from this project"
+							onclick={() => save({ answers_from: onlyHere ? 0.5 : 0 })}
+						/>
 					{/if}
 					<div class="gap rule"></div>
 					{#if !ended}
@@ -923,33 +892,6 @@
 		height: 9px;
 		margin: 0 8px;
 		background: linear-gradient(var(--color-border), var(--color-border)) center / 100% 1px no-repeat;
-	}
-	.reach {
-		padding: 8px 12px 4px;
-	}
-	.reach-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-	}
-	.reach-label,
-	.reach-num {
-		font-size: var(--text-label);
-		color: var(--color-foreground);
-	}
-	.reach-num {
-		font-variant-numeric: tabular-nums;
-	}
-	.reach input {
-		width: 100%;
-		margin: 12px 0 4px;
-		accent-color: var(--color-primary);
-	}
-	.reach-ends {
-		display: flex;
-		justify-content: space-between;
-		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
 	}
 	.ended {
 		display: flex;
