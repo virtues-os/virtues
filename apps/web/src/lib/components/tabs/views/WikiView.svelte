@@ -120,10 +120,10 @@
 		part: () => section,
 	});
 
-	// The lifeline left the wiki, and the day on a map is now Tasks' Map
-	// view. Its old door lands there.
+	// The lifeline left the wiki, and the day on a map is now the Inbox's
+	// Map view. Its old door lands there.
 	$effect(() => {
-		if (routeSegment === 'lifeline') windowShellStore.navigate('/tasks?view=map', { label: 'Tasks' });
+		if (routeSegment === 'lifeline') windowShellStore.navigate('/inbox?view=map', { label: 'Inbox' });
 	});
 
 	// --- Years ---

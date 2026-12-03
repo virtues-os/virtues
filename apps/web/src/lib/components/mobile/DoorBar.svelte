@@ -32,8 +32,7 @@
 
 	/** The phone's places after Chat, in order. `door` is the desktop door that hides one. */
 	const PLACES: { key: string; label: string; glyph: string; door?: DoorId; place: Place }[] = [
-		{ key: "threads", label: "Inbox", glyph: "inbox", door: "threads", place: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight)([/?]|$)/.test(r) } },
-		{ key: "tasks", label: "Tasks", glyph: "tasks", place: { route: "/tasks", holds: (r) => /^\/tasks?([/?]|$)/.test(r) } },
+		{ key: "threads", label: "Inbox", glyph: "inbox", door: "threads", place: { route: "/inbox", holds: (r) => /^\/(inbox|projects?|insight|task)([/?]|$)/.test(r) } },
 		{ key: "pages", label: "Pages", glyph: "pages", place: { route: "/page", holds: (r) => /^\/page([/?]|$)/.test(r) } },
 		{ key: "wiki", label: "Wiki", glyph: "wiki", door: "wiki", place: {
 			// Yesterday's page, the newest day your server can have written:

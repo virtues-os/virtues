@@ -23,7 +23,7 @@ export type TabType =
 	| 'task' // One task's page: /task/{id}
 	| 'insight' // One note's page: /insight/{key}
 	| 'inbox' // What waits on you: /inbox
-	| 'tasks' // An old address: /tasks and /timeline open the Inbox
+	| 'tasks' // An old address: /timeline opens the Inbox
 	| 'bookmarks' // Saved web content (browser bookmarks, stars, saved links): /bookmarks
 	| 'bookmark' // One saved thing, and the note on it: /bookmark/{id}
 	| 'conversation' // One message conversation, cut at a night: /conversation/{id}

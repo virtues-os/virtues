@@ -46,7 +46,7 @@ export interface CrumbPath {
 const DOORS: { prefixes: string[]; root: Crumb; glyph: string }[] = [
 	{ prefixes: ['/page'], root: { label: 'Pages', route: '/page' }, glyph: 'pages' },
 	// A task's page sits under All tasks, in the Inbox.
-	{ prefixes: ['/task/'], root: { label: 'Tasks', route: '/tasks' }, glyph: 'tasks' },
+	{ prefixes: ['/task/'], root: { label: 'All tasks', route: '/inbox?filter=tasks' }, glyph: 'tasks' },
 	{ prefixes: ['/projects', '/project', '/insight'], root: projectsCrumb(), glyph: 'projects' },
 	{ prefixes: ['/sites', '/site'], root: { label: 'Sites', route: '/sites' }, glyph: 'skills' },
 ];

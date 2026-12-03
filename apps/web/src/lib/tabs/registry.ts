@@ -550,7 +550,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// chats, pages, files and records.
 	//
 	// `/projects` is the list of every project, and `/projects?view=graph` its
-	// Graph. Tasks live at `/tasks`.
+	// Graph. Tasks live in the Inbox.
 	// ========================================================================
 	project: {
 		match: (path) =>
@@ -604,7 +604,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASK: /task/{id}, one task's page. It sits under the Tasks door.
+	// TASK: /task/{id}, one task's page. It sits under the Inbox's All tasks.
 	// ========================================================================
 	task: {
 		match: (path) => /^\/task\/[^/]+$/.test(path),
@@ -618,7 +618,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// `task_task_…`, and the type prefix comes off whole.
 		serialize: (id) => (id ? `task_${id}` : 'task'),
 		deserialize: (serialized) =>
-			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/tasks',
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox?filter=tasks',
 		icon: 'atlas:tasks',
 		defaultLabel: 'Task',
 		component: TaskView,
@@ -1033,20 +1033,13 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASKS: /tasks. Tasks live in the Inbox, so this address opens the
-	// Inbox's All tasks, or the view it names (`?view=map`). The address the
-	// Timeline page had (`/timeline`, `/timeline/YYYY-MM-DD`) opens the Map,
-	// and an old link to the week view opens the Calendar. A tab saved as
-	// Tasks comes back as the Inbox.
+	// TIMELINE: the address the Timeline page had (`/timeline`,
+	// `/timeline/YYYY-MM-DD`) opens the Inbox's Map. A tab saved as Tasks
+	// comes back as the Inbox's All tasks.
 	// ========================================================================
 	tasks: {
-		match: (path) =>
-			/^\/tasks(\/(assistant|all))?$/.test(path) || path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
-		parse: (path, params) => {
-			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const view = asked === 'week' ? 'calendar' : asked;
-			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute(view, 'tasks') };
-		},
+		match: (path) => path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
+		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute('map', null) }),
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox?filter=tasks',
 		icon: 'mynaui:inbox',
@@ -1145,7 +1138,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'trash', // Drive trash
 		'design', // The design system: /design
 		'inbox', // /inbox
-		'tasks', // /tasks, and the Timeline page's old /timeline
+		'tasks', // the Timeline page's old /timeline
 		'recents', // /recents
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces

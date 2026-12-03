@@ -4,7 +4,7 @@
 	 * Graph (`home`). Each home shows only its own views:
 	 *
 	 *   Inbox    List, Table, Calendar and Map. Tasks live here: the List's
-	 *            filter has All tasks, and `/tasks` opens it there
+	 *            filter has All tasks
 	 *   Projects  Graph. The Projects page draws its own List.
 	 *
 	 * The page is always split. The left side is how you find a thing, and

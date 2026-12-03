@@ -138,7 +138,7 @@ function attentionGlyph(a: AttentionItem): string {
  *   tasks     every open task, with its project and its day
  *   done      the tasks you finished, newest first
  * It is in the route (`/inbox?filter=tasks`), so a link can open any of
- * them. `/tasks` opens All tasks.
+ * them.
  */
 export const FILTERS = ['waiting', 'later', 'tasks', 'done'] as const;
 export type InboxFilter = (typeof FILTERS)[number];
