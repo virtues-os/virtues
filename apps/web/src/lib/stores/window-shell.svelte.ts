@@ -312,11 +312,16 @@ class WindowShellStore {
 
 	}
 
-	handleDeepLink(path: string, rightRoute: string | null): void {
+	/**
+	 * Put the panes where an address says. `fromHistory` is the browser's
+	 * Back or Forward: there `/` names the new chat you came from. On a
+	 * load `/` names nothing, and the tabs open as they were saved.
+	 */
+	handleDeepLink(path: string, rightRoute: string | null, fromHistory = false): void {
 		this._skipUrlSync = true;
 
 		try {
-			const namesLeft = !!path && path !== '/';
+			const namesLeft = !!path && (fromHistory || path !== '/');
 
 			// An address without ?right= names one pane, as Back from "Open
 			// beside" does. Fold the split first, with the left pane's tab in
@@ -369,7 +374,7 @@ class WindowShellStore {
 		routeParams.delete('right');
 		const routeWithParams = routeParams.size > 0 ? `${path}?${routeParams}` : path;
 
-		this.handleDeepLink(routeWithParams, rightRoute);
+		this.handleDeepLink(routeWithParams, rightRoute, true);
 	};
 
 	// ============================================================================

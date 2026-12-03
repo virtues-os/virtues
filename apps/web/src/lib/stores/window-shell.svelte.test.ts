@@ -132,6 +132,19 @@ describe("the browser's Back and Forward", () => {
 		expect(strip('right')).toEqual(['/page/page_1']);
 		expect(active()).toBe('/page/page_1');
 	});
+
+	it('go back to the new chat a place was opened from', () => {
+		shell.openTabFromRoute('/', { forceNew: true });
+		shell.navigate('/tasks');
+		shell.handleDeepLink('/', null, true);
+		expect(active()).toBe('/');
+		expect(shell.canGoForward()).toBe(true);
+	});
+
+	it('leave the saved tabs alone when the app loads at /', () => {
+		shell.handleDeepLink('/', null);
+		expect(active()).toBe('/chat/chat_a');
+	});
 });
 
 describe('restoring saved tabs', () => {
