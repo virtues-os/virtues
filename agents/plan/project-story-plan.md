@@ -8,8 +8,9 @@ the heading, Story and Records as pills" on the Claude Design canvas
 invented.
 
 This plan says what the owner decided, what the designer chose and he has
-not confirmed, how a section of the story gets written, what the timeline
-is, what the code has, and the order to build in. His decisions, in his
+not confirmed, how a record reaches a project, how a section of the story
+gets written, what the timeline is, what the code has, and the order to
+build in. His decisions, in his
 words, are in the
 [ontology](../build/ontology.md#decided-on-2026-12-03-and-not-built). The
 page this changes is in [project-page-plan.md](project-page-plan.md), and
@@ -77,6 +78,64 @@ records become the story's sources.
 - The Virtues Tracking rail is unchanged. Its insights repeat sentences
   of the story, which is open below.
 
+## How a record reaches a project
+
+The Records pill is a view. What fills it is the resolution step each kind
+of record already goes through. The owner, 2026-12-03: "in the resolution
+processes for all the records in the app, such as semantic resolution,
+which I would take here to be the most critical for the story, but also
+the aggregation of the sessionized heart rates, for example, that wouldn't
+have semantic content. The idea is that that has a list of all of the
+projects in the app and can flag them as needing to be added to the
+records of that project."
+
+### Records with words
+
+This exists. The `semantic-resolution` skill reads each finished
+conversation (`sessionize::summaries`) and each batch of new calendar
+events, transactions, saved links, documents and photo favorites
+(`smart_folder::file_new_records`). It shows the Lite slot the list of
+projects and files each record into the ones it is clearly about, with a
+reason (`projects::file_by_model`). The list is only the projects with
+Smart folder on (`summaries::smart_folders`). With the story on for every
+project, the list becomes every project that has a description.
+
+### Records without words (the designer's proposal, not confirmed)
+
+Workouts, sleep, heart rate, steps and location visits are filed nowhere
+today. A model reading a description cannot tell whether a night's heart
+rate belongs to a project, so these are filed by a rule:
+
+- A project carries a rule that names a kind of session, such as "workouts
+  that are runs" for a project about a half marathon.
+- Each new session that fits the rule is filed by a query, with no model
+  call. Only sessions are filed (a workout, a night of sleep, a visit),
+  never the samples under them.
+- It is the rule Virtues Tracking counts by
+  ([project-shaping-plan.md](project-shaping-plan.md)), so one rule files
+  the records and draws the chart. A project with no rule gets no records
+  of these kinds.
+
+### Filing and significance are two steps
+
+Filing answers one question for one record: does it belong to this
+project. Whether there is enough to write is asked later, for the project,
+over everything filed since its last section. A change point or a
+connection between two records cannot be seen in one record alone, so the
+filing step does not judge it.
+
+For records without words, your server works out the notable facts by
+query before the editor reads anything, and hands them over as facts: a
+first, a longest, a fastest, the week a count passes the goal's line. An
+invented example, for a project about a half marathon:
+
+- A 6 km run is filed by the rule and adds nothing to the story.
+- The first 15 km run is the longest yet. With the calendar event for the
+  race registration that week, the editor has enough for a section.
+
+The facts are firsts and bests. A gap, a missed week or a run of days is
+never worked out and never handed to the editor.
+
 ## How a section gets written
 
 The owner: "we follow a similar paradigm to that of the user's wiki and
@@ -110,9 +169,9 @@ One editor writes every article of the wiki (the `wiki-editor` skill and
 - **A project becomes a kind the editor writes,** with a brief of its own
   beside `thing.md` and `entity.md`.
 - **What comes in is the project's own items:** what the person added, and
-  the conversations and records your server gathered by the description
-  (`api::smart_folder`, the `semantic-resolution` skill). The fingerprint
-  is taken over those items.
+  what your server filed (see "How a record reaches a project"), with the
+  notable facts worked out from the sessions. The fingerprint is taken
+  over those items.
 - **The same three checks run first.** A project with nothing new costs no
   model call.
 - **Then the editor decides whether there is enough to say.** It reads the
@@ -186,6 +245,10 @@ a day's events, and Records draws many kinds of record across weeks.
 - The look back over earlier records runs only after the setup's start
   (`smart_folder::start`), which also records how far back. A project
   that never goes through the setup has no look back.
+- No workout, night of sleep, heart rate session, step count or location
+  visit is filed into a project. The look back and the filing of new
+  records cover conversations, calendar events, transactions, saved links,
+  documents and photo favorites (`RECORD_GROUPS`).
 - The wiki editor has no brief for a project, and a project has no
   article.
 - Nothing writes a story, and nothing decides whether there is enough to
@@ -193,8 +256,8 @@ a day's events, and Records draws many kinds of record across weeks.
 
 ## Build order
 
-1. **Records as a timeline.** Web only. It uses the records your server
-   already gathers and the previews route.
+1. **Records as a timeline.** Web only. This is the view, and it shows
+   the records your server already files, through the previews route.
 2. **The heading and the switches.** Remove the Smart folder switch, its
    panel and the dialog's switch. Move the description to More. Your
    server gathers for every project that has a description. This needs
@@ -208,10 +271,22 @@ a day's events, and Records draws many kinds of record across weeks.
 4. **The brief and the first draft:** the abstract and the first sections
    for a project with enough records.
 5. **Revision with the test,** the Story pill, and sources on sentences.
-6. **Virtues Tracking by a rule,** counts first. Its plan is
+6. **The rule.** Virtues Tracking counts by it, counts first, and it files
+   the sessions that have no words. Then the notable facts from those
+   sessions reach the editor. Its plan is
    [project-shaping-plan.md](project-shaping-plan.md).
 
 ## Open
+
+- **How a record without words is matched to a project.** The rule above
+  is the designer's proposal. The owner asked for these records to be
+  filed and has not said how.
+- **Where the rule comes in the order.** The owner said of the rule "maybe
+  we start there, then work on the timeline". It is last above because
+  the story can be written from records with words alone, and a rule that
+  also files records is a reason to move it earlier.
+- **Who writes the rule.** Your server could propose it from the goal for
+  the person to confirm, or the person could pick it.
 
 - **The rail's insights repeat the story.** Either insights move into the
   story, or the rail keeps only the chart and where you stand.

@@ -464,6 +464,15 @@ app works as those say. The plan is
    the timeline." The first version counts things the person does
    (sessions, events, tasks); readings and money come later ("Counts
    first").
+8. **Every resolution step files records to projects.** "In the resolution
+   processes for all the records in the app, such as semantic resolution,
+   which I would take here to be the most critical for the story, but also
+   the aggregation of the sessionized heart rates, for example, that
+   wouldn't have semantic content. The idea is that that has a list of all
+   of the projects in the app and can flag them as needing to be added to
+   the records of that project." Records with words are filed this way
+   today, for projects with Smart folder on. How a record without words is
+   matched to a project is not decided.
 
 Three decisions of 2026-12-02 change where a task is and who touches it.
 
