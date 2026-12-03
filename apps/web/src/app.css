@@ -473,15 +473,160 @@ html.native-mobile * {
 	font-weight: 400;
 }
 
-/* The heading and body fonts, which Settings · Appearance can change
-   (stores/pageDisplay.svelte.ts puts its choice on the root). The
-   sidebar's rows follow the body font, at the size that keeps that face as
-   readable as the sans is at a label's size. */
+
+/* ── The fonts fitted to each other's sizes ───────────────────────────────
+   Settings, Appearance lets you pick the face for body text and for titles
+   (stores/pageDisplay.svelte.ts). The app's sizes are drawn for Avenir as
+   the text face and EB Garamond as the title face, and the three faces have
+   different x-heights at one font size: Avenir 0.468, EB Garamond 0.405,
+   IBM Plex Mono 0.516. Swapped in at the same size, the serif would read
+   13% smaller than the sans it replaces and the mono 10% larger.
+
+   So each face is registered again under a second name with `size-adjust`
+   set to the ratio of the x-heights. A fitted face takes the other's place
+   at the other's sizes and reads as large, with no size changed anywhere.
+
+   'EB Garamond Text' stands in for the sans. It answers every weight with
+   its one cut, since the chrome asks the sans for 500 and 700 and a missing
+   weight would be faked. Its vertical metrics put the capitals on the
+   middle of the line box, as 'EB Garamond UI' does: ascent - descent is
+   the fitted cap height (0.754). */
+@font-face {
+	font-family: 'EB Garamond Text';
+	src: url('/fonts/EBGaramond-Regular-latin.woff2') format('woff2');
+	font-weight: 300 900;
+	font-style: normal;
+	font-display: swap;
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+	size-adjust: 115.5%;
+	ascent-override: 108.9%;
+	descent-override: 33.5%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'EB Garamond Text';
+	src: url('/fonts/EBGaramond-Regular-latin-ext.woff2') format('woff2');
+	font-weight: 300 900;
+	font-style: normal;
+	font-display: swap;
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+	size-adjust: 115.5%;
+	ascent-override: 108.9%;
+	descent-override: 33.5%;
+	line-gap-override: 0%;
+}
+
+/* The mono in the sans's place. */
+@font-face {
+	font-family: 'IBM Plex Mono Text';
+	src: url('/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 90.7%;
+}
+
+@font-face {
+	font-family: 'IBM Plex Mono Text';
+	src: url('/fonts/IBMPlexMono-Medium.woff2') format('woff2');
+	font-weight: 500;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 90.7%;
+}
+
+@font-face {
+	font-family: 'IBM Plex Mono Text';
+	src: url('/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+	font-weight: 600 900;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 90.7%;
+}
+
+/* The sans and the mono in the serif's place, for titles. */
+@font-face {
+	font-family: 'Avenir Title';
+	src: url('/fonts/Avenir-Regular.woff2') format('woff2');
+	font-weight: 300 400;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 86.5%;
+}
+
+@font-face {
+	font-family: 'Avenir Title';
+	src: url('/fonts/Avenir-Medium.woff2') format('woff2');
+	font-weight: 500;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 86.5%;
+}
+
+@font-face {
+	font-family: 'Avenir Title';
+	src: url('/fonts/Avenir-Bold.woff2') format('woff2');
+	font-weight: 600 900;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 86.5%;
+}
+
+@font-face {
+	font-family: 'IBM Plex Mono Title';
+	src: url('/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+	font-weight: 300 400;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 78.5%;
+}
+
+@font-face {
+	font-family: 'IBM Plex Mono Title';
+	src: url('/fonts/IBMPlexMono-Medium.woff2') format('woff2');
+	font-weight: 500;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 78.5%;
+}
+
+@font-face {
+	font-family: 'IBM Plex Mono Title';
+	src: url('/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+	font-weight: 600 900;
+	font-style: normal;
+	font-display: swap;
+	size-adjust: 78.5%;
+}
+
+/* The heading and body fonts, which Settings · Appearance can change. The
+   whole app is drawn with two faces: `--font-sans` for text and the chrome,
+   and `--font-serif` (with `--font-serif-ui`) for titles. pageDisplay puts
+   your choice on the root by setting those tokens themselves to a fitted
+   face, so every surface follows without naming the setting. Code stays in
+   `--font-mono`. */
 :root {
 	--font-heading: var(--font-serif);
 	--font-body: var(--font-sans);
-	--sidebar-font: var(--font-sans);
-	--sidebar-font-size: var(--text-label);
+	--font-fit-serif-text: 'EB Garamond Text', ui-serif, Georgia, 'Times New Roman', serif;
+	--font-fit-mono-text: 'IBM Plex Mono Text', monospace;
+	--font-fit-sans-title: 'Avenir Title', sans-serif;
+	--font-fit-mono-title: 'IBM Plex Mono Title', monospace;
+	/* The serif itself, for the article's text when titles are in another face. */
+	--face-serif: 'EB Garamond', ui-serif, Georgia, 'Times New Roman', serif;
+}
+
+/* The theme's font tokens are inlined into Tailwind's base and its
+   `font-sans` and `font-serif` utilities, which would then miss a change to
+   the tokens. These read the tokens. */
+html,
+.font-sans {
+	font-family: var(--font-sans);
+}
+
+.font-serif {
+	font-family: var(--font-serif);
 }
 
 h1,

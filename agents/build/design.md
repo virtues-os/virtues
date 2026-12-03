@@ -305,17 +305,29 @@ capitals center with even padding.
 
 #### In the chrome
 
-The chrome is set in the sans by default. The two font settings (Settings,
-Appearance, and the "Aa" popover; `stores/pageDisplay.svelte.ts`) set the
-body and heading faces of what you read and write: chat, pages, project
-pages and the wiki. Reading text is sans and titles are serif by default.
+The app is drawn with two faces: `--font-sans` for text and the chrome,
+and `--font-serif` (with `--font-serif-ui`) for titles. Code is always
+`--font-mono`.
 
-The sidebar's rows, its group headings and the assistant's name in the top
-row follow the body font (`--sidebar-font`, `--sidebar-font-size`), so the
-list you navigate by is in the face you read in. Each face has its own
-size, so the rows read as large in any of them: the sans at `--text-label`,
-the serif (`--font-serif-ui`) at `--text-body`, the mono at `--text-small`.
-The tabs, menus, buttons and the Settings page stay in the sans.
+Settings, Appearance has a Body font (sans, serif or mono) and a Heading
+font (serif, sans or mono), kept in this browser
+(`stores/pageDisplay.svelte.ts`). They apply to the whole app: pages, chats,
+the wiki, the sidebar, tabs, menus and Settings itself. The store sets the
+two tokens themselves on the root, so a surface follows by using the tokens
+and never names the setting. Use `--font-sans` and `--font-serif` in new
+code; a literal family name opts a surface out.
+
+The faces have different x-heights at one size (Avenir 0.468, EB Garamond
+0.405, IBM Plex Mono 0.516), so a face that takes another's place is a
+second registration of the same file with `size-adjust` (app.css): 'EB
+Garamond Text' and 'IBM Plex Mono Text' in the sans's place, 'Avenir Title'
+and 'IBM Plex Mono Title' in the serif's. No size changes anywhere, and the
+swapped text reads as large as what it replaced. 'EB Garamond Text' answers
+every weight with its one cut.
+
+Text size (small, medium, large) is for reading text: pages, chat replies
+and wiki articles. Labels and menus keep their size. A sample under the
+three settings shows the choice on the Settings page.
 
 #### The Avenir license is unresolved
 

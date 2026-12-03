@@ -1,23 +1,25 @@
 /**
- * Page display settings — the "Aa" popover model.
+ * Display settings: the body font, the heading font, the text size, heading
+ * style, focus mode and spellcheck. Settings, Appearance and a page's "Aa"
+ * popover both set them, and they are kept in this browser.
  *
- * One persisted, app-wide set of reading/writing preferences for the page
- * editor: font mode, text size, heading style, and focus/typewriter mode.
- * The page's width is the same setting every page has
- * (stores/pageWidth.svelte.ts).
- * The body font and the heading font are app-wide: they set `--font-body`,
- * `--font-heading`, `--md-body-family` and `--md-heading-major-family` on
- * the root (`applyFonts`), so chat, project pages and the wiki follow them
- * as well as pages. The sidebar's rows follow the body font too
- * (`--sidebar-font`, `--sidebar-font-size`). Headings default to the serif
- * and body text to the sans.
- * Font + size are surfaced to the editor via the `--prose-family`,
- * `--prose-size`, `--prose-lh` and `--prose-scale` custom properties (see
- * lib/styles/prose.css), set on an ancestor of the editor so they cascade in.
+ * The two fonts are app-wide. The app is drawn with two faces, `--font-sans`
+ * for text and the chrome and `--font-serif` for titles, so `applyFonts`
+ * sets those tokens on the root to a face fitted to take the other's place
+ * (app.css, "The fonts fitted to each other's sizes"). Pages, chats, the
+ * wiki, the sidebar, menus and Settings all follow. Code stays in the mono.
+ *
+ * The text size is for reading text: pages, chat replies and wiki articles
+ * (`--md-body-size`, `--md-article-size`, `--prose-scale` on the root). The
+ * chrome's labels keep their size; the browser's own zoom scales those.
+ *
+ * The page editor also takes its face and size through `--prose-family`,
+ * `--prose-size`, `--prose-lh` and `--prose-scale` (lib/styles/prose.css),
+ * set on an ancestor of the editor, where a serif page reads as an article.
  */
 
 export type FontMode = "sans" | "serif" | "mono";
-export type HeadingFont = "serif" | "sans";
+export type HeadingFont = "serif" | "sans" | "mono";
 export type TextSize = "s" | "m" | "l";
 /** `flat` draws every heading at the body's size, its level marked by `#`s in the margin. */
 export type HeadingMode = "sized" | "flat";
@@ -33,26 +35,17 @@ const FONT_FAMILY: Record<FontMode, string> = {
 	mono: "var(--font-mono, ui-monospace, monospace)",
 };
 
-// The faces the root variables take. The body's serif is the article's face
-// (`--md-article-family`), the heading's the plain serif.
-const ROOT_BODY: Record<FontMode, string> = {
-	sans: "var(--font-sans)",
-	serif: "var(--font-serif)",
-	mono: "var(--font-mono)",
+// The face each choice puts in the app's text token and its title token.
+// The defaults are the tokens' own values, so nothing is set for them.
+const ROOT_BODY: Record<FontMode, string | null> = {
+	sans: null,
+	serif: "var(--font-fit-serif-text)",
+	mono: "var(--font-fit-mono-text)",
 };
-// The sidebar's rows follow the body font. The serif there is the cut made
-// for rows beside icons (`--font-serif-ui`), a step larger, since its
-// x-height is 0.405 of its size against Avenir's 0.468: 16px of it stands
-// as tall as 14px of the sans. The mono's x-height is larger, so it goes a
-// step smaller.
-const SIDEBAR_FONT: Record<FontMode, { family: string; size: string }> = {
-	sans: { family: "var(--font-sans)", size: "var(--text-label)" },
-	serif: { family: "var(--font-serif-ui)", size: "var(--text-body)" },
-	mono: { family: "var(--font-mono)", size: "var(--text-small)" },
-};
-const ROOT_HEADING: Record<HeadingFont, string> = {
-	serif: "var(--font-serif)",
-	sans: "var(--font-sans)",
+const ROOT_HEADING: Record<HeadingFont, string | null> = {
+	serif: null,
+	sans: "var(--font-fit-sans-title)",
+	mono: "var(--font-fit-mono-title)",
 };
 
 const FONT_SIZE: Record<TextSize, string> = {
@@ -135,27 +128,43 @@ class PageDisplay {
 		this.focusMode = p.focusMode;
 		this.spellcheck = p.spellcheck;
 		this.applyFonts();
+		this.applySize();
 	}
 
-	/**
-	 * Put the body and heading fonts on the root. The defaults (sans body,
-	 * serif headings) are the tokens' own values, so nothing is set for them
-	 * and the stylesheet's values stand.
-	 */
+	/** Put the body and heading fonts on the root, app-wide. */
 	private applyFonts() {
 		if (typeof document === "undefined") return;
 		const root = document.documentElement.style;
 		const set = (name: string, value: string | null) =>
 			value ? root.setProperty(name, value) : root.removeProperty(name);
-		const body = this.fontMode === DEFAULTS.fontMode ? null : ROOT_BODY[this.fontMode];
-		const heading = this.headingFont === DEFAULTS.headingFont ? null : ROOT_HEADING[this.headingFont];
-		set("--font-body", body);
-		set("--md-body-family", body);
-		const sidebar = body ? SIDEBAR_FONT[this.fontMode] : null;
-		set("--sidebar-font", sidebar?.family ?? null);
-		set("--sidebar-font-size", sidebar?.size ?? null);
-		set("--font-heading", heading);
-		set("--md-heading-major-family", heading);
+		const body = ROOT_BODY[this.fontMode];
+		const heading = ROOT_HEADING[this.headingFont];
+		for (const name of ["--font-sans", "--font-body", "--md-body-family"]) set(name, body);
+		for (const name of ["--font-serif", "--font-serif-ui", "--font-heading", "--md-heading-major-family"]) set(name, heading);
+		// An article's text (the wiki, a serif page) is the serif while either
+		// choice is the serif. It reads `--font-serif`, which a sans or mono
+		// heading has just replaced, so it is named outright here.
+		const article =
+			this.fontMode === "mono"
+				? "var(--font-mono)"
+				: this.fontMode === "serif" || this.headingFont === "serif"
+					? heading
+						? "var(--face-serif)"
+						: null
+					: "var(--font-sans)";
+		set("--md-article-family", article);
+	}
+
+	/** Put the text size on the root, for reading text everywhere. */
+	private applySize() {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement.style;
+		const set = (name: string, value: string | null) =>
+			value ? root.setProperty(name, value) : root.removeProperty(name);
+		const medium = this.textSize === DEFAULTS.textSize;
+		set("--md-body-size", medium ? null : FONT_SIZE[this.textSize]);
+		set("--md-article-size", medium ? null : SERIF_SIZE[this.textSize]);
+		set("--prose-scale", medium ? null : String(SCALE[this.textSize]));
 	}
 
 	/** CSS value for `--prose-family`. */
@@ -215,6 +224,7 @@ class PageDisplay {
 
 	setTextSize(size: TextSize) {
 		this.textSize = size;
+		this.applySize();
 		this.persist();
 	}
 
