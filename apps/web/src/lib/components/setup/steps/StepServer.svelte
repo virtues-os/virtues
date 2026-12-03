@@ -6,24 +6,24 @@
 	The phases:
 
 	  where       first, before any search: two compact cards for where a new
-	              server runs, one radio group, and under them a band for
-	              someone who already has one.
+	              server runs, one radio group. The page asks only that.
 	                mini  "A separate server", picked at first and marked
-	                      Recommended: the guide to choosing a mini computer,
-	                      and the line that installs Virtues on one.
+	                      Recommended: why it suits, the guide to choosing a
+	                      mini computer, and Continue, which goes to command.
 	                here  "This Mac, for now", marked "Not recommended for
 	                      lasting use": what installing here will do,
 	                      "Install on this Mac", and the choice between
 	                      a released server and an early build.
-	              The mini path is two numbered steps: run the line, then
-	              connect with the code it prints. "Find my server" is that
-	              second step and the page's main button, going to the scan
-	              on an iPhone that can scan and to the search elsewhere. It
-	              is also the way on for a server installed before. A phone cannot be the
-	              server, so it gets the mini card only. On a device that is
-	              already paired (`paired`), the band gives way to a line
-	              saying so (and the server's address when the page knows
-	              it) and Continue.
+	              A phone cannot be the server, so it gets the mini card
+	              only. On a device that is already paired (`paired`), the
+	              page says so (and the server's address when the page knows
+	              it) and Continue leaves the step.
+	  command     the mini path's own page: the line that installs Virtues on
+	              a mini computer, with Copy, and what to do with the code it
+	              prints. "Find my server" is the page's main button, going
+	              to the scan on an iPhone that can scan and to the search
+	              elsewhere. It is also the way on for a server installed
+	              before.
 	  installing  the app runs the install through macOS's password prompt
 	              (`server_install.rs`). Every section of the install is
 	              listed from the start (`INSTALL_STEPS`), each done, under
@@ -175,7 +175,7 @@
 			(typeof location === "undefined" ? null : servedFrom(location.href, getBackendOrigin())),
 	);
 
-	type Phase = "where" | "installing" | "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
+	type Phase = "where" | "command" | "installing" | "scan" | "looking" | "choose" | "address" | "pairing" | "paired";
 	/** After "Find my server" an iPhone that can scan opens on the code the
 	 *  installer printed: scanning it is what the person expects to do, and
 	 *  it needs nothing typed. */
@@ -435,7 +435,15 @@
 		}
 	}
 
-	/** On from where Virtues runs, to find the server they have. */
+	/** On from where Virtues runs, to the line that installs a separate
+	 *  server. */
+	function toCommand() {
+		gen++;
+		error = null;
+		phase = "command";
+	}
+
+	/** On from the install line, to find the server they have. */
 	function haveServer() {
 		if (scanFirst) phase = "scan";
 		else void look();
@@ -594,6 +602,8 @@
 	const title = $derived(
 		phase === "where"
 			? "Where Virtues runs"
+			: phase === "command"
+				? "Install Virtues on your server"
 			: phase === "installing"
 				? `Installing Virtues on ${thisComputer}`
 				: phase === "paired"
@@ -616,6 +626,8 @@
 			? paired
 				? `${cap(here)} is paired with your server${knownAt ? ` at ${knownAt}` : ""}.`
 				: ""
+			: phase === "command"
+				? "Run this line on your mini computer."
 			: phase === "installing"
 				? `${asks} asks for your password once, and the install takes a few minutes.`
 				: phase === "paired"
@@ -644,25 +656,12 @@
 		<div class="server-detail">
 			<div class="server-pic"><ServerPicture kind={where} on /></div>
 			{#if where === "mini"}
-				<!-- One path in two steps: install, then connect with the code the
-				     install prints. A server set up before starts at step 2. -->
-				<ol class="server-steps">
-					<li>
-						<p>
-							Run this on your mini computer.
-							<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
-						</p>
-						<div class="server-install-line">
-							<pre><code>{INSTALL_LINE}</code></pre>
-							<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
-						</div>
-					</li>
-					{#if !paired}
-						<li>
-							<p>When it finishes, it prints a code. Choose Find my server and enter it.</p>
-						</li>
-					{/if}
-				</ol>
+				<p class="server-why">
+					It stays on, so your days get written and your phone can reach your server at any hour.
+				</p>
+				<p class="setup-quiet">
+					<TextAction inline href={SERVER_GUIDE_URL} onclick={openGuide}>Need one? See recommended servers</TextAction>
+				</p>
 			{:else}
 				<p class="server-why">
 					While {thisComputer} sleeps, your days aren't written and your phone can't reach your server.
@@ -701,6 +700,15 @@
 		</div>
 			{/snippet}
 		</SetupSplit>
+	{:else if phase === "command"}
+		<div class="server-command">
+			<div class="server-install-line">
+				<pre><code>{INSTALL_LINE}</code></pre>
+				<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
+			</div>
+			<p>When it finishes, it prints a code. Choose Find my server and enter it.</p>
+			<p class="setup-quiet">If your server already runs Virtues, choose Find my server.</p>
+		</div>
 	{:else if phase === "installing"}
 		<div class="server-install">
 			<div class="server-install-progress">
@@ -840,7 +848,7 @@
 		</form>
 	{/if}
 
-	{#if phase !== "paired" && phase !== "where" && phase !== "installing"}
+	{#if phase !== "paired" && phase !== "where" && phase !== "command" && phase !== "installing"}
 		<p role={error ? "alert" : undefined} aria-live="polite">{error ?? (phase === "address" ? missing : null) ?? ""}</p>
 	{/if}
 
@@ -862,6 +870,9 @@
 		{:else if phase === "where" && paired}
 			<Button onclick={() => oncontinue?.()}>Continue</Button>
 		{:else if phase === "where" && where === "mini"}
+			<Button onclick={toCommand}>Continue</Button>
+		{:else if phase === "command"}
+			<TextAction quiet onclick={toWhere}>Back</TextAction>
 			<Button onclick={haveServer}>Find my server</Button>
 		{:else if phase === "where" && where === "here"}
 			<Button disabled={!canInstall} onclick={installHere}>Install on {thisComputer}</Button>
@@ -951,13 +962,17 @@
 		margin: 0;
 		min-width: 0;
 	}
-	/* The install command is the way on for a separate server, so it carries
-	   the accent: the command on the primary color, its Copy in the surface. */
+	/* The install command is quiet, so the page's main button is the one
+	   filled thing on it. */
+	.server-command {
+		max-width: 640px;
+	}
 	.server-install-line {
 		padding: 12px 12px 12px 16px;
+		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
-		background: var(--color-primary);
-		color: var(--color-surface);
+		background: var(--color-background);
+		color: var(--color-foreground);
 	}
 	.server-install-line pre,
 	.server-install-line code {
@@ -973,10 +988,10 @@
 		flex: none;
 		min-height: 36px;
 		padding: 0 16px;
-		border: 0;
+		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
-		color: var(--color-primary);
+		color: var(--color-foreground);
 		font: inherit;
 		font-size: var(--text-small);
 		cursor: pointer;
@@ -985,23 +1000,6 @@
 	.server-copy:hover {
 		opacity: 0.9;
 		transition-duration: var(--motion-hover-in);
-	}
-	/* The mini path's two steps, numbered in the margin. */
-	.server-steps {
-		margin: 0;
-		padding-left: 20px;
-	}
-	.server-steps > li + li {
-		margin-top: 16px;
-	}
-	.server-steps > li::marker {
-		color: var(--color-foreground-subtle);
-	}
-	.server-steps p {
-		margin-bottom: 12px;
-	}
-	.server-steps > li:last-child p {
-		margin-bottom: 0;
 	}
 	.server-why {
 		color: var(--color-foreground-muted);

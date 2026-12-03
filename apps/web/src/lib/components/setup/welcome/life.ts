@@ -205,9 +205,9 @@ export const projects = [
 
 /** What the server picked up that is not on any project: the things one
  *  person can't keep in their head alongside everything they are working on.
- *  The week is Nick's, an invented person, so nothing reads as the viewer's. */
+ *  The week is invented, and its lines say "you" as WelcomeSheet's do. */
 export const caught = [
-	{ y: 440, icon: 'mynaui:microphone', what: 'Laundry before Sunday.', source: 'Nick told Sam on Saturday night.', d: 0.67 },
+	{ y: 440, icon: 'mynaui:microphone', what: 'Laundry before Sunday.', source: 'You told Sam on Saturday night.', d: 0.67 },
 	{ y: 500, icon: 'mynaui:mail', what: 'Book the oil change.', source: 'The garage emailed on Oct 30.', d: 0.71 },
 	{ y: 560, icon: 'mynaui:file-text', what: 'Renew the passport before Lisbon.', source: 'It runs out in June.', d: 0.75 },
 	{ y: 620, icon: 'mynaui:chat', what: 'Text David back about Sunday.', source: 'He asked on Friday.', d: 0.79 },

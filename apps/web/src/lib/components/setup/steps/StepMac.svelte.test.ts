@@ -65,12 +65,12 @@ const fake = vi.hoisted(() => ({
 	refresh: vi.fn(async () => {}),
 	pass: vi.fn(),
 	receiving: (..._names: string[]): boolean => false,
-	arrived: (_device: 'mac' | 'phone') => null as string | null,
+	arrived: (_device: 'mac' | 'phone', _stopped?: boolean) => null as string | null,
 }));
 vi.mock('../setup.svelte', async (original) => {
 	const real = await original<typeof import('../setup.svelte')>();
 	fake.receiving = (...names) => names.some((n) => real.arriving(fake.streams, n));
-	fake.arrived = (device) => real.setup.arrived.call(fake as never, device);
+	fake.arrived = (device, stopped) => real.setup.arrived.call(fake as never, device, stopped);
 	return { ...real, setup: fake };
 });
 
@@ -164,7 +164,9 @@ describe('Connect this Mac', () => {
 		await open();
 
 		const ways = [...target.querySelectorAll('.setup-ways button')].map((b) => b.textContent?.trim());
-		expect(ways).toEqual(['Skip for now', 'Collect from this Mac']);
+		expect(ways).toEqual(['Skip for now']);
+		const row = [...target.querySelectorAll('.mac-row')].find((r) => r.textContent?.includes('Collecting'));
+		expect(row?.querySelector('button')?.textContent?.trim()).toBe('Collect from this Mac');
 		expect(target.querySelector('.setup-next')?.textContent).toMatch(/^Next: /);
 	});
 
@@ -226,6 +228,15 @@ describe('Connect this Mac', () => {
 		expect(onnext).toHaveBeenCalledTimes(1);
 	});
 
+	it('says what the server has received, in the past, while collecting is off', async () => {
+		bridge.getCollectorStatus.mockResolvedValue(status({ running: false }));
+		fake.streams = [stream('activity_app_session')];
+		await open();
+
+		expect(said()).toContain('Your server has received the apps you use.');
+		expect(said()).not.toContain('is receiving');
+	});
+
 	it('announces only the arrived sentence, not the times under it', async () => {
 		bridge.getCollectorStatus.mockResolvedValue(status({ running: true, hasFullDiskAccess: true }));
 		fake.streams = [stream('activity_app_session')];
@@ -245,7 +256,7 @@ describe('Connect this Mac', () => {
 		];
 		await open();
 
-		expect(said()).toContain('Your server is receiving your messages and the pages you read.');
+		expect(said()).toContain('Your server is receiving your messages and the sites you visit.');
 		expect(received()).toHaveLength(2);
 	});
 });

@@ -269,7 +269,7 @@
 			<section class="group" id="setting-collecting">
 				<h2 class="settings-label">Collecting</h2>
 				<p class="lead-note body">
-					Virtues collects the apps you use on this Mac, the websites you visit, your bookmarks, and your messages with
+					Virtues collects the apps you use on this Mac, the sites you visit, your bookmarks, and your messages with
 					their attachments. It also notes when you're at the Mac. It sends these to your server, which builds your days
 					and your wiki from them.
 				</p>

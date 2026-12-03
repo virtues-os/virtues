@@ -13,7 +13,8 @@
 
 	The page is two columns. On the left, what this Mac needs, in the app's
 	Card list: a row for collecting and a row per permission, each with its
-	state in words and the button that changes it. A Mac seen from elsewhere
+	state in words and the button that changes it ("Collect from this Mac"
+	sits in the Collecting row until collecting is on). A Mac seen from elsewhere
 	has nothing to press here, so its permissions are unframed rows. On the
 	right, what your server is receiving from the Mac, read off the server's
 	streams: one sentence, then an unframed row per kind of data with when
@@ -21,7 +22,7 @@
 	On a narrow sheet the columns stack.
 
 	Continue waits until the Mac is ready and records that this device left
-	the step by Continue. On this Mac that means Full Disk Access is on, or
+	the step by Continue, the only main button at the foot of the page. On this Mac that means Full Disk Access is on, or
 	messages are arriving: other data arriving is not enough, since the apps
 	you use arrive without it. Until then the quiet way beside it moves on,
 	and what Continue waits for is said beside it, in words a keyboard user
@@ -108,7 +109,9 @@
 	});
 	onDestroy(() => timers.forEach(clearInterval));
 
-	const arrived = $derived(setup.arrived("mac"));
+	/** On this Mac with collecting off, what the server has is from before,
+	 *  so the sentence is in the past. */
+	const arrived = $derived(setup.arrived("mac", here === "mac" && !!mac && !mac.running));
 	/** Collecting, but without Full Disk Access: going on loses Messages and
 	 *  Safari history, so the way on says so. */
 	const halfway = $derived(here === "mac" && !!mac?.running && !macReady(mac));
@@ -161,12 +164,17 @@
 				{#if here === "mac"}
 					<div class="mac-needs" role="group" aria-label="What this Mac needs">
 						<Card list>
-							<div class="mac-row">
-								<div class="mac-row-title">{@render mark(!!mac?.running)}Collecting</div>
-								{#if mac?.running}
-									<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
-								{:else}
-									<div class="mac-row-line">It's off. Turn it on so your Mac can send what it reads to your server.</div>
+							<div class="mac-row mac-row-collecting">
+								<div class="mac-row-words">
+									<div class="mac-row-title">{@render mark(!!mac?.running)}Collecting</div>
+									{#if mac?.running}
+										<div class="mac-row-line">It's on. Your Mac sends what it reads to your server.</div>
+									{:else}
+										<div class="mac-row-line">It's off. Turn it on so your Mac can send what it reads to your server.</div>
+									{/if}
+								</div>
+								{#if !mac?.running}
+									<Button loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
 								{/if}
 							</div>
 							{#if mac?.running}
@@ -229,7 +237,9 @@
 	</div>
 
 	{#snippet actions()}
-		<!-- One main way at a time: what this step needs next, then Continue. -->
+		<!-- One main way at a time: what this step needs next, then Continue.
+		     On this Mac the first need, turning collecting on, has its button
+		     in the Collecting row, so only the quiet way out is here. -->
 		{#if ready}
 			<Button onclick={next}>Continue</Button>
 		{:else if halfway}
@@ -237,9 +247,7 @@
 			<TextAction quiet onclick={next}>Go on without Messages and Safari history</TextAction>
 		{:else}
 			<TextAction quiet onclick={skip}>Skip for now</TextAction>
-			{#if here === "mac"}
-				<Button loading={turningOn} onclick={turnOnMac}>Collect from this Mac</Button>
-			{:else if !pairing}
+			{#if here !== "mac" && !pairing}
 				<Button onclick={() => (pairing = true)}>Pair a Mac</Button>
 			{/if}
 		{/if}
@@ -283,6 +291,19 @@
 	}
 	.mac-allowed :global(li) {
 		padding: 8px 0;
+	}
+	/* The Collecting row: its words, then the button that turns it on. The
+	   button drops under the words when the row is too narrow for both. */
+	.mac-row-collecting {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px 16px;
+	}
+	.mac-row-words {
+		flex: 1 1 240px;
+		min-width: 0;
 	}
 	.mac-row-title {
 		display: flex;

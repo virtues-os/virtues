@@ -14,10 +14,10 @@
 	    and six measures against their usual range.
 	  - Ownership: the sheet goes dark and every piece gathers into the ∴.
 
-	The week is invented and belongs to Nick, a made-up person, so the
-	captions name him rather than "you". The sheet has no caption: the
-	question beside it says what the answers do, and the screen-reader label
-	says the week is an example.
+	The week is invented. Its captions say "you", so the reader pictures
+	their own life in it. The sheet has no caption: the question beside it
+	says what the answers do, and the screen-reader label says the week is
+	an example.
 
 	The sheet has no box: the pieces and the pictures sit on the desk, and
 	only the ownership picture darkens a panel behind the mark. It is drawn
@@ -132,7 +132,7 @@
 	const LABELS: Record<StartWith | 'none', string> = {
 		none: 'Pieces of an example week: a dinner photo, messages, a reminder, sleep and heart rate, a walk and a card payment.',
 		insights:
-			'An example insight: on mornings Nick walks before nine, he sleeps about forty minutes longer, shown night by night.',
+			'An example insight: on mornings you walk before nine, you sleep about forty minutes longer, shown night by night.',
 		days: 'An example day page: the day as a timeline beside a written account of it and a photo from dinner.',
 		threads:
 			'Example projects by week with what is next on each, and things Virtues caught that are on no project.',
@@ -260,7 +260,7 @@
 						style:--d=".62s"
 					/>
 					<span class="serif t22 prose rise5" style:--d=".24s"
-						>Nick walked the <span class="ref" style:--d=".55s">river path</span> before nine, stopped at
+						>You walked the <span class="ref" style:--d=".55s">river path</span> before nine, stopped at
 						<span class="ref" style:--d=".59s">Café Rosa</span>, and dinner at
 						<span class="ref" style:--d=".63s">Maya's</span> ran late. The canoe story came out again.</span
 					>
@@ -269,7 +269,7 @@
 				<div class="layer nums">
 					<span class="serif t48 fade3" style="left: 40px; top: 40px" style:--d=".55s">56</span>
 					<span class="t13 quiet rise4" style="left: 40px; top: 96px" style:--d=".1s"
-						>Resting heart rate · 4 below his normal</span
+						>Resting heart rate · 4 below your normal</span
 					>
 					{#each tiles as tile (tile.label)}
 						<div class="tile" style:left="{tile.x}px" style:top="{tile.y}px">
@@ -280,7 +280,7 @@
 					{/each}
 					<svg
 						role="img"
-						aria-label="Ninety days of resting heart rate against his usual range, with a packing week, a week off and getting back to running marked"
+						aria-label="Ninety days of resting heart rate against your usual range, with a packing week, a week off and getting back to running marked"
 						width="672"
 						height="720"
 						viewBox="0 0 672 720"
@@ -349,7 +349,7 @@
 			{:else if pick === 'insights'}
 				<div class="layer">
 					<span class="serif t36 insight rise5" style:--d=".1s"
-						>On mornings Nick <span class="mark-hl" style:--d=".7s">walks before nine</span>, he sleeps about
+						>On mornings you <span class="mark-hl" style:--d=".7s">walk before nine</span>, you sleep about
 						forty minutes longer.</span
 					>
 					<svg
@@ -387,11 +387,11 @@
 						<text x="632" y="560" class="t12 quiet-fill fade3" text-anchor="end" style:--d="1.3s">Nov 10</text>
 					</svg>
 					<span class="t13 quiet rise4" style="left: 40px; top: 368px" style:--d=".95s"
-						>From his own nights, against his normal. See <span class="ref" style:--d="1.05s">Nov 3</span>,
+						>From your own nights, against your normal. See <span class="ref" style:--d="1.05s">Nov 3</span>,
 						<span class="ref" style:--d="1.09s">Nov 8</span> and <span class="ref" style:--d="1.13s">Nov 10</span>.</span
 					>
 					<span class="serif t18 rise4" style="left: 40px; top: 440px" style:--d="1.15s"
-						>His harder weeks start with three short nights.</span
+						>Your harder weeks start with three short nights.</span
 					>
 					<span class="t13 quiet rise4" style="left: 40px; top: 576px" style:--d="1.35s"
 						>Most recently, <span class="ref" style:--d="1.45s">the week of Oct 19</span>.</span

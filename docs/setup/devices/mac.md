@@ -64,7 +64,7 @@ anywhere.
    Full Disk Access**. System Settings opens with `virtues-collector` ready
    to drag into the list. macOS asks for Touch ID or your password to add it.
    Accessibility is optional. Your Mac starts sending your messages, the
-   apps you use and the pages you read to your server. Choose **Continue**.
+   apps you use and the sites you visit to your server. Choose **Continue**.
 8. At **Connect your phone**, your Mac shows a QR code for the iPhone app to
    scan. [Pair your iPhone from a paired
    computer](/docs/setup/devices/iphone#pair-your-iphone-from-a-paired-computer)
