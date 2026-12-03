@@ -1,10 +1,12 @@
-# Glossary — the timeline vocabulary
+# Glossary: the words Virtues uses
 
-This page defines the words we use for a person's life and for time in it.
-Anything the timeline drawing can show needs a name here, and each thing has
-exactly one name, so schemas, prompts, UI copy, and docs use these words and
-no synonyms. The reasoning behind these choices is in the timeline artifact
-("The Lifeline"); this page lists only the decisions.
+This page defines the words Virtues uses, in the app, its data, its prompts
+and these docs. Each thing has exactly one name, so schemas, prompts, UI copy
+and docs use these words and no synonyms. It covers the whole app: the
+primitives, the principles the data rests on, time, subjects, resolution,
+and objects, projects and tasks. The sections on time began as the
+vocabulary of the timeline drawing ("The Lifeline"). Its reasoning is in that
+artifact, and this page lists only the decisions.
 
 ## The primitives in one screen
 
@@ -38,7 +40,7 @@ has to build.
 | **Chat** | An exchange of messages between you and your assistant. | `app_chats` |
 | **File** | Something you uploaded or saved. | `app_drive_files` |
 | **Source** | A connection that brings records in, such as your calendar or your phone. | the sync and import skills that `skills/sources.toml` lists |
-| **Conversation** | A session where people talk: messages, an email thread, a recording, or a chat from another assistant. It is the word people see for a session. | the `data_*_session` tables |
+| **Conversation** | A session where people talk: messages, an email thread, a recording, or a chat from another assistant. It is the word people see for a session. | `data_message_session`, `data_email_session`, `data_ai_chat_session` and `data_audio_session`. `data_browsing_session` is a session and not a conversation. |
 | **Inbox** | The list of what is waiting on you. A thing leaves when you answer it, or when life answers for you. | open `app_suggestions`, with `app_inbox_marks` and `app_inbox_rules` |
 | **Pin** | A shortcut you keep in the sidebar. A folder in Pinned holds pins for a general interest: one level deep, with no goal, state or tracking. | `app_pins`. Folders are not built. |
 
@@ -68,7 +70,9 @@ These hold for the schema and for what a person sees.
    a stay at a place or a run of browsing, and a session is the first thing
    that gets a main link. A reading belongs to its session by its time, so
    no link is stored for it. The sessionizers are in
-   `virtues-core/src/sessionize/` and call no model.
+   `virtues-core/src/sessionize/` and call no model. The read of a
+   finished conversation is in the same folder (`summaries.rs`, `about.rs`)
+   and does call one (see [Resolution](#resolution)).
 3. **Time is free.** Every record has a time, so it falls in a day, a year and
    a chapter without a stored link. Links are only for meaning.
 4. **Only a project has a state and a goal.** A subject has a page and no
@@ -207,14 +211,51 @@ A record cannot reference a year. A year is a partition we impose; it is not
 something an email mentions. So the two lists are different on purpose, and
 aligning them — which looks like obvious tidying — would be wrong.
 
-"Entity" is never a synonym for "subject". It appears only in the schema
-column above and in the code that resolves records to subjects.
+"Entity" is never a synonym for "subject". It appears only in schema
+columns (`wiki_refs.entity_type`, `entity_type` and `entity_id` on
+`wiki_aliases`, and `entity_id` on `wiki_ref_removals`) and in the code that
+resolves records to subjects (`entity_resolution/` and `api/entities.rs`).
 
 The registry in
 [`virtues-core/src/api/subjects.rs`](../../virtues-core/src/api/subjects.rs) is
 this section in code: one row for each of the eight kinds of page, and
 everything that varies by kind hangs off it. Its name is older than the rule
 above.
+
+## Resolution
+
+**Resolution** is how a record gets its links: to the subjects in it or about
+it, and to the project it belongs in. It runs after a source brings records
+in. Code makes every link it can prove from the record itself. A model reads
+only whole conversations, and code checks what it answers. What neither can
+settle is asked of the person. Resolve and resolution mean only this on this
+page, except in [Prudential context](#prudential-context), where resolution
+is how fine a view is.
+
+| Word | What it means | In code today |
+|---|---|---|
+| **Entity resolution** | Code matches a record to the people, places and organizations in it: who sent or received a message or an email, who attends a calendar event, where a visit was, which business a payment went to. The same record always gives the same link, and no model is asked. | the `entity-resolution` skill and `virtues-core/src/entity_resolution/`. It writes `wiki_refs` rows with the role sender, recipient, attendee, location or merchant. |
+| **Sessionizing** | Grouping records into sessions (principle 2): messages, email and chats from other assistants into conversations, browsing into runs, and a day's recordings into conversations. | the `session-cut` skill and `virtues-core/src/sessionize/`. The day pass cuts recordings. |
+| **Semantic resolution** | One read of a finished conversation by a model. It returns a title, a summary, the project the conversation belongs in, what it is about, and any task it leaves for you. The model has no tools; code applies its answer. | the `semantic-resolution` skill on the Lite slot, and `sessionize/summaries.rs` |
+| **About link** | A link from a conversation to a subject it is about, made by that read. It carries a reason, the person can remove it, and one removed is not made again. Code picks the candidates, so the model cannot create a subject. It is not contact: a count of how often you saw or heard from someone leaves it out. The words "also about" stay out of use. | `wiki_refs` with `role = 'about'` and a `reason`, written by `sessionize/about.rs`. Removals are in `wiki_ref_removals`. |
+| **Alias** | Another word a person, a place or an organization answers to. It applies everywhere, or only in conversations with one person. | `wiki_aliases`, with `with_person_id` for the one person and `made_by` for where it came from |
+| **Name resolution** | Deciding who a first name in a conversation means. A name only one person has means that person. A name several people share is scored by their ties to the people in the conversation, and a tie becomes a question. No model decides. | `sessionize/about.rs` for the scoring, `ask_who` in `sessionize/summaries.rs` for the question |
+| **Question** | A suggestion that asks the person something only they know: who a name means, or what a place is. | `app_suggestions` with the kind `who`. Place questions are in `api/place_review.rs` and are not suggestions yet. |
+| **Suggestion gate** | The one function every suggestion passes through. It refuses a repeat, a task you already have, and a task worded again from the same conversation, among other checks. | `api::suggestions::propose` |
+| **Spoken request** | Words you say to your server by name, or with "remind me". They are the only words that act without a tap: a task, a note or an answered question. | the `spoken-requests` and `answer-resolution` skills. `transcription-resolution` makes the text they read. |
+
+The order is fixed: a source's sync, then entity resolution, then
+sessionizing, then semantic resolution an hour after a conversation goes
+quiet. The design is in
+[resolution-pipeline-plan.md](../plan/resolution-pipeline-plan.md),
+[name-resolution-plan.md](../plan/name-resolution-plan.md) and
+[semantic-resolution-plan.md](../plan/semantic-resolution-plan.md).
+
+**What is linked today.** Messages, email and calendar events are linked to
+people, visits to places, and payments to organizations, all by code. A
+conversation is linked to any subject by an about link. Photos, browsing,
+documents, bookmarks, listening and health records have no links, and an
+object is linked only by an about link.
 
 ## Object, project, task
 
@@ -229,8 +270,8 @@ Rust and web names say project since 2026-12-02. These keep the old word
 on purpose: the request field `threadId` and the response field `threads`,
 which older apps send and read; the stored values `start_with = 'threads'`,
 the sidebar door id `threads`, the Inbox arrangement `threads`, three
-browser storage keys, `each: thread` in a skill's config and the AI call name
-`setup_thread_suggestions`; and the chat sky's `Thread`, a strand that is a
+browser storage keys and the AI call name `setup_thread_suggestions`; and
+the chat sky's `Thread`, a strand that is a
 project, a page or a chat.
 TODO(2026-12-02): migrate what still says thing, and the note tool's
 `thread` argument, which the model sees. Slice 29 of
@@ -244,8 +285,10 @@ person names it, and it gets a page in the wiki. It is a subject:
 route is `/object/{id}`, listed in the wiki's Objects room at `/wiki/things`.
 Ids keep the `thing_` prefix. Only the person
 names one; the server never does. Its page lists the projects and tasks under
-it. A record may point at an object (migration 0151), but nothing files one
-yet, which is the uncitable gap below. A
+it. A conversation can point at an object: the
+per-conversation read files an about link to it (migration 0151, see
+[Resolution](#resolution)). No other record is linked to an object, which is
+the uncitable gap below. A
 general interest or an area of life is not an object and gets no wiki page.
 A pet is not an object either: it is a row in `wiki_people`.
 
@@ -339,7 +382,7 @@ different things, and different actors close them.
 |---|---|---|
 | **unobserved** | the record itself | a source — or acceptance |
 | **unnamed** | a chapter over real record | the person — the drag-and-name gesture |
-| **uncitable** | the join from an object to the records about it | the system — filing records under an object, which is not built |
+| **uncitable** | the join from an object to the records about it | the system — an about link joins a conversation to an object; nothing links other records to one |
 | **unplanned** | anything past the horizon | a commitment, or nobody if the person chooses; an unplanned gap is information and not a failure |
 
 The timeline always draws gaps and never hides them. Each gap prompts the next
