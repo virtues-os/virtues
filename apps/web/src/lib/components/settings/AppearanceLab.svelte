@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Settings, Appearance as one page (agents/plan/appearance-lab-plan.md):
-	 * a row of looks, a preview of the app with your settings on it, and
+	 * a row of looks, a preview of home with your settings on it, and
 	 * every appearance choice beside it. A change applies at once.
 	 *
 	 * A look sets the theme, accent, both fonts, text size, background and
@@ -367,7 +367,7 @@
 	</section>
 
 	<div class="columns">
-		<div class="left"><LabPreview /></div>
+		<div class="left"><LabPreview {assistantName} /></div>
 
 		<div class="choices">
 			<section>

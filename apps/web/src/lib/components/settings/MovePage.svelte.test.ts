@@ -10,6 +10,10 @@ import { flushSync, mount, unmount } from 'svelte';
 const focus = vi.hoisted(() => ({ openSettingsPage: vi.fn() }));
 vi.mock('$lib/settings/focus', () => focus);
 
+// A Settings page shows its link back on the phone only (SettingsPage).
+const layout = vi.hoisted(() => ({ mobileLayout: { isMobile: false } }));
+vi.mock('$lib/stores/mobileLayout.svelte', () => layout);
+
 const { default: MovePage } = await import('./MovePage.svelte');
 
 let target: HTMLElement;
@@ -23,6 +27,7 @@ const button = (label: string) =>
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	layout.mobileLayout.isMobile = false;
 	globalThis.fetch = fetchSpy as unknown as typeof fetch;
 	target = document.createElement('div');
 	document.body.appendChild(target);
@@ -66,7 +71,15 @@ describe('MovePage', () => {
 		expect(focus.openSettingsPage).not.toHaveBeenCalled();
 	});
 
-	it('goes back to Your server', () => {
+	it('has no link back on a computer, where the page bar goes back', () => {
+		expect(button('Your server')).toBeUndefined();
+	});
+
+	it('goes back to Your server on the phone', () => {
+		if (mounted) unmount(mounted);
+		layout.mobileLayout.isMobile = true;
+		mounted = mount(MovePage, { target });
+		flushSync();
 		button('Your server')!.click();
 		expect(focus.openSettingsPage).toHaveBeenCalledWith('/virtues/system', expect.any(String));
 	});

@@ -327,8 +327,8 @@ every weight with its one cut.
 
 Text size (small, medium, large) is for reading text: pages, chat replies
 and wiki articles. Labels and menus keep their size. The preview on the
-Appearance page (`LabPreview`) shows the fonts and the size on a chat reply,
-a page and a day's article.
+Appearance page (`LabPreview`) is home, so it shows the two fonts and not
+the text size, which home has no reading text to show.
 
 #### The Avenir license is unresolved
 
