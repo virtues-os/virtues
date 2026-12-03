@@ -337,9 +337,31 @@ pub async fn list_bookmarks(db: &PgPool, q: ListBookmarksQuery) -> Result<Bookma
     // same `created_at`. The source's own time breaks them, which keeps a
     // synced batch in the order the posts were written.
     let dir = if ascending { "ASC" } else { "DESC" };
+    //
+    // A site gives every page the same preview image and blurb when it has
+    // nothing page-specific, so cards from one site looked identical. On the
+    // shelf, an image or description that another live bookmark also carries
+    // is not the page's own: the picture is left out, and the description
+    // gives way to the one enrichment wrote for this page. A YouTube or X
+    // picture is per video or post, so it is never shared and stays.
     let items = sqlx::query_as::<_, BookmarkListItem>(&format!(
-        "SELECT id, url, title, description, note, source_platform, bookmark_type,
-                author, tags, ({picture}) AS picture_url, ({DOOR_SQL}) AS door,
+        "WITH shared_pictures AS (
+             SELECT thumbnail_url FROM data_content_bookmark
+              WHERE deleted_at_source IS NULL AND thumbnail_url IS NOT NULL
+              GROUP BY thumbnail_url HAVING COUNT(*) > 1
+         ), shared_descriptions AS (
+             SELECT description FROM data_content_bookmark
+              WHERE deleted_at_source IS NULL AND description IS NOT NULL
+              GROUP BY description HAVING COUNT(*) > 1
+         )
+         SELECT id, url, title,
+                CASE WHEN description IN (SELECT description FROM shared_descriptions)
+                     THEN NULLIF(extraction->>'description', '')
+                     ELSE description END AS description,
+                note, source_platform, bookmark_type, author, tags,
+                CASE WHEN thumbnail_url IN (SELECT thumbnail_url FROM shared_pictures)
+                     THEN NULL ELSE ({picture}) END AS picture_url,
+                ({DOOR_SQL}) AS door,
                 ({details}) AS details,
                 occurred_at AS timestamp, ({SAVED_AT_SQL}) AS saved_at,
                 extraction->>'medium' AS medium
@@ -914,6 +936,49 @@ mod tests {
             Some("/api/drive/files/file_media/download?disposition=inline"),
             "a post's own picture is served"
         );
+    }
+
+    /// Two pages from one site that share its generic image and blurb show
+    /// no picture and their own enrichment descriptions; a page with its own
+    /// image and blurb keeps both.
+    #[sqlx::test]
+    async fn a_picture_or_blurb_two_pages_share_is_not_shown(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_content_bookmark
+               (id, url, description, source_platform, occurred_at, created_at,
+                source_stream_id, source_table, source_provider, thumbnail_url, metadata, extraction)
+             VALUES
+               ('s:a', 'https://example.com/tst-shared/a', 'Meet Example, the site.', 'web',
+                '2026-11-20T12:00:00Z', '2026-11-20T12:00:00Z', 's:a', 'test', 'test',
+                'https://example.com/logo.png', '{\"picture_id\": \"file_logo_a\"}'::jsonb,
+                '{\"description\": \"A guide to stucco repair.\"}'::jsonb),
+               ('s:b', 'https://example.com/tst-shared/b', 'Meet Example, the site.', 'web',
+                '2026-11-19T12:00:00Z', '2026-11-19T12:00:00Z', 's:b', 'test', 'test',
+                'https://example.com/logo.png', '{\"picture_id\": \"file_logo_b\"}'::jsonb, NULL),
+               ('s:c', 'https://example.com/tst-shared/c', 'A page of its own.', 'web',
+                '2026-11-18T12:00:00Z', '2026-11-18T12:00:00Z', 's:c', 'test', 'test',
+                'https://example.com/own.jpg', '{\"picture_id\": \"file_own\"}'::jsonb, NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let page = list_bookmarks(
+            &pool,
+            ListBookmarksQuery { offset: 0, limit: 10, search: Some("tst-shared".into()), dir: None, door: None },
+        )
+        .await
+        .expect("list");
+        let item = |id: &str| page.items.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(item("s:a").picture_url, None, "a shared image is left out");
+        assert_eq!(item("s:b").picture_url, None, "a shared image is left out");
+        assert_eq!(item("s:a").description.as_deref(), Some("A guide to stucco repair."));
+        assert_eq!(item("s:b").description, None, "a shared blurb with no enrichment shows nothing");
+        assert_eq!(
+            item("s:c").picture_url.as_deref(),
+            Some("/api/drive/files/file_own/download?disposition=inline")
+        );
+        assert_eq!(item("s:c").description.as_deref(), Some("A page of its own."));
     }
 
     /// A card's details come back as Drive routes with absent facts left

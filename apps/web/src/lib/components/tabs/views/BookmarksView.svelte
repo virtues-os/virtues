@@ -70,7 +70,7 @@
 	let saveError = $state<string | null>(null);
 
 	let width = $state(0);
-	const columns = $derived(width >= 960 ? 3 : width >= 600 ? 2 : 1);
+	const columns = $derived(width >= 1240 ? 4 : width >= 900 ? 3 : width >= 560 ? 2 : 1);
 	const columnWidth = $derived(width ? (width - GAP * (columns - 1)) / columns : 320);
 	const groups = $derived(groupBySave(items));
 
