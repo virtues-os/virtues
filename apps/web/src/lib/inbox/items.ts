@@ -215,6 +215,7 @@ export function suggestionItem(s: ProjectSuggestion): InboxItem {
 const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 	task: 'mynaui:plus',
 	who: 'mynaui:question-circle',
+	description: 'mynaui:edit',
 };
 
 /**

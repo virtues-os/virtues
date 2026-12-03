@@ -481,7 +481,12 @@ pub async fn remove_project_item_handler(
     Json(request): Json<RemoveProjectItemRequest>,
 ) -> Response {
     match crate::api::projects::remove_project_item(state.db.pool(), &id, &request.url).await {
-        Ok(_) => success_message("Item removed from project"),
+        Ok(_) => {
+            // A few similar removals make one question in the Inbox. It
+            // does nothing until enough removals wait.
+            crate::api::smart_folder::ask_about_removals_in_background(state.db.pool().clone(), id);
+            success_message("Item removed from project")
+        }
         Err(e) => error_response(e),
     }
 }

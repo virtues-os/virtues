@@ -4157,8 +4157,8 @@ export function dismissProjectSuggestion(id: string): Promise<Record<string, nev
  */
 export interface Suggestion {
 	id: string;
-	/** `who` is a question: who a first name several people share means. It is answered with a choice. */
-	kind: 'task' | 'who';
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. `description` (from API 20) offers a new description for a project after you took a few similar records out of it; accepting writes it. */
+	kind: 'task' | 'who' | 'description';
 	/** The project it is about. A task your server was unsure you asked for has none. */
 	project_id: string | null;
 	project_name: string | null;
@@ -4172,6 +4172,8 @@ export interface Suggestion {
 		word?: string;
 		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
 		options?: { person_id: string; name: string; why: string }[];
+		/** For `description`: the description accepting writes. `title` says what the removed records have in common. */
+		description?: string;
 	};
 	/** When it stops mattering, if it does. */
 	until: string | null;

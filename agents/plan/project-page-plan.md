@@ -275,9 +275,10 @@ Delete this page when the work ships.
    too (`api::smart_folder`, migration 0160, API 19): a draft, a preview
    that adds nothing, and a start that looks back in the background. Single records
    that arrive after setup are added by the `semantic-resolution` skill.
-   Not built: the suggestion to update a description when the goal or main
-   link changes, and the question in the Inbox after several similar
-   removals. The screens
+   After the person takes a few similar records out, the Inbox asks once
+   whether to stop adding records like them, and accepting rewrites the
+   description. Not built: the suggestion to update a description when
+   the goal or main link changes. The screens
    below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on

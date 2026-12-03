@@ -36,6 +36,12 @@
 //! records that arrived since its last run: it shows the Lite slot every
 //! project with Smart folder on and the new records, and adds each record to
 //! the projects it is clearly about.
+//!
+//! A record the person takes out of a project stays out. When they have
+//! taken out a few that your server added, [`ask_about_removals`] asks the
+//! Lite slot whether those have something in common, and if so asks once in
+//! the Inbox whether to stop adding records like them. Accepting writes the
+//! description it proposed.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -885,6 +891,12 @@ pub async fn start(pool: &PgPool, project_id: &str, req: StartRequest) -> Result
     for url in &leave {
         projects::remember_removal(&mut tx, project_id, url).await?;
     }
+    // The description the person just accepted already answers for every
+    // record taken out so far, so none of them is asked about later.
+    sqlx::query("UPDATE app_project_removals SET asked_at = now() WHERE project_id = $1 AND asked_at IS NULL")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     for url in add {
         projects::add_project_item(pool, project_id, AddProjectItemRequest { url }).await?;
@@ -1213,6 +1225,181 @@ pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) 
     }
     *through = Some(last);
     Ok(FiledNew { read: records.len(), filed })
+}
+
+// ── The question after similar removals ─────────────────────────────────────
+
+/// How many records the person takes out of a project, of the ones your
+/// server added, before your server considers asking, and the most it shows
+/// the model.
+const REMOVALS_TO_ASK: i64 = 3;
+const REMOVALS_SHOWN: usize = 8;
+
+const NARROW_SYSTEM: &str = "\
+A person's project gathers the records that fit its description. They took some of the gathered records \
+out. You are given the project's name, its goal when it has one, its description, and the records they \
+took out.
+
+Decide whether those records have something in common that the description should leave out, such as one \
+kind of record, one sender, one shop or one subject. They often do not: a few unrelated records taken out \
+is no pattern.
+
+When they do, answer with JSON: {\"common\":\"...\",\"description\":\"...\"}. \"common\" names what they \
+share as a short plural phrase that reads after the words \"Stop adding\", such as \"receipts from the \
+hardware store\". \"description\" is the description rewritten in two to four plain sentences to the \
+person, as \"you\", so that records like these are left out. Keep everything else it says. Refer to a \
+person by name, or as \"they\".
+
+When they do not, answer {\"common\":null}.";
+
+fn narrow_prompt(brief: &Brief, removed: &[Example]) -> String {
+    let mut out = format!("Name: {}\n", brief.name.trim());
+    if let Some(goal) = &brief.goal {
+        out.push_str(&format!("Goal: {}\n", goal.trim()));
+    }
+    out.push_str(&format!("Description: {}\n\nRecords they took out:\n", brief.description.trim()));
+    for record in removed {
+        out.push_str(&format!("- {}: {}\n", kind_word(&record.kind), clip(&record.title, 100)));
+    }
+    out
+}
+
+/// What the removed records have in common and the description that leaves
+/// such records out, or None when the model found no pattern.
+fn read_narrowing(reply: &str) -> Result<Option<(String, String)>> {
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(default)]
+        common: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+    }
+    let json = match (reply.find('{'), reply.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &reply[start..=end],
+        _ => return Err(Error::Other("The model's answer about the removed records was not JSON.".into())),
+    };
+    let answer: Answer = serde_json::from_str(json)
+        .map_err(|e| Error::Other(format!("The model's answer about the removed records could not be read: {e}")))?;
+    let common = answer.common.map(|c| clip(c.trim().trim_end_matches(['.', '?']), 80)).filter(|c| !c.is_empty());
+    let (Some(common), Some(description)) = (common, answer.description) else { return Ok(None) };
+    Ok(Some((common, read_description(&description)?)))
+}
+
+/// Take the removals nobody has asked about, when there are enough of them,
+/// and mark them asked so one removal is considered once. Newest first.
+async fn take_removals(pool: &PgPool, project_id: &str) -> Result<Vec<String>> {
+    let rows = sqlx::query(
+        "UPDATE app_project_removals SET asked_at = now() \
+         WHERE project_id = $1 AND asked_at IS NULL \
+           AND (SELECT count(*) FROM app_project_removals WHERE project_id = $1 AND asked_at IS NULL) >= $2 \
+         RETURNING url, created_at",
+    )
+    .bind(project_id)
+    .bind(REMOVALS_TO_ASK)
+    .fetch_all(pool)
+    .await?;
+    let mut taken = Vec::with_capacity(rows.len());
+    for r in rows {
+        taken.push((r.try_get::<DateTime<Utc>, _>("created_at")?, r.try_get::<String, _>("url")?));
+    }
+    taken.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(taken.into_iter().map(|(_, url)| url).collect())
+}
+
+/// Give removals back, so a later removal considers them again.
+async fn give_back_removals(pool: &PgPool, project_id: &str, urls: &[String]) -> Result<()> {
+    sqlx::query("UPDATE app_project_removals SET asked_at = NULL WHERE project_id = $1 AND url = ANY($2)")
+        .bind(project_id)
+        .bind(urls)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Store the question: a `description` suggestion that rests on the removed
+/// records. Returns its id, or None when the gate in
+/// `suggestions::propose` turned it away. `retry` says whether the removals
+/// should be considered again later.
+async fn propose_narrowing(
+    pool: &PgPool,
+    project: &Project,
+    removed: &[String],
+    common: &str,
+    description: String,
+) -> Result<(Option<String>, bool)> {
+    use crate::api::suggestions::{self, Kind, NewSuggestion, Payload, Proposed, Refused};
+    let new = NewSuggestion {
+        kind: Kind::Description,
+        project_id: Some(project.id.clone()),
+        sentence: format!("You took a few records out of {}. Stop adding {common}?", project.name.trim()),
+        evidence: suggestions::resolve_evidence(pool, removed).await,
+        payload: Payload {
+            title: Some(common.to_string()),
+            description: Some(description),
+            was: project.instructions.clone(),
+            ..Default::default()
+        },
+        until: None,
+    };
+    Ok(match suggestions::propose(pool, new).await? {
+        Proposed::Made(id) => (Some(id), false),
+        // The project had its one suggestion today: ask after a later removal.
+        Proposed::Refused(Refused::DailyLimit) => (None, true),
+        Proposed::Refused(_) => (None, false),
+    })
+}
+
+/// After the person takes a record your server added out of a project: when
+/// they have taken out [`REMOVALS_TO_ASK`] or more since your server last
+/// considered it, ask the Lite slot whether those records have something in
+/// common, and if they do, ask once in the Inbox whether to stop adding
+/// records like them. Accepting writes the description the model proposed
+/// (`api::suggestions`). Your server never rewrites a description by itself.
+/// Returns the suggestion's id when one was made.
+pub async fn ask_about_removals(pool: &PgPool, project_id: &str) -> Result<Option<String>> {
+    let project = projects::get_project(pool, project_id).await?.project;
+    let description = project.instructions.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let (Some(description), true, None) = (description, project.is_adding_automatic, project.archived_at.as_ref()) else {
+        return Ok(None);
+    };
+    let removed = take_removals(pool, project_id).await?;
+    if removed.is_empty() {
+        return Ok(None);
+    }
+    let shown: Vec<String> = removed.iter().take(REMOVALS_SHOWN).cloned().collect();
+    let asked = async {
+        let brief = Brief { name: project.name.clone(), goal: project.goal.clone(), description: description.to_string() };
+        let prompt = narrow_prompt(&brief, &chosen(pool, &shown).await?);
+        let reply = system_completion(pool, ModelSlot::Lite, DESCRIPTION_FEATURE, NARROW_SYSTEM, &prompt, Thinking::Off, 0.2).await?;
+        match read_narrowing(&reply)? {
+            Some((common, rewritten)) => propose_narrowing(pool, &project, &shown, &common, rewritten).await,
+            None => Ok((None, false)),
+        }
+    }
+    .await;
+    match asked {
+        Ok((made, false)) => Ok(made),
+        Ok((made, true)) => {
+            give_back_removals(pool, project_id, &removed).await?;
+            Ok(made)
+        }
+        // The call failed: the removals are considered again after the next one.
+        Err(e) => {
+            give_back_removals(pool, project_id, &removed).await?;
+            Err(e)
+        }
+    }
+}
+
+/// [`ask_about_removals`] off the request that removed the record.
+pub fn ask_about_removals_in_background(pool: PgPool, project_id: String) {
+    tokio::spawn(async move {
+        match ask_about_removals(&pool, &project_id).await {
+            Ok(Some(id)) => tracing::info!(project = %project_id, suggestion = %id, "smart folder: asked about removed records"),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(project = %project_id, error = %e, "smart folder: could not ask about removed records"),
+        }
+    });
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
@@ -1654,5 +1841,111 @@ mod tests {
             filed,
             vec![(kitchen.id.clone(), "/record/calendar_event/ev_tile".to_string(), "model".to_string(), Some("A visit for the kitchen tile".to_string()))]
         );
+    }
+
+    #[test]
+    fn a_narrowing_is_read_or_there_is_no_pattern() {
+        let reply = "{\"common\":\"receipts from the hardware store.\",\"description\":\"Redoing your kitchen with Nick.\\nLeave out hardware store receipts.\"}";
+        assert_eq!(
+            read_narrowing(reply).unwrap(),
+            Some(("receipts from the hardware store".to_string(), "Redoing your kitchen with Nick. Leave out hardware store receipts.".to_string()))
+        );
+        assert_eq!(read_narrowing("{\"common\":null}").unwrap(), None);
+        assert_eq!(read_narrowing("{\"common\":\"  \",\"description\":\"x\"}").unwrap(), None, "a blank phrase is no pattern");
+        assert_eq!(read_narrowing("{\"common\":\"receipts\"}").unwrap(), None, "nothing to write is nothing to ask");
+        assert!(read_narrowing("They look unrelated.").is_err());
+
+        let brief = Brief { name: "Kitchen remodel".into(), goal: None, description: "Redoing your kitchen with Nick.".into() };
+        let removed = [Example {
+            url: "/record/financial_transaction/tx_1".into(),
+            title: "Elm Street Hardware".into(),
+            kind: "financial_transaction".into(),
+            occurred_at: None,
+            why: None,
+        }];
+        assert_eq!(
+            narrow_prompt(&brief, &removed),
+            "Name: Kitchen remodel\nDescription: Redoing your kitchen with Nick.\n\nRecords they took out:\n- Transaction: Elm Street Hardware\n"
+        );
+    }
+
+    /// Removals are considered three at a time and each once. A setup marks
+    /// the ones before it considered. The question is a suggestion that rests
+    /// on the removed records; accepting writes the description, and it is
+    /// withdrawn when you change the description yourself.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_few_removals_make_one_question_and_accepting_writes_the_description(pool: PgPool) {
+        use crate::api::suggestions;
+        let made = CreateProjectRequest {
+            goal: Some("Finish the kitchen by March".into()),
+            description: Some("Redoing your kitchen with Nick.".into()),
+            ..named("Kitchen remodel")
+        };
+        let p = create_project(&pool, made).await.unwrap();
+        let receipts: Vec<String> = (1..=3).map(|n| format!("/record/financial_transaction/tx_{n}")).collect();
+        for (n, url) in receipts.iter().enumerate() {
+            assert!(projects::file_by_model(&pool, &p.id, url, "A purchase").await.unwrap());
+            projects::remove_project_item(&pool, &p.id, url).await.unwrap();
+            if n < 2 {
+                assert!(take_removals(&pool, &p.id).await.unwrap().is_empty(), "fewer than three is not considered");
+            }
+        }
+        let taken = take_removals(&pool, &p.id).await.unwrap();
+        assert_eq!(taken.len(), 3);
+        assert!(take_removals(&pool, &p.id).await.unwrap().is_empty(), "a removal is considered once");
+        give_back_removals(&pool, &p.id, &taken).await.unwrap();
+        assert_eq!(take_removals(&pool, &p.id).await.unwrap().len(), 3, "given back after a failed call");
+
+        // The gate needs a record the question rests on, so one removed
+        // record is a real row here.
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('ev_store', 'Hardware store run', now(), now(), 'ev_store', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let project = projects::get_project(&pool, &p.id).await.unwrap().project;
+        let removed = vec!["/record/calendar_event/ev_store".to_string()];
+        let rewritten = "Redoing your kitchen with Nick. Leave out hardware store runs.".to_string();
+        let (made, retry) = propose_narrowing(&pool, &project, &removed, "hardware store runs", rewritten.clone()).await.unwrap();
+        let id = made.expect("a question in the Inbox");
+        assert!(!retry);
+        let open = suggestions::list_open(&pool).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].kind, "description");
+        assert_eq!(open[0].sentence, "You took a few records out of Kitchen remodel. Stop adding hardware store runs?");
+        assert_eq!(open[0].evidence.0[0].route, "/record/calendar_event/ev_store");
+        let (again, _) = propose_narrowing(&pool, &project, &removed, "Hardware store runs.", rewritten.clone()).await.unwrap();
+        assert!(again.is_none(), "the same pattern is asked about once");
+
+        suggestions::accept(&pool, &id).await.unwrap();
+        let after = projects::get_project(&pool, &p.id).await.unwrap().project;
+        assert_eq!(after.instructions.as_deref(), Some(rewritten.as_str()), "accepting writes the description");
+
+        // A second question, then you edit the description yourself: it is withdrawn.
+        sqlx::query("UPDATE app_suggestions SET created_at = created_at - interval '2 days'").execute(&pool).await.unwrap();
+        let (second, _) = propose_narrowing(&pool, &after, &removed, "site visits", "Only the cabinets.".into()).await.unwrap();
+        assert!(second.is_some());
+        assert_eq!(suggestions::withdraw_settled(&pool).await.unwrap(), 0, "the description has not changed");
+        let edit = UpdateProjectRequest { instructions: Some(Some("Cabinets and tile only.".into())), ..Default::default() };
+        update_project(&pool, &p.id, edit).await.unwrap();
+        assert_eq!(suggestions::withdraw_settled(&pool).await.unwrap(), 1);
+        let reason: String = sqlx::query_scalar("SELECT withdrawn_reason FROM app_suggestions WHERE status = 'withdrawn'").fetch_one(&pool).await.unwrap();
+        assert_eq!(reason, "You changed the description yourself.");
+
+        // Setting Smart folder up again answers for every removal so far.
+        for n in 4..=6 {
+            let url = format!("/record/financial_transaction/tx_{n}");
+            projects::file_by_model(&pool, &p.id, &url, "A purchase").await.unwrap();
+            projects::remove_project_item(&pool, &p.id, &url).await.unwrap();
+        }
+        start(&pool, &p.id, starting(None, Back::Today)).await.unwrap();
+        assert!(take_removals(&pool, &p.id).await.unwrap().is_empty(), "a setup settles the removals before it");
+
+        // With Smart folder off there is nothing to ask.
+        let off = UpdateProjectRequest { is_adding_automatic: Some(false), is_tracking: Some(false), ..Default::default() };
+        update_project(&pool, &p.id, off).await.unwrap();
+        assert_eq!(ask_about_removals(&pool, &p.id).await.unwrap(), None);
     }
 }

@@ -84,6 +84,7 @@ class SuggestionsStore {
 const DONE: Record<Suggestion['kind'], string> = {
 	task: 'Task added',
 	who: 'Saved',
+	description: 'Description updated',
 };
 
 export const suggestionsStore = new SuggestionsStore();

@@ -5,7 +5,11 @@
 //! A task suggestion (`task`) adds a task when you accept it. A question
 //! about a name (`who`) is answered with a choice instead ([`answer`]): who a
 //! first name several people share means in conversations with one person.
-//! "Not now" sets either aside. Nothing here changes your data until you
+//! A suggestion to update a project's description (`description`) writes the
+//! description your server proposed when you accept it: it is made when you
+//! take several records your server added out of a project and they have
+//! something in common (`crate::api::smart_folder::ask_about_removals`).
+//! "Not now" sets any of them aside. Nothing here changes your data until you
 //! accept or answer.
 //!
 //! Your server never suggests adding a record to a project, since Smart
@@ -67,6 +71,7 @@ pub const MAX_EVIDENCE: usize = 4;
 pub enum Kind {
     Task,
     Who,
+    Description,
 }
 
 impl Kind {
@@ -74,6 +79,7 @@ impl Kind {
         match self {
             Kind::Task => "task",
             Kind::Who => "who",
+            Kind::Description => "description",
         }
     }
 
@@ -81,6 +87,7 @@ impl Kind {
         match s.trim() {
             "task" => Some(Kind::Task),
             "who" => Some(Kind::Who),
+            "description" => Some(Kind::Description),
             _ => None,
         }
     }
@@ -186,6 +193,15 @@ pub struct Payload {
     /// For `who`: the people who have that first name, each with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<WhoOption>,
+    /// For `description`: the description accepting writes. `title` says what
+    /// the records you removed have in common.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// For `description`: the project's description when this was suggested.
+    /// Once the project's differs, you changed it yourself and the
+    /// suggestion is withdrawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 /// One person a `who` question offers: their name and their strongest tie
@@ -336,6 +352,15 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             (Some(word), Some(with)) if !word.trim().is_empty() && new.payload.options.len() >= 2 => format!("{word} {with}"),
             _ => return Ok(Proposed::Refused(Refused::MissingTitle)),
         },
+        // One suggestion for each thing removed records have in common. It
+        // needs a project and the description to write.
+        Kind::Description => {
+            let filled = |s: &Option<String>| s.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+            match (filled(&new.payload.title), filled(&new.payload.description), new.project_id.as_deref()) {
+                (Some(common), Some(_), Some(project)) if !project.trim().is_empty() => common,
+                _ => return Ok(Proposed::Refused(Refused::MissingTitle)),
+            }
+        }
     };
     let project_id = new.project_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if let Some(project_id) = project_id {
@@ -407,7 +432,7 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
                 return Ok(Proposed::Refused(Refused::Repeat));
             }
         }
-        Kind::Who => {}
+        Kind::Who | Kind::Description => {}
     }
 
     let evidence: Vec<Evidence> = new.evidence.into_iter().take(MAX_EVIDENCE).collect();
@@ -598,6 +623,19 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
         }
         // `accept` turns a question away before it gets here; it is answered.
         Kind::Who => Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into())),
+        Kind::Description => {
+            let description =
+                s.payload.description.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no description".into()))?;
+            let written = sqlx::query("UPDATE app_projects SET instructions = $2 WHERE id = $1 AND deleted_at IS NULL")
+                .bind(&s.project_id)
+                .bind(description.trim())
+                .execute(pool)
+                .await?;
+            if written.rows_affected() == 0 {
+                return Err(Error::NotFound("That project is gone.".into()));
+            }
+            Ok(None)
+        }
     }
 }
 
@@ -627,6 +665,8 @@ struct OpenRow {
     /// Its project is archived. False when it has no project or the project is gone.
     project_archived: bool,
     project_gone: bool,
+    /// Its project's description now.
+    project_description: Option<String>,
 }
 
 /// Why an open suggestion no longer applies, in one sentence to you, or
@@ -647,6 +687,12 @@ fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bo
             }
         }
         Some(Kind::Who) if known => return Some("Your server already knows who that is."),
+        Some(Kind::Description) => {
+            let trimmed = |s: &Option<String>| s.as_deref().map(str::trim).unwrap_or_default().to_string();
+            if trimmed(&s.project_description) != trimmed(&s.payload.was) {
+                return Some("You changed the description yourself.");
+            }
+        }
         _ => {}
     }
     if s.until.is_some_and(|u| u <= now) {
@@ -664,7 +710,8 @@ pub async fn withdraw_settled_at(pool: &PgPool, now: DateTime<Utc>) -> Result<u6
     let open: Vec<OpenRow> = sqlx::query_as(
         "SELECT s.id, s.kind, s.payload, s.until, s.created_at,
                 (t.deleted_at IS NULL AND t.archived_at IS NOT NULL) AS project_archived,
-                (s.project_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS project_gone
+                (s.project_id IS NOT NULL AND (t.id IS NULL OR t.deleted_at IS NOT NULL)) AS project_gone,
+                t.instructions AS project_description
            FROM app_suggestions s
            LEFT JOIN app_projects t ON t.id = s.project_id
           WHERE s.status = 'open'",

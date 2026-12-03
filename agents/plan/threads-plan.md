@@ -268,7 +268,12 @@ line and a Tasks door, all of which are gone.
   single records that arrive (`file_new_records`): it shows the Lite slot
   the projects with Smart folder on and the records indexed since its last
   run, 25 to a call, and adds each to the projects it is clearly about.
-  The Inbox does not yet ask after several similar removals.
+  When the person has taken three or more of the records it added out of a
+  project, `ask_about_removals` asks the Lite slot whether they have
+  something in common, and if they do, puts one `description` suggestion
+  in the Inbox (migration 0161, API 20): "You took a few records out of
+  Kitchen remodel. Stop adding transactions from Elm Street Hardware?"
+  Accepting writes the description the model proposed.
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
   is on screen in six places, and the new-thread dialog says "Not under a
   thing".

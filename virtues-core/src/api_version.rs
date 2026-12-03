@@ -41,7 +41,8 @@
 //! | 17 | the sidebar's dots: a project summary carries `has_unseen`, `POST /api/projects/:id/seen` marks a project seen, and `GET /api/inbox/seen` reads (null before the first look) and `PUT` replaces the keys of the Inbox items seen at the last look |
 //! | 18 | `POST /api/dictation/token` answers `{ token, url, model, sample_rate }` for one live dictation session in the composer, or `{ error }` with a sentence to show; a UI on a server below 18 has no dictation in a browser tab |
 //! | 19 | Smart folder is set up in a short exchange: `POST /api/projects/description-draft` answers `{ text }` from a name, goal and main link and stores nothing; `POST /api/projects/:id/smart-folder/preview` answers the description, the records that would be added (`add`) and the ones your server is not sure of (`unsure`), a rough `count`, `starts_on` and how far back it proposes, and adds nothing; `POST /api/projects/:id/smart-folder/start` saves the description, turns Smart folder on and looks back in the background; a project carries `look_back`, `look_back_asked_at` and `looked_back_at`; `POST /api/projects` reads `description`, and a project made without one gets a drafted one shortly after; `PUT /api/projects/:id` refuses `is_adding_automatic: true` for a project with no goal that was never set up |
-pub const API_VERSION: u32 = 19;
+//! | 20 | a suggestion may be of kind `description`: a new description for a project, offered after you took a few similar records out of it; its payload carries `description` (what accepting writes) and `title` (what the records have in common), and `POST /api/suggestions/:id/accept` writes it; a UI that does not know the kind labels its answer as adding a task |
+pub const API_VERSION: u32 = 20;
 
 #[cfg(test)]
 mod tests {
