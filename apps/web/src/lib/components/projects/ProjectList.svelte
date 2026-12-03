@@ -96,6 +96,8 @@
 
 	interface Row {
 		url: string;
+		/** Where it opens. A recorded conversation opens on its day's page, since it has no page of its own. */
+		open: string;
 		title: string;
 		kind: string;
 		group: string;
@@ -179,6 +181,7 @@
 				const [kind, group] = kindOf(i.url);
 				return {
 					url: i.url,
+					open: i.open_url ?? i.url,
 					title: chat ? chat.title || 'Untitled chat' : memberName(i),
 					kind,
 					group,
@@ -196,6 +199,7 @@
 			.filter((c) => !listed.has(`/chat/${c.id}`))
 			.map((c): Row => ({
 				url: `/chat/${c.id}`,
+				open: `/chat/${c.id}`,
 				title: c.title || 'Untitled chat',
 				kind: 'Chat',
 				group: 'Chats',
@@ -377,7 +381,7 @@
 	function menu(r: Row, e: MouseEvent) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [
-			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.url) },
+			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.open) },
 			{ id: 'peek', label: 'Peek', icon: 'mynaui:eye', action: () => (peeking = r.url) },
 		];
 		if (r.url.startsWith('/page/') && !readonly) {
@@ -576,7 +580,7 @@
 				focusRow(back);
 			} else if (e.key === 'Enter') {
 				e.preventDefault();
-				const url = peeking;
+				const url = peekRow?.open ?? peeking;
 				peeking = null;
 				onOpen(url);
 			} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -711,7 +715,7 @@
 						ondrop={onDrop}
 						onmouseenter={() => (hovered = r.url)}
 						onmouseleave={() => (hovered = null)}
-						onclick={() => onOpen(r.url)}
+						onclick={() => onOpen(r.open)}
 						oncontextmenu={(e) => menu(r, e)}
 						onkeydown={(e) => rowKey(e, r, shown)}
 						onkeyup={rowKeyUp}
@@ -806,7 +810,7 @@
 		ondrop={onDrop}
 		onmouseenter={() => (hovered = r.url)}
 		onmouseleave={() => (hovered = null)}
-		onclick={() => onOpen(r.url)}
+		onclick={() => onOpen(r.open)}
 		oncontextmenu={(e) => menu(r, e)}
 		onkeydown={(e) => rowKey(e, r, peers)}
 		onkeyup={rowKeyUp}
@@ -851,7 +855,7 @@
 			ondragend={endDrag}
 			onmouseenter={() => (hovered = r.url)}
 			onmouseleave={() => (hovered = null)}
-			onclick={() => onOpen(r.url)}
+			onclick={() => onOpen(r.open)}
 			oncontextmenu={(e) => menu(r, e)}
 			onkeydown={(e) => rowKey(e, r, peers)}
 			onkeyup={rowKeyUp}
@@ -884,7 +888,7 @@
 					type="button"
 					class="open"
 					onclick={() => {
-						const url = peekRow.url;
+						const url = peekRow.open;
 						peeking = null;
 						onOpen(url);
 					}}>Open</button
