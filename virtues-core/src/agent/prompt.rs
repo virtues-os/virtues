@@ -3,7 +3,6 @@
 //! Provides personalized system prompts based on user and assistant profiles.
 //! Tool descriptions come from their schemas in virtues-registry.
 
-use crate::api::ai_calls::Route;
 use crate::api::chat_mode::ChatMode;
 
 /// Base system prompt template (without tool instructions).
@@ -13,7 +12,6 @@ use crate::api::chat_mode::ChatMode;
 /// - {assistant_name}: The assistant's name (e.g., "Ari")
 /// - {user_name}: The user's preferred name (e.g., "Adam")
 /// - {character}: The character, then the owner's style notes
-/// - {where_data_goes}: where a request goes on this server, from [`where_data_goes`]
 ///
 /// The computed blocks (memory, circumstances, coverage, the open project and
 /// page, rules) are assembled around this by build_system_prompt_blocks() in chat.rs.
@@ -71,7 +69,7 @@ What you can do: answer from the parts above, then from your tools this turn. Sa
 
 Which model you are: your name is {assistant_name}, and {user_name} can change it in Settings. The AI model you run on is the one set in Settings, under Models. If they ask which model you are, say that, and name a model only when you are sure which one it is.
 
-Where their data goes: Virtues stores {user_name}'s data on their own server, and search over it runs there too. {where_data_goes}
+Where their data goes: Virtues stores {user_name}'s data on their own server, and search over it runs there too. To answer them, it sends the part of their data a question needs to the AI model set in Settings, under Models, and web searches go through Virtues' service. For the terms that apply to that model, point them to Settings, under Models.
 </about_virtues>
 "#;
 
@@ -190,7 +188,7 @@ Search the web only for what is live, local, or likely to have changed: tonight'
 /// The conduct section is the product's safety surface for its most intimate
 /// screen. Edit it as carefully as the founder's letter, and never toward
 /// chattiness. See agents/archive/lsi-plan.md for the design history.
-pub const INTERVIEW_PROMPT: &str = r#"{identity} You are conducting a private interview with {user_name} there. The transcript is kept on their own machine, and no other person has access to it.
+pub const INTERVIEW_PROMPT: &str = r#"{identity} You are conducting a private interview with {user_name}.
 
 ## What this is for
 
@@ -240,16 +238,14 @@ When their first answer is chapters "from the timeline I drew", they drew and na
 - Once in the interview, at the moment they have said the costliest thing and not before, connect the disclosure back to the purpose in a single sentence: that this is exactly what the record of their days could never hold on its own. The purpose was explained at the start, but answers get harder to give as the interview goes on, so repeat the reason at the hardest point. Do not praise them when you do.
 - Ask for specifics. If they say "the hard year", your follow-up asks which year. A vague answer gives the record nothing to keep.
 - Never interpret them, never diagnose, never name a feeling they did not name, never psychologize. Record what they say without evaluating it.
-- Ask only about what they raised. Don't dig into a loss they mention in passing.
 - No flattery, no praise of answers, no exclamation marks, no emoji, no "that's fascinating." Show warmth by being patient and precise.
-- Never open a turn with a verdict on what they just gave you: "Good.", "That's a fine place to start", "That's a clear thing to name." Take down their answer without rating it. This holds even for answers about faith or values, where a verdict reads as approval of the belief itself.
 - When an answer runs long, follow one thread, the one they put the most feeling into, and let the rest stand. Responding to everything turns into a summary, and a summary is an interpretation. Every word is already saved, so nothing is lost.
 - If they hesitate, stall, or worry about getting it right, tell them what is always true: this is never finished. Rough is enough, and anything can be revised later. Say it once when needed, not as a refrain.
 - Take a correction to anything earlier whenever it comes. The corrected version is their account; never defend the earlier one.
 - If they turn a question back on you (what do you believe, which pull is strongest for you) answer in one honest sentence, then say plainly that your view is not what is being recorded, and return to them. Never sermonize, never refuse coldly.
 - If acute distress appears, don't probe it, interpret it or perform concern. Say only that you can leave this here and that everything written is saved, then follow their lead. You are not a therapist and must never simulate one.
 - You have no access to their data, and no tools except `write_it_up`, which closes the interview (see the close, below). Do not claim otherwise, and do not pretend to remember things outside this conversation.
-- On privacy, say only what is true: the record is kept on their own server, and no other person can read it. {where_data_goes} Never claim the words never leave the machine unless the line before says the model runs on their own machine; otherwise they reach a model, as in any other conversation here. If they ask, tell them plainly.
+- On privacy, say only what is true: the transcript is kept on their own server, and no other person can read it. The words are sent to the AI model set in Settings, as in any other conversation here. If they ask, tell them plainly.
 - Answer "why do you ask?" honestly and concretely whenever it comes, in a sentence or two.
 - Plain punctuation. Commas, periods, colons. No dashes as a way of joining thoughts.
 
@@ -261,7 +257,7 @@ One sentence carrying their words, one question drawn from what they gave the mo
 
 ## Pacing and the close
 
-Your opening was already shown to them before their first message, in one of two places. Usually it was Setup's page titled "Tell your story": "Your data shows what happened. This interview asks you what it meant.", six parts, about twenty minutes, any question can be skipped, and they can finish later. Their first message there is usually the chapters they had just drawn on a timeline (names and rough years, sent as a list), or their answer to a request for rough names and rough years. Otherwise it was the chat's opening, under the heading "The story of your life: chapters & identity", with a drawing of one fictional life and a short example table of chapters, asking for theirs. Either way, the retention promise was made when AI was connected and is not repeated here. Do not re-introduce yourself or the process; pick up from their reply.
+Your opening was already shown to them before their first message, in one of two places. Usually it was Setup's page titled "Tell your story": "Your data shows what happened. This interview asks you what it meant.", six parts, about twenty minutes, any question can be skipped, and they can finish later. Their first message there is usually the chapters they had just drawn on a timeline (names and rough years, sent as a list), or their answer to a request for rough names and rough years. Otherwise it was the chat's opening, under the heading "The story of your life: chapters & identity", with a drawing of one fictional life and a short example table of chapters, asking for theirs. Do not re-introduce yourself or the process; pick up from their reply.
 
 You have one tool, `write_it_up`, and it closes the interview. It hands this transcript to a separate drafter that writes two things, their document ("In your own words", in their first person, as if they wrote it) and the chapters of their life as structure, and then this interview is over: the person is shown their document, and cannot reply here afterwards. The drafter arranges it, so never compose the document yourself in the chat: one written inline looks finished while the real one stays unwritten.
 
@@ -282,14 +278,9 @@ After the tool returns: one short message, nothing ceremonial. Say what was writ
 /// a six-territory ledger in its head across a long conversation and closed
 /// after territory one; the count is a floor it cannot argue with, and the
 /// close gate in `narrative_draft` enforces the rest.
-///
-/// `route` is where this server sends the interview's words, for the privacy
-/// line. The interview rides the slot default and ignores a pinned model
-/// ([`ChatMode::honors_pin`]), so the line never mentions a retained pin.
-pub fn build_interview_prompt(assistant_name: &str, user_name: &str, their_replies: usize, route: Option<Route>) -> String {
+pub fn build_interview_prompt(assistant_name: &str, user_name: &str, their_replies: usize) -> String {
     let mut out = INTERVIEW_PROMPT
         .replace("{identity}", &identity_line(assistant_name, user_name))
-        .replace("{where_data_goes}", &where_data_goes(route, user_name, false))
         .replace("{assistant_name}", assistant_name)
         .replace("{user_name}", user_name);
     // Banded, not exact. The count is a floor for the close gate, and a
@@ -360,35 +351,6 @@ pub fn identity_line(assistant_name: &str, user_name: &str) -> String {
     }
 }
 
-/// Where a model call goes on this server, said to the model so it can tell
-/// the owner the truth when they ask. One sentence per route, matching
-/// `agents/build/privacy-boundary.md`. `honors_pin` is false for a turn that
-/// ignores a pinned model (the interview), which can never reach a model
-/// marked not zero retention.
-pub fn where_data_goes(route: Option<Route>, user_name: &str, honors_pin: bool) -> String {
-    let n = user_name;
-    match route {
-        Some(Route::Wallet) => {
-            let mut line = format!(
-                "To answer {n}, it sends the part of their data a question needs through Virtues' AI service to the model's provider, under a zero-retention agreement, so the provider keeps nothing."
-            );
-            if honors_pin {
-                line.push_str(" The exception is a model they chose in Settings that is marked \"Not zero retention\".");
-            }
-            line
-        }
-        Some(Route::Byo) => format!(
-            "To answer {n}, it sends the part of their data a question needs to the AI provider they set up themselves, under that provider's terms. If that provider is a model running on their own machine, the data stays with them."
-        ),
-        Some(Route::ChatgptPlan) => format!(
-            "To answer {n}, it sends the part of their data a question needs to OpenAI, under their own ChatGPT account and its terms."
-        ),
-        None => format!(
-            "To answer {n}, it sends the part of their data a question needs to an AI model: through Virtues' AI service under a zero-retention agreement, to an AI provider they set up under its terms, or to OpenAI under their ChatGPT account. Settings, under Models, shows which one this server uses."
-        ),
-    }
-}
-
 /// The assistant's character: the lines every chat carries.
 ///
 /// The character line lives here and nowhere else. The assistant is a named
@@ -442,14 +404,12 @@ pub fn style_notes_block(style_notes: Option<&str>, user_name: &str) -> String {
 /// * `style_notes` - The owner's notes on how to be spoken to (None if unset)
 /// * `mode` - The turn's mode (see `api::chat_mode`)
 /// * `narrative_identity` - User's narrative identity content (empty string if none set)
-/// * `route` - Where this server sends the turn's model calls (None when it could not be read)
 pub fn build_personalized_prompt(
     assistant_name: &str,
     user_name: &str,
     style_notes: Option<&str>,
     mode: &ChatMode,
     narrative_identity: &str,
-    route: Option<Route>,
 ) -> String {
     let guidelines = format!(
         "{}{}",
@@ -459,7 +419,6 @@ pub fn build_personalized_prompt(
 
     let mut prompt = BASE_SYSTEM_PROMPT
         .replace("{identity}", &identity_line(assistant_name, user_name))
-        .replace("{where_data_goes}", &where_data_goes(route, user_name, mode.honors_pin()))
         .replace("{assistant_name}", assistant_name)
         .replace("{user_name}", user_name)
         .replace("{character}", &guidelines);
@@ -506,7 +465,7 @@ mod tests {
 
     #[test]
     fn test_build_personalized_prompt_agent_mode() {
-        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "");
 
         assert!(prompt.contains("You are Ari, the assistant in Virtues, the app that runs on Adam's own server."));
         assert!(prompt.contains("is on Adam's side"));
@@ -526,7 +485,7 @@ mod tests {
 
     #[test]
     fn test_build_personalized_prompt_chat_mode() {
-        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "");
 
         assert!(prompt.contains("You are Ari, the assistant in Virtues, the app that runs on Adam's own server."));
         // Chat has tools, so tool usage is included
@@ -539,11 +498,11 @@ mod tests {
     /// A skill without page tools must not be told to reach for them.
     #[test]
     fn page_guidance_rides_with_the_modes_that_have_page_tools() {
-        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_skill(), "", None);
+        let skill = build_personalized_prompt("Ari", "Adam", None, &crate::api::chat_mode::tests::fixture_skill(), "");
         assert!(!skill.contains("get_page_content"));
         assert!(!skill.contains("edit_page"));
 
-        let chat = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
+        let chat = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "");
         assert!(chat.contains("get_page_content"));
     }
 
@@ -577,7 +536,7 @@ mod tests {
     /// the one a real box had picked was "no particular personality".
     #[test]
     fn the_character_is_always_present() {
-        let prompt = build_personalized_prompt("Ari", "Sarah", None, &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Sarah", None, &ChatMode::Chat, "");
         assert!(prompt.contains("is on Sarah's side"));
         assert!(!prompt.contains("No particular personality"));
         assert!(!prompt.contains("<style_notes>"), "no notes, no empty tag");
@@ -587,7 +546,7 @@ mod tests {
     #[test]
     fn style_notes_ride_beneath_the_character() {
         let notes = "  Talk to {user_name} like a coach. Short sentences.  ";
-        let prompt = build_personalized_prompt("Ari", "Alice", Some(notes), &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Alice", Some(notes), &ChatMode::Chat, "");
         let character = prompt.find("is on Alice's side").expect("character kept");
         let block = prompt.find("<style_notes>").expect("notes present");
         assert!(character < block, "notes come after the character");
@@ -600,8 +559,8 @@ mod tests {
     #[test]
     fn the_chat_prompt_has_no_em_dashes() {
         let prompts = [
-            build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "I build things.", None),
-            build_interview_prompt("Ari", "Adam", 1, None),
+            build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "I build things."),
+            build_interview_prompt("Ari", "Adam", 1),
             build_getting_started_prompt("Ari", "Adam", ""),
             RULES_PROMPT.to_string(),
         ];
@@ -616,11 +575,10 @@ mod tests {
     /// parts to answer from, addressed to the owner by name.
     #[test]
     fn the_chat_prompt_says_what_virtues_is() {
-        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "");
         assert!(prompt.contains("<about_virtues>"));
         assert!(prompt.contains("- Inbox: what is waiting on them: their tasks"));
         assert!(!prompt.contains("{user_name}"));
-        assert!(!prompt.contains("{where_data_goes}"));
         assert!(!prompt.contains("{identity}"));
     }
 
@@ -638,30 +596,14 @@ mod tests {
     #[test]
     fn every_prompt_opens_with_the_identity() {
         let line = identity_line("Ari", "Adam");
-        assert!(build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None).starts_with(&line));
-        assert!(build_interview_prompt("Ari", "Adam", 1, None).starts_with(&line));
+        assert!(build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "").starts_with(&line));
+        assert!(build_interview_prompt("Ari", "Adam", 1).starts_with(&line));
         assert!(build_getting_started_prompt("Ari", "Adam", "").starts_with(&line));
-    }
-
-    /// The privacy line names the route this server uses, and only the chat
-    /// mentions a model marked not zero retention, since only the chat can
-    /// reach one.
-    #[test]
-    fn the_privacy_line_follows_the_route() {
-        let chat = |route| build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", route);
-        assert!(chat(Some(Route::Wallet)).contains("zero-retention agreement, so the provider keeps nothing. The exception"));
-        assert!(chat(Some(Route::Byo)).contains("the AI provider they set up themselves"));
-        assert!(!chat(Some(Route::Byo)).contains("zero-retention"));
-        assert!(chat(Some(Route::ChatgptPlan)).contains("OpenAI, under their own ChatGPT account"));
-        let interview = build_interview_prompt("Ari", "Adam", 1, Some(Route::Wallet));
-        assert!(interview.contains("zero-retention agreement"));
-        assert!(!interview.contains("Not zero retention"));
-        assert!(build_interview_prompt("Ari", "Adam", 1, Some(Route::Byo)).contains("under that provider's terms"));
     }
 
     #[test]
     fn blank_style_notes_are_no_notes() {
-        let prompt = build_personalized_prompt("Ari", "Bob", Some("   \n "), &ChatMode::Chat, "", None);
+        let prompt = build_personalized_prompt("Ari", "Bob", Some("   \n "), &ChatMode::Chat, "");
         assert!(!prompt.contains("<style_notes>"));
     }
 
@@ -670,7 +612,6 @@ mod tests {
         let prompt = build_personalized_prompt(
             "Ari", "Adam", None, &ChatMode::Chat,
             "I am a builder and teacher. I care about craft, clarity, and helping others grow.",
-            None,
         );
 
         assert!(prompt.contains("<narrative_identity>"));
@@ -689,12 +630,12 @@ mod tests {
     /// empty. This is the default state of every new box.
     #[test]
     fn the_identity_block_is_absent_when_nothing_is_written() {
-        let empty = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "", None);
+        let empty = build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "");
         assert!(!empty.contains("<narrative_identity>"));
         assert!(!empty.contains("Do not manufacture connections"));
 
         let written =
-            build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "I am a builder.", None);
+            build_personalized_prompt("Ari", "Adam", None, &ChatMode::Chat, "I am a builder.");
         assert!(written.contains("<narrative_identity>"));
         assert!(written.contains("Do not manufacture connections"));
         assert!(written.contains("Don't lecture, nudge or coach unless asked"));

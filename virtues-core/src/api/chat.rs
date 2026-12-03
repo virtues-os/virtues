@@ -956,7 +956,7 @@ async fn build_system_prompt(
     let assistant_name = get_assistant_name(pool)
         .await
         .unwrap_or_else(|_| crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME.to_string());
-    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "there".to_string());
+    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "the user".to_string());
 
     // The narrative interview is a different room entirely: no tools, no
     // persona, no data context, no narrative-identity injection (the document
@@ -970,11 +970,10 @@ async fn build_system_prompt(
                 tracing::warn!(error = %e, "interview reply count unavailable; prompt says 0");
                 0
             });
-        let route = prompt_route(pool, mode).await;
         // Whole-prompt stable: it changes only when the reply count does.
         return SystemPrompt::whole(
             "interview",
-            crate::agent::prompt::build_interview_prompt(&assistant_name, &user_name, their_replies, route),
+            crate::agent::prompt::build_interview_prompt(&assistant_name, &user_name, their_replies),
         );
     }
 
@@ -1244,18 +1243,6 @@ fn preview_text(message: &serde_json::Value) -> String {
     out.trim().to_string()
 }
 
-/// Where this turn's model calls go, for the prompt's privacy line. A failed
-/// read is logged and the prompt names every route instead of guessing one.
-async fn prompt_route(pool: &PgPool, mode: &ChatMode) -> Option<crate::api::ai_calls::Route> {
-    match crate::api::chatgpt_plan::route_for_checked(pool, Some(mode.slot())).await {
-        Ok(route) => Some(route),
-        Err(e) => {
-            tracing::warn!(error = %e, "AI route unavailable; the prompt names every route");
-            None
-        }
-    }
-}
-
 /// The registry: every prompt section as a named block, rendered in list
 /// order by `prompt_blocks::assemble`. The order is the prompt's order, so a
 /// section moves by moving it in this list.
@@ -1302,14 +1289,12 @@ async fn build_system_prompt_blocks(
                         String::new()
                     }
                 };
-                let route = prompt_route(pool, mode).await;
                 let head = build_personalized_prompt(
                     assistant_name,
                     user_name,
                     style_notes.as_deref(),
                     mode,
                     &narrative_identity,
-                    route,
                 );
                 Some(format!("{head}{units}"))
             }),
@@ -1387,9 +1372,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "active_context", author: Author::Ui, mood: Mood::Declarative, rung: 45, cadence: Cadence::PerTurn },
             body: Box::pin(async move { build_active_page_block(active_page) }),
         },
-        // The enforceable half — LAST, nearest the conversation (moved
-        // 2026-08-28; RULES_PROMPT's own placement note predicted exactly
-        // this lever). Constraint adherence tracks recency, and rules are
+        // The enforceable half, LAST, nearest the conversation. Constraint adherence tracks recency, and rules are
         // the one block that must hold at 1-in-1000. Sitting after the
         // volatile tail also means they are never cached and never bust
         // anything — a few hundred deliberately re-sent tokens. Absent
