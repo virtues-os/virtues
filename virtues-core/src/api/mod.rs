@@ -15,6 +15,7 @@ pub mod auth;
 pub mod billing_state;
 pub mod box_status;
 pub mod devices;
+pub mod dictation;
 pub mod vendor_api;
 pub mod pair;
 pub mod passwords;

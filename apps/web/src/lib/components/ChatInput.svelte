@@ -427,8 +427,9 @@
 	// The Mac app's mic: Apple's dictation, into this field, on a Mac shell
 	// new enough to start it. The phone app has its own mic below.
 	let showMic = $state(false);
-	// A browser tab's mic: the browser's own speech recognition, where it
-	// has one. It runs as a session, like the phone's.
+	// A browser tab's mic: the tab records and streams to live transcription
+	// (`$lib/dictation/browser`), where the browser can record. It runs as a
+	// session, like the phone's.
 	let browserMic = $state(false);
 	// On a computer the last button is the mic while the field is empty, and
 	// becomes send once there is something to send. It is one button, so the

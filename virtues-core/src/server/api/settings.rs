@@ -84,6 +84,9 @@ pub fn routes() -> Router<AppState> {
             "/api/places/details",
             get(places_details_handler),
         )
+        // The composer's mic: a single-use token for one live dictation
+        // session (api/dictation.rs).
+        .route("/api/dictation/token", post(crate::api::dictation::token_handler))
         // Assistant Profile API
         .route(
             "/api/assistant-profile",

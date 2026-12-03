@@ -1,28 +1,22 @@
 /**
- * Whether a browser tab can dictate, and the browser's recognizer. Kept apart
- * from `browser.ts` so the composer can ask before first paint and load the
- * listening code only when the mic is pressed.
+ * Whether a browser tab can dictate. Kept apart from `browser.ts` so the
+ * composer can ask before first paint and load the listening code only when
+ * the mic is pressed.
  */
 
 import { isTauri } from '$lib/utils/platform';
 
-/** The part of the Web Speech API used here. TypeScript's DOM types leave it out. */
-export interface Recognition extends EventTarget {
-	continuous: boolean;
-	interimResults: boolean;
-	lang: string;
-	start(): void;
-	stop(): void;
-	abort(): void;
-}
-
-export function recognizer(): (new () => Recognition) | null {
-	if (typeof window === 'undefined' || isTauri) return null;
-	const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
-	return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-/** Whether this browser tab can dictate. Firefox, for one, cannot. */
+/**
+ * Whether this browser tab can dictate: it can record the microphone, which
+ * a browser allows only on a page loaded over HTTPS or from this computer,
+ * and it can run the audio code that reads the samples.
+ */
 export function canDictateInBrowser(): boolean {
-	return recognizer() !== null;
+	if (typeof window === 'undefined' || isTauri) return false;
+	return (
+		window.isSecureContext &&
+		typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+		typeof AudioWorkletNode === 'function' &&
+		typeof WebSocket === 'function'
+	);
 }

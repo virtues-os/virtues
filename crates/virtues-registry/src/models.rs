@@ -1,4 +1,4 @@
-//! Model slots — the five decisions we make on the user's behalf.
+//! Model slots — the six decisions we make on the user's behalf.
 //!
 //! # The line
 //!
@@ -7,7 +7,7 @@
 //!                                  of it, for every model. Fetched hourly by
 //!                                  virtues-api (`catalog.rs`), never mirrored.
 //!
-//!   CURATION is five model ids.    One per slot, below. That is the entire
+//!   CURATION is six model ids.     One per slot, below. That is the entire
 //!                                  surface on which we express taste. The
 //!                                  picker is the gateway's list, unedited: a
 //!                                  user who picks their own model has left the
@@ -88,6 +88,13 @@ pub enum ModelSlot {
     /// here, so an audio-only model in this slot fails every saved screenshot.
     /// Like Image, it's a system slot, not a user-facing picker entry.
     Omni,
+    /// Live speech-to-text for the chat composer's mic. The browser streams
+    /// microphone audio to this model over the gateway's transcription
+    /// WebSocket and gets words back while you talk. It must carry the
+    /// gateway's `websocket-transcription` tag and `zdr: all`: virtues-api
+    /// pins zero data retention on every dictation token, so a model with a
+    /// retaining route is refused there. A system slot, like Omni.
+    Dictation,
 }
 
 impl ModelSlot {
@@ -98,6 +105,7 @@ impl ModelSlot {
             ModelSlot::Deep => "deep",
             ModelSlot::Image => "image",
             ModelSlot::Omni => "omni",
+            ModelSlot::Dictation => "dictation",
         }
     }
 
@@ -121,20 +129,21 @@ impl ModelSlot {
     }
 
     /// Every slot. Iterate this rather than re-listing the variants.
-    pub fn all() -> [ModelSlot; 5] {
+    pub fn all() -> [ModelSlot; 6] {
         [
             ModelSlot::Lite,
             ModelSlot::Standard,
             ModelSlot::Deep,
             ModelSlot::Image,
             ModelSlot::Omni,
+            ModelSlot::Dictation,
         ]
     }
 }
 
 /// The compiled floor: which model fills each slot when we have no cloud reach.
 ///
-/// These five ids are the whole of our curation. Promoting a model into a slot
+/// These six ids are the whole of our curation. Promoting a model into a slot
 /// is a real decision with a real failure mode, so verify it against the
 /// gateway's OpenAI-compatible endpoint FIRST — the gateway's `tool-use` tag
 /// describes the model, not the shim it is reached through. Run:
@@ -265,10 +274,26 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         //
         // 3.5 is a lateral move — no reason to churn the slot for it.
         ModelSlot::Omni => "google/gemini-3-flash",
+        // MAI-Transcribe-2-Streaming, chosen 2026-12-03 from the two
+        // streaming transcription models the gateway lists as `zdr: all`.
+        // Both were sent one 12-second clip at real-time pace on a token
+        // pinned to zero retention:
+        //
+        //   mai-transcribe-2-streaming  first words at 0.8s, then a revised
+        //                               partial about every 250ms
+        //   spacexai/grok-stt           first words at 5.4s, then one segment
+        //                               about every 5s
+        //
+        // Grok STT transcribes as well but does not show words as you talk.
+        // The OpenAI and ElevenLabs realtime models are `zdr: none` and a
+        // pinned token cannot open them; the Google live model lists no
+        // retention at all. The gateway lists no price for this model, so
+        // virtues-api charges its unlisted rate (`routes/dictation.rs`).
+        ModelSlot::Dictation => "microsoft/mai-transcribe-2-streaming",
     }
 }
 
-/// Every model id this build depends on — the five slot defaults, deduplicated.
+/// Every model id this build depends on — the six slot defaults, deduplicated.
 ///
 /// This is the set that must exist in the gateway catalog: a slot default that
 /// 404s is an outage, not a cosmetic problem. virtues-api checks it on every
