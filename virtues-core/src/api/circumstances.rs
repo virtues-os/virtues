@@ -129,7 +129,7 @@ pub(crate) const SECTIONS: &[&str] = &[
     "calendar",
     "tasks",
     "people",
-    "threads",
+    "projects",
     "sleep",
     "recent_days",
     "sources",
@@ -396,8 +396,8 @@ async fn build_section(
                 format!("Around lately (last 14 days, by recency of contact):\n{}", items.join("\n"))
             }))
         }
-        "threads" => {
-            // Live threads: what their hands are on. Pages that are wiki
+        "projects" => {
+            // Live projects: what their hands are on. Pages that are wiki
             // articles are the machine's writing, not the person's desk.
             let pages = sqlx::query(
                 r#"SELECT pg.id, pg.title
@@ -435,7 +435,7 @@ async fn build_section(
                 items.push(format!("- project \"{}\" ({})", clip(&name, 48), id));
             }
             Ok((!items.is_empty())
-                .then(|| format!("Live threads (edited recently):\n{}", items.join("\n"))))
+                .then(|| format!("Live projects (edited recently):\n{}", items.join("\n"))))
         }
         "sleep" => {
             // Last night, as one line. Sessions overlapping [6 PM yesterday,
@@ -679,7 +679,7 @@ mod tests {
             .await
             .unwrap();
         }
-        // threads: a fresh page + project
+        // projects: a fresh page + project
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_t1', 'Draft essay')")
             .execute(&pool)
             .await

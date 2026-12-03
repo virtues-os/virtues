@@ -166,11 +166,11 @@ pub struct ConversationMeta {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The thread this chat is filed in. On the chat itself because the chat
+    /// The project this chat is filed in. On the chat itself because the chat
     /// list holds only the most recent chats, and an older chat opened from a
-    /// thread could not otherwise say where it lives.
+    /// project could not otherwise say where it lives.
     pub project_id: Option<String>,
-    /// A thread your server suggests for a chat in none, until you file the
+    /// A project your server suggests for a chat in none, until you file the
     /// chat or say no. Picked by the title call.
     pub suggested_project_id: Option<String>,
 }
@@ -213,8 +213,8 @@ pub struct UpdateChatRequest {
     pub icon: Option<Option<String>>,
     #[serde(default)]
     pub icon_color: Option<Option<String>>,
-    /// Tri-state: absent = leave, null = take out of its thread, value = file in that thread.
-    /// Routed through `threads::set_chat_thread` (also folds chat into membership).
+    /// Tri-state: absent = leave, null = take out of its project, value = file in that project.
+    /// Routed through `projects::set_chat_project` (also folds chat into membership).
     #[serde(default, rename = "threadId")]
     pub project_id: Option<Option<String>>,
 }
@@ -225,7 +225,7 @@ pub struct CreateChatRequest {
     pub title: String,
     pub messages: Vec<ChatMessage>,
     #[serde(rename = "threadId")]
-    pub project_id: Option<String>, // Files the new chat in this thread
+    pub project_id: Option<String>, // Files the new chat in this project
 }
 
 /// Response after creating a chat
@@ -278,7 +278,7 @@ pub struct GenerateTitleResponse {
     /// No automatic title will ever be written to this chat again: the person
     /// named it, or the one re-title has happened. The client stops asking.
     pub done: bool,
-    /// The thread this call suggested for the chat, when it suggested one.
+    /// The project this call suggested for the chat, when it suggested one.
     /// It is also on the chat (`suggested_project_id`), so a reload shows it.
     pub suggested_project_id: Option<String>,
 }
@@ -615,7 +615,7 @@ pub async fn create_chat_from_request(
     let chat = create_chat(pool, &request.title, request.messages).await?;
 
     // Bind the chat to its Project (stores project_id + folds into membership).
-    if let Err(e) = crate::api::threads::set_chat_thread(pool, &chat.id, request.project_id.as_deref()).await {
+    if let Err(e) = crate::api::projects::set_chat_project(pool, &chat.id, request.project_id.as_deref()).await {
         tracing::warn!("Failed to set chat project: {}", e);
         // Don't fail chat creation if the binding fails
     }
@@ -674,7 +674,7 @@ pub async fn update_chat(
 
     // Bind/unbind the chat's Project if the field was provided.
     if let Some(ref project_id) = request.project_id {
-        crate::api::threads::set_chat_thread(pool, &chat_id, project_id.as_deref()).await?;
+        crate::api::projects::set_chat_project(pool, &chat_id, project_id.as_deref()).await?;
     }
 
     use sqlx::Row;
@@ -974,10 +974,10 @@ Conversation:
         conversation_summary
     );
 
-    // The same call suggests a thread for a chat that is in none, so a
+    // The same call suggests a project for a chat that is in none, so a
     // suggestion costs no model call of its own. Empty when the chat is
     // filed, already has a suggestion, or there is nothing left to suggest.
-    let options = thread_options(pool, &chat_id).await?;
+    let options = project_options(pool, &chat_id).await?;
     let prompt = if options.is_empty() {
         prompt
     } else {
@@ -993,14 +993,14 @@ Conversation:
         format!(
             r#"{prompt}
 
-Then pick the thread this conversation belongs in, from the person's threads below, or none. Pick one only when the conversation is plainly about that thread. Most conversations belong in none.
+Then pick the project this conversation belongs in, from the person's projects below, or none. Pick one only when the conversation is plainly about that project. Most conversations belong in none.
 
-Threads:
+Projects:
 {list}
 
 Answer in exactly two lines:
 Title: the title
-Thread: the thread's number, or none"#
+Project: the project's number, or none"#
         )
     };
 
@@ -1027,8 +1027,8 @@ Thread: the thread's number, or none"#
     let (mut title, picked) = split_title_answer(&answer, options.len());
 
     // Written before the title so a suggestion survives an empty title. Only
-    // onto a chat still in no thread, with no open suggestion, and never a
-    // thread the person said no to: any of those can change while the model
+    // onto a chat still in no project, with no open suggestion, and never a
+    // project the person said no to: any of those can change while the model
     // answers.
     let suggested_project_id = match picked.map(|i| options[i].id.clone()) {
         Some(project_id) => sqlx::query_scalar::<_, String>(
@@ -1103,19 +1103,19 @@ Thread: the thread's number, or none"#
     }
 }
 
-/// A thread the title call may suggest for a chat.
-struct ThreadOption {
+/// A project the title call may suggest for a chat.
+struct ProjectOption {
     id: String,
     name: String,
-    /// Where the thread stands, or its instructions: a line that tells the
-    /// model what the thread is about when its name alone does not.
+    /// Where the project stands, or its instructions: a line that tells the
+    /// model what the project is about when its name alone does not.
     about: Option<String>,
 }
 
-/// The threads the title call may suggest for this chat, most recently
+/// The projects the title call may suggest for this chat, most recently
 /// changed first. Empty when the chat is filed, already has an open
-/// suggestion, or every thread is ended or one the person said no to.
-async fn thread_options(pool: &PgPool, chat_id: &str) -> Result<Vec<ThreadOption>> {
+/// suggestion, or every project is ended or one the person said no to.
+async fn project_options(pool: &PgPool, chat_id: &str) -> Result<Vec<ProjectOption>> {
     let rows = sqlx::query_as::<_, (String, String, Option<String>)>(
         "SELECT t.id, t.name, \
                 left(coalesce(nullif(t.current_status, ''), nullif(t.instructions, '')), 140) \
@@ -1132,13 +1132,13 @@ async fn thread_options(pool: &PgPool, chat_id: &str) -> Result<Vec<ThreadOption
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, about)| ThreadOption { id, name, about })
+        .map(|(id, name, about)| ProjectOption { id, name, about })
         .collect())
 }
 
 /// Splits the title call's answer into the title and the index of the
-/// picked thread. With no threads offered the answer is the title alone.
-/// With threads it is two lines, `Title: ...` and `Thread: <n or none>`; a
+/// picked project. With no projects offered the answer is the title alone.
+/// With projects it is two lines, `Title: ...` and `Project: <n or none>`; a
 /// model that drops the labels still yields its first line as the title,
 /// and a number outside the list picks nothing.
 fn split_title_answer(answer: &str, offered: usize) -> (String, Option<usize>) {
@@ -1149,7 +1149,7 @@ fn split_title_answer(answer: &str, offered: usize) -> (String, Option<usize>) {
     let mut picked = None;
     for line in answer.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let lower = line.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("thread:") {
+        if let Some(rest) = lower.strip_prefix("project:") {
             let digits: String = rest.chars().filter(|c| c.is_ascii_digit()).collect();
             picked = digits.parse::<usize>().ok().filter(|n| (1..=offered).contains(n)).map(|n| n - 1);
         } else if lower.starts_with("title:") {
@@ -1161,9 +1161,9 @@ fn split_title_answer(answer: &str, offered: usize) -> (String, Option<usize>) {
     (title.unwrap_or_default(), picked)
 }
 
-/// The person said no to the chat's suggested thread. It is never suggested
+/// The person said no to the chat's suggested project. It is never suggested
 /// for this chat again, and the chat stays where it is.
-pub async fn decline_thread_suggestion(pool: &PgPool, chat_id: &str) -> Result<()> {
+pub async fn decline_project_suggestion(pool: &PgPool, chat_id: &str) -> Result<()> {
     sqlx::query(
         "UPDATE app_chats \
             SET declined_project_ids = array_append(declined_project_ids, suggested_project_id), \
@@ -1181,26 +1181,26 @@ mod title_answer_tests {
     use super::split_title_answer;
 
     #[test]
-    fn title_alone_when_no_threads_offered() {
+    fn title_alone_when_no_projects_offered() {
         assert_eq!(split_title_answer("  Garden Plan  ", 0), ("Garden Plan".into(), None));
     }
 
     #[test]
     fn reads_both_lines() {
-        let a = "Title: Kitchen Tile Choices\nThread: 2";
+        let a = "Title: Kitchen Tile Choices\nProject: 2";
         assert_eq!(split_title_answer(a, 5), ("Kitchen Tile Choices".into(), Some(1)));
     }
 
     #[test]
     fn none_and_out_of_range_pick_nothing() {
-        assert_eq!(split_title_answer("Title: A\nThread: none", 3).1, None);
-        assert_eq!(split_title_answer("Title: A\nThread: 9", 3).1, None);
-        assert_eq!(split_title_answer("Title: A\nThread: 0", 3).1, None);
+        assert_eq!(split_title_answer("Title: A\nProject: none", 3).1, None);
+        assert_eq!(split_title_answer("Title: A\nProject: 9", 3).1, None);
+        assert_eq!(split_title_answer("Title: A\nProject: 0", 3).1, None);
     }
 
     #[test]
     fn unlabeled_first_line_is_the_title() {
-        let a = "Rainy Day Ideas\nThread: 1";
+        let a = "Rainy Day Ideas\nProject: 1";
         assert_eq!(split_title_answer(a, 1), ("Rainy Day Ideas".into(), Some(0)));
     }
 }

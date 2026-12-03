@@ -11,7 +11,7 @@ import { identityOf } from '$lib/refs/identity.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { thingsStore } from '$lib/stores/things.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 
 export type SubjectKind = TaskLink['kind'];
 
@@ -45,7 +45,7 @@ export function subjectUrl(link: TaskLink): string {
 	return `/${link.kind}/${link.id}`;
 }
 
-/** A link from a route, when the route names a thread or a subject. */
+/** A link from a route, when the route names a project or a subject. */
 export function linkFromUrl(url: string): TaskLink | null {
 	const ref = parseRef(url);
 	if (!ref || !SUBJECT_KINDS.includes(ref.kind as SubjectKind)) return null;
@@ -59,7 +59,7 @@ export function sameLink(a: TaskLink | null, b: TaskLink | null): boolean {
 export function subjectIcon(kind: SubjectKind): string {
 	switch (kind) {
 		case 'project':
-			return THREAD_ICON;
+			return PROJECT_ICON;
 		case 'person':
 			return 'atlas:people';
 		case 'place':
@@ -71,7 +71,7 @@ export function subjectIcon(kind: SubjectKind): string {
 	}
 }
 
-/** What a thread or subject is called, from this client's stores or the server. */
+/** What a project or subject is called, from this client's stores or the server. */
 export function subjectName(link: TaskLink): string {
 	if (link.kind === 'project') {
 		const p = [...projectStore.projects, ...projectStore.archived].find((x) => x.id === link.id);

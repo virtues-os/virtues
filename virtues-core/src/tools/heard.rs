@@ -6,7 +6,7 @@
 //! skills: "Virtues, log two glasses of water" (slice 7 of the plan below).
 //! Called with no `skill`, it lists the skills that can take a request: the
 //! ones the owner made, or had the assistant make, that are on, have a
-//! prompt, run no program and do not run once for each thread. Called with
+//! prompt, run no program and do not run once for each project. Called with
 //! one, it starts that skill with the words as its message and returns; the
 //! skill's run does the rest.
 //!
@@ -14,7 +14,7 @@
 //! may only add. It is offered the tools that read and the one that adds rows
 //! to the skill's own tables, and that tool takes an INSERT into those
 //! tables alone (`ToolContext::add_only`, `tools_for_add_only_run`). A
-//! program is not held to that, and neither is a pass over each thread, so
+//! program is not held to that, and neither is a pass over each project, so
 //! the runner refuses to start either from speech
 //! (`skill_runner::said_aloud`). A skill that needs more than adding to do
 //! its job says so in its run, and does nothing.
@@ -29,7 +29,7 @@
 //! only ever offered (`skills/semantic-resolution`).
 //!
 //! A request that is plainly theirs becomes a task (`create_task`). One the
-//! skill is unsure of is offered: a suggestion with no thread, resting on the
+//! skill is unsure of is offered: a suggestion with no project, resting on the
 //! recording, which the Inbox lists and one tap adds. It goes through the
 //! same gate as every suggestion (`api::suggestions::propose`), so it is not
 //! made twice, not made for a task they already have, and held to a few a
@@ -64,7 +64,7 @@ pub struct Listener {
 
 /// The owner's own skills that can take a request: made by them or by the
 /// assistant for them, on, and with a prompt to read the request. One that
-/// runs a program, or once for each thread, is left out: a run started by
+/// runs a program, or once for each project, is left out: a run started by
 /// speech may only add, and neither of those is held to that. `command` is a
 /// JSON list in text; anything but none or an empty one counts as a program.
 pub async fn listeners(pool: &PgPool) -> crate::error::Result<Vec<Listener>> {
@@ -306,7 +306,7 @@ mod tests {
         .unwrap();
     }
 
-    /// A request the skill was unsure of is offered with no thread, resting
+    /// A request the skill was unsure of is offered with no project, resting
     /// on the recording, and accepting it adds the task with that recording
     /// as its source. Every line is invented.
     #[sqlx::test(migrations = "./migrations")]
@@ -332,13 +332,13 @@ mod tests {
 
         let done = suggestions::accept(&pool, &s.id).await.unwrap();
         assert_eq!(done.project_id, None);
-        let (title, thread, task_source, due): (String, Option<String>, Option<String>, Option<NaiveDate>) =
+        let (title, project, task_source, due): (String, Option<String>, Option<String>, Option<NaiveDate>) =
             sqlx::query_as("SELECT title, project_id, source_url, due_on FROM app_tasks WHERE id = $1")
                 .bind(done.task_id.as_deref().unwrap())
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!((title.as_str(), thread, task_source.as_deref()), ("Bring the charger", None, Some(source)));
+        assert_eq!((title.as_str(), project, task_source.as_deref()), ("Bring the charger", None, Some(source)));
         assert_eq!(due, NaiveDate::from_ymd_opt(2030, 1, 4));
         assert!(suggestions::list_open(&pool).await.unwrap().is_empty());
     }

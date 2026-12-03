@@ -15,12 +15,12 @@
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
-	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { accentCss } from '$lib/sidebar/pin-colors';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 	import { matchSubjectName, type SubjectMatch } from '$lib/api/client';
@@ -56,7 +56,7 @@
 	$effect(() => {
 		const name = draft.name.trim();
 		match = null;
-		if (!newThreadDialog.isOpen || name.length < 2) return;
+		if (!newProjectDialog.isOpen || name.length < 2) return;
 		let stale = false;
 		const timer = setTimeout(async () => {
 			try {
@@ -79,9 +79,9 @@
 	// On each open, an empty draft takes the opener's thing; one with words
 	// in it is kept. Only the opening is tracked, not the draft itself.
 	$effect(() => {
-		if (!newThreadDialog.isOpen) return;
+		if (!newProjectDialog.isOpen) return;
 		untrack(() => {
-			if (!draft.name.trim() && !draft.goal.trim()) draft = blank(newThreadDialog.under);
+			if (!draft.name.trim() && !draft.goal.trim()) draft = blank(newProjectDialog.under);
 		});
 	});
 
@@ -99,10 +99,10 @@
 				main_subject_url: draft.under?.url ?? null,
 				goal: draft.goal.trim() || null,
 			});
-			await newThreadDialog.onMade?.(made);
-			const show = newThreadDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
+			await newProjectDialog.onMade?.(made);
+			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
-			newThreadDialog.close();
+			newProjectDialog.close();
 			show(`/project/${made.id}`, made.name);
 		} catch (e) {
 			toast.error("Your server couldn't create that project", {
@@ -115,8 +115,8 @@
 </script>
 
 <CreateDialog
-	open={newThreadDialog.isOpen}
-	onClose={() => newThreadDialog.close()}
+	open={newProjectDialog.isOpen}
+	onClose={() => newProjectDialog.close()}
 	label="New project"
 	bind:title={draft.name}
 	titlePlaceholder="Name the project"
@@ -128,7 +128,7 @@
 	onCreate={create}
 >
 	{#snippet crumb()}
-		<Icon icon={THREAD_ICON} width="14" />
+		<Icon icon={PROJECT_ICON} width="14" />
 		<span class="crumb-where">Projects</span>
 		<Icon icon="mynaui:chevron-right" width="12" />
 		<span>New project</span>
@@ -157,7 +157,7 @@
 					color={draft.color}
 					onColorSelect={(c) => (draft.color = c)}
 					label={draft.name || 'New project'}
-					fallback={THREAD_ICON}
+					fallback={PROJECT_ICON}
 				/>
 			{/snippet}
 		</Popover>

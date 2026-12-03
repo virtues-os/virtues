@@ -43,7 +43,7 @@ Set `layout`:
 - paper: screen, column_count: 1
 - masthead.label: "Insight report"
 - masthead.records_through: the last day of the records you read
-- masthead.subjects: the threads and tasks it is about, as routes such as
+- masthead.subjects: the projects and tasks it is about, as routes such as
   /project/<id>
 - masthead.abstract: four to six sentences. What happens and how often,
   with counts; what it was compared with; the sample size and the one

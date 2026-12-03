@@ -8,9 +8,9 @@
  * out four ways, in a cube about two units across, and the view moves each
  * point from where one layout puts it to where the next one does:
  *
- *   threads  a cloud for each thread, drawn out along an axis with a knot
- *            in it. A moment in no thread is dust: it lies between the
- *            threads its person or place also appears in, or loose in the
+ *   projects  a cloud for each project, drawn out along an axis with a knot
+ *            in it. A moment in no project is dust: it lies between the
+ *            projects its person or place also appears in, or loose in the
  *            middle when it shares neither
  *   time     two turns of a spiral over the weeks loaded, older lower
  *   people   a small cloud around each person, and one in the middle for
@@ -55,7 +55,7 @@ export interface FieldPoint {
 	/** Its local day, `YYYY-MM-DD`, or null for now. */
 	day: string | null;
 	hour: number;
-	thread: string | null;
+	project: string | null;
 	person: Subject | null;
 	place: Subject | null;
 	/** Where it opens, for a moment that has one record. */
@@ -66,7 +66,7 @@ export interface FieldPoint {
 	ready?: boolean;
 }
 
-export interface FieldThread {
+export interface FieldProject {
 	id: string;
 	name: string;
 }
@@ -76,8 +76,8 @@ export interface FieldLabel {
 	p: [number, number, number];
 	text: string;
 	serif: boolean;
-	/** The thread it names, by index, so the view draws its color beside it. */
-	thread?: number;
+	/** The project it names, by index, so the view draws its color beside it. */
+	project?: number;
 }
 
 export interface Field {
@@ -87,9 +87,9 @@ export interface Field {
 	n: number;
 	/** How many points are moments. The Inbox starts here. */
 	n0: number;
-	/** The threads that have a point, in the order given. */
-	threads: FieldThread[];
-	/** Each point's thread by index, or -1. */
+	/** The projects that have a point, in the order given. */
+	projects: FieldProject[];
+	/** Each point's project by index, or -1. */
 	th: Int16Array;
 	/** Each point's time, 0 at the start of the range to 1 at its end. */
 	tt: Float32Array;
@@ -103,7 +103,7 @@ export interface Field {
 	ready: Uint8Array;
 	/** One position array per lens, x y z per point, in LENSES order. */
 	lay: Float32Array[];
-	/** Pairs of neighbors in one thread, as point indices, for the fine lines. */
+	/** Pairs of neighbors in one project, as point indices, for the fine lines. */
 	pairs: Int32Array;
 	labels: FieldLabel[][];
 	/** The range the time layouts cover, in ms. */
@@ -151,19 +151,19 @@ export function momentMs(day: string, hour: number): number {
 }
 
 /**
- * The moments in sky weeks as points. A moment's thread is the first
- * thread the week files it under; its person and place are its first
+ * The moments in sky weeks as points. A moment's project is the first
+ * project the week files it under; its person and place are its first
  * links of each kind, or for the place its `place_id`.
  */
 export function skyPoints(weeks: Iterable<SkyWeek>): FieldPoint[] {
 	const out: FieldPoint[] = [];
 	const seen = new Set<string>();
 	for (const w of weeks) {
-		const threadOf = new Map<string, string>();
+		const projectOf = new Map<string, string>();
 		for (const th of w.threads) {
 			const id = th.kind === 'project' ? routeId(th.url, 'project') : null;
 			if (!id) continue;
-			for (const m of th.moments) if (!threadOf.has(m)) threadOf.set(m, id);
+			for (const m of th.moments) if (!projectOf.has(m)) projectOf.set(m, id);
 		}
 		for (const d of w.days) {
 			for (const m of d.moments) {
@@ -179,7 +179,7 @@ export function skyPoints(weeks: Iterable<SkyWeek>): FieldPoint[] {
 					kind: MOMENT_KIND[m.kind],
 					day: d.date,
 					hour: m.start_hour,
-					thread: threadOf.get(id) ?? null,
+					project: projectOf.get(id) ?? null,
 					person: pl ? { key: `person:${routeId(pl.url, 'person') ?? pl.url}`, name: pl.label || null } : null,
 					place: placeId ? { key: `place:${placeId}`, name: ql?.label || (m.kind === 'stay' ? m.label : null) || null } : null,
 					url: m.url,
@@ -190,9 +190,9 @@ export function skyPoints(weeks: Iterable<SkyWeek>): FieldPoint[] {
 	return out;
 }
 
-/** The threads the sky weeks file moments under, by the name each week gives them. */
-export function skyThreads(weeks: Iterable<SkyWeek>): FieldThread[] {
-	const out = new Map<string, FieldThread>();
+/** The projects the sky weeks file moments under, by the name each week gives them. */
+export function skyProjects(weeks: Iterable<SkyWeek>): FieldProject[] {
+	const out = new Map<string, FieldProject>();
 	for (const w of weeks) {
 		for (const th of w.threads) {
 			const id = th.kind === 'project' ? routeId(th.url, 'project') : null;
@@ -207,8 +207,8 @@ export function isReady(it: InboxItem): boolean {
 	return it.kind === 'needs' && !!it.question;
 }
 
-/** The Inbox as points: each thing's thread, and the first person and place it is about. */
-export function inboxPoints(items: InboxItem[], threadIdOf: (it: InboxItem) => string | null, nameOf: (link: TaskLink) => string): FieldPoint[] {
+/** The Inbox as points: each thing's project, and the first person and place it is about. */
+export function inboxPoints(items: InboxItem[], projectIdOf: (it: InboxItem) => string | null, nameOf: (link: TaskLink) => string): FieldPoint[] {
 	const subject = (it: InboxItem, kind: 'person' | 'place'): Subject | null => {
 		const link = subjectOf(it, kind, items);
 		return link ? { key: `${kind}:${link.id}`, name: nameOf(link) } : null;
@@ -219,7 +219,7 @@ export function inboxPoints(items: InboxItem[], threadIdOf: (it: InboxItem) => s
 		kind: it.kind,
 		day: null,
 		hour: 0,
-		thread: threadIdOf(it),
+		project: projectIdOf(it),
 		person: subject(it, 'person'),
 		place: subject(it, 'place'),
 		url: null,
@@ -246,8 +246,8 @@ function hubAt(i: number, n: number): [number, number, number] {
 	return [Math.cos(a) * 0.72, Math.sin(i * 1.9) * 0.14, Math.sin(a) * 0.72];
 }
 
-/** The middle of each thread's cloud, spread over a sphere. */
-function threadCenters(k: number): [number, number, number][] {
+/** The middle of each project's cloud, spread over a sphere. */
+function projectCenters(k: number): [number, number, number][] {
 	if (k === 1) return [[0, 0, 0]];
 	const r = k <= 3 ? 0.45 : 0.68;
 	return Array.from({ length: k }, (_, i) => {
@@ -280,8 +280,8 @@ function hubs(points: FieldPoint[], pick: (p: FieldPoint) => Subject | null): { 
 
 export interface FieldInput {
 	points: FieldPoint[];
-	/** Every thread a point may name, in the order the legend lists them. */
-	threads: FieldThread[];
+	/** Every project a point may name, in the order the legend lists them. */
+	projects: FieldProject[];
 	start: number;
 	end: number;
 	/** What a month is called on the spiral. */
@@ -290,20 +290,20 @@ export interface FieldInput {
 
 const defaultMonth = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 
-export function buildField({ points: input, threads: known, start, end, monthName = defaultMonth }: FieldInput): Field {
-	// Threads with a point, in the order given, then any the list did not name.
-	const used = new Set(input.map((p) => p.thread).filter((t): t is string => !!t));
-	const threads: FieldThread[] = known.filter((t) => used.has(t.id));
-	for (const id of used) if (!threads.some((t) => t.id === id)) threads.push({ id, name: 'Untitled project' });
-	const tIndex = new Map(threads.map((t, i) => [t.id, i]));
-	const K = threads.length;
+export function buildField({ points: input, projects: known, start, end, monthName = defaultMonth }: FieldInput): Field {
+	// Projects with a point, in the order given, then any the list did not name.
+	const used = new Set(input.map((p) => p.project).filter((t): t is string => !!t));
+	const projects: FieldProject[] = known.filter((t) => used.has(t.id));
+	for (const id of used) if (!projects.some((t) => t.id === id)) projects.push({ id, name: 'Untitled project' });
+	const tIndex = new Map(projects.map((t, i) => [t.id, i]));
+	const K = projects.length;
 
-	// Moments first, the loose ones then each thread's together, so a thread
+	// Moments first, the loose ones then each project's together, so a project
 	// draws in one color run and its fine lines join its own points. The
 	// Inbox comes last, so it draws on top.
 	const moments = input.filter((p) => !p.item);
 	const inbox = input.filter((p) => !!p.item);
-	const thOf = (p: FieldPoint) => (p.thread ? (tIndex.get(p.thread) ?? -1) : -1);
+	const thOf = (p: FieldPoint) => (p.project ? (tIndex.get(p.project) ?? -1) : -1);
 	moments.sort((a, b) => thOf(a) - thOf(b));
 	const points = [...moments, ...inbox];
 	const n = points.length;
@@ -324,7 +324,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 	const ready = new Uint8Array(n);
 	const span = Math.max(1, end - start);
 
-	// Which threads each person and place turns up in, for the dust between them.
+	// Which projects each person and place turns up in, for the dust between them.
 	const affinity = new Map<string, Map<number, number>>();
 	const note = (s: Subject | null, k: number) => {
 		if (!s || k < 0) return;
@@ -348,9 +348,9 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 		note(p.place, th[i]);
 	});
 
-	const ctr = threadCenters(K);
+	const ctr = projectCenters(K);
 	const spread = Math.max(0.45, Math.min(1, Math.sqrt(8 / Math.max(1, K))));
-	const shape = threads.map((t) => {
+	const shape = projects.map((t) => {
 		const r = stream(`thread:${t.id}`);
 		const u = r.unit();
 		return { axis: r.unit(), knot: [u[0] * 0.13 * spread, u[1] * 0.13 * spread, u[2] * 0.13 * spread] };
@@ -370,7 +370,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 		const p = points[i];
 		const item = !!p.item;
 
-		// Threads.
+		// Projects.
 		if (k >= 0) {
 			const c = ctr[k];
 			const s = spread;
@@ -384,7 +384,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 				set(0, i, c[0] + a[0] * g + gs() * 0.06 * s, c[1] + a[1] * g + gs() * 0.06 * s, c[2] + a[2] * g + gs() * 0.06 * s);
 			}
 		} else {
-			// Dust lies between the threads its person and place also turn up in.
+			// Dust lies between the projects its person and place also turn up in.
 			const near = new Map<number, number>();
 			for (const s of [p.person, p.place]) for (const [t, c] of (s && affinity.get(s.key)) ?? []) near.set(t, (near.get(t) ?? 0) + c);
 			const best = [...near.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
@@ -425,7 +425,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 		} else set(3, i, gs() * 0.5, 0.56 + rnd() * 0.01, gs() * 0.5);
 	}
 
-	// Fine lines: every fifth moment in a thread to its nearest in the threads layout.
+	// Fine lines: every fifth moment in a project to its nearest in the projects layout.
 	const M = lay[0];
 	const d2 = (a: number, b: number) => {
 		const x = M[a * 3] - M[b * 3];
@@ -451,7 +451,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 
 	const marks = [0, 0.25, 0.5, 0.75, 1];
 	const labels: FieldLabel[][] = [
-		threads.map((t, i) => ({ p: [ctr[i][0], ctr[i][1] - 0.2 * spread, ctr[i][2]], text: t.name, serif: true, thread: i })),
+		projects.map((t, i) => ({ p: [ctr[i][0], ctr[i][1] - 0.2 * spread, ctr[i][2]], text: t.name, serif: true, project: i })),
 		marks.map((q) => {
 			const a = q * 2 * TAU - Math.PI / 2;
 			return { p: [Math.cos(a) * 0.9, (0.5 - q) * 1.45, Math.sin(a) * 0.9], text: q === 1 ? 'Today' : monthName(start + q * span), serif: q === 1 };
@@ -476,7 +476,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 		index: new Map(points.map((p, i) => [p.key, i])),
 		n,
 		n0,
-		threads,
+		projects,
 		th,
 		tt,
 		per,
@@ -494,7 +494,7 @@ export function buildField({ points: input, threads: known, start, end, monthNam
 }
 
 /**
- * The points closest to point `i`, closest first: in the same thread, then
+ * The points closest to point `i`, closest first: in the same project, then
  * naming the same person or place, then nearest in time. There are no
  * embeddings in the app, so nothing here is closeness in meaning.
  */

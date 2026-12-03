@@ -7,16 +7,16 @@
  * from).
  */
 type Open = (route: string, label: string) => void;
-type Made = (thread: Project) => void | Promise<void>;
+type Made = (project: Project) => void | Promise<void>;
 import type { Project } from '$lib/api/client';
 
-class NewThreadStore {
+class NewProjectStore {
 	isOpen = $state(false);
 	/** The ref url of the subject the new project starts linked to, from the page that opened the dialog. */
 	under = $state<string | null>(null);
-	/** How to show the new thread; a new tab when unset. */
+	/** How to show the new project; a new tab when unset. */
 	onOpen: Open | null = null;
-	/** What to do with the thread once it is made. */
+	/** What to do with the project once it is made. */
 	onMade: Made | null = null;
 
 	open(opts: { under?: string | null; onOpen?: Open; onMade?: Made } = {}) {
@@ -31,4 +31,4 @@ class NewThreadStore {
 	}
 }
 
-export const newThreadDialog = new NewThreadStore();
+export const newProjectDialog = new NewProjectStore();

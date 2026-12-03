@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * One property in a create dialog (New task, New thread): a pill with an
+	 * One property in a create dialog (New task, New project): a pill with an
 	 * icon and its value that opens a picker anchored under it. An unset value
 	 * reads quieter than a set one. With no `menu` it is a plain button,
 	 * for a property that opens something else (a search).
@@ -22,7 +22,7 @@
 		icon: string;
 		label: string;
 		quiet?: boolean;
-		/** The icon's own color, such as a thread's. */
+		/** The icon's own color, such as a project's. */
 		color?: string | null;
 		open?: boolean;
 		onclick?: (e: MouseEvent) => void;

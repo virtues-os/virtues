@@ -11,7 +11,7 @@
 //! No model reads browsing (the project owner, 2026-11-30: "No model"). A run
 //! is named by its time and its most visited sites, and is searchable on the
 //! server by its page titles. Ids are minted once and carried by overlap
-//! (`super::carry`), so a link or a thread item to a run survives a re-cut.
+//! (`super::carry`), so a link or a project item to a run survives a re-cut.
 
 
 use chrono::{DateTime, Duration, Utc};

@@ -288,7 +288,7 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     crate::api::notes::spawn(pool.clone());
 
     // Suggestions: every few minutes, withdraw the ones life has settled
-    // (you did it yourself, the thread ended, the moment passed).
+    // (you did it yourself, the project ended, the moment passed).
     crate::api::suggestions::spawn(pool.clone());
 
     // The setup pass, if it started and did not finish: it carries on where

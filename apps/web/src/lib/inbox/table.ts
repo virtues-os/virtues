@@ -1,14 +1,14 @@
 /**
  * The Inbox's Table: every task whose next move is yours, one to a row,
- * with its thread, day, duration and how it repeats in columns. A column's
+ * with its project, day, duration and how it repeats in columns. A column's
  * heading sorts by it, and a second press turns the order around.
  */
 import type { InboxItem } from './items';
 import { taskDay } from '$lib/tasks/due';
 
-export const TABLE_COLUMNS = ['task', 'thread', 'due', 'duration'] as const;
+export const TABLE_COLUMNS = ['task', 'project', 'due', 'duration'] as const;
 export type TableColumn = (typeof TABLE_COLUMNS)[number];
-export const COLUMN_LABEL: Record<TableColumn, string> = { task: 'Task', thread: 'Project', due: 'Due', duration: 'Duration' };
+export const COLUMN_LABEL: Record<TableColumn, string> = { task: 'Task', project: 'Project', due: 'Due', duration: 'Duration' };
 export type TableSort = { by: TableColumn; down: boolean };
 
 /** The order a table opens in: by day, soonest first. */
@@ -24,12 +24,12 @@ export function pressSort(sort: TableSort, by: TableColumn): TableSort {
  * column comes after the ones that have it, in either direction, so the
  * rows that answer the question lead. Ties keep the Inbox's own order.
  */
-export function tableRows(items: InboxItem[], sort: TableSort, threadName: (it: InboxItem) => string | null): InboxItem[] {
+export function tableRows(items: InboxItem[], sort: TableSort, projectName: (it: InboxItem) => string | null): InboxItem[] {
 	const rows = items.filter((it) => it.task);
 	const value = (it: InboxItem): string | number | null => {
 		const t = it.task!;
 		if (sort.by === 'task') return t.title.toLowerCase();
-		if (sort.by === 'thread') return threadName(it)?.toLowerCase() ?? null;
+		if (sort.by === 'project') return projectName(it)?.toLowerCase() ?? null;
 		// A time with no day of its own still sorts by that time.
 		if (sort.by === 'due') return taskDay(t) ? `${taskDay(t)} ${t.planned_at ?? ''}` : null;
 		return t.duration_minutes ?? null;

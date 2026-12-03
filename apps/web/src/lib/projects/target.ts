@@ -1,5 +1,5 @@
 /**
- * What a thread aims for: a day, a week, a month or a season. The server
+ * What a project aims for: a day, a week, a month or a season. The server
  * stores the first day of the span (`target_on`) and which span it is
  * (`target_span`); this module reads them, names them, and works out the
  * four choices a day offers.
@@ -7,12 +7,12 @@
  * A target is a date you set. It is shown as written whether or not it has
  * passed, with no countdown and no late state.
  */
-import type { Project, ThreadTargetSpan } from '$lib/api/client';
+import type { Project, ProjectTargetSpan } from '$lib/api/client';
 import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
 
-export type TargetSpan = ThreadTargetSpan;
+export type TargetSpan = ProjectTargetSpan;
 
-export interface ThreadTarget {
+export interface ProjectTarget {
 	/** The span's first day, `YYYY-MM-DD`. */
 	on: string;
 	span: TargetSpan;
@@ -21,8 +21,8 @@ export interface ThreadTarget {
 /** Targets came with API 8; an older server drops the two fields. */
 export const TARGET_MIN_API = 8;
 
-export function targetOf(thread: Pick<Project, 'target_on' | 'target_span'>): ThreadTarget | null {
-	return thread.target_on && thread.target_span ? { on: thread.target_on, span: thread.target_span } : null;
+export function targetOf(project: Pick<Project, 'target_on' | 'target_span'>): ProjectTarget | null {
+	return project.target_on && project.target_span ? { on: project.target_on, span: project.target_span } : null;
 }
 
 /** The first day of the span that holds `day`, as `target_start` does on the server. */
@@ -89,7 +89,7 @@ function seasonName(start: Date, zone: string): string {
 
 /** A target in words: "Apr 18, 2027", "Week of Apr 12", "April 2027", "Spring 2027". */
 export function targetLabel(
-	target: ThreadTarget,
+	target: ProjectTarget,
 	now: Date = new Date(),
 	zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
 ): string {
@@ -103,7 +103,7 @@ export function targetLabel(
 }
 
 /** The four targets a day offers, each as it would be stored and named. */
-export function targetChoices(day: string, now: Date = new Date()): { span: TargetSpan; kind: string; target: ThreadTarget; label: string }[] {
+export function targetChoices(day: string, now: Date = new Date()): { span: TargetSpan; kind: string; target: ProjectTarget; label: string }[] {
 	const d = parseDateSlug(day);
 	const kinds: [TargetSpan, string][] = [
 		['day', 'A day'],

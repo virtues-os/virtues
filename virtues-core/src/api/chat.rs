@@ -212,7 +212,7 @@ pub struct ChatRequest {
     /// Optional client-generated message ID for idempotency
     #[serde(rename = "messageId")]
     pub message_id: Option<String>,
-    /// The thread this chat lives in. Stored on the chat and inlined into
+    /// The project this chat lives in. Stored on the chat and inlined into
     /// the system prompt as a salience lens (name + memo + member URLs).
     #[serde(rename = "threadId", default)]
     pub project_id: Option<String>,
@@ -1311,7 +1311,7 @@ async fn build_system_prompt_blocks(
             }),
         },
         // The computed present — as-of time, place, today's spine, calendar,
-        // recent people (with entity ids), live threads, last night's sleep,
+        // recent people (with entity ids), live projects, last night's sleep,
         // narrated recent days, connected sources. Deterministic, SQL-only,
         // budgeted by fixed caps; every line derives from one quarter-hour
         // instant. Held for the chat (`held_per_chat`): it moves with every
@@ -1558,7 +1558,7 @@ const MAX_PROJECT_ITEMS_INLINED: usize = 100;
 /// Build a context block for the active Project (room) the chat lives in.
 /// Returns None if the Project can't be loaded.
 async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String> {
-    let detail = match crate::api::threads::get_thread(pool, project_id).await {
+    let detail = match crate::api::projects::get_project(pool, project_id).await {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!("[chat] failed to load active project {}: {}", project_id, e);
@@ -1569,10 +1569,10 @@ async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String
     let mut out = String::new();
     out.push_str(&format!(
         "\n\n<active_project name=\"{}\">",
-        escape_attr(&detail.thread.name),
+        escape_attr(&detail.project.name),
     ));
 
-    if let Some(instr) = detail.thread.instructions.as_deref() {
+    if let Some(instr) = detail.project.instructions.as_deref() {
         if !instr.is_empty() {
             out.push_str(&format!(
                 "\n  <instructions>{}</instructions>",
@@ -1581,10 +1581,10 @@ async fn build_project_context(pool: &PgPool, project_id: &str) -> Option<String
         }
     }
 
-    if let (Some(on), Some(span)) = (detail.thread.target_on, detail.thread.target_span.as_deref()) {
+    if let (Some(on), Some(span)) = (detail.project.target_on, detail.project.target_span.as_deref()) {
         out.push_str(&format!(
             "\n  <target>{}</target>",
-            escape_attr(&crate::api::threads::target_words(on, span))
+            escape_attr(&crate::api::projects::target_words(on, span))
         ));
     }
 
@@ -1977,7 +1977,7 @@ fn chat_title(messages: &[UIMessage]) -> String {
 pub(crate) async fn store_user_turn(pool: &PgPool, request: &ChatRequest) {
     if !request.temporary && ensure_chat_row(pool, request).await {
         if let Err(e) =
-            crate::api::threads::set_chat_thread(pool, &request.chat_id, request.project_id.as_deref()).await
+            crate::api::projects::set_chat_project(pool, &request.chat_id, request.project_id.as_deref()).await
         {
             tracing::warn!("Failed to set chat project: {}", e);
         }
@@ -2170,7 +2170,7 @@ async fn load_history(pool: &PgPool, request: &ChatRequest) -> Result<History, R
 /// A saved chat's row and transcript. Err is the response to send.
 async fn load_saved_history(pool: &PgPool, chat_id: &str) -> Result<History, Response> {
     // The room is read from the persisted row (single source of truth) so the
-    // active-thread context always matches the binding, even if a stale
+    // active-project context always matches the binding, even if a stale
     // client sends a different per-message threadId; the create path has
     // already bound a new chat from request.project_id, so the row is current.
     //
@@ -2796,7 +2796,7 @@ mod tests {
     /// reorder slice (rules last, per the formula doc) flips this assertion
     /// on purpose, and nothing reorders by accident.
     /// A chat's system prompt holds still while the record moves under it.
-    /// A page edited between turns reorders "Live threads", and grok serves
+    /// A page edited between turns reorders "Live projects", and grok serves
     /// nothing from cache past a changed byte, so the present is held for the
     /// chat. Without a chat nothing is held and the edit shows at once.
     #[sqlx::test]
@@ -3049,14 +3049,14 @@ mod live_project {
 mod project_target {
     use sqlx::PgPool;
 
-    /// A chat in a thread is told what the thread aims for, and a thread
+    /// A chat in a project is told what the project aims for, and a project
     /// with no target says nothing about one.
     #[sqlx::test(migrations = "./migrations")]
     async fn the_block_carries_the_target(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_race', 'City marathon')")
             .execute(&pool)
             .await
-            .expect("seed a thread");
+            .expect("seed a project");
         let block = super::build_project_context(&pool, "nb_race").await.expect("a context block");
         // The preamble names the tag, so look for a closed one.
         assert!(!block.contains("</target>"), "{block}");

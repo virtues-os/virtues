@@ -5,7 +5,7 @@
 	 *
 	 * Every other room in this wiki lists what your server found in your
 	 * records: days, years, people. This one lists what nothing found. "The
-	 * dog" is here because someone named it, and its page keeps the threads
+	 * dog" is here because someone named it, and its page keeps the projects
 	 * and tasks they put under it.
 	 *
 	 * The empty state is an invitation with examples, because a thing is
@@ -22,7 +22,7 @@
 	let failed = $state<string | null>(null);
 
 	// Nouns, never activities: "Sailing" or "Guitar" read as something you are
-	// working through, which is a thread.
+	// working through, which is a project.
 	const EXAMPLES = ['The dog', 'The car', 'The piano', 'The house'];
 
 	onMount(() => void thingsStore.load());

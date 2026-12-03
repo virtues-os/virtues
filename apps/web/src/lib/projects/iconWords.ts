@@ -1,20 +1,20 @@
 /**
- * The words and icons behind a thread's mark when you have not picked one
- * (icon.svelte.ts). Each word of a thread's name is matched against the
+ * The words and icons behind a project's mark when you have not picked one
+ * (icon.svelte.ts). Each word of a project's name is matched against the
  * lists below, and the first word that matches picks the icon ("Marathon in
  * April" wears a runner's pulse, "Nick's dinner" a bowl). A name with no match
- * gets an icon from a calm pool, picked by the thread's id, so every thread
+ * gets an icon from a calm pool, picked by the project's id, so every project
  * looks different and keeps the same icon from one day to the next.
  *
  * Loaded just after the first paint, with the Myna icons the first paint does
  * not draw (icons.ts): this table and the sixty icons it names cost about
  * 10KB gzipped, and nothing on the first paint needs them. The names are
  * written out in full so scripts/myna-icons.mjs bundles them. None of them is
- * a door's glyph (Create, Inbox, Tasks, Pages, Wiki, Bookmarks) or the Threads
- * glyph, so a thread is never mistaken for a place.
+ * a door's glyph (Create, Inbox, Tasks, Pages, Wiki, Bookmarks) or the Projects
+ * glyph, so a project is never mistaken for a place.
  */
 
-/** Icon, then the words in a thread's name that pick it. Earlier rows win a tie. */
+/** Icon, then the words in a project's name that pick it. Earlier rows win a tie. */
 const KEYWORDS: [icon: string, words: string[]][] = [
 	['mynaui:activity', ['run', 'runner', 'running', 'marathon', 'race', '5k', '10k', 'training', 'fitness', 'workout', 'gym', 'exercise', 'cardio', 'triathlon']],
 	['mynaui:bike', ['bike', 'cycling', 'cycle', 'ride']],

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The frame New task and New thread share, so both open the same way:
+	 * The frame New task and New project share, so both open the same way:
 	 * where it will go, a large title, a description that grows as you
 	 * write, a row of property chips, then one button. It opens over a
 	 * veil, as ⌘K's search does.
@@ -37,7 +37,7 @@
 		label: string;
 		/** Where the new item will go, above the title. */
 		crumb: Snippet;
-		/** A control before the title, such as a thread's glyph. */
+		/** A control before the title, such as a project's glyph. */
 		lead?: Snippet;
 		title?: string;
 		titlePlaceholder: string;

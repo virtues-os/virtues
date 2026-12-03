@@ -182,7 +182,7 @@ The computed present: who, what, where and when, from SQL with no model. The
 sections are one registry (`api/circumstances.rs::SECTIONS`), in order: the
 as-of time, identity, the chapters as the person named them (names and years
 only), place, today's events, the calendar, tasks, recent people, active
-projects (`threads`), last night's sleep, recently written days, connected
+projects (`projects`), last night's sleep, recently written days, connected
 sources, keys and connections.
 
 - The as-of time is floored to the quarter-hour and computed once, so every

@@ -68,7 +68,7 @@
 		overflow: hidden;
 	}
 
-	/* A thread's cover height, so the two read as one kind of page. */
+	/* A project's cover height, so the two read as one kind of page. */
 	.cover-image {
 		height: clamp(96px, 16vh, 120px);
 		background-size: cover;

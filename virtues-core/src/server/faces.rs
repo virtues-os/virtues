@@ -478,11 +478,11 @@ pub(crate) async fn run_face_query(pool: &sqlx::PgPool, sql: &str, schema: Optio
 ///
 /// - `virtues_view_reader`: SELECT on `data_*` / `wiki_*` tables, every
 ///   `skill_*` schema (the faces' read-only bridge), pages, tasks and
-///   threads; on the columns of
+///   projects; on the columns of
 ///   `app_skill_runs` that say when each skill ran, which a skill's
 ///   `gate` reads to wait between runs; and on the columns of
 ///   `app_chats` and `app_chat_messages` that say who wrote what, in which
-///   chat and thread and when.
+///   chat and project and when.
 /// - `virtues_skill_writer`: DML strictly inside `skill_*` schemas (the
 ///   `sql_write` tool) — the write scope is PG grants, not SQL parsing.
 pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result<()> {
@@ -520,7 +520,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
             -- cannot be followed either. app_tasks and app_task_links are
             -- named for the same reason: the task tools send the model to
             -- sql_query to read the list, and this is the role it reads as.
-            -- app_projects and app_project_items are the owner's threads and
+            -- app_projects and app_project_items are the owner's projects and
             -- what is filed in each, which the SQL catalog describes.
             FOR t IN
                 SELECT n.nspname AS schemaname, c.relname AS tablename
@@ -582,7 +582,7 @@ pub async fn ensure_skill_db_grants(pool: &sqlx::PgPool) -> crate::error::Result
         .map_err(|e| crate::error::Error::Database(format!("revoke on app_assistant_profile failed: {e}")))?;
     // Chats with Virtues, readable as chats with other AI apps already are in
     // `data_content_conversation`, so a skill can read a day of both
-    // (`clarity-review`). Only who wrote what, in which chat and thread and
+    // (`clarity-review`). Only who wrote what, in which chat and project and
     // when: tool calls, their results and reasoning stay the server's.
     for grant in [
         "GRANT SELECT (id, title, project_id, created_at, updated_at, deleted_at) ON public.app_chats TO virtues_view_reader",

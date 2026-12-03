@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * One task's page: the task whole (TaskDetail) in the page frame. The tab
-	 * wears the task's title, and the path names its thread: Threads / Its
-	 * thread / The task. The line above the title and the toolbar's name
+	 * wears the task's title, and the path names its project: Projects / Its
+	 * project / The task. The line above the title and the toolbar's name
 	 * both open it as a menu.
 	 */
 	import type { Tab } from '$lib/tabs/types';
@@ -13,11 +13,11 @@
 	import { usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { threadCrumb, threadsCrumb } from '$lib/tabs/crumbs';
+	import { projectCrumb, projectsCrumb } from '$lib/tabs/crumbs';
 
 	let { tab }: { tab: Tab; active?: boolean } = $props();
 
-	// The medium width, as a thread's page has; the page bar can change it.
+	// The medium width, as a project's page has; the page bar can change it.
 	const width = usePageWidth(() => 'medium');
 
 	const taskId = $derived(tab.route.match(/^\/task\/([^/?#]+)/)?.[1] ?? null);
@@ -27,7 +27,7 @@
 		if (task && tab.label !== task.title) windowShellStore.updateTab(tab.id, { label: task.title });
 	});
 
-	const crumbThread = $derived(
+	const crumbProject = $derived(
 		task?.project_id ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === task?.project_id) : undefined,
 	);
 	const path = $derived<CrumbPath | null>(
@@ -35,8 +35,8 @@
 			? {
 					glyph: 'projects',
 					crumbs: [
-						threadsCrumb(),
-						...(crumbThread ? [threadCrumb(crumbThread.id, crumbThread.name || 'Untitled project')] : []),
+						projectsCrumb(),
+						...(crumbProject ? [projectCrumb(crumbProject.id, crumbProject.name || 'Untitled project')] : []),
 						{ label: task.title },
 					],
 				}

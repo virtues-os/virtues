@@ -74,7 +74,7 @@ pub const CATEGORY_ORDER: &[(&str, &str)] = &[
     ("wiki_reference", "WIKI REFERENCES"),
     ("wiki", "WIKI NARRATIVE"),
     ("tasks", "TASKS"),
-    ("threads", "THREADS"),
+    ("projects", "PROJECTS"),
     ("chats", "CHATS WITH VIRTUES"),
 ];
 
@@ -450,19 +450,19 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         join_hint: None,
         note: None,
     });
-    // Threads and chats with Virtues. The reader login can see only some of
+    // Projects and chats with Virtues. The reader login can see only some of
     // a chat's columns (`server/faces.rs`), so key_columns stays inside
     // that grant, and a test checks every key column against it.
     m.insert("app_projects", TableMetadata {
-        description: "The owner's threads: things happening in their life that they follow. A thread holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; current_status is one to three sentences on where it stands, written by the owner or the server (current_status_by you or server). state is backlog (not started), active, finished or archived (put away without finishing); archived_at is when an ended one ended, finished or archived. months holds the server's paragraph per closed month, keyed YYYY-MM. app_project_time holds spans of time spent in the app on the thread",
-        category: "threads",
+        description: "The owner's projects: things happening in their life that they follow. A project holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; current_status is one to three sentences on where it stands, written by the owner or the server (current_status_by you or server). state is backlog (not started), active, finished or archived (put away without finishing); archived_at is when an ended one ended, finished or archived. months holds the server's paragraph per closed month, keyed YYYY-MM. app_project_time holds spans of time spent in the app on the project",
+        category: "projects",
         key_columns: &["name", "instructions", "current_status", "current_status_by", "state", "archived_at"],
         join_hint: Some("its items: app_project_items WHERE project_id = app_projects.id; its tasks: app_tasks.project_id; its chats: app_chats.project_id"),
         note: Some("open: archived_at IS NULL AND deleted_at IS NULL"),
     });
     m.insert("app_project_items", TableMetadata {
-        description: "What is filed in a thread, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, /record/<table>/<id>). role library grounds the thread's chats, manuscript is the owner's own draft, pin is a link only; added_by magnet means the server filed it",
-        category: "threads",
+        description: "What is filed in a project, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, /record/<table>/<id>). role library grounds the project's chats, manuscript is the owner's own draft, pin is a link only; added_by magnet means the server filed it",
+        category: "projects",
         key_columns: &["project_id", "url", "role", "added_by", "added_at"],
         join_hint: None,
         note: Some("url names the item, e.g. /page/<id>"),
@@ -662,7 +662,7 @@ mod tests {
 
     /// The block sits in every turn. The budget is the size of the prose
     /// list it replaced plus the columns, a line for each table added since
-    /// (photos, listening, purchases, threads, chats, aliases) and the
+    /// (photos, listening, purchases, projects, chats, aliases) and the
     /// `about` role on `wiki_refs` — if it grows past this, something is
     /// being rendered that belongs in `get_schema`.
     #[test]

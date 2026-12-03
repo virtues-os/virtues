@@ -23,7 +23,7 @@ const waiting = (over: Partial<Waiting>): Waiting => ({
 });
 
 describe("the Inbox's Don't bring choices", () => {
-	it('offers the person, the thread and the whole kind, narrowest first', () => {
+	it('offers the person, the project and the whole kind, narrowest first', () => {
 		expect(dontBringChoices(waiting({}), 'Marathon in April')).toEqual([
 			{ label: "Don't bring messages from Maya", rule: { kind: 'message', person_id: 'person_maya' } },
 			{ label: "Don't bring messages for Marathon in April", rule: { kind: 'message', project_id: 'thr_run' } },
@@ -31,7 +31,7 @@ describe("the Inbox's Don't bring choices", () => {
 		]);
 	});
 
-	it('names the sender when the person is unknown, and leaves out a thread it cannot name', () => {
+	it('names the sender when the person is unknown, and leaves out a project it cannot name', () => {
 		const w = waiting({ kind: 'email', who: 'David Okafor', person_id: null, sender: 'david@example.com', project_id: null });
 		expect(dontBringChoices(w, null).map((c) => c.rule)).toEqual([{ kind: 'email', sender: 'david@example.com' }, { kind: 'email' }]);
 		expect(dontBringChoices(waiting({ kind: 'invite', person_id: null, sender: '', project_id: null }), null).map((c) => c.label)).toEqual([

@@ -115,7 +115,7 @@ describe('inThisChat', () => {
 				id: 'a1',
 				role: 'assistant',
 				parts: [
-					tool('get_project_item', 'call_k', { item_url: '/project/proj_kitchen' }, { type: 'thread', name: 'Kitchen plans' }),
+					tool('get_project_item', 'call_k', { item_url: '/project/proj_kitchen' }, { type: 'project', name: 'Kitchen plans' }),
 					tool('get_project_item', 'call_c', { item_url: '/chat/chat_tiles' }, { type: 'chat', title: 'Tile samples' }),
 				],
 			},

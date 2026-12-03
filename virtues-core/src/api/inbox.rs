@@ -11,10 +11,10 @@
 //!
 //! What you told your Inbox from an item's ⋯ menu ("Don't bring messages
 //! from Maya") is a rule (`app_inbox_rules`): a kind, narrowed by the
-//! person, the sender or the thread. An item a rule covers does not come in.
+//! person, the sender or the project. An item a rule covers does not come in.
 //! A bring rule ("Bring mail from David", `is_bring`) works the other way:
 //! mail from that person or sender comes in even if you never wrote in the
-//! conversation, and a rule for the whole kind or a thread does not keep it
+//! conversation, and a rule for the whole kind or a project does not keep it
 //! out.
 //!
 //! The rules, none of which needs a model:
@@ -66,7 +66,7 @@ pub struct Waiting {
     pub title: String,
     /// When the last message arrived, or when the event starts.
     pub occurred_at: DateTime<Utc>,
-    /// The active thread the person is linked to, which is the item's home.
+    /// The active project the person is linked to, which is the item's home.
     pub project_id: Option<String>,
     /// Why it is here, in one sentence.
     pub why: String,
@@ -118,7 +118,7 @@ async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<W
     }
     out.extend(invites(pool, now).await?);
     // A rule for one person or sender settles it. Otherwise a bring rule
-    // beats a rule for the whole kind or a thread.
+    // beats a rule for the whole kind or a project.
     out.retain(|w| {
         let covering = || rules.iter().filter(|r| r.covers(w));
         if covering().any(|r| !r.bring && (r.person_id.is_some() || r.sender.is_some())) {
@@ -371,7 +371,7 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     Ok(out)
 }
 
-/// The first active thread, in your order, that links the person.
+/// The first active project, in your order, that links the person.
 async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> {
     let Some(person) = person_id else { return Ok(None) };
     Ok(sqlx::query_scalar(
@@ -386,7 +386,7 @@ async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> 
 }
 
 /// What you told your Inbox: don't bring this kind of item, from this
-/// person or sender, or for this thread. With none of the three it covers
+/// person or sender, or for this project. With none of the three it covers
 /// the whole kind. A bring rule (`bring`) brings mail from one person or
 /// sender instead.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -695,7 +695,7 @@ mod tests {
         remove_rule(&pool, &r.id).await.unwrap();
         assert_eq!(waiting_at(&pool, now).await.unwrap().len(), 1);
 
-        // For the thread, by the sender, and the whole kind.
+        // For the project, by the sender, and the whole kind.
         for new in [
             NewRule { kind: "message".into(), project_id: Some("thr_run".into()), ..Default::default() },
             NewRule { kind: "message".into(), sender: Some("+15125550101".into()), ..Default::default() },

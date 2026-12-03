@@ -1,6 +1,6 @@
 /**
  * Suggestions from your server, for the Inbox's Triage section. Each is one
- * change, most of them for one thread; accepting does it, and "Not now" sets
+ * change, most of them for one project; accepting does it, and "Not now" sets
  * it aside for good. The server's gate decides what is suggested
  * (`api::suggestions`).
  */

@@ -6,9 +6,9 @@
 //! See agents/plan/tasks-plan.md. Work the server does on a schedule is a
 //! skill, never a task.
 //!
-//! A task is one step. It has one home at most: the thread it moves forward,
+//! A task is one step. It has one home at most: the project it moves forward,
 //! or else the person, place, organization or thing it concerns. It can also
-//! be about other threads and subjects (`app_task_links`), and it shows on
+//! be about other projects and subjects (`app_task_links`), and it shows on
 //! each of them. A task saved with no home waits for one. The
 //! owner's own task can recur: finishing it opens the next occurrence, due
 //! `recur_every` `recur_unit`s after the day it was finished, so one
@@ -35,7 +35,7 @@ const TASK_COLUMNS: &str = "id, title, notes, status, due_on, planned_at, projec
 #[serde(rename_all = "lowercase")]
 pub enum Subject {
     #[serde(rename = "project")]
-    Thread,
+    Project,
     Person,
     Place,
     Org,
@@ -45,12 +45,12 @@ pub enum Subject {
 
 impl Subject {
     pub const ALL: [Subject; 5] =
-        [Subject::Thread, Subject::Person, Subject::Place, Subject::Org, Subject::Thing];
+        [Subject::Project, Subject::Person, Subject::Place, Subject::Org, Subject::Thing];
 
     /// Its column on `app_tasks` and `app_task_links`.
     fn column(self) -> &'static str {
         match self {
-            Subject::Thread => "project_id",
+            Subject::Project => "project_id",
             Subject::Person => "person_id",
             Subject::Place => "place_id",
             Subject::Org => "org_id",
@@ -60,7 +60,7 @@ impl Subject {
 
     fn exists_sql(self) -> &'static str {
         match self {
-            Subject::Thread => "SELECT id FROM app_projects WHERE id = $1 AND deleted_at IS NULL",
+            Subject::Project => "SELECT id FROM app_projects WHERE id = $1 AND deleted_at IS NULL",
             Subject::Person => "SELECT id FROM wiki_people WHERE id = $1",
             Subject::Place => "SELECT id FROM wiki_places WHERE id = $1",
             Subject::Org => "SELECT id FROM wiki_orgs WHERE id = $1",
@@ -70,7 +70,7 @@ impl Subject {
 
     fn noun(self) -> &'static str {
         match self {
-            Subject::Thread => "project",
+            Subject::Project => "project",
             Subject::Person => "person",
             Subject::Place => "place",
             Subject::Org => "organization",
@@ -186,7 +186,7 @@ pub struct Task {
     /// The server filled `duration_minutes` in (`estimate_duration`). False
     /// once the owner sets it.
     pub is_duration_estimated: bool,
-    /// The owner said the task is fine with no thread and no day, so the
+    /// The owner said the task is fine with no project and no day, so the
     /// Inbox's Triage section leaves it out.
     pub is_triaged: bool,
     /// What else it is about, besides its home. Filled after the row is read.
@@ -210,7 +210,7 @@ pub struct TaskReminder {
 impl Task {
     pub fn home(&self, kind: Subject) -> Option<&str> {
         match kind {
-            Subject::Thread => self.project_id.as_deref(),
+            Subject::Project => self.project_id.as_deref(),
             Subject::Person => self.person_id.as_deref(),
             Subject::Place => self.place_id.as_deref(),
             Subject::Org => self.org_id.as_deref(),
@@ -220,7 +220,7 @@ impl Task {
 
     fn home_slot(&mut self, kind: Subject) -> &mut Option<String> {
         match kind {
-            Subject::Thread => &mut self.project_id,
+            Subject::Project => &mut self.project_id,
             Subject::Person => &mut self.person_id,
             Subject::Place => &mut self.place_id,
             Subject::Org => &mut self.org_id,
@@ -441,9 +441,9 @@ where
         .fetch_all(executor)
         .await?;
     let mut by_task: HashMap<String, Vec<TaskLink>> = HashMap::new();
-    for (task_id, thread, person, place, org, thing) in rows {
+    for (task_id, project, person, place, org, thing) in rows {
         let target = [
-            (Subject::Thread, thread),
+            (Subject::Project, project),
             (Subject::Person, person),
             (Subject::Place, place),
             (Subject::Org, org),
@@ -597,7 +597,7 @@ pub async fn create_tasks(
         let place_id = clean_text(new.place_id);
         let org_id = clean_text(new.org_id);
         let homes = [
-            (Subject::Thread, &project_id),
+            (Subject::Project, &project_id),
             (Subject::Thing, &object_id),
             (Subject::Person, &person_id),
             (Subject::Place, &place_id),
@@ -688,7 +688,7 @@ pub async fn update_task(
         next.due_on = due_on;
     }
     let home_patches = [
-        (Subject::Thread, patch.project_id),
+        (Subject::Project, patch.project_id),
         (Subject::Thing, patch.object_id),
         (Subject::Person, patch.person_id),
         (Subject::Place, patch.place_id),
@@ -825,7 +825,7 @@ pub async fn update_task(
 
 fn one_home() -> Error {
     Error::InvalidInput(
-        "a task has one home: a thread, person, place, organization or thing. Pick one.".into(),
+        "a task has one home: a project, person, place, organization or thing. Pick one.".into(),
     )
 }
 
@@ -1376,7 +1376,7 @@ mod tests {
     }
 
     /// A task has one home at most. Moving it under a thing takes it out of
-    /// its thread, and moving it into a thread takes it out from under the
+    /// its project, and moving it into a project takes it out from under the
     /// thing.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_task_sits_under_a_project_or_a_thing(pool: PgPool) {
@@ -1414,8 +1414,8 @@ mod tests {
         assert!(update_task(&pool, &task.id, both, &Writer::owner()).await.is_err());
     }
 
-    /// A task can be homed on a person, and be about a thread and a thing as
-    /// well. It shows on the thread's page beside the thread's own tasks, a
+    /// A task can be homed on a person, and be about a project and a thing as
+    /// well. It shows on the project's page beside the project's own tasks, a
     /// link naming its home is dropped, and its next occurrence keeps both.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_task_has_one_home_and_can_be_about_more(pool: PgPool) {
@@ -1437,10 +1437,10 @@ mod tests {
         let ask = NewTask {
             person_id: Some("person_nick".into()),
             also_about: vec![
-                link(Subject::Thread, "nb_p"),
+                link(Subject::Project, "nb_p"),
                 link(Subject::Thing, &house),
                 link(Subject::Person, "person_nick"),
-                link(Subject::Thread, "nb_p"),
+                link(Subject::Project, "nb_p"),
             ],
             recur_every: Some(1),
             recur_unit: Some("week".into()),
@@ -1448,21 +1448,21 @@ mod tests {
         };
         let task = create_tasks(&pool, vec![ask], Origin::Owner, &Writer::owner()).await.unwrap().remove(0);
         assert_eq!(task.person_id.as_deref(), Some("person_nick"));
-        assert_eq!(task.also_about, [link(Subject::Thread, "nb_p"), link(Subject::Thing, &house)]);
+        assert_eq!(task.also_about, [link(Subject::Project, "nb_p"), link(Subject::Thing, &house)]);
         assert_eq!(get_task(&pool, &task.id).await.unwrap().also_about, task.also_about);
 
         let missing = NewTask { also_about: vec![link(Subject::Org, "org_missing")], ..new("Call the bank") };
         assert!(create_tasks(&pool, vec![missing], Origin::Owner, &Writer::owner()).await.is_err());
 
-        let (home, also) = open_tasks_about(&pool, Subject::Thread, "nb_p").await.unwrap();
+        let (home, also) = open_tasks_about(&pool, Subject::Project, "nb_p").await.unwrap();
         assert_eq!(home.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [own.id.as_str()]);
         assert_eq!(also.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [task.id.as_str()]);
         let filter = ListFilter { person_id: Some("person_nick".into()), ..Default::default() };
         assert_eq!(list_tasks(&pool, &filter).await.unwrap().len(), 1);
 
-        // Moving it into the thread it was also about drops that link.
-        let into_thread = TaskPatch { project_id: Some(Some("nb_p".into())), ..Default::default() };
-        let moved = update_task(&pool, &task.id, into_thread, &Writer::owner()).await.unwrap();
+        // Moving it into the project it was also about drops that link.
+        let into_project = TaskPatch { project_id: Some(Some("nb_p".into())), ..Default::default() };
+        let moved = update_task(&pool, &task.id, into_project, &Writer::owner()).await.unwrap();
         assert_eq!((moved.project_id.as_deref(), moved.person_id.as_deref()), (Some("nb_p"), None));
         assert_eq!(moved.also_about, [link(Subject::Thing, &house)]);
 

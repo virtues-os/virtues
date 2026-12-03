@@ -1,8 +1,8 @@
 //! A thing: a noun in the person's life that is not a person, a place or an
 //! organization.
 //!
-//! The dog. The car. The boat. The house. Something happening is a thread
-//! (`crate::api::threads`), not a thing. The person names a thing and it gets
+//! The dog. The car. The boat. The house. Something happening is a project
+//! (`crate::api::projects`), not a thing. The person names a thing and it gets
 //! an article. A project links to it as a member (`app_project_items`, url
 //! `/object/<id>`), a task sits under it (`app_tasks.object_id`), and its page
 //! lists both.

@@ -31,7 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/chats/title", post(generate_chat_title_handler))
         .route(
             "/api/chats/:id/project-suggestion/decline",
-            post(decline_thread_suggestion_handler),
+            post(decline_project_suggestion_handler),
         )
         .route("/api/chats/live", get(live_chats_handler))
         // The composer's `/` menu.
@@ -230,13 +230,13 @@ pub async fn mark_chat_seen_handler(State(state): State<AppState>, Path(chat_id)
     api_response(crate::api::chats::mark_seen(state.db.pool(), &chat_id).await)
 }
 
-/// Say no to the thread suggested for a chat
-pub async fn decline_thread_suggestion_handler(
+/// Say no to the project suggested for a chat
+pub async fn decline_project_suggestion_handler(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
 ) -> Response {
     api_response(
-        crate::api::chats::decline_thread_suggestion(state.db.pool(), &chat_id)
+        crate::api::chats::decline_project_suggestion(state.db.pool(), &chat_id)
             .await
             .map(|()| serde_json::json!({ "success": true })),
     )

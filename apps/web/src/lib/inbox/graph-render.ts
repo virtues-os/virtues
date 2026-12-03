@@ -5,7 +5,7 @@
  * visible and stops on destroy.
  *
  * Colors come from custom properties on `host` (`--gf-*`, and the theme's
- * `--cat-*` for threads), read with getComputedStyle, since a canvas
+ * `--cat-*` for projects), read with getComputedStyle, since a canvas
  * cannot resolve var(). They are read again every second, so a change of
  * theme or accent reaches the canvas without a reload.
  */
@@ -29,7 +29,7 @@ interface Colors {
 	dust: string;
 	serif: string;
 	sans: string;
-	threads: string[];
+	projects: string[];
 }
 
 export interface RendererHooks {
@@ -66,7 +66,7 @@ export class FieldRenderer {
 	private reduced: boolean;
 	private dark = true;
 	private colors: Colors | null = null;
-	private threadCss: string[] = [];
+	private projectCss: string[] = [];
 	private colorsAt = 0;
 	private last = 0;
 	private raf = 0;
@@ -160,8 +160,8 @@ export class FieldRenderer {
 		this.dirty = true;
 	}
 
-	setThreadColors(css: string[]) {
-		this.threadCss = css;
+	setProjectColors(css: string[]) {
+		this.projectCss = css;
 		this.colorsAt = 0;
 		this.dirty = true;
 	}
@@ -289,7 +289,7 @@ export class FieldRenderer {
 			dust: v('--gf-dust', fg),
 			serif: v('--font-serif', 'Georgia, serif'),
 			sans: v('--font-sans', 'sans-serif'),
-			threads: this.threadCss.map(resolve),
+			projects: this.projectCss.map(resolve),
 		};
 	}
 
@@ -419,7 +419,7 @@ export class FieldRenderer {
 			ctx.stroke();
 		}
 
-		// Fine lines between neighbors in one thread.
+		// Fine lines between neighbors in one project.
 		ctx.globalAlpha = dark ? 0.11 : 0.08;
 		ctx.strokeStyle = C.fg;
 		ctx.lineWidth = 0.6;
@@ -443,7 +443,7 @@ export class FieldRenderer {
 			if (!s) continue;
 			const k = f.th[i];
 			if (k !== last) {
-				ctx.fillStyle = k < 0 ? C.dust : (C.threads[k] ?? C.mut);
+				ctx.fillStyle = k < 0 ? C.dust : (C.projects[k] ?? C.mut);
 				last = k;
 			}
 			let a = (s - 0.72) * 2.2;
@@ -493,7 +493,7 @@ export class FieldRenderer {
 				ctx.strokeStyle = C.fg;
 				ctx.lineWidth = 1.3;
 				ctx.stroke();
-				ctx.fillStyle = k < 0 ? C.mut : (C.threads[k] ?? C.mut);
+				ctx.fillStyle = k < 0 ? C.mut : (C.projects[k] ?? C.mut);
 				ctx.beginPath();
 				ctx.arc(P[o], P[o + 1], 1.9 * s, 0, Math.PI * 2);
 				ctx.fill();
@@ -510,16 +510,16 @@ export class FieldRenderer {
 				const q = proj(L.p[0], L.p[1], L.p[2]);
 				let a = (q[2] - 0.7) * 2.4;
 				a = (a < 0.35 ? 0.35 : a > 1 ? 1 : a) * this.la[l];
-				if (L.thread !== undefined && this.iso >= 0 && L.thread !== this.iso) a *= 0.25;
+				if (L.project !== undefined && this.iso >= 0 && L.project !== this.iso) a *= 0.25;
 				ctx.font = L.serif ? `16px ${C.serif}` : `12px ${C.sans}`;
 				ctx.globalAlpha = a;
 				ctx.fillStyle = L.serif ? C.fg : C.mut;
 				ctx.shadowBlur = 8;
 				ctx.fillText(L.text, q[0], q[1]);
 				ctx.shadowBlur = 0;
-				if (L.thread !== undefined) {
+				if (L.project !== undefined) {
 					const tw = ctx.measureText(L.text).width;
-					ctx.fillStyle = C.threads[L.thread] ?? C.mut;
+					ctx.fillStyle = C.projects[L.project] ?? C.mut;
 					ctx.fillRect(q[0] - tw / 2 - 13, q[1] - 4, 7, 7);
 				}
 			});

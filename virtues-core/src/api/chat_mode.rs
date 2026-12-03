@@ -487,7 +487,7 @@ pub(crate) mod tests {
             // person, place and org homes and the app_task_links table.
             // Raised 300 on 2026-11-21 for the photo, listening and purchase
             // tables and the note on meeting transcripts, and 500 more the
-            // same day for the chats, tasks and threads tables. Raised 50 on
+            // same day for the chats, tasks and projects tables. Raised 50 on
             // 2026-11-25 for the photo favorites table's new name. Raised 200
             // on 2026-11-30 for the message conversation and exchange tables,
             // less the task columns removed with agent tasks. Raised 300 on
@@ -534,7 +534,7 @@ pub(crate) mod tests {
             ("deep-research", 15_100),
             // sql_query, search and delete_data. Just above its size when it
             // shipped on 2026-11-18.
-            // Rose 50 on 2026-11-28 with sql_query's threads columns.
+            // Rose 50 on 2026-11-28 with sql_query's projects columns.
             ("delete-data", 10_500),
             // Just above its size when it shipped on 2026-11-20. Rose 50 on
             // 2026-11-28 with sql_query, which is inside its own group's

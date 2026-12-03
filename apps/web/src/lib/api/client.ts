@@ -1165,7 +1165,7 @@ export interface AttentionItem {
 	route: string;
 }
 
-/** What your server noticed about your tasks and threads (`api/notes.rs`).
+/** What your server noticed about your tasks and projects (`api/notes.rs`).
  *  Worked out on each read, so a note goes once its condition clears. */
 export interface Note {
 	key: string;
@@ -1188,7 +1188,7 @@ export interface Note {
 	until: string;
 }
 
-/** A calendar entry a note rests on, with the thread it is filed in. */
+/** A calendar entry a note rests on, with the project it is filed in. */
 export interface NoteEvent {
 	id: string;
 	title: string;
@@ -1218,7 +1218,7 @@ export interface NoteDetail extends Note {
 	raised_at: string | null;
 	/** What happened to it, oldest first. */
 	history: { kind: 'raised' | 'set_aside' | 'brought_back'; occurred_at: string }[];
-	/** "Fewer like this" is on for its kind and threads. */
+	/** "Fewer like this" is on for its kind and projects. */
 	is_muted: boolean;
 	/** The "Fewer like this" choice, in words. */
 	mute_label: string;
@@ -1245,7 +1245,7 @@ export function restoreNote(key: string): Promise<void> {
 	return apiSend<void>('DELETE', `/notes/${encodeURIComponent(key)}/dismiss`);
 }
 
-/** Fewer like this: stop raising this kind of note for its threads, or start again. */
+/** Fewer like this: stop raising this kind of note for its projects, or start again. */
 export function setNoteMuted(key: string, muted: boolean): Promise<void> {
 	return apiSend<void>(muted ? 'POST' : 'DELETE', `/notes/${encodeURIComponent(key)}/mute`);
 }
@@ -1275,7 +1275,7 @@ export interface Waiting {
 	title: string;
 	/** When the last message arrived, or when the event starts. */
 	occurred_at: string;
-	/** The active thread the person is linked to. */
+	/** The active project the person is linked to. */
 	project_id: string | null;
 	/** Why it is here, in one sentence. */
 	why: string;
@@ -1312,7 +1312,7 @@ export function unmarkWaiting(key: string): Promise<void> {
 
 /**
  * What you told your Inbox: don't bring this kind of item, from this person
- * or sender, or for this thread. With none of the three it covers the kind.
+ * or sender, or for this project. With none of the three it covers the kind.
  */
 export interface InboxRule {
 	id: string;
@@ -2282,7 +2282,7 @@ export function deleteChat(chatId: string): Promise<{ deleted: boolean }> {
 // and takes more than one step. It ends finished or archived, and can sit under
 // a thing. It gathers entities, chats, and pages as URL-native members and
 // carries an icon, a color and a brief (`instructions`).
-// A chat lives in at most one thread (see `updateChat`'s `threadId`).
+// A chat lives in at most one project (see `updateChat`'s `threadId`).
 // =============================================================================
 
 /** Core Project row (no counts). Returned by create/update. */
@@ -2294,18 +2294,18 @@ export interface Project {
 	/** A cover picture's url, as a page has. Absent from a box below API 7. */
 	cover_url?: string | null;
 	instructions: string | null;
-	/** What the thread aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
+	/** What the project aims for: the first day of a day, week, month or season, `YYYY-MM-DD`. Absent from a box below API 8. */
 	target_on?: string | null;
 	/** Which span `target_on` starts. Set whenever `target_on` is. */
-	target_span?: ThreadTargetSpan | null;
+	target_span?: ProjectTargetSpan | null;
 	/** The main link: the subject the project is mainly about, as its ref url. It is the one you chose, or else the first subject linked; absent on a project with no links. Absent from a server below API 11. */
 	main_subject_url?: string | null;
 	sort_order: number;
 	/** When the project ended: kept, out of the working view. Not the trash. */
 	archived_at: string | null;
-	/** `backlog`, `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 13). Absent from a box below API 6; read it through `threadState`. */
-	state?: ThreadState;
-	/** How it ended, set with `archived_at`. Sent for older apps; read `threadState` instead. */
+	/** `backlog`, `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 13). Absent from a box below API 6; read it through `projectState`. */
+	state?: ProjectState;
+	/** How it ended, set with `archived_at`. Sent for older apps; read `projectState` instead. */
 	outcome?: 'finished' | 'dropped' | null;
 	/** Where it stands, in one to three sentences, and when that was written. */
 	current_status?: string | null;
@@ -2314,13 +2314,13 @@ export interface Project {
 	current_status_by?: 'you' | 'server' | null;
 	/** The refs the status cites, in order. */
 	current_status_refs?: string[];
-	/** How far a chat in the thread reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
+	/** How far a chat in the project reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
 	answers_from?: number;
 	/** What the project aims for, in your words. Absent from a server below API 13. */
 	goal?: string | null;
 	/** Virtues Tracking. On only with a goal and a target. Nothing on the server reads it yet. */
 	is_tracking?: boolean;
-	/** Sent for older apps: true when `state` is backlog. Read `threadState` instead. */
+	/** Sent for older apps: true when `state` is backlog. Read `projectState` instead. */
 	is_backlog?: boolean;
 	/** Adding is automatic: your server also files what it is sure belongs. */
 	is_adding_automatic?: boolean;
@@ -2328,20 +2328,20 @@ export interface Project {
 	updated_at: string;
 }
 
-/** How a thread ended: finished, or archived (put away without finishing). */
+/** How a project ended: finished, or archived (put away without finishing). */
 export type ProjectOutcome = 'finished' | 'archived';
 
-/** A thread's lifecycle. */
-export type ThreadState = 'backlog' | 'active' | 'finished' | 'archived';
+/** A project's lifecycle. */
+export type ProjectState = 'backlog' | 'active' | 'finished' | 'archived';
 
-/** The span a thread's target covers (`$lib/threads/target`). */
-export type ThreadTargetSpan = 'day' | 'week' | 'month' | 'season';
+/** The span a project's target covers (`$lib/projects/target`). */
+export type ProjectTargetSpan = 'day' | 'week' | 'month' | 'season';
 
 /**
- * A thread's state, from `state`, or worked out from the fields a box below
+ * A project's state, from `state`, or worked out from the fields a box below
  * API 6 sends instead. `dropped` is the word for archived on a box below API 7.
  */
-export function threadState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ThreadState {
+export function projectState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ProjectState {
 	if ((t.state as string) === 'dropped') return 'archived';
 	if ((t.state as string) === 'background') return 'backlog';
 	if (t.state) return t.state;
@@ -2384,7 +2384,7 @@ export interface ProjectItem {
 	sort_order: number;
 	role: ProjectItemRole;
 	added_at: string;
-	/** `user` (you filed it), `magnet`, or `model` (filed into a thread set to Adding: Automatic). Absent from an older box. */
+	/** `user` (you filed it), `magnet`, or `model` (filed into a project set to Adding: Automatic). Absent from an older box. */
 	added_by?: 'user' | 'magnet' | 'model';
 	/** Why the model filed it, one line. */
 	reason?: string | null;
@@ -2393,7 +2393,7 @@ export interface ProjectItem {
 	kind?: string;
 	/** Drive files only: `extraction_status` as stored. */
 	status?: string;
-	/** Records only: when it happened, so a thread's line puts it on its own day. */
+	/** Records only: when it happened, so a project's line puts it on its own day. */
 	occurred_at?: string;
 }
 
@@ -2440,33 +2440,33 @@ export interface ProjectDetail extends Project {
 	tasks_also_about?: Task[];
 }
 
-/** One day of a thread's week: minutes spent and minutes ahead. */
-export interface ThreadWeekDay {
+/** One day of a project's week: minutes spent and minutes ahead. */
+export interface ProjectWeekDay {
 	date: string;
 	done_minutes: number;
 	ahead_minutes: number;
 }
 
-/** An active thread's week, day by day. */
-export interface ThreadWeek {
+/** An active project's week, day by day. */
+export interface ProjectWeek {
 	id: string;
 	name: string;
 	icon: string | null;
 	accent_color: string | null;
-	days: ThreadWeekDay[];
+	days: ProjectWeekDay[];
 }
 
-/** GET /api/projects/week — each active thread's time over seven days. */
+/** GET /api/projects/week — each active project's time over seven days. */
 export interface Week {
 	start: string;
 	today: string;
-	threads: ThreadWeek[];
-	/** Recorded minutes in no thread, one per day. */
+	threads: ProjectWeek[];
+	/** Recorded minutes in no project, one per day. */
 	unfiled_minutes: number[];
 }
 
 /** The week from `start` (`YYYY-MM-DD`), or the owner's current week. */
-export function getThreadWeek(start?: string): Promise<Week> {
+export function getProjectWeek(start?: string): Promise<Week> {
 	return apiGet<Week>('/projects/week', start ? { start } : {});
 }
 
@@ -2482,14 +2482,14 @@ export async function listProjects(opts?: {
 	});
 }
 
-/** PUT /api/projects/reorder — your order of threads, most significant first. */
-export async function reorderThreads(ids: string[]): Promise<void> {
+/** PUT /api/projects/reorder — your order of projects, most significant first. */
+export async function reorderProjects(ids: string[]): Promise<void> {
 	await apiSend('PUT', '/projects/reorder', { ids });
 }
 
 /**
- * POST /api/projects/:id/archive — end a thread as finished or archived.
- * Reversible; no confirm needed. Sent again for an ended thread, it changes
+ * POST /api/projects/:id/archive — end a project as finished or archived.
+ * Reversible; no confirm needed. Sent again for an ended project, it changes
  * only how it ended.
  *
  * Archived goes over the wire as `dropped`, the word every box takes.
@@ -2540,11 +2540,11 @@ export function updateProject(
 		instructions?: string | null;
 		/** A day inside the target's span; null removes the target. */
 		target_on?: string | null;
-		target_span?: ThreadTargetSpan;
+		target_span?: ProjectTargetSpan;
 		main_subject_url?: string | null;
 		sort_order?: number;
 		current_status?: string | null;
-		state?: ThreadState;
+		state?: ProjectState;
 		is_adding_automatic?: boolean;
 		answers_from?: number;
 		/** null removes the goal, which also turns tracking off. */
@@ -2555,7 +2555,7 @@ export function updateProject(
 	return apiSend<Project>('PUT', `/projects/${encodeURIComponent(id)}`, patch);
 }
 
-/** The first words of one thing in a thread: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
+/** The first words of one thing in a project: a page's opening lines, a file's first text, a link's title and description, a chat's first question and reply. */
 export interface ItemPreview {
 	title?: string;
 	question?: string;
@@ -2563,19 +2563,19 @@ export interface ItemPreview {
 }
 
 /** GET /api/projects/:id/previews — previews keyed by the item's url. A thing with no text has no entry. */
-export function getThreadPreviews(id: string): Promise<Record<string, ItemPreview>> {
+export function getProjectPreviews(id: string): Promise<Record<string, ItemPreview>> {
 	return apiGet<Record<string, ItemPreview>>(`/projects/${encodeURIComponent(id)}/previews`);
 }
 
-/** One span of time spent in the app on a thread's tabs. */
-export interface ThreadTimeSpan {
+/** One span of time spent in the app on a project's tabs. */
+export interface ProjectTimeSpan {
 	project_id: string;
 	started_at: string;
 	ended_at: string;
 }
 
 /** POST /api/projects/time — spans the week counts as time spent. */
-export function recordThreadTime(device_id: string, spans: ThreadTimeSpan[]): Promise<{ stored: number }> {
+export function recordProjectTime(device_id: string, spans: ProjectTimeSpan[]): Promise<{ stored: number }> {
 	return apiSend<{ stored: number }>('POST', '/projects/time', { device_id, spans });
 }
 
@@ -2708,7 +2708,7 @@ export interface PageSummary {
 	title: string;
 	/** The first line of text after the title, plain. Empty when the page has no text. */
 	excerpt: string;
-	/** The open threads that hold this page. A page can be in several. */
+	/** The open projects that hold this page. A page can be in several. */
 	threads: { id: string; name: string }[];
 	icon: string | null;
 	icon_color: string | null;
@@ -2733,7 +2733,7 @@ export type TaskActor = 'owner' | 'assistant';
 export type TaskStatus = 'open' | 'active' | 'done' | 'dismissed';
 export type RecurUnit = 'day' | 'week' | 'month' | 'year';
 
-/** Something a task is about: a thread or a subject. */
+/** Something a task is about: a project or a subject. */
 /** A time you asked to be reminded of a task, and when you asked. */
 export interface TaskReminder {
 	id: string;
@@ -2771,7 +2771,7 @@ export interface Task {
 	duration_minutes?: number | null;
 	is_duration_estimated?: boolean;
 	/**
-	 * You said the task is fine with no thread and no day, so the Inbox's
+	 * You said the task is fine with no project and no day, so the Inbox's
 	 * Triage section leaves it out. Absent from a server older than the field.
 	 */
 	is_triaged?: boolean;
@@ -2919,7 +2919,7 @@ export interface RefSearchResult {
 	url: string;
 	mime_type?: string;
 	/** The line under the name, by kind: how you know a person, a place's
-	 *  address, an organization's relationship or type, the thread a page or
+	 *  address, an organization's relationship or type, the project a page or
 	 *  chat is in. A box older than this field omits it. */
 	detail?: string | null;
 	/** A person's picture as stored, usually a box path. A box older than this field omits it. */
@@ -3018,7 +3018,7 @@ export interface CalendarEntry {
 	location_name: string | null;
 	/** The record it opens. */
 	url: string;
-	/** The thread it is filed in, itself or through a person on it. */
+	/** The project it is filed in, itself or through a person on it. */
 	project_id: string | null;
 }
 
@@ -3062,7 +3062,7 @@ export function getSkyMoment(date: string, id: string): Promise<SkyMomentDetail>
 	return apiGet<SkyMomentDetail>(`/sky/moment/${encodeURIComponent(date)}?id=${encodeURIComponent(id)}`);
 }
 
-/** A thread, page or chat a day's moments belong to (`api::sky::Thread`). */
+/** A project, page or chat a day's moments belong to (`api::sky::Thread`). */
 export interface SkyThread {
 	url: string;
 	label: string;
@@ -3585,8 +3585,8 @@ export function markChatSeen(id: string): Promise<unknown> {
 export function setChatTitle<T = unknown>(body: Record<string, unknown>): Promise<T> {
 	return apiSend<T>('POST', '/chats/title', body);
 }
-/** Say no to the thread your server suggested for this chat. It is never suggested for it again. */
-export function declineThreadSuggestion(chatId: string): Promise<unknown> {
+/** Say no to the project your server suggested for this chat. It is never suggested for it again. */
+export function declineProjectSuggestion(chatId: string): Promise<unknown> {
 	return apiSend('POST', `/chats/${encodeURIComponent(chatId)}/project-suggestion/decline`, {});
 }
 export function cancelChat<T = unknown>(chatId: string): Promise<T> {
@@ -3885,7 +3885,7 @@ export function revokePublication(id: string): Promise<Publication> {
 // The setup pass runs once, on the server. Setup asks for it as the person
 // leaves Connections and again at Meet yourself, and the server starts it
 // only the first time. It writes the last two weeks of day pages, computes
-// findings against the person's own history, and suggests threads, in one
+// findings against the person's own history, and suggests projects, in one
 // list (`suggestions.ordinary`; the server's `sensitive` is always empty).
 
 export type SetupPassState = 'not_started' | 'running' | 'done';
@@ -3915,16 +3915,16 @@ export interface SetupFinding {
 	chart: SetupFindingChart | null;
 }
 
-export interface ThreadSuggestionEvidence {
+export interface ProjectSuggestionEvidence {
 	text: string;
 	route: string | null;
 }
 
-export interface ThreadSuggestion {
+export interface ProjectSuggestion {
 	id: string;
 	name: string;
 	brief: string;
-	evidence: ThreadSuggestionEvidence[];
+	evidence: ProjectSuggestionEvidence[];
 }
 
 export interface SetupMeet {
@@ -3942,12 +3942,12 @@ export interface SetupMeet {
 	/** Newest first. */
 	days: SetupMeetDay[];
 	findings: SetupFinding[];
-	suggestions: { ordinary: ThreadSuggestion[] };
+	suggestions: { ordinary: ProjectSuggestion[] };
 	/** The wall's cards your server reads from its own tables, and how far
 	 *  it has read each source. A server older than the wall sends none. */
 	wall?: SetupMeetWall;
 	/** What the compose step wrote, once: the first read, a pull quote,
-	 *  first tasks per suggested thread, and the skill's discoveries. A
+	 *  first tasks per suggested project, and the skill's discoveries. A
 	 *  server older than the wall sends none. */
 	compose?: SetupMeetCompose;
 }
@@ -4057,18 +4057,18 @@ export function getSetupReadiness(): Promise<SetupReadiness> {
 }
 
 /** GET /api/project-suggestions: the open suggestions the Inbox lists. */
-export function listThreadSuggestions(): Promise<ThreadSuggestion[]> {
-	return apiGet<ThreadSuggestion[]>('/project-suggestions');
+export function listProjectSuggestions(): Promise<ProjectSuggestion[]> {
+	return apiGet<ProjectSuggestion[]>('/project-suggestions');
 }
 
-/** Make the suggested thread, and from Meet yourself the first tasks kept
+/** Make the suggested project, and from Meet yourself the first tasks kept
  *  for it (`taskIds`, from `SetupMeetCompose.tasks`). */
-export function acceptThreadSuggestion(id: string, taskIds?: string[]): Promise<{ project_id: string; route: string }> {
+export function acceptProjectSuggestion(id: string, taskIds?: string[]): Promise<{ project_id: string; route: string }> {
 	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/accept`, taskIds ? { task_ids: taskIds } : undefined);
 }
 
 /** Set the suggestion aside. */
-export function dismissThreadSuggestion(id: string): Promise<Record<string, never>> {
+export function dismissProjectSuggestion(id: string): Promise<Record<string, never>> {
 	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/dismiss`);
 }
 
@@ -4080,7 +4080,7 @@ export interface Suggestion {
 	id: string;
 	/** `who` is a question: who a first name several people share means. It is answered with a choice. */
 	kind: 'task' | 'file' | 'archive' | 'who';
-	/** The thread it is about. A task your server was unsure you asked for has none. */
+	/** The project it is about. A task your server was unsure you asked for has none. */
 	project_id: string | null;
 	project_name: string | null;
 	sentence: string;

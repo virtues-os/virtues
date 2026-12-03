@@ -1,6 +1,6 @@
 <!--
 	Use your ChatGPT plan: sign in with ChatGPT so the server's text work
-	(chat, day pages, thread suggestions and the rest of the text roles) goes
+	(chat, day pages, project suggestions and the rest of the text roles) goes
 	to the models the person's plan includes. Setup's Connect your AI step and
 	Settings mount it, plain: text, native buttons and status in words, styled
 	by the page around it.

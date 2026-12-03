@@ -4,9 +4,9 @@
 	 * note at a time, with its action,
 	 * "Not now" and "Next". Notes come from three places, most pressing first:
 	 * what the server says needs you (`attention`, the ∴ inbox's list), what
-	 * it noticed about your tasks and threads (`notes`), and chats with a
+	 * it noticed about your tasks and projects (`notes`), and chats with a
 	 * reply you haven't read. "Not now" on a
-	 * task or thread note sets it aside on the server until its condition
+	 * task or project note sets it aside on the server until its condition
 	 * changes; on the others it hides the note until the app reloads.
 	 * Nothing here counts.
 	 */

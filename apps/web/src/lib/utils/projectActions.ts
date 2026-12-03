@@ -5,19 +5,19 @@
  */
 
 import { openMenuItems } from '$lib/utils/openMenuItems';
-import { ApiError, threadState, type Project, type ProjectSummary } from '$lib/api/client';
+import { ApiError, projectState, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
-import { threadIcon } from '$lib/threads/icon.svelte';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
+import { projectIcon } from '$lib/projects/icon.svelte';
 import { isRecordRoute, parseRef } from '$lib/utils/refRoutes';
 import { untitled } from '$lib/refs/identity.svelte';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { chooseFrom } from '$lib/stores/dialog.svelte';
-import { newThreadDialog } from '$lib/stores/newThread.svelte';
+import { newProjectDialog } from '$lib/stores/newProject.svelte';
 import { toast } from 'svelte-sonner';
 import { pendingPrompt } from '$lib/stores/pendingPrompt.svelte';
 import { notifyEnded, notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
@@ -32,14 +32,14 @@ export function newProject(
 	open?: (route: string, label: string) => void,
 	link?: { subject_url: string },
 ): void {
-	newThreadDialog.open({ under: link?.subject_url ?? null, onOpen: open });
+	newProjectDialog.open({ under: link?.subject_url ?? null, onOpen: open });
 }
 
 export function openProjects(): void {
 	windowShellStore.openTabFromRoute('/projects', { label: 'Projects', focusExisting: true });
 }
 
-/** A thread's own url. You can't put a thread inside another thread. */
+/** A project's own url. You can't put a project inside another project. */
 export function isProjectUrl(url: string): boolean {
 	return url.startsWith('/project/');
 }
@@ -190,11 +190,11 @@ export async function removeFromProject(
  * "Move to project" as the label, and "Remove from" to take it out. Anything
  * else is filed additively and the menu does not track where.
  *
- * The menu lists the threads this already sits in and the most recently
- * changed others, up to MENU_THREADS. "All threads…" opens every one in a
+ * The menu lists the projects this already sits in and the most recently
+ * changed others, up to MENU_PROJECTS. "All projects…" opens every one in a
  * list you search by typing, so a long list never fills the screen.
  */
-const MENU_THREADS = 4;
+const MENU_PROJECTS = 4;
 
 export function projectMenuItems(target: FileTarget | null, opts: { recommended?: Project | null } = {}): ContextMenuItem[] {
 	if (!target) return [];
@@ -207,19 +207,19 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 	);
 
 	const isIn = (p: Project) => p.id === home?.id || held.has(p.id);
-	// A thread the caller recommends (the one your server suggested, or the
+	// A project the caller recommends (the one your server suggested, or the
 	// one open beside) leads the menu, unless the thing is already in it.
 	const recommended = opts.recommended && !isIn(opts.recommended) ? opts.recommended : null;
 	const recent = [...projects].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).filter((p) => p.id !== recommended?.id);
 	const shown = [...recent.filter(isIn), ...recent.filter((p) => !isIn(p))].slice(
 		0,
-		Math.max(MENU_THREADS - (recommended ? 1 : 0), recent.filter(isIn).length),
+		Math.max(MENU_PROJECTS - (recommended ? 1 : 0), recent.filter(isIn).length),
 	);
 
 	const row = (p: Project): ContextMenuItem => ({
 		id: `project-${p.id}`,
 		label: p.name || untitled('project'),
-		icon: threadIcon(p),
+		icon: projectIcon(p),
 		checked: isIn(p),
 		action: () => fileIntoProject(p, target),
 	});
@@ -230,7 +230,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 
 	if (projects.length > shown.length + (recommended ? 1 : 0)) {
 		submenu.push({
-			id: 'all-threads',
+			id: 'all-projects',
 			label: 'All projects…',
 			icon: 'mynaui:search',
 			action: async () => {
@@ -240,7 +240,7 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 					options: recent.map((p) => ({
 						id: p.id,
 						label: p.name || untitled('project'),
-						icon: threadIcon(p),
+						icon: projectIcon(p),
 						checked: isIn(p),
 					})),
 				});
@@ -255,9 +255,9 @@ export function projectMenuItems(target: FileTarget | null, opts: { recommended?
 		label: 'New project…',
 		icon: 'mynaui:plus',
 		dividerBefore: projects.length > 0,
-		// The New thread dialog, made to file this thing once the thread
-		// exists. It stays where you are rather than opening the thread.
-		action: () => newThreadDialog.open({ onMade: (thread) => fileIntoProject(thread, target), onOpen: () => {} }),
+		// The New project dialog, made to file this thing once the project
+		// exists. It stays where you are rather than opening the project.
+		action: () => newProjectDialog.open({ onMade: (project) => fileIntoProject(project, target), onOpen: () => {} }),
 	});
 
 	if (home) {
@@ -367,7 +367,7 @@ export function projectChipMenuItems(
 		submenu: i.submenu?.filter((s) => s.id !== 'remove-from-project'),
 	}));
 	return [
-		{ id: 'open-project', label: `Open ${project.name}`, icon: THREAD_ICON, action: () => openProject(project) },
+		{ id: 'open-project', label: `Open ${project.name}`, icon: PROJECT_ICON, action: () => openProject(project) },
 		...elsewhere,
 		{
 			id: 'remove-from-this-project',
@@ -391,15 +391,15 @@ export function projectChipMenuItems(
  */
 export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: boolean } = {}): void {
 	pendingPrompt.setProject(project.id);
-	// Beside: in the other pane, so the thread's page stays in view.
+	// Beside: in the other pane, so the project's page stays in view.
 	if (opts.beside) windowShellStore.openRouteBeside('/', 'New chat');
 	else windowShellStore.openTabFromRoute('/', { label: 'New chat' });
 }
 
 /**
- * Archive a thread: it leaves the working surfaces and keeps everything.
+ * Archive a project: it leaves the working surfaces and keeps everything.
  * Reversible, so no confirm: the toast carries the Undo. Archive is the one
- * way to end a thread; a thread an older app marked finished reads as
+ * way to end a project; a project an older app marked finished reads as
  * archived (`outcomeLabel`).
  */
 export async function endProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
@@ -427,7 +427,7 @@ export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Prom
 
 /** The word for an ended project: Finished when it reached its goal, Archived when it was put away. */
 export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
-	return threadState(project) === 'finished' ? 'Finished' : 'Archived';
+	return projectState(project) === 'finished' ? 'Finished' : 'Archived';
 }
 
 /**
@@ -463,7 +463,7 @@ export function projectRowMenuItems(
 	const url = `/project/${project.id}`;
 	if (project.archived_at) {
 		return [
-			{ id: 'open', label: 'Open', icon: THREAD_ICON, action: () => openProject(project) },
+			{ id: 'open', label: 'Open', icon: PROJECT_ICON, action: () => openProject(project) },
 			{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => reopenProject(project) },
 			{
 				id: 'delete',

@@ -1,4 +1,4 @@
-//! Recently deleted — the trash for chats, pages and threads.
+//! Recently deleted — the trash for chats, pages and projects.
 //!
 //! Delete is not permanent. `DELETE /api/chats/:id`, `/api/pages/:id` and
 //! `/api/projects/:id` stamp `deleted_at` (migration 0030) and the row leaves
@@ -13,10 +13,10 @@
 //!
 //! What trashing does and does not touch:
 //!
-//!   - The row keeps everything. Messages, versions, shares, thread
+//!   - The row keeps everything. Messages, versions, shares, project
 //!     membership and a chat's `project_id` all stay, so a restore brings the
 //!     thing back whole. Membership rows for a trashed member are filtered out
-//!     of the thread's listing and counts (`threads.rs`), not deleted.
+//!     of the project's listing and counts (`projects.rs`), not deleted.
 //!   - The search index is cleared for the record at once. `search_embeddings`
 //!     has no FK to any source table, so a hard delete used to leave the text
 //!     searchable and citable forever — that bug is closed here rather than
@@ -28,8 +28,8 @@
 //!
 //! The sweep every listing must carry — `deleted_at IS NULL` — is spelled out
 //! in: `chats::list_chats` / `get_chat`, `pages::{list_pages, get_page,
-//! get_backlinks, search_entities}`, `threads::{list_threads, get_thread,
-//! add_thread_item}`, `circumstances` (threads), `day_summary`'s dossier, and the registry's `embed_where` / `extra_where`
+//! get_backlinks, search_entities}`, `projects::{list_projects, get_project,
+//! add_project_item}`, `circumstances` (projects), `day_summary`'s dossier, and the registry's `embed_where` / `extra_where`
 //! for `app_chat` and `app_page`. `sqlx::query` is untyped: a listing that
 //! forgets the predicate shows deleted rows and nothing warns.
 
@@ -48,7 +48,7 @@ pub enum TrashKind {
     Chat,
     Page,
     #[serde(rename = "project")]
-    Thread,
+    Project,
 }
 
 impl TrashKind {
@@ -56,7 +56,7 @@ impl TrashKind {
         match s {
             "chat" => Ok(Self::Chat),
             "page" => Ok(Self::Page),
-            "project" => Ok(Self::Thread),
+            "project" => Ok(Self::Project),
             other => Err(Error::InvalidInput(format!(
                 "unknown trash kind '{other}' (chat | page | project)"
             ))),
@@ -67,18 +67,18 @@ impl TrashKind {
         match self {
             Self::Chat => "app_chats",
             Self::Page => "app_pages",
-            Self::Thread => "app_projects",
+            Self::Project => "app_projects",
         }
     }
 
     /// The `search_embeddings.ontology` names a record of this kind can be
     /// indexed under. A page is `app_page` or `wiki_article` by its `kind`;
-    /// clearing both is cheaper than asking. Threads are not embedded.
+    /// clearing both is cheaper than asking. Projects are not embedded.
     fn ontologies(self) -> &'static [&'static str] {
         match self {
             Self::Chat => &["app_chat"],
             Self::Page => &["app_page", "wiki_article"],
-            Self::Thread => &[],
+            Self::Project => &[],
         }
     }
 }
@@ -239,26 +239,26 @@ pub async fn purge(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
         return Err(Error::NotFound(format!("{kind:?} not found: {id}")));
     }
 
-    // A thread's members cascade by FK. A chat or page is a member BY URL,
+    // A project's members cascade by FK. A chat or page is a member BY URL,
     // which no FK knows about, so its rows are swept by hand — best-effort,
     // as the hard deletes always did it.
     let url = match kind {
         TrashKind::Chat => Some(format!("/chat/{id}")),
         TrashKind::Page => Some(format!("/page/{id}")),
-        TrashKind::Thread => None,
+        TrashKind::Project => None,
     };
     if let Some(url) = url {
-        if let Err(e) = crate::api::threads::remove_items_by_url(pool, &url).await {
-            tracing::warn!(kind = ?kind, id, "purge: thread membership sweep failed: {e}");
+        if let Err(e) = crate::api::projects::remove_items_by_url(pool, &url).await {
+            tracing::warn!(kind = ?kind, id, "purge: project membership sweep failed: {e}");
         }
     }
-    // Pins are by URL for every kind, threads included. A trashed thing's
+    // Pins are by URL for every kind, projects included. A trashed thing's
     // pin is only hidden (restore brings it back); a purged one's has
     // nothing left to point at.
     let pin_url = format!("/{}/{id}", match kind {
         TrashKind::Chat => "chat",
         TrashKind::Page => "page",
-        TrashKind::Thread => "project",
+        TrashKind::Project => "project",
     });
     if let Err(e) = sqlx::query("DELETE FROM app_pins WHERE url = $1").bind(&pin_url).execute(pool).await {
         tracing::warn!(kind = ?kind, id, "purge: pin sweep failed: {e}");

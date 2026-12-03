@@ -3,7 +3,7 @@
 //!
 //! The wall has two sides. "This week" is the pass's window: the day
 //! pages, each night's sleep beside your usual range, the named places you
-//! went, what's coming up on the calendar, the suggested threads. "Over the
+//! went, what's coming up on the calendar, the suggested projects. "Over the
 //! years" is your longer history: favorite photos from any year, the people
 //! you have messaged for years, the places your calendar goes back to, and
 //! the findings, which compare years of nights.
@@ -11,30 +11,30 @@
 //! Most of it is read from existing tables when the page asks ([`wall`]).
 //! The people and places over the years read years of rows, so the compose
 //! step reads them once and keeps them ([`read_years`]). The day pages, the
-//! findings and the suggested threads come from `setup_pass` itself. None
+//! findings and the suggested projects come from `setup_pass` itself. None
 //! of it needs a model, so the wall stands even when the compose step is
 //! skipped.
 //!
 //! The compose step ([`compose`]) is the pass's last step. It makes one
 //! model call, with no tools and no loop, on the Standard slot, over a
 //! capped digest of what the pass made: the written day pages, the
-//! findings, and the suggested threads with their evidence. Each digest
+//! findings, and the suggested projects with their evidence. Each digest
 //! line carries a handle (`d3`, `f1`, `s2`, `s2.e1`, `y1`), and the reply
 //! cites handles only. It asks for these:
 //!
 //! - two sentences for the middle of the wall: what your life is about right
-//!   now, citing the days, findings or threads, and what has run through it
+//!   now, citing the days, findings or projects, and what has run through it
 //!   for years, citing the longer history (`y1`);
 //! - the first read: a short piece about the week, two or three
 //!   paragraphs, each citing the days or findings it rests on, saved as a
 //!   page;
 //! - a pull quote, one sentence copied from a day page;
-//! - first tasks for each suggested thread, each resting on one evidence
-//!   line of that thread, with no dates.
+//! - first tasks for each suggested project, each resting on one evidence
+//!   line of that project, with no dates.
 //!
 //! Code checks every part before it is stored ([`check`]): a cited handle
 //! must be in the digest, the quote must appear word for word in its day,
-//! a task's evidence must be its own thread's, and nothing may count or
+//! a task's evidence must be its own project's, and nothing may count or
 //! rank what the person did. A part that fails is dropped.
 //!
 //! The step runs once. It starts nothing when the pass is at its spend
@@ -75,7 +75,7 @@ const MAX_COMING_UP: usize = 3;
 const MAX_PLACES: usize = 8;
 const MAX_PEOPLE: usize = 6;
 const MAX_PHOTOS: usize = 4;
-/// How many first tasks one thread may get.
+/// How many first tasks one project may get.
 const MAX_TASKS: usize = 3;
 /// The first read's length, in words, all paragraphs together.
 const MAX_READ_WORDS: usize = 260;
@@ -329,7 +329,7 @@ async fn people(pool: &PgPool) -> Result<Vec<Person>> {
     let ids: HashSet<String> = day_pages(pool)
         .await?
         .iter()
-        .flat_map(|d| crate::api::threads::extract_entity_urls(&d.content))
+        .flat_map(|d| crate::api::projects::extract_entity_urls(&d.content))
         .filter_map(|url| url.strip_prefix("/person/").map(str::to_string))
         .collect();
     if ids.is_empty() {
@@ -742,13 +742,13 @@ async fn day_pages(pool: &PgPool) -> Result<Vec<DayPage>> {
 struct Input {
     days: Vec<DayPage>,
     findings: Vec<String>,
-    threads: Vec<Thread>,
+    projects: Vec<Project>,
     years: Years,
     /// Favorite photos from any year: the year and its caption.
     photos: Vec<(i32, String)>,
 }
 
-struct Thread {
+struct Project {
     id: String,
     name: String,
     brief: String,
@@ -767,14 +767,14 @@ impl Input {
         for (i, f) in self.findings.iter().enumerate() {
             out.push_str(&format!("[f{}] {}\n", i + 1, f));
         }
-        out.push_str("</findings>\n<threads>\n");
-        for (i, t) in self.threads.iter().enumerate() {
+        out.push_str("</findings>\n<projects>\n");
+        for (i, t) in self.projects.iter().enumerate() {
             out.push_str(&format!("[s{}] {}: {}\n", i + 1, t.name, t.brief));
             for (j, (text, _)) in t.evidence.iter().enumerate() {
                 out.push_str(&format!("  [s{}.e{}] {}\n", i + 1, j + 1, text));
             }
         }
-        out.push_str("</threads>\n<years>\n");
+        out.push_str("</projects>\n<years>\n");
         for (i, line) in self.year_lines().iter().enumerate() {
             out.push_str(&format!("[y{}] {}\n", i + 1, line));
         }
@@ -794,10 +794,10 @@ impl Input {
 async fn gather(pool: &PgPool, tz: Tz, years: Years) -> Result<Input> {
     let days = day_pages(pool).await?;
     let findings = crate::api::findings::setup_findings(pool, tz).await?.into_iter().map(|f| f.sentence).collect();
-    let threads = crate::api::thread_suggestions::list_open(pool)
+    let projects = crate::api::project_suggestions::list_open(pool)
         .await?
         .into_iter()
-        .map(|s| Thread {
+        .map(|s| Project {
             id: s.id,
             name: s.name,
             brief: s.brief,
@@ -805,7 +805,7 @@ async fn gather(pool: &PgPool, tz: Tz, years: Years) -> Result<Input> {
         })
         .collect();
     let photos = year_photos(pool).await?;
-    Ok(Input { days, findings, threads, years, photos })
+    Ok(Input { days, findings, projects, years, photos })
 }
 
 /// The pass's last step: read the longer history, then write the two
@@ -829,7 +829,7 @@ pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
     sqlx::query("UPDATE app_setup_meet SET state = 'running' WHERE id = 'meet'").execute(pool).await?;
 
     let input = gather(pool, tz, years).await?;
-    if input.days.len() < MIN_DAYS_FOR_READ && input.threads.is_empty() {
+    if input.days.len() < MIN_DAYS_FOR_READ && input.projects.is_empty() {
         tracing::info!(days = input.days.len(), "setup meet: too little to compose from - no model call");
         return end(pool, "skipped", Some("thin")).await;
     }
@@ -868,18 +868,18 @@ pub async fn compose(pool: &PgPool, tz: Tz) -> Result<()> {
 
 const SYSTEM_PROMPT: &str = r#"You read what one person's server made in its first pass over their last week, with a little of their longer history, and write a few small things for the page that closes their setup, called Meet yourself.
 
-Each line in the digest starts with a handle in brackets: days [d1], findings [f1], suggested threads [s1], each thread's evidence [s1.e1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
+Each line in the digest starts with a handle in brackets: days [d1], findings [f1], suggested projects [s1], each project's evidence [s1.e1], and the longer history [y1]. Cite by handle only, and only handles that are in the digest. Never describe anything the cited lines do not show.
 
-1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite what it rests on, preferring a thread's evidence lines ([s1.e2]) over whole days, since the page shows each cited record beside the sentence.
+1. now: one sentence that starts "Right now you're" and says what this person's life is about this week, with the specific things in it: what they are in the middle of, where their days went. 30 words at most. Cite what it rests on, preferring a project's evidence lines ([s1.e2]) over whole days, since the page shows each cited record beside the sentence.
 2. always: one sentence that starts "For years:" and names the people, places or habits that run through the [y] lines. 25 words at most. Cite the [y] lines it rests on. Return null if there are no [y] lines or nothing clear runs through them.
 3. first_read: what this week was like, written to the person as "you". A title of four to ten words, sentence case, with no period. Then two or three short paragraphs, 220 words at most in all. Each paragraph cites the days or findings it rests on. Be plain, warm and specific, and do not flatter. If the digest has fewer than three days, return null for first_read.
 4. quote: one sentence copied exactly, character for character, from one day's text: a vivid, ordinary moment, never a judgment of the person. Give the day's handle and the sentence. Return null if none fits.
-5. tasks: for each thread, up to three first steps the person could take next, each resting on one evidence line of that same thread. A title of two to eight words that starts with a verb, sentence case, with no period. No dates, deadlines or reminders. Leave a thread without tasks when nothing is clear.
+5. tasks: for each project, up to three first steps the person could take next, each resting on one evidence line of that same project. A title of two to eight words that starts with a verb, sentence case, with no period. No dates, deadlines or reminders. Leave a project without tasks when nothing is clear.
 
 Never count or rank anything the person did: no "three times", "most days", "every night" or "more than ever". Leave out health conditions, intimacy, grief, family conflict, money trouble and habits someone might be trying to change, even if a day mentions them. No em dashes and no emoji.
 
 Reply with JSON only, in this shape:
-{"now":{"text":"Right now you're ...","cite":["d2","s1"]},"always":{"text":"For years: ...","cite":["y1","y3"]},"first_read":{"title":"...","paragraphs":[{"text":"...","cite":["d2","f1"]}]},"quote":{"day":"d3","text":"..."},"tasks":[{"thread":"s1","title":"...","from":"s1.e2"}]}"#;
+{"now":{"text":"Right now you're ...","cite":["d2","s1"]},"always":{"text":"For years: ...","cite":["y1","y3"]},"first_read":{"title":"...","paragraphs":[{"text":"...","cite":["d2","f1"]}]},"quote":{"day":"d3","text":"..."},"tasks":[{"project":"s1","title":"...","from":"s1.e2"}]}"#;
 
 #[derive(Debug, Default, Deserialize)]
 struct Reply {
@@ -930,7 +930,7 @@ struct QuoteReply {
 #[derive(Debug, Deserialize)]
 struct TaskReply {
     #[serde(default)]
-    thread: String,
+    project: String,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -956,7 +956,7 @@ struct Checked {
     read: Option<(String, Vec<(String, Vec<usize>)>)>,
     /// The day index and the sentence.
     quote: Option<(usize, String)>,
-    /// Thread index, title, evidence index.
+    /// Project index, title, evidence index.
     tasks: Vec<(usize, String, usize)>,
 }
 
@@ -988,25 +988,25 @@ fn word_count(s: &str) -> usize {
 
 /// Keep each part of the reply every check passes. A cited handle must be
 /// one the digest showed; the quote must be in its day's text word for
-/// word; a task must rest on its own thread's evidence.
+/// word; a task must rest on its own project's evidence.
 fn check(reply: Reply, input: &Input) -> Checked {
     let day_of = |h: &str| h.strip_prefix('d').and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=input.days.len()).contains(n)).map(|n| n - 1);
     let finding_ok = |h: &str| h.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.findings.len()).contains(&n));
 
     let mut out = Checked::default();
 
-    let thread_ok = |h: &str| h.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.threads.len()).contains(&n));
+    let project_ok = |h: &str| h.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=input.projects.len()).contains(&n));
     let year_count = input.year_lines().len();
     let year_ok = |h: &str| h.strip_prefix('y').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| (1..=year_count).contains(&n));
     let evidence_of = |h: &str| -> Option<(usize, usize)> {
         let (t, e) = h.strip_prefix('s')?.split_once(".e")?;
         let (t, e) = (t.parse::<usize>().ok()?.checked_sub(1)?, e.parse::<usize>().ok()?.checked_sub(1)?);
-        (t < input.threads.len() && e < input.threads[t].evidence.len()).then_some((t, e))
+        (t < input.projects.len() && e < input.projects[t].evidence.len()).then_some((t, e))
     };
     if let Some(line) = reply.now {
         let cited: Vec<String> = line.cite.iter().filter_map(handle).collect();
         out.now_line = checked_line(line, "Right now", 30, &|h| {
-            day_of(h).is_some() || finding_ok(h) || thread_ok(h) || evidence_of(h).is_some()
+            day_of(h).is_some() || finding_ok(h) || project_ok(h) || evidence_of(h).is_some()
         });
         if out.now_line.is_some() {
             out.now_receipts = now_receipts(&cited, input, &day_of, &evidence_of);
@@ -1055,31 +1055,31 @@ fn check(reply: Reply, input: &Input) -> Checked {
         }
     }
 
-    let mut per_thread: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut per_project: HashMap<usize, Vec<String>> = HashMap::new();
     for t in reply.tasks {
-        let Some(thread) = t
-            .thread
+        let Some(project) = t
+            .project
             .trim()
             .trim_matches(['[', ']'])
             .strip_prefix('s')
             .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| (1..=input.threads.len()).contains(n))
+            .filter(|n| (1..=input.projects.len()).contains(n))
             .map(|n| n - 1)
         else {
             continue;
         };
         let from = t.from.trim().trim_matches(['[', ']']);
         let Some(evidence) = from
-            .strip_prefix(&format!("s{}.e", thread + 1))
+            .strip_prefix(&format!("s{}.e", project + 1))
             .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| (1..=input.threads[thread].evidence.len()).contains(n))
+            .filter(|n| (1..=input.projects[project].evidence.len()).contains(n))
             .map(|n| n - 1)
         else {
             continue;
         };
         let title = tidy(&t.title).trim_end_matches('.').to_string();
         let words = word_count(&title);
-        let kept = per_thread.entry(thread).or_default();
+        let kept = per_project.entry(project).or_default();
         if !(2..=8).contains(&words) || title.chars().count() > 70 || counts(&title) || kept.len() >= MAX_TASKS {
             continue;
         }
@@ -1087,7 +1087,7 @@ fn check(reply: Reply, input: &Input) -> Checked {
             continue;
         }
         kept.push(title.clone());
-        out.tasks.push((thread, title, evidence));
+        out.tasks.push((project, title, evidence));
     }
     out
 }
@@ -1129,7 +1129,7 @@ fn page_content(paragraphs: &[(String, Vec<usize>)], days: &[DayPage]) -> String
 }
 
 /// The records a sentence's citations name, at most [`MAX_RECEIPTS`], each
-/// once: a day page for a day, a thread's evidence for a thread (its first
+/// once: a day page for a day, a project's evidence for a project (its first
 /// line) or for one of its lines. A finding has no record of its own and
 /// shows as its own card.
 fn now_receipts(
@@ -1151,10 +1151,10 @@ fn now_receipts(
             evidence_of(h)
                 .or_else(|| {
                     let t = h.strip_prefix('s')?.parse::<usize>().ok()?.checked_sub(1)?;
-                    (t < input.threads.len() && !input.threads[t].evidence.is_empty()).then_some((t, 0))
+                    (t < input.projects.len() && !input.projects[t].evidence.is_empty()).then_some((t, 0))
                 })
                 .map(|(t, e)| {
-                    let (text, route) = &input.threads[t].evidence[e];
+                    let (text, route) = &input.projects[t].evidence[e];
                     crate::api::setup_wall::receipt_for(route, text)
                 })
         };
@@ -1207,8 +1207,8 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
         None => (None, None),
     };
     let mut tx = pool.begin().await?;
-    for (position, (thread, title, evidence)) in checked.tasks.iter().enumerate() {
-        let t = &input.threads[*thread];
+    for (position, (project, title, evidence)) in checked.tasks.iter().enumerate() {
+        let t = &input.projects[*project];
         let (text, route) = &t.evidence[*evidence];
         let id = crate::ids::generate_id("stask", &[&t.id, title, &position.to_string()]);
         sqlx::query(
@@ -1241,7 +1241,7 @@ async fn store(pool: &PgPool, input: &Input, checked: Checked) -> Result<()> {
 }
 
 /// Saying yes to a suggestion from Meet yourself: make the first tasks the
-/// person kept, in the new thread. The proposals are used up, so a second
+/// person kept, in the new project. The proposals are used up, so a second
 /// yes makes no second set.
 pub async fn accept_tasks(pool: &PgPool, suggestion_id: &str, project_id: &str, task_ids: &[String]) -> Result<usize> {
     if task_ids.is_empty() {
@@ -1374,7 +1374,7 @@ async fn run_skill(pool: &PgPool, input: &Input) -> Result<Vec<Card>> {
         tracing::warn!("setup meet: the skill's last message was not the JSON asked for");
         return Ok(Vec::new());
     };
-    let mut taken: HashSet<String> = input.threads.iter().map(|t| t.name.to_lowercase()).collect();
+    let mut taken: HashSet<String> = input.projects.iter().map(|t| t.name.to_lowercase()).collect();
     taken.extend(input.days.iter().map(|d| d.title.to_lowercase()));
     taken.extend(first_read.iter().map(|t| t.to_lowercase()));
     let cards = shape_cards(reply, &taken);
@@ -1395,11 +1395,11 @@ fn skill_brief(input: &Input, first_read: Option<&str>) -> String {
     for f in &input.findings {
         out.push_str(&format!("- {f}\n"));
     }
-    out.push_str("</findings>\n<threads>\n");
-    for t in &input.threads {
+    out.push_str("</findings>\n<projects>\n");
+    for t in &input.projects {
         out.push_str(&format!("- {}: {}\n", t.name, t.brief));
     }
-    out.push_str("</threads>\n");
+    out.push_str("</projects>\n");
     if let Some(title) = first_read {
         out.push_str(&format!("<first_read>{title}</first_read>\n"));
     }
@@ -1507,7 +1507,7 @@ mod tests {
                 day("2030-03-03", "Packing", "Boxes all afternoon, then pizza with David Okafor."),
             ],
             findings: vec!["You sleep longer after an early walk.".into()],
-            threads: vec![Thread {
+            projects: vec![Project {
                 id: "tsug_move".into(),
                 name: "Moving house".into(),
                 brief: "Boxes and a lease.".into(),
@@ -1549,11 +1549,11 @@ mod tests {
 ]},
 "quote":{"day":"d1","text":"The light on the water was the best part of the day."},
 "tasks":[
-  {"thread":"s1","title":"Ask Nick about the couch","from":"s1.e1"},
-  {"thread":"s1","title":"Sign the lease","from":"s1.e2"},
-  {"thread":"s1","title":"Rent a van","from":"s2.e1"},
-  {"thread":"s9","title":"Do something","from":"s9.e1"},
-  {"thread":"s1","title":"Go","from":"s1.e1"}
+  {"project":"s1","title":"Ask Nick about the couch","from":"s1.e1"},
+  {"project":"s1","title":"Sign the lease","from":"s1.e2"},
+  {"project":"s1","title":"Rent a van","from":"s2.e1"},
+  {"project":"s9","title":"Do something","from":"s9.e1"},
+  {"project":"s1","title":"Go","from":"s1.e1"}
 ]}
 ```"#,
         );
@@ -1565,7 +1565,7 @@ mod tests {
         assert_eq!(paragraphs[1].1, [1, 2]);
         assert_eq!(c.quote, Some((0, "The light on the water was the best part of the day.".into())));
         let tasks: Vec<&str> = c.tasks.iter().map(|(_, t, _)| t.as_str()).collect();
-        assert_eq!(tasks, ["Ask Nick about the couch", "Sign the lease"], "other threads' evidence, unknown threads and one-word titles are dropped");
+        assert_eq!(tasks, ["Ask Nick about the couch", "Sign the lease"], "other projects' evidence, unknown projects and one-word titles are dropped");
     }
 
     #[test]
@@ -1698,7 +1698,7 @@ mod tests {
         assert_eq!(
             routes,
             ["/record/communication_email/e1", "/day/day_2030-03-01", "/record/communication_message/m1"],
-            "evidence, then the day, each once, then the thread's first line"
+            "evidence, then the day, each once, then the project's first line"
         );
         assert_eq!(c.now_receipts[0].label, "Mail");
         assert_eq!(c.now_receipts[1].label, "Day page · Friday");

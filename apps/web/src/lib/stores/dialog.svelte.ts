@@ -8,7 +8,7 @@
  *
  * Usage (anywhere, including plain .ts):
  *     if (!(await confirmAction({ title: 'Delete page?', danger: true }))) return;
- *     const id = await chooseFrom({ title: 'All threads', options });
+ *     const id = await chooseFrom({ title: 'All projects', options });
  *
  * A single <DialogHost /> in the app layout renders whatever is pending.
  */

@@ -17,8 +17,8 @@
 <script lang="ts">
 	/**
 	 * A note on a task's page: the sentence, its one action, "Why this?" and
-	 * "Not now". A thread's page shows a note as one line in its table
-	 * instead (`ThreadList`).
+	 * "Not now". A project's page shows a note as one line in its table
+	 * instead (`ProjectList`).
 	 */
 	import { Button } from '$lib';
 	import TextAction from '$lib/components/TextAction.svelte';

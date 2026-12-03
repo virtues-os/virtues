@@ -319,16 +319,17 @@ pub struct PageSummary {
     /// The page's first line of text after its title, as plain text. Empty
     /// for a page with no text yet.
     pub excerpt: String,
-    /// The open threads that hold this page, oldest membership first. A page
+    /// The open projects that hold this page, oldest membership first. A page
     /// can be in several.
-    pub threads: Vec<PageThread>,
+    #[serde(rename = "threads")]
+    pub projects: Vec<PageProject>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
-/// A thread a page belongs to, as the Pages list names it.
+/// A project a page belongs to, as the Pages list names it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PageThread {
+pub struct PageProject {
     pub id: String,
     pub name: String,
 }
@@ -343,7 +344,7 @@ struct PageSummaryRow {
     icon_color: Option<String>,
     cover_url: Option<String>,
     tags: Option<serde_json::Value>,
-    threads: sqlx::types::Json<Vec<PageThread>>,
+    projects: sqlx::types::Json<Vec<PageProject>>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -387,7 +388,7 @@ pub struct CreatePageRequest {
     #[serde(default)]
     pub content: String,
     #[serde(rename = "threadId")]
-    pub project_id: Option<String>,  // Adds the new page to this thread (not stored on the page)
+    pub project_id: Option<String>,  // Adds the new page to this project (not stored on the page)
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub cover_url: Option<String>,
@@ -451,13 +452,13 @@ pub struct RefSearchResult {
     /// The line a menu shows under the name, by kind: how you know a person
     /// (your bond, their relationship, else their first email), a place's
     /// address or category, an organization's relationship or type, and the
-    /// thread a page or chat is in. None when the kind has nothing to say.
+    /// project a page or chat is in. None when the kind has nothing to say.
     pub detail: Option<String>,
     /// A person's picture as stored, usually a box path into the media store.
     pub picture: Option<String>,
     /// When the row was written; the composer's `@` panel shows and filters by it.
     pub created_at: Timestamp,
-    /// When the row last changed; the page's `@` menu shows it for a thread
+    /// When the row last changed; the page's `@` menu shows it for a project
     /// or chat, which have no other line to show.
     pub updated_at: Timestamp,
 }
@@ -466,7 +467,7 @@ pub struct RefSearchResult {
 #[derive(Debug, Clone, Default)]
 pub struct RefSearchFilter {
     /// Keep only these entity types (`person`, `place`, `org`, `file`,
-    /// `page`, `chat`, `thread`). `None` keeps every type.
+    /// `page`, `chat`, `project`). `None` keeps every type.
     pub kinds: Option<Vec<String>>,
     /// Keep only rows created at or after this instant.
     pub created_after: Option<chrono::DateTime<chrono::Utc>>,
@@ -706,7 +707,7 @@ pub async fn list_pages(
                    JOIN app_projects s ON s.id = i.project_id
                    WHERE i.url = '/page/' || p.id
                      AND s.deleted_at IS NULL AND s.archived_at IS NULL
-               ), '[]'::json) AS threads,
+               ), '[]'::json) AS projects,
                p.created_at, p.updated_at
         FROM app_pages p
         WHERE {LISTED_PAGES}
@@ -730,7 +731,7 @@ pub async fn list_pages(
             icon_color: r.icon_color,
             cover_url: r.cover_url,
             tags: r.tags,
-            threads: r.threads.0,
+            projects: r.projects.0,
             created_at: r.created_at,
             updated_at: r.updated_at,
         })
@@ -932,10 +933,10 @@ pub async fn create_page_as(
     // Auto-add the page as a member of the Project it was created in.
     if let Some(project_id) = &req.project_id {
         let url = format!("/page/{}", page.id);
-        if let Err(e) = crate::api::threads::add_thread_item(
+        if let Err(e) = crate::api::projects::add_project_item(
             pool,
             project_id,
-            crate::api::threads::AddThreadItemRequest { url },
+            crate::api::projects::AddProjectItemRequest { url },
         )
         .await
         {

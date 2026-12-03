@@ -64,7 +64,7 @@ A width is a property of a model; nothing in the binary asserts one.
   native width because truncating cost recall in our eval.
 - **The columns are `halfvec`.** pgvector's HNSW caps `halfvec` at 4000 dims
   (`MAX_INDEXED_DIM`). `search_vectors`, `search_topic_cache` and
-  `app_threads.centroid` share one geometry and are resized together;
+  `app_projects.centroid` share one geometry and are resized together;
   `ensure_embedding_dims` checks all three.
 - **One model per index.** Two models' vectors are in different geometries,
   and the cosine between them means nothing. `ensure_embedding_dims` refuses

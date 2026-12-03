@@ -8,9 +8,9 @@
  * when you last opened it (the visits log). A skill has no edit time of
  * its own that is yours, so only opening it counts.
  *
- * In the sidebar, chats filed in a thread and active threads are left out:
- * the Threads section shows them, and the same row twice costs two of
- * Recent's ten places. Ended threads are left out because they are put away.
+ * In the sidebar, chats filed in a project and active projects are left out:
+ * the Projects section shows them, and the same row twice costs two of
+ * Recent's ten places. Ended projects are left out because they are put away.
  */
 import { chatSessions, type ChatSession } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
@@ -70,8 +70,8 @@ export function loadRecentSources() {
 
 /**
  * Every recent thing, newest first. Not capped. The sidebar's Recent
- * (`sidebar`) lists chats that are in no thread and pages, and leaves out
- * threads, which have their own section, and anything pinned, which shows
+ * (`sidebar`) lists chats that are in no project and pages, and leaves out
+ * projects, which have their own section, and anything pinned, which shows
  * under Pinned. Search and the menus want them all.
  */
 export function recentRows({ sidebar = false }: { sidebar?: boolean } = {}): RecentRow[] {

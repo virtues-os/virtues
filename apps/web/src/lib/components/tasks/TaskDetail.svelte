@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
 	 * One task, whole, laid out as a page: on its own page (TaskView) and
-	 * beside a list (the Inbox, the Threads door), the same everywhere. Its
+	 * beside a list (the Inbox, the Projects door), the same everywhere. Its
 	 * check and title, its properties, a row each (Status, Due with how it
-	 * repeats, Duration, Reminder, Thread, Links), and the body: the
+	 * repeats, Duration, Reminder, Project, Links), and the body: the
 	 * description, written in the pages editor. The properties are always under the title and above the
 	 * description, at any width: the page is one column. Each property's
 	 * value opens its choices.
@@ -35,7 +35,7 @@
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import { homeOf, subjectName } from '$lib/tasks/homes';
 	import TaskSource from '$lib/components/tasks/TaskSource.svelte';
-	import NoteBox from '$lib/components/threads/NoteBox.svelte';
+	import NoteBox from '$lib/components/projects/NoteBox.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -60,9 +60,9 @@
 		page?: CrumbPath | null;
 		/**
 		 * Open a property's choices, for a host whose keys set them (D for
-		 * the day, T for the thread). `at` makes the same ask twice count.
+		 * the day, T for the project). `at` makes the same ask twice count.
 		 */
-		ask?: { prop: 'due' | 'thread'; at: number } | null;
+		ask?: { prop: 'due' | 'project'; at: number } | null;
 		/** The task as shown, for a host that names its tab or path after it. */
 		current?: Task | null;
 	} = $props();
@@ -145,7 +145,7 @@
 
 	$effect(() => {
 		notesStore.start();
-		// The thread's name and color, for the path and the home.
+		// The project's name and color, for the path and the home.
 		untrack(() => {
 			if (!projectStore.loaded) void projectStore.load();
 		});
@@ -271,7 +271,7 @@
 		const label = dueLabel(day, t.planned_at);
 		return t.due_on && day > t.due_on ? `${label}, after it's due` : label;
 	}
-	let threadOpen = $state(false);
+	let projectOpen = $state(false);
 	/**
 	 * An ask opens a picker once, for the task on show when it was made. One
 	 * made before this task was shown is old, so moving to a task never opens
@@ -283,7 +283,7 @@
 		const t = untrack(() => task);
 		if (!a || a.at < untrack(() => shownAt) || !t || isClosed(t)) return;
 		if (a.prop === 'due') dueOpen = true;
-		else if (a.prop === 'thread') threadOpen = true;
+		else if (a.prop === 'project') projectOpen = true;
 	});
 	let recurOpen = $state(false);
 
@@ -312,7 +312,7 @@
 		historyOpen = false;
 		dueOpen = false;
 		plannedOpen = false;
-		threadOpen = false;
+		projectOpen = false;
 		shownAt = Date.now();
 	});
 
@@ -569,13 +569,13 @@
 					<span class="plain">{home ? subjectName(home) : 'No project'}</span>
 				{:else}
 					<span class="chip" class:bare={!home}>
-						<TaskHome {task} bind:open={threadOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No project'} />
+						<TaskHome {task} bind:open={projectOpen} onSave={(p) => save(p, "Your server couldn't move that")} plain showIcon label={home ? undefined : 'No project'} />
 					</span>
 				{/if}
 			</dd>
 
-			<!-- What else the task is about: people, places, other threads. The
-			     thread above is the one it is filed in. -->
+			<!-- What else the task is about: people, places, other projects. The
+			     project above is the one it is filed in. -->
 			<dt>Links</dt>
 			<dd><TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain /></dd>
 		</dl>
@@ -635,7 +635,7 @@
 	/* Beside a list, the task reads as a page: one column at a reading
 	   measure, the title, its properties, the body, then its history. */
 	/* A task's own tab sets `--task-page-width` (the medium width, as a
-	   thread's page has); beside the Inbox's list it keeps the reading measure. */
+	   project's page has); beside the Inbox's list it keeps the reading measure. */
 	.as-page {
 		display: flex;
 		flex-direction: column;
@@ -714,7 +714,7 @@
 	.aside {
 		color: var(--color-foreground-muted);
 	}
-	/* What the task is filed with: a thread, a person, a place. It keeps its
+	/* What the task is filed with: a project, a person, a place. It keeps its
 	   name's width, down to the row's: a flex item would otherwise shrink to
 	   its ellipsis. */
 	.chip {
@@ -747,7 +747,7 @@
 		background: none;
 		color: var(--color-foreground-muted);
 	}
-	/* The thread picker caps itself at its parent's width for a column of
+	/* The project picker caps itself at its parent's width for a column of
 	   properties. In a chip that sizes to its content the cap has nothing to
 	   measure against and cuts the name short, so the chip caps it instead. */
 	.chip :global(.home),

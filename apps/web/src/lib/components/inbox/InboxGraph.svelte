@@ -7,16 +7,16 @@
 	/**
 	 * Your record and your Inbox as one field of points. Every moment your
 	 * server read in the last six months (a stay, a calendar entry, a
-	 * workout, a night's sleep) is a point in its thread's color, and every
+	 * workout, a night's sleep) is a point in its project's color, and every
 	 * thing in the Inbox is a ring drawn on top. The control at the bottom
-	 * lays the same points out four ways (threads, time, people, places),
+	 * lays the same points out four ways (projects, time, people, places),
 	 * and the field turns slowly; drag it to turn it yourself. The layouts
 	 * are in lib/inbox/graph, the drawing in lib/inbox/graph-render.
 	 *
 	 * Choose a point and a card shows it with the five points nearest to it
-	 * (same thread, then the same person or place, then nearest in time),
-	 * with a line drawn to each. A thread in the list at the top left shows
-	 * that thread alone. Replay draws the points in the order they happened.
+	 * (same project, then the same person or place, then nearest in time),
+	 * with a line drawn to each. A project in the list at the top left shows
+	 * that project alone. Replay draws the points in the order they happened.
 	 *
 	 * The sky weeks are kept in calendarState, so the Calendar and the Graph
 	 * read each week once between them.
@@ -26,9 +26,9 @@
 	import { getSkyWeek, type ProjectSummary, type SkyWeek } from '$lib/api/client';
 	import { weekMonday } from '$lib/components/chat/sky';
 	import { calendarState as saved } from '$lib/inbox/calendar-state.svelte';
-	import { LENSES, LENS_LABEL, buildField, inboxPoints, nearOf, skyPoints, skyThreads, type Field, type FieldPoint, type FieldThread, type Lens } from '$lib/inbox/graph';
+	import { LENSES, LENS_LABEL, buildField, inboxPoints, nearOf, skyPoints, skyProjects, type Field, type FieldPoint, type FieldProject, type Lens } from '$lib/inbox/graph';
 	import { FieldRenderer } from '$lib/inbox/graph-render';
-	import { NO_THREAD, type InboxItem } from '$lib/inbox/items';
+	import { NO_PROJECT, type InboxItem } from '$lib/inbox/items';
 	import { isDarkTheme, projectColor } from '$lib/sidebar/pin-colors';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -40,31 +40,31 @@
 		items,
 		picked = null,
 		onPick,
-		threadOf,
-		threads,
+		projectOf,
+		projects,
 		lens: lensProp,
 		onLens,
 		onRest,
 		onOpen,
-		onThread,
+		onProject,
 		onNew,
 		newOnField = false,
 	}: {
 		items: InboxItem[];
 		picked?: string | null;
 		onPick: (key: string) => void;
-		threadOf: (it: InboxItem) => ProjectSummary | null;
-		/** The active threads, in the owner's order. */
-		threads: ProjectSummary[];
-		/** The layout to show. Left unset, the view keeps its own, starting on threads. */
+		projectOf: (it: InboxItem) => ProjectSummary | null;
+		/** The active projects, in the owner's order. */
+		projects: ProjectSummary[];
+		/** The layout to show. Left unset, the view keeps its own, starting on projects. */
 		lens?: Lens;
 		onLens?: (lens: Lens) => void;
 		/** Let go of the chosen thing. Without it the card has no close button. */
 		onRest?: () => void;
 		/** Open the chosen thing on its own. Without it the card has no Open button. */
 		onOpen?: (key: string) => void;
-		/** Open a thread. Without it the card names the thread as plain text. */
-		onThread?: (id: string) => void;
+		/** Open a project. Without it the card names the project as plain text. */
+		onProject?: (id: string) => void;
 		/** Start a new task, from the empty field. */
 		onNew?: () => void;
 		/** Put New on the field. The Inbox does this when it hides its own bar. */
@@ -134,25 +134,25 @@
 	const weeks = $derived(mondays.map((m) => saved.weeks[m]).filter((w): w is SkyWeek => !!w && w !== 'error'));
 	const loading = $derived(mondays.some((m) => !(m in saved.weeks)));
 
-	// ── threads and their colors ───────────────────────────────────────────
-	const threadName = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled project';
-	const threadIdOf = (it: InboxItem) => threadOf(it)?.id ?? null;
-	/** Every thread a point may be in: the active ones in your order, then any other an Inbox thing or a moment names. */
+	// ── projects and their colors ───────────────────────────────────────────
+	const projectName = (p: Pick<ProjectSummary, 'name'>) => p.name || 'Untitled project';
+	const projectIdOf = (it: InboxItem) => projectOf(it)?.id ?? null;
+	/** Every project a point may be in: the active ones in your order, then any other an Inbox thing or a moment names. */
 	const known = $derived.by(() => {
-		const out = new Map<string, { thread: FieldThread; color: string }>();
+		const out = new Map<string, { project: FieldProject; color: string }>();
 		const add = (p: ProjectSummary) => {
-			if (!out.has(p.id)) out.set(p.id, { thread: { id: p.id, name: threadName(p) }, color: projectColor(p) });
+			if (!out.has(p.id)) out.set(p.id, { project: { id: p.id, name: projectName(p) }, color: projectColor(p) });
 		};
-		threads.forEach(add);
+		projects.forEach(add);
 		for (const it of items) {
-			const p = threadOf(it);
+			const p = projectOf(it);
 			if (p) add(p);
 		}
 		const stored = new Map([...projectStore.projects, ...projectStore.archived].map((p) => [p.id, p]));
-		for (const t of skyThreads(weeks)) {
+		for (const t of skyProjects(weeks)) {
 			const p = stored.get(t.id);
 			if (p) add(p);
-			else if (!out.has(t.id)) out.set(t.id, { thread: t, color: projectColor({ id: t.id }) });
+			else if (!out.has(t.id)) out.set(t.id, { project: t, color: projectColor({ id: t.id }) });
 		}
 		return out;
 	});
@@ -163,8 +163,8 @@
 	const field = $derived.by(() => {
 		const start = weeks.length ? Math.min(...weeks.map((w) => fromIsoDay(w.start).getTime())) : fromIsoDay(mondays[WEEKS - 1]).getTime();
 		return buildField({
-			points: [...skyPoints(weeks), ...inboxPoints(items, threadIdOf, subjectName)],
-			threads: [...known.values()].map((k) => k.thread),
+			points: [...skyPoints(weeks), ...inboxPoints(items, projectIdOf, subjectName)],
+			projects: [...known.values()].map((k) => k.project),
 			start,
 			end: Date.now(),
 			monthName: monthShort,
@@ -201,15 +201,15 @@
 	const selIdx = $derived(drawn && selKey ? (drawn.index.get(selKey) ?? -1) : -1);
 	const nearIdx = $derived(drawn && selIdx >= 0 ? nearOf(drawn, selIdx, 5) : []);
 
-	/** The thread shown alone, or null for all of them. */
+	/** The project shown alone, or null for all of them. */
 	let iso = $state<string | null>(null);
-	const legend = $derived((drawn?.threads ?? []).map((t) => ({ ...t, color: known.get(t.id)?.color ?? 'var(--gf-mut)' })));
+	const legend = $derived((drawn?.projects ?? []).map((t) => ({ ...t, color: known.get(t.id)?.color ?? 'var(--gf-mut)' })));
 	$effect(() => {
-		if (iso && drawn && !drawn.threads.some((t) => t.id === iso)) iso = null;
+		if (iso && drawn && !drawn.projects.some((t) => t.id === iso)) iso = null;
 	});
 
 	const itemByKey = $derived(new Map(items.map((it) => [it.key, it])));
-	const colorAt = (f: Field, j: number) => (f.th[j] >= 0 ? (known.get(f.threads[f.th[j]].id)?.color ?? 'var(--gf-mut)') : 'var(--gf-mut)');
+	const colorAt = (f: Field, j: number) => (f.th[j] >= 0 ? (known.get(f.projects[f.th[j]].id)?.color ?? 'var(--gf-mut)') : 'var(--gf-mut)');
 	const dayOf = (p: FieldPoint, year: boolean) =>
 		p.day ? fromIsoDay(p.day).toLocaleDateString(undefined, year ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' }) : 'Today';
 	const kicker = (it: InboxItem) => (it.kind === 'needs' ? it.meta : `${it.kind === 'insight' ? 'Insight' : 'Task'} · ${it.meta}`);
@@ -225,7 +225,7 @@
 		return {
 			kicker: it ? kicker(it) : `${p.kind} · ${dayOf(p, true)}`,
 			title: it?.title ?? p.label,
-			thread: k >= 0 ? f.threads[k] : null,
+			project: k >= 0 ? f.projects[k] : null,
 			color: colorAt(f, selIdx),
 			near: nearIdx.map((j) => {
 				const q = f.points[j];
@@ -318,10 +318,10 @@
 		const f = drawn;
 		if (!renderer || !f) return;
 		renderer.labelOf = (i) => clip(f.points[i]?.label ?? '');
-		renderer.setThreadColors(f.threads.map((t) => known.get(t.id)?.color ?? 'var(--gf-mut)'));
+		renderer.setProjectColors(f.projects.map((t) => known.get(t.id)?.color ?? 'var(--gf-mut)'));
 	});
 	$effect(() => renderer?.setLens(lensIndex));
-	$effect(() => renderer?.setIso(drawn && iso ? drawn.threads.findIndex((t) => t.id === iso) : -1));
+	$effect(() => renderer?.setIso(drawn && iso ? drawn.projects.findIndex((t) => t.id === iso) : -1));
 	$effect(() => renderer?.setSelection(selIdx, nearIdx, selIdx >= 0 && wide));
 	$effect(() => renderer?.setDark(dark));
 	// The legend is 236px wide, 20px in from the edge, plus a little air.
@@ -402,13 +402,13 @@
 					</button>
 				</div>
 				<h3 class="ctitle" tabindex="-1" bind:this={cardHead}>{card.title}</h3>
-				<div class="cthread">
+				<div class="cproject">
 					<span class="sq" style:background={card.color}></span>
-					{#if card.thread && onThread}
-						{@const id = card.thread.id}
-						<button type="button" class="tname link-like" onclick={() => onThread?.(id)}>{card.thread.name}</button>
+					{#if card.project && onProject}
+						{@const id = card.project.id}
+						<button type="button" class="tname link-like" onclick={() => onProject?.(id)}>{card.project.name}</button>
 					{:else}
-						<span class="tname">{card.thread?.name ?? NO_THREAD}</span>
+						<span class="tname">{card.project?.name ?? NO_PROJECT}</span>
 					{/if}
 				</div>
 				{#if card.near.length}
@@ -657,7 +657,7 @@
 		font-weight: 400;
 		line-height: 1.2;
 	}
-	.cthread {
+	.cproject {
 		display: flex;
 		align-items: center;
 		gap: 8px;

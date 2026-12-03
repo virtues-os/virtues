@@ -10,7 +10,7 @@
  * its own name rather than whatever the pointer last saw.
  *
  * Writes go to the thing. Renaming or re-iconing from a tab renames or
- * re-icons the chat, page or thread itself. What has no record behind it (an
+ * re-icons the chat, page or project itself. What has no record behind it (an
  * external URL, an app screen) has nothing to write to.
  */
 
@@ -22,7 +22,7 @@ import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
-import { threadIcon } from '$lib/threads/icon.svelte';
+import { projectIcon } from '$lib/projects/icon.svelte';
 import { renameBrowsing, renameConversation } from '$lib/conversations/api';
 
 export interface Identity {
@@ -34,7 +34,7 @@ export interface Identity {
 
 /**
  * The kinds whose name lives on their own record and can be renamed in place.
- * A chat, page or thread also has its own icon and color; a conversation
+ * A chat, page or project also has its own icon and color; a conversation
  * only has a name.
  */
 export type OwnedKind = 'chat' | 'page' | 'project' | 'conversation' | 'browsing';
@@ -81,7 +81,7 @@ function storeIdentity(url: string): Identity | null {
 		if (p) return { kind: 'page', title: p.title?.trim() || untitled('page'), icon: p.icon, color: p.icon_color };
 	} else if (owned?.kind === 'project') {
 		const p = projectStore.projects.find((x) => x.id === owned.id);
-		if (p) return { kind: 'project', title: p.name?.trim() || untitled('project'), icon: threadIcon(p), color: p.accent_color ?? null };
+		if (p) return { kind: 'project', title: p.name?.trim() || untitled('project'), icon: projectIcon(p), color: p.accent_color ?? null };
 	}
 	return null;
 }
@@ -133,7 +133,7 @@ function request(url: string) {
 /**
  * What `url` is called and wears now. The live store row when this client
  * holds one; then the box's resolution; then `known`, the best the caller
- * has (a tab's last-known label). A chat, page or thread wears only its own
+ * has (a tab's last-known label). A chat, page or project wears only its own
  * icon and color, so its tab, its row and its heading show one icon. Anything
  * else falls back to `known` when it has none of its own.
  *

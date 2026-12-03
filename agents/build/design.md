@@ -561,7 +561,7 @@ sideways when it toggles. Closing shrinks the width and the height together.
 
 Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
 `--control-h`. The ∴ is a control (`--chrome-tab-h`), 2px taller than a row,
-and stands 16px above the doors, the same 16px as from the doors to Threads.
+and stands 16px above the doors, the same 16px as from the doors to Projects.
 
 The sidebar is one list (`HomePanel`):
 
@@ -685,7 +685,7 @@ built at runtime is not bundled. The icons named by code the first paint
 loads come with it; the rest load just after it, and one drawn sooner holds
 its space, empty, until it arrives (`Icon.svelte`). Older Remix and Phosphor names are mapped in
 `lib/legacyIcons.ts`. Brand marks come from Simple Icons. The icons a person
-picks for a page, chat or thread come from Lucide (`lib/lucide.ts`,
+picks for a page, chat or project come from Lucide (`lib/lucide.ts`,
 `IconPicker`).
 
 **Line icons render at 1.25px of ink.** `AtlasIcon` derives its stroke from
@@ -783,7 +783,7 @@ gap is open work.
 | `Input`, `Textarea` | Text fields with label, help and validation. | 34px, 44px on touch; 14px text, 16px on touch. 12 and 3 files, beside about 100 raw fields. | Kept; the raw fields move onto them. |
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
-| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Five older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker, ThreadsView). | Move the five onto it. |
+| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Five older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker, ProjectsView). | Move the five onto it. |
 | `Chip` | A small label or filter. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a link in the accent, or a label on the fill. Used by Bookmarks. Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
 | `MenuItem`, context menu | A row in a menu. | `MenuItem` in 11 files; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |

@@ -328,7 +328,7 @@ def main():
              f"where kind is distinct from 'article'", tuples=False)
     print("  app_pages: user-written pages blanked")
 
-    # Names the owner chose: threads and chat titles. These render in the
+    # Names the owner chose: projects and chat titles. These render in the
     # sidebar of EVERY screenshot, and an authored title routinely names a
     # relationship, a diagnosis or an employer outright — more identifying than
     # anything the prose says. Renamed, not substituted: they are labels a
@@ -349,7 +349,7 @@ def main():
         print(f"  {table}.{col}: {len(ups)} renamed")
 
     # Pinned sidebar shortcuts carry their OWN label, copied from whatever they
-    # pointed at when they were pinned — so renaming the thread leaves the
+    # pointed at when they were pinned — so renaming the project leaves the
     # original title sitting in the sidebar of every screenshot. Re-derive each
     # label from its target, and fall back to a neutral one.
     pins = psql(db, "select id, coalesce(url,'') from app_pins order by sort_order")

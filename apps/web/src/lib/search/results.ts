@@ -13,7 +13,7 @@
  *   - a day ("yesterday", "tuesday", "oct 5") gets that day, next;
  *   - a question gets Ask, next;
  *   - a query that starts a command's name ("new", "go") gets Commands;
- *   - chats, pages, threads and skills whose names match;
+ *   - chats, pages, projects and skills whose names match;
  *   - people and places whose names match;
  *   - bookmarks whose title, site or tags match, from the box;
  *   - settings whose names match (lib/settings), a few;
@@ -21,7 +21,7 @@
  *   - matches inside your records, last, because they arrive from the box
  *     after the rest and rows appearing above the selection would move it.
  *
- * A leading `#chats`, `#pages`, `#threads`, `#sites`, `#bookmarks`,
+ * A leading `#chats`, `#pages`, `#projects`, `#sites`, `#bookmarks`,
  * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
  * still work.
  */

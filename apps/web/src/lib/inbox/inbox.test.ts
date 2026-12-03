@@ -78,13 +78,13 @@ describe('buildItems', () => {
 
 	/** The List's sections for these things, with invented names for the people and places. */
 	const NAMES: Record<string, string> = { p_nick: 'Nick', p_david: 'David Okafor', pl_shop: 'Bike shop', pl_garden: 'Garden center' };
-	const sectionsOf = (items: InboxItem[], arrange: Arrangement, over: { questions?: InboxItem[]; suggestions?: InboxItem[]; threads?: { id: string; name: string }[]; open?: Set<string> } = {}) =>
+	const sectionsOf = (items: InboxItem[], arrange: Arrangement, over: { questions?: InboxItem[]; suggestions?: InboxItem[]; projects?: { id: string; name: string }[]; open?: Set<string> } = {}) =>
 		listSections({
 			items,
 			questions: over.questions ?? [],
 			suggestions: over.suggestions,
 			arrange,
-			threads: over.threads ?? [],
+			projects: over.projects ?? [],
 			nameOf: (link: TaskLink) => NAMES[link.id] ?? link.id,
 			open: over.open ?? new Set(),
 		});
@@ -102,7 +102,7 @@ describe('buildItems', () => {
 			active: new Set(),
 			now: NOW,
 		});
-		const ask: InboxItem = { key: 'ask:home', kind: 'needs', ring: 0, title: 'Is this home?', meta: '', threadId: null };
+		const ask: InboxItem = { key: 'ask:home', kind: 'needs', ring: 0, title: 'Is this home?', meta: '', projectId: null };
 		// Triage holds what your server asks. What it noticed is read on the
 		// day it matters.
 		expect(shape(sectionsOf(items, 'time', { questions: [ask] }))).toEqual([
@@ -114,7 +114,7 @@ describe('buildItems', () => {
 		]);
 	});
 
-	it('lists a suggested thread under Triage in every arrangement', () => {
+	it('lists a suggested project under Triage in every arrangement', () => {
 		const items = buildItems({ tasks: [task({ id: 'b', due_on: '2026-03-12' })], notes: [note], attention: [alert], active: new Set(), now: NOW });
 		const suggested = suggestionItem({
 			id: 'tsug_1',
@@ -150,7 +150,7 @@ describe('buildItems', () => {
 		// Through a task it names, or by naming the person or place itself.
 		expect(about(['/task/call'], 'people')).toBe('Nick');
 		expect(about(['/place/pl_shop'], 'places')).toBe('Bike shop');
-		// A thread has no person or place of its own.
+		// A project has no person or place of its own.
 		expect(about(['/project/t_bike'], 'people')).toBe('No person');
 		expect(about(['/task/call'], 'places')).toBe('No place');
 	});
@@ -175,7 +175,7 @@ describe('buildItems', () => {
 		expect(items.map((it) => it.key)).toEqual(['task:early', 'task:late', 'task:any']);
 	});
 
-	it('arranges your things by thread in the order the threads are given, with what your server needs last', () => {
+	it('arranges your things by project in the order the projects are given, with what your server needs last', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'bike', title: 'True the front wheel', project_id: 't_bike' }),
@@ -189,24 +189,24 @@ describe('buildItems', () => {
 			active: new Set(['t_bike', 't_garden']),
 			now: NOW,
 		});
-		const threads = [
+		const projects = [
 			{ id: 't_garden', name: 'Plan the garden' },
 			{ id: 't_bike', name: 'Fix the bike' },
 		];
-		const sections = sectionsOf(items, 'threads', { threads });
+		const sections = sectionsOf(items, 'threads', { projects });
 		expect(shape(sections)).toEqual([
 			['Plan the garden', ['task:beds', 'task:trays']],
-			// What your server noticed about a thread's task is listed with the thread.
+			// What your server noticed about a project's task is listed with the project.
 			['Fix the bike', ['note:clash:a:b', 'task:bike']],
-			// A thread that is not active counts as none.
+			// A project that is not active counts as none.
 			['No project', ['task:old', 'task:loose']],
 			['Your server', ['attention:backup']],
 		]);
-		// A thread's section names its thread, so its heading can open it.
-		expect(sections.map((s) => s.thread)).toEqual(['t_garden', 't_bike', undefined, undefined]);
+		// A project's section names its project, so its heading can open it.
+		expect(sections.map((s) => s.project)).toEqual(['t_garden', 't_bike', undefined, undefined]);
 	});
 
-	it('keeps a thread\'s tasks in the order you gave them, and tasks you never moved nearest first', () => {
+	it('keeps a project\'s tasks in the order you gave them, and tasks you never moved nearest first', () => {
 		const build = (orders: [number, number, number]) =>
 			sectionsOf(
 				buildItems({
@@ -221,7 +221,7 @@ describe('buildItems', () => {
 					now: NOW,
 				}),
 				'threads',
-				{ threads: [{ id: 't_garden', name: 'Plan the garden' }] },
+				{ projects: [{ id: 't_garden', name: 'Plan the garden' }] },
 			)[0].rows.map((r) => r.key);
 		expect(build([0, 0, 0])).toEqual(['task:near', 'task:far', 'task:none']);
 		expect(build([1, 3, 2])).toEqual(['task:far', 'task:none', 'task:near']);
@@ -319,11 +319,11 @@ describe('buildItems', () => {
 		expect(glyph('skill_new:r1')).toBe('mynaui:file-text');
 	});
 
-	it('files a note under its first thread, and shows a thread that is not active as none', () => {
+	it('files a note under its first project, and shows a project that is not active as none', () => {
 		const active = buildItems({ tasks: [], notes: [note], attention: [], active: new Set(['t_bike']), now: NOW });
-		expect(active[0].threadId).toBe('t_bike');
+		expect(active[0].projectId).toBe('t_bike');
 		const parked = buildItems({ tasks: [task({ project_id: 't_bike' })], notes: [], attention: [], active: new Set(), now: NOW });
-		expect(parked[0].threadId).toBeNull();
+		expect(parked[0].projectId).toBeNull();
 	});
 });
 
@@ -557,14 +557,14 @@ describe('a change your server suggests', () => {
 		created_at: '2030-01-03T17:50:00Z'
 	};
 
-	it('names its thread when it is about one', () => {
+	it('names its project when it is about one', () => {
 		const item = changeItem({ ...change, project_id: 't_house', project_name: 'House' });
-		expect([item.meta, item.threadId]).toEqual(['House', 't_house']);
+		expect([item.meta, item.projectId]).toEqual(['House', 't_house']);
 	});
 
-	it('says nothing about a thread when it is about none', () => {
+	it('says nothing about a project when it is about none', () => {
 		const item = changeItem({ ...change, project_id: null, project_name: null });
-		expect([item.title, item.meta, item.threadId]).toEqual([change.sentence, '', null]);
+		expect([item.title, item.meta, item.projectId]).toEqual([change.sentence, '', null]);
 	});
 });
 
@@ -690,10 +690,10 @@ describe('the Inbox holds only what waits on you now', () => {
 		expect(list.map((it) => it.key)).toEqual(['task:late', 'task:today', 'task:loose', 'waiting:message:c_run:m2']);
 	});
 
-	it('homes a waiting item in its thread only while the thread is active', () => {
+	it('homes a waiting item in its project only while the project is active', () => {
 		const w = waiting({ project_id: 'thr_run' });
-		expect(waitingItem(w, new Set(['thr_run'])).threadId).toBe('thr_run');
-		expect(waitingItem(w, new Set()).threadId).toBeNull();
+		expect(waitingItem(w, new Set(['thr_run'])).projectId).toBe('thr_run');
+		expect(waitingItem(w, new Set()).projectId).toBeNull();
 		expect(waitingItem(waiting({ kind: 'invite' }), new Set()).glyph).toBe('mynaui:calendar');
 	});
 });

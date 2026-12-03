@@ -7,7 +7,7 @@
 	 * desktop's sidebar has no Tasks or Pages door, so the bar keeps its own
 	 * list; Inbox and Wiki leave it when the owner hid that door.
 	 *
-	 * The lit door is the place the open view belongs to, so a thread lights
+	 * The lit door is the place the open view belongs to, so a project lights
 	 * Inbox, a task lights Tasks and a day lights Wiki. Tapping a door opens that
 	 * place's front, which is also the way back from anything inside it.
 	 * Wiki opens on yesterday's page, and that page's Browse opens the

@@ -3,19 +3,19 @@ import type { Task } from '$lib/api/client';
 import type { InboxItem } from './items';
 import { DEFAULT_SORT, pressSort, tableRows } from './table';
 
-const row = (id: string, over: Partial<Task>, thread: string | null = null): InboxItem =>
-	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', threadId: thread, task: { id, title: id, due_on: null, planned_at: null, ...over } as Task }) as InboxItem;
+const row = (id: string, over: Partial<Task>, project: string | null = null): InboxItem =>
+	({ key: `task:${id}`, kind: 'task', ring: 3, title: over.title ?? id, meta: '', projectId: project, task: { id, title: id, due_on: null, planned_at: null, ...over } as Task }) as InboxItem;
 
 const NAMES: Record<string, string> = { t_bike: 'Fix the bike', t_garden: 'Plan the garden' };
 const keys = (rows: InboxItem[]) => rows.map((r) => r.key);
-const name = (it: InboxItem) => (it.threadId ? NAMES[it.threadId] : null);
+const name = (it: InboxItem) => (it.projectId ? NAMES[it.projectId] : null);
 
 describe('the Inbox table', () => {
 	const items: InboxItem[] = [
 		row('wheel', { title: 'True the front wheel', due_on: '2026-03-20', duration_minutes: 60 }, 't_bike'),
 		row('knives', { title: 'Sharpen the kitchen knives' }),
 		row('trays', { title: 'Buy seed trays', due_on: '2026-03-12', duration_minutes: 15 }, 't_garden'),
-		{ key: 'note:n', kind: 'insight', ring: 2, title: 'Two things overlap', meta: '', threadId: null },
+		{ key: 'note:n', kind: 'insight', ring: 2, title: 'Two things overlap', meta: '', projectId: null },
 	];
 
 	it('lists only tasks, by day with the soonest first, and undated ones last', () => {
@@ -27,13 +27,13 @@ describe('the Inbox table', () => {
 		expect(keys(tableRows(items, { by: 'duration', down: false }, name))).toEqual(['task:trays', 'task:wheel', 'task:knives']);
 	});
 
-	it('sorts by title and by thread name', () => {
+	it('sorts by title and by project name', () => {
 		expect(keys(tableRows(items, { by: 'task', down: false }, name))).toEqual(['task:trays', 'task:knives', 'task:wheel']);
-		expect(keys(tableRows(items, { by: 'thread', down: false }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
+		expect(keys(tableRows(items, { by: 'project', down: false }, name))).toEqual(['task:wheel', 'task:trays', 'task:knives']);
 	});
 
 	it('turns the order around on a second press, and starts a new column upward', () => {
 		expect(pressSort({ by: 'due', down: false }, 'due')).toEqual({ by: 'due', down: true });
-		expect(pressSort({ by: 'due', down: true }, 'thread')).toEqual({ by: 'thread', down: false });
+		expect(pressSort({ by: 'due', down: true }, 'project')).toEqual({ by: 'project', down: false });
 	});
 });

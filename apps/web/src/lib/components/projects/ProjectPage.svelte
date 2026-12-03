@@ -1,18 +1,18 @@
 <script lang="ts">
 	/**
-	 * A thread's page, wherever it is shown: in its own tab (`ThreadView`) and
-	 * beside the Inbox's list (`ThreadPreview`, `embedded`). One column: a
-	 * short cover across the top when the thread has one, the header (tile,
+	 * A project's page, wherever it is shown: in its own tab (`ProjectView`) and
+	 * beside the Inbox's list (`ProjectPreview`, `embedded`). One column: a
+	 * short cover across the top when the project has one, the header (tile,
 	 * name, the description, and a line of badges for status, target date and
-	 * what the thread links), a box to ask about the thread, then one table of
-	 * what it holds (`ThreadList`): its insights, its open tasks, and every
+	 * what the project links), a box to ask about the project, then one table of
+	 * what it holds (`ProjectList`): its insights, its open tasks, and every
 	 * page, file, link and chat.
 	 *
-	 * Anything dropped on the page joins the thread, and so does anything
+	 * Anything dropped on the page joins the project, and so does anything
 	 * pasted while you are not typing: files are uploaded, a web address
 	 * becomes a link, and other text becomes a page.
 	 *
-	 * A chat about the thread opens beside it, never on this page
+	 * A chat about the project opens beside it, never on this page
 	 * (agents/plan/threads-plan.md, "The thread page and sidebar"). The ask
 	 * box starts one with what you typed. It sits under the badges, and on
 	 * the phone it is pinned under the list, above the door bar, where a
@@ -23,15 +23,15 @@
 	 * inside another view's column: that view scrolls and sets the width, the
 	 * cover is a band inside the column, and the page takes no keys and no
 	 * paste, which belong to the view around it. It has no ask box there,
-	 * since the Inbox has its own field for asking about the thread.
+	 * since the Inbox has its own field for asking about the project.
 	 */
 	import type { Note, ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
 	import TaskList from '$lib/components/tasks/TaskList.svelte';
-	import ThreadHeader from '$lib/components/threads/ThreadHeader.svelte';
-	import ThreadList from '$lib/components/threads/ThreadList.svelte';
+	import ProjectHeader from '$lib/components/projects/ProjectHeader.svelte';
+	import ProjectList from '$lib/components/projects/ProjectList.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -42,7 +42,7 @@
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
+	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
@@ -53,14 +53,14 @@
 	import { openWebLink } from '$lib/utils/webLinks';
 
 	let {
-		threadId,
+		projectId,
 		active = false,
 		route,
 		embedded = false,
 		onPickTask,
 		headerExtra,
 	}: {
-		threadId: string | null;
+		projectId: string | null;
 		/** This page is the tab in front, so the keys and a paste are its. */
 		active?: boolean;
 		/** The tab's route, which can name a task to pick (`?task=`). */
@@ -81,20 +81,20 @@
 	 * or ending from the sidebar, ⌘K or another pane lands in the store, and
 	 * this page and its tab follow without being told.
 	 */
-	const detail = $derived<ProjectDetail | null>(threadId ? (projectStore.getCached(threadId) ?? null) : null);
+	const detail = $derived<ProjectDetail | null>(projectId ? (projectStore.getCached(projectId) ?? null) : null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 
 	async function load(force = false) {
-		const id = threadId;
+		const id = projectId;
 		if (!id) return;
 		loading = true;
 		error = null;
 		try {
 			await projectStore.get(id, { force });
 		} catch (e) {
-			console.error('[ThreadPage] Failed to load thread:', e);
-			// A missing thread was most likely deleted; anything else is the server not answering.
+			console.error('[ProjectPage] Failed to load project:', e);
+			// A missing project was most likely deleted; anything else is the server not answering.
 			error =
 				e instanceof ApiError && e.status === 404
 					? "This project isn't here. If you deleted it, you can restore it from Recently deleted."
@@ -105,12 +105,12 @@
 	}
 
 	$effect(() => {
-		if (threadId) load();
+		if (projectId) load();
 	});
 
 	const archived = $derived(!!detail?.archived_at);
 
-	// Notes about the thread. The task list loads and refreshes its own tasks.
+	// Notes about the project. The task list loads and refreshes its own tasks.
 	onMount(() => {
 		notesStore.start();
 		thingsStore.ensure();
@@ -118,16 +118,16 @@
 		return () => notesStore.stop();
 	});
 
-	const notes = $derived(threadId ? notesStore.about(`/project/${threadId}`) : []);
+	const notes = $derived(projectId ? notesStore.about(`/project/${projectId}`) : []);
 
 	/**
-	 * The insights about the thread that you set aside. They have left the
+	 * The insights about the project that you set aside. They have left the
 	 * Inbox and stay listed here. Read again when the live list changes, so
 	 * one you just set aside moves down at once.
 	 */
 	let pastNotes = $state<Note[]>([]);
 	$effect(() => {
-		const about = threadId ? `/project/${threadId}` : null;
+		const about = projectId ? `/project/${projectId}` : null;
 		void notesStore.revision;
 		void notesStore.items.length;
 		if (!about) return;
@@ -136,15 +136,15 @@
 			.then((all) => {
 				if (!stale) pastNotes = all.filter((n) => n.subjects.includes(about));
 			})
-			.catch((e) => console.error('[ThreadPage] loading set-aside insights failed:', e));
+			.catch((e) => console.error('[ProjectPage] loading set-aside insights failed:', e));
 		return () => {
 			stale = true;
 		};
 	});
 
-	// What your server suggests for this thread. Accepting does it, so
+	// What your server suggests for this project. Accepting does it, so
 	// the table then reads what changed: the new task, or the record filed.
-	const changes = $derived(threadId ? suggestionsStore.items.filter((s) => s.project_id === threadId) : []);
+	const changes = $derived(projectId ? suggestionsStore.items.filter((s) => s.project_id === projectId) : []);
 	async function acceptChange(change: Suggestion) {
 		await suggestionsStore.accept(change);
 		if (change.kind === 'task') void tasksStore.refresh();
@@ -152,31 +152,31 @@
 	}
 
 	// The people, places and organizations its items name or link, from the
-	// thread's graph. Nothing is inferred from free text.
+	// project's graph. Nothing is inferred from free text.
 	let links = $state<ProjectGraphNode[]>([]);
-	/** The thread whose links have been read, so an empty list can be told from one still loading. */
+	/** The project whose links have been read, so an empty list can be told from one still loading. */
 	let linksFor = $state<string | null>(null);
 	async function loadLinks() {
-		const id = threadId;
+		const id = projectId;
 		if (!id) return;
 		try {
 			const graph = await getProjectGraph(id);
-			if (id !== threadId) return;
+			if (id !== projectId) return;
 			links = graph.nodes.filter((n) => ['person', 'place', 'org', 'object'].includes(n.entity_type));
 			linksFor = id;
 		} catch (e) {
 			// An aid, not the content: the page stands without it, and without
 			// the offer to link, since the list is unknown.
-			console.error('[ThreadPage] Failed to load what the thread links:', e);
+			console.error('[ProjectPage] Failed to load what the project links:', e);
 			links = [];
 		}
 	}
 	$effect(() => {
 		void detail?.items.length;
-		if (threadId) loadLinks();
+		if (projectId) loadLinks();
 	});
 
-	/** Open a member beside the thread, so the thread stays in reach. */
+	/** Open a member beside the project, so the project stays in reach. */
 	function openUrl(url: string) {
 		if (url.startsWith('http://') || url.startsWith('https://')) {
 			void openWebLink(url);
@@ -193,7 +193,7 @@
 	}
 
 	async function upload(files: File[]) {
-		const id = threadId;
+		const id = projectId;
 		if (!id || files.length === 0) return;
 		// An upload can take a while and the row only appears at the end, so
 		// the drop says it was taken before it says it is done.
@@ -205,7 +205,7 @@
 				await addProjectItem(id, `/drive/${uploaded.id}`);
 			} catch (err) {
 				failed += 1;
-				console.error('[ThreadPage] adding a file failed:', err);
+				console.error('[ProjectPage] adding a file failed:', err);
 			}
 		}
 		toast.dismiss(pending);
@@ -240,7 +240,7 @@
 	const LINKABLE = /^\/(person|place|org|object)\//;
 	async function addMember(entity: { url: string }) {
 		pickerPos = null;
-		// Only what can be filed: not a thread, not Setup or the interview.
+		// Only what can be filed: not a project, not Setup or the interview.
 		const url = projectMemberUrl(entity.url);
 		if (!url || !detail) return;
 		await fileIntoProject(detail, url);
@@ -252,9 +252,9 @@
 	let finding = $state(false);
 	let fileInput: HTMLInputElement | undefined = $state();
 
-	/** A new page in the thread, opened beside it so the thread stays in reach. */
+	/** A new page in the project, opened beside it so the project stays in reach. */
 	async function newPage(title = 'Untitled', content = '', open = true) {
-		const id = threadId;
+		const id = projectId;
 		if (!id) return;
 		try {
 			const page = await createPage(title, content, id);
@@ -263,17 +263,17 @@
 			if (open) openUrl(`/page/${page.id}`);
 			else toast(`Added a page to ${detail?.name ?? 'the project'}`);
 		} catch (e) {
-			console.error('[ThreadPage] creating a page failed:', e);
+			console.error('[ProjectPage] creating a page failed:', e);
 			toast.error("Your server couldn't create the page", { description: 'Nothing was added. Try again' });
 		}
 	}
 
 	// ── the ask box ───────────────────────────────────────────────────────
-	/** A thread you can still add to, in its own tab, takes a question. */
+	/** A project you can still add to, in its own tab, takes a question. */
 	const canAsk = $derived(!embedded && !archived);
 	let askText = $state('');
 	function ask() {
-		const id = threadId;
+		const id = projectId;
 		const text = askText.trim();
 		if (!id || !text) return;
 		askText = '';
@@ -311,7 +311,7 @@
 <svelte:window onpaste={onPaste} />
 
 <div
-	class="thread-page"
+	class="project-page"
 	class:embedded
 	use:dropZone={{
 		accepts: acceptsDrop,
@@ -342,8 +342,8 @@
 
 {#snippet body(detail: ProjectDetail)}
 			<main class="main">
-				<ThreadHeader
-					thread={detail}
+				<ProjectHeader
+					project={detail}
 					inBar={!embedded}
 					{finding}
 					extra={headerExtra}
@@ -372,8 +372,8 @@
 					}}
 				/>
 
-				<ThreadList
-					thread={detail}
+				<ProjectList
+					project={detail}
 					readonly={archived}
 					{active}
 					{show}
@@ -396,11 +396,11 @@
 							hideNew
 							serif
 							{find}
-							finished={threadViewPrefs.finished ? 'shown' : 'hidden'}
+							finished={projectViewPrefs.finished ? 'shown' : 'hidden'}
 							emptyText={null}
 						/>
 					{/snippet}
-				</ThreadList>
+				</ProjectList>
 			</main>
 
 			{#if dropActive}
@@ -446,7 +446,7 @@
 {/if}
 
 <style>
-	.thread-page {
+	.project-page {
 		width: 100%;
 		height: 100%;
 		overflow-y: auto;
@@ -460,7 +460,7 @@
 	}
 	/* Inside another view's column: that view scrolls and gives the width.
 	   The column is the container the header and list size themselves by. */
-	.thread-page.embedded {
+	.project-page.embedded {
 		height: auto;
 		overflow: visible;
 		container-type: inline-size;
@@ -488,7 +488,7 @@
 		padding: 48px 32px;
 		color: var(--color-foreground-muted);
 	}
-	/* Ask about the thread: a box across the page, under the line. */
+	/* Ask about the project: a box across the page, under the line. */
 	.ask {
 		display: block;
 		width: 100%;
@@ -552,7 +552,7 @@
 		font-size: var(--text-body);
 		overflow-y: auto;
 	}
-	/* Anything dragged over the page lands in the thread. */
+	/* Anything dragged over the page lands in the project. */
 	.drop-over {
 		position: absolute;
 		inset: 16px;

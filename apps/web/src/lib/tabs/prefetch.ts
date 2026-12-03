@@ -30,9 +30,9 @@ const enc = encodeURIComponent;
  * goes unused.
  */
 const FIRST_GETS: Partial<Record<TabType, (route: ParsedRoute) => string[]>> = {
-	// ThreadPage: its graph and previews (`getProjectGraph`,
-	// `getThreadPreviews`), the set-aside insights it filters for this
-	// thread (`getNotes({ setAside: true })`), and the thread itself unless
+	// ProjectPage: its graph and previews (`getProjectGraph`,
+	// `getProjectPreviews`), the set-aside insights it filters for this
+	// project (`getNotes({ setAside: true })`), and the project itself unless
 	// `projectStore` already has it.
 	project: ({ entityId: id }) => {
 		if (!id) return [];

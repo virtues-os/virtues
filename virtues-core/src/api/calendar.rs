@@ -45,8 +45,8 @@ pub struct CalendarEntry {
     pub location_name: Option<String>,
     /// The record it opens.
     pub url: String,
-    /// The thread it is filed in: the entry itself, or else one of the people
-    /// on it. With several, the first in your thread order.
+    /// The project it is filed in: the entry itself, or else one of the people
+    /// on it. With several, the first in your project order.
     pub project_id: Option<String>,
 }
 
@@ -65,18 +65,18 @@ pub async fn get_week(pool: &PgPool, date: NaiveDate) -> Result<CalendarWeek> {
     let to = days[6].0.end + Duration::days(1);
     let events: Vec<CalendarEvent> = calendar_between(pool, from, to).await?.into_iter().filter(CalendarEvent::is_kept).collect();
     let ids: Vec<String> = events.iter().map(|e| e.id.clone()).collect();
-    let threads = threads_of(pool, &ids).await?;
+    let projects = projects_of(pool, &ids).await?;
     Ok(CalendarWeek {
         start,
         days: days
             .into_iter()
-            .map(|(clock, zone)| CalendarDay { date: clock.date, events: entries_on(&clock, &events, &threads), zone })
+            .map(|(clock, zone)| CalendarDay { date: clock.date, events: entries_on(&clock, &events, &projects), zone })
             .collect(),
     })
 }
 
 /// The entries on one local day, with their hours on its clock.
-pub fn entries_on(clock: &DayClock, events: &[CalendarEvent], threads: &HashMap<String, String>) -> Vec<CalendarEntry> {
+pub fn entries_on(clock: &DayClock, events: &[CalendarEvent], projects: &HashMap<String, String>) -> Vec<CalendarEntry> {
     let mut out: Vec<CalendarEntry> = events
         .iter()
         .filter_map(|e| {
@@ -108,7 +108,7 @@ pub fn entries_on(clock: &DayClock, events: &[CalendarEvent], threads: &HashMap<
                 calendar_name: e.calendar_name.clone(),
                 location_name: e.location_name.clone(),
                 url: format!("/record/calendar_event/{}", e.id),
-                project_id: threads.get(&e.id).cloned(),
+                project_id: projects.get(&e.id).cloned(),
             })
         })
         .collect();
@@ -131,9 +131,9 @@ fn all_day_dates(e: &CalendarEvent) -> (NaiveDate, i64) {
     (first, days)
 }
 
-/// The thread each entry is filed in, by entry id: the entry's own record
-/// first, then a person on it (you left out), the first in thread order.
-async fn threads_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, String>> {
+/// The project each entry is filed in, by entry id: the entry's own record
+/// first, then a person on it (you left out), the first in project order.
+async fn projects_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -228,9 +228,9 @@ mod tests {
     }
 
     #[test]
-    fn carries_its_thread() {
+    fn carries_its_project() {
         let es = [event("e", utc(10, 9), utc(10, 10), false)];
-        let threads = HashMap::from([("e".to_string(), "th1".to_string())]);
-        assert_eq!(entries_on(&day(10, "UTC"), &es, &threads)[0].project_id.as_deref(), Some("th1"));
+        let projects = HashMap::from([("e".to_string(), "th1".to_string())]);
+        assert_eq!(entries_on(&day(10, "UTC"), &es, &projects)[0].project_id.as_deref(), Some("th1"));
     }
 }

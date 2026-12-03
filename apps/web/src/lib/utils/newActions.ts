@@ -28,7 +28,7 @@ export function newTask(): void {
 
 /**
  * A new tab beside the active one in `paneId`. A route already open in a tab
- * (Threads, the wiki) brings that tab to the front instead of doubling it.
+ * (Projects, the wiki) brings that tab to the front instead of doubling it.
  */
 export function inNewTab(paneId?: 'left' | 'right'): Opener {
 	return (route, label) => {
@@ -91,7 +91,7 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
 			action: () => newTask(),
 		},
 		{
-			id: 'new-thread',
+			id: 'new-project',
 			label: label('Project'),
 			icon: 'atlas:projects',
 			shortcut: shortcuts.format('mod+shift+h'),

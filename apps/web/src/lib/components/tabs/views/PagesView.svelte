@@ -26,7 +26,7 @@
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	const NO_THREAD = "Not in a project";
+	const NO_PROJECT = "Not in a project";
 
 	let creating = $state(false);
 	const phone = $derived(mobileLayout.isMobile);
@@ -47,8 +47,8 @@
 	// the tab they were opened in.
 	const pages = $derived(pagesStore.pages.filter((p) => !isBlank(p)));
 
-	/** A thread's id by its name, for the group header's link. */
-	const threadIds = $derived.by(() => {
+	/** A project's id by its name, for the group header's link. */
+	const projectIds = $derived.by(() => {
 		const ids = new Map<string, string>();
 		// A server older than this app sends no `threads`.
 		for (const p of pages) for (const t of p.threads ?? []) ids.set(t.name, t.id);
@@ -66,7 +66,7 @@
 		new Date(b[key]).getTime() - new Date(a[key]).getTime();
 
 	// Groups come in order of appearance, so the order chosen here also orders
-	// the threads and months.
+	// the projects and months.
 	const sortChoices: SortChoice<PageSummary>[] = [
 		{ id: "edited", label: "Last edited", compare: byTime("updated_at") },
 		{ id: "created", label: "Created", compare: byTime("created_at") },
@@ -96,7 +96,7 @@
 	}
 
 	// Groups come in order of appearance, so the Sort menu orders them too:
-	// with Last edited, the thread or month with the latest page comes first.
+	// with Last edited, the project or month with the latest page comes first.
 	const columns: Column<PageSummary>[] = [
 		{ key: "title", label: "Title", getValue: displayTitle },
 		{ key: "excerpt", label: "Text", hidden: true },
@@ -106,7 +106,7 @@
 			hidden: true,
 			groupable: true,
 			groupSort: "appearance",
-			groupFallback: NO_THREAD,
+			groupFallback: NO_PROJECT,
 			getValue: (p) => (p.threads ?? []).map((t) => t.name).join(", "),
 			groupValues: (p) => (p.threads ?? []).map((t) => t.name),
 		},
@@ -134,8 +134,8 @@
 		});
 	}
 
-	function openThread(name: string, e: MouseEvent) {
-		const id = threadIds.get(name);
+	function openProject(name: string, e: MouseEvent) {
+		const id = projectIds.get(name);
 		if (!id) return;
 		windowShellStore.openTabFromRoute(`/project/${id}`, {
 			forceNew: e.metaKey || e.ctrlKey,
@@ -255,8 +255,8 @@
 		onRetry={() => pagesStore.loadPages()}
 	>
 		{#snippet groupHeader(group: GroupInfo<PageSummary>)}
-			{#if threadIds.has(group.key)}
-				<button type="button" class="group-name link" onclick={(e) => openThread(group.key, e)}>{group.key}</button>
+			{#if projectIds.has(group.key)}
+				<button type="button" class="group-name link" onclick={(e) => openProject(group.key, e)}>{group.key}</button>
 				<span class="group-note">{lastWritten(group)}</span>
 			{:else}
 				<h2 class="group-name">{group.key}</h2>

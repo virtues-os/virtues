@@ -21,7 +21,7 @@ has to build.
 | **Place** | Somewhere you go. | `wiki_places` |
 | **Organization** | A company, a school or a team. | `wiki_orgs` |
 | **Object** | A particular physical thing, such as a car or a boat. | `wiki_objects`. Rust and web identifiers still say thing. |
-| **Project** | Something you mean to get done or keep to. An Active project has a goal and the date it ends, so no project runs forever. One with no goal yet waits in Backlog. A project cannot hold a project. | `app_projects`. Rust and web identifiers still say thread. The server does not require a goal yet. |
+| **Project** | Something you mean to get done or keep to. An Active project has a goal and the date it ends, so no project runs forever. One with no goal yet waits in Backlog. A project cannot hold a project. | `app_projects`. The request field `threadId` and the response field `threads` still say thread. The server does not require a goal yet. |
 | **Goal** | What a project aims for, with the date it ends. An Active project must have one (owner, 2026-12-02). A goal can be judged once at its date, or each day, week or month until that date. | `app_projects.goal`. `instructions` held a description, which the owner removed on 2026-12-02; the column is not dropped yet. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
 | **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end (always a date, with or without a day, week or month the goal is judged in until then). Your server reads it from the goal, and the person can change any part (owner, 2026-12-02). | Not built. A goal is free text with one date. The design is in [project-shaping-plan.md](../plan/project-shaping-plan.md). |
 | **Virtues Tracking** | The one switch on a project. On, your server links the records, chats, messages and transcripts that fit the goal, and shows progress and insights for it. When it turns on, your server looks back once over the records since the project started. It is on when a project starts Active, and it can be turned off (owner, 2026-12-02). | `app_projects.is_tracking`, which needs `goal` and `target_on` and which nothing reads yet. Adding is still its own column, `is_adding_automatic`, which only the filing of conversations reads. Progress, insights and the look-back are not built. |
@@ -225,10 +225,15 @@ that happened.
 The words changed on 2026-12-01: "thing" became **object** and "thread"
 became **project**. The tables, columns, HTTP paths and routes below use the
 new names (migration 0149).
-TODO(2026-12-02): migrate what still says thread or thing: Rust and web
-identifiers, files and components, the tool and skill names the model sees,
-`threadId` in four request bodies, response fields named `threads` or
-`thread`, and the `/wiki/things` route. Slice 29 of
+Rust and web names say project since 2026-12-02. These keep the old word
+on purpose: the request field `threadId` and the response field `threads`,
+which older apps send and read; the stored values `start_with = 'threads'`,
+the sidebar door id `threads`, the Inbox arrangement `threads`, three
+browser storage keys, `each: thread` in a skill's config and the AI call name
+`setup_thread_suggestions`; and the chat sky's `Thread`, a strand that is a
+project, a page or a chat.
+TODO(2026-12-02): migrate what still says thing, and the note tool's
+`thread` argument, which the model sees. Slice 29 of
 [threads-plan.md](../plan/threads-plan.md#the-model-from-2026-12-01) lists
 them.
 
@@ -294,9 +299,8 @@ has no goal. A
 message or email conversation is `conversation_id`, which is unrelated. The
 unit was called **notebook**, then **project** from 2026-09-21, then
 **thread** from 2026-11-17 to 2026-12-01, so an older commit message or
-record that says notebook or thread means this. Function, type, file and
-component names in Rust and the web app still say thread, and a few response
-fields are still named `threads` or `thread`.
+record that says notebook or thread means this. The request field
+`threadId` and the response field `threads` keep the old word for older apps.
 
 A **task** is one step (`app_tasks`). Its main link is a project, a person,
 a place, an organization or an object (`project_id`, `person_id`, `place_id`,

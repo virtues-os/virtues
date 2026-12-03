@@ -11,7 +11,7 @@
 	 * view is mounted, and navigating replaces it.
 	 *
 	 * Two things move you around. The door bar (DoorBar) holds the places:
-	 * Chat, Inbox, Pages and Wiki. The menu holds your threads and chats,
+	 * Chat, Inbox, Pages and Wiki. The menu holds your projects and chats,
 	 * search and settings. Each is a root, so there is no back stack: a door
 	 * returns you to its place's front, and the left-edge swipe opens the
 	 * menu.
@@ -25,8 +25,8 @@
 	 *
 	 * Glass buttons float over the view. The left one opens the menu, so it
 	 * is the way out of any view and must exist everywhere. Beside it, a chat
-	 * that is in a thread names the thread: the phone's title slot, and the
-	 * way to the thread's menu. A saved chat has its own menu on the right.
+	 * that is in a project names the project: the phone's title slot, and the
+	 * way to the project's menu. A saved chat has its own menu on the right.
 	 * Search is in the menu and a new chat is the Chat door, so the bar has
 	 * neither.
 	 */
@@ -232,7 +232,7 @@
 	const chrome = $derived(mobileLayout.chatChrome);
 	/** The open page's own controls, from views that hand them to the phone's bar (`usePageActions` with `phone`). */
 	const controls = $derived(paneActions.snippetsFor(tab?.id));
-	/** Where the open view lives, from views that say it (`usePhoneTitle`): a page's threads. */
+	/** Where the open view lives, from views that say it (`usePhoneTitle`): a page's projects. */
 	const viewTitle = $derived(paneActions.titleFor(tab?.id));
 </script>
 
@@ -272,7 +272,7 @@
 		bind:this={viewportEl}
 	>
 		<!-- Glass buttons over the view, so the page scrolls under them: the
-		     menu on the left, the chat's thread beside it, and the chat's own
+		     menu on the left, the chat's project beside it, and the chat's own
 		     menu on the right. -->
 		{#if chrome && !chrome.empty}
 			<div class="bar-fade" aria-hidden="true"></div>

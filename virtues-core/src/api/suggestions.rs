@@ -690,11 +690,11 @@ async fn act(pool: &PgPool, s: &Suggestion, kind: Kind) -> Result<Option<String>
         }
         Kind::File => {
             let url = s.payload.route.clone().ok_or_else(|| Error::InvalidInput("The suggestion has no record".into()))?;
-            crate::api::threads::add_thread_item(pool, needs_project(s)?, crate::api::threads::AddThreadItemRequest { url })
+            crate::api::projects::add_project_item(pool, needs_project(s)?, crate::api::projects::AddProjectItemRequest { url })
                 .await?;
         }
         Kind::Archive => {
-            crate::api::threads::archive_thread(pool, needs_project(s)?, crate::api::threads::Outcome::Archived).await?;
+            crate::api::projects::archive_project(pool, needs_project(s)?, crate::api::projects::Outcome::Archived).await?;
         }
         // `accept` turns a question away before it gets here; it is answered.
         Kind::Who => return Err(Error::InvalidInput("A question about a name is answered by choosing who it is.".into())),

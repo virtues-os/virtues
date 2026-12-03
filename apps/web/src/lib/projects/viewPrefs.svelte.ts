@@ -1,19 +1,19 @@
 /**
- * How a thread's page shows what is in it. Kept in this browser and shared
- * by every thread, since it is a habit of the person and not a property of
- * one thread: as lines or as icons, in what order, and whether finished
+ * How a project's page shows what is in it. Kept in this browser and shared
+ * by every project, since it is a habit of the person and not a property of
+ * one project: as lines or as icons, in what order, and whether finished
  * tasks are listed.
  */
 export type ShowAs = 'lines' | 'icons';
 /** Your order (new things on top), newest first, or grouped by kind. */
 export type Arrange = 'order' | 'recent' | 'kind';
 
-/** Which kinds a thread's page lists. This one is not kept: it is a look at one page, reset when you leave. */
+/** Which kinds a project's page lists. This one is not kept: it is a look at one page, reset when you leave. */
 export type ShowKind = 'all' | 'tasks' | 'pages' | 'files' | 'links' | 'chats';
 
 const KEY = 'thread-view-prefs';
 
-class ThreadViewPrefs {
+class ProjectViewPrefs {
 	showAs = $state<ShowAs>('lines');
 	arrange = $state<Arrange>('order');
 	finished = $state(false);
@@ -41,4 +41,4 @@ class ThreadViewPrefs {
 	}
 }
 
-export const threadViewPrefs = new ThreadViewPrefs();
+export const projectViewPrefs = new ProjectViewPrefs();

@@ -171,7 +171,7 @@ fn update_task_tool() -> ToolConfig {
 }
 
 /// Keep something the owner asked to have noted: in the notes of the day it
-/// was said on, or on the Notes page of a thread they named (virtues-core
+/// was said on, or on the Notes page of a project they named (virtues-core
 /// `tools/notes.rs`). System-only: a skill that listens for spoken requests
 /// is given it.
 fn add_note_tool() -> ToolConfig {
@@ -179,7 +179,7 @@ fn add_note_tool() -> ToolConfig {
         id: "add_note".to_string(),
         name: "Add a note".to_string(),
         description: "Keep a note in the day's notes".to_string(),
-        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a thread they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. thread: a thread ref, only when they named one."#.to_string(),
+        llm_description: r#"Keep something the owner asked to have noted: in the notes of the day they said it, or on the Notes page of a project they named. Use only when they asked for a note of something to remember; something to do is a task. body: the note in their words. source: the record they said it in. project: a project ref, only when they named one."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["body"],
@@ -222,7 +222,7 @@ fn answer_in_chat_tool() -> ToolConfig {
     }
 }
 
-/// Offer a task the owner may have asked for, as a suggestion with no thread
+/// Offer a task the owner may have asked for, as a suggestion with no project
 /// (virtues-core `tools/heard.rs`). System-only: a skill that listens for
 /// spoken requests is given it.
 fn suggest_task_tool() -> ToolConfig {
@@ -805,7 +805,7 @@ fn read_asset_tool() -> ToolConfig {
         description: "Look at an image or file the user has stored".to_string(),
         llm_description: r#"Look at one file in the user's drive; an image comes back for you to see. Take file_id from its ref URL: /drive/dr_abc123 is "dr_abc123".
 
-Use it when answering means seeing the file: "this screenshot", a layout that matters, or a thread member marked text="none", which semantic_search cannot see inside, so an empty search is no evidence about it. One known file per call, never a sweep: images cost context. If the file cannot be shown, say so; never describe a file you were not shown."#.to_string(),
+Use it when answering means seeing the file: "this screenshot", a layout that matters, or a project member marked text="none", which semantic_search cannot see inside, so an empty search is no evidence about it. One known file per call, never a sweep: images cost context. If the file cannot be shown, say so; never describe a file you were not shown."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["file_id"],
@@ -885,7 +885,7 @@ fn semantic_search_tool() -> ToolConfig {
         description: "Search personal data by meaning".to_string(),
         llm_description: r#"Search the user's own data by meaning; `domains` lists what it holds.
 
-Omit `domains` to search everything; always omit it in a thread chat, or its materials drop out. Pass 2-4 phrasings in `queries` for a vague need, one for a precise lookup. Rank is order, not match quality. Cite each `ref` as returned; read a full row with sql_query by its id.
+Omit `domains` to search everything; always omit it in a project chat, or its materials drop out. Pass 2-4 phrasings in `queries` for a vague need, one for a precise lookup. Rank is order, not match quality. Cite each `ref` as returned; read a full row with sql_query by its id.
 
 Naming a person, place or org, or dates spanning a week or less, puts `from_your_wiki` first: an article, or a card whose id fits `entities`."#.to_string(),
         parameters: serde_json::json!({
@@ -1474,7 +1474,7 @@ pub fn offer_skill_tool(entries: &[OfferEntry]) -> ToolConfig {
                 "name": { "type": "string", "enum": names },
                 "request": {
                     "type": "string",
-                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a thread."
+                    "description": "What the skill should do, complete on its own and in the owner's words where you can. Include where the result goes if they said, such as a project."
                 },
                 "reason": {
                     "type": "string",

@@ -1,9 +1,9 @@
-//! Threads your server suggests once Setup is done.
+//! Projects your server suggests once Setup is done.
 //!
-//! A thread is something in the person's life that is not settled, can be
-//! finished, and takes more than one step (`api::threads`). The person makes
+//! A project is something in the person's life that is not settled, can be
+//! finished, and takes more than one step (`api::projects`). The person makes
 //! one, or says yes to a suggestion here. Nothing in this module makes a
-//! thread until they say yes.
+//! project until they say yes.
 //!
 //! The setup pass calls [`generate_setup_suggestions`] once. It reads the last
 //! 30 days into one capped digest: the owner's own lines in two-way message
@@ -13,7 +13,7 @@
 //! a short handle (`m3`, `c12`), the way chat citations do
 //! (`agent::citations`), and the model cites lines by handle.
 //!
-//! The model proposes up to five threads, in one list. For a thread that
+//! The model proposes up to five projects, in one list. For a project that
 //! touches health, intimacy, grief, family conflict, money trouble or a
 //! habit the person may be trying to change, the prompt asks for a neutral
 //! name, never a diagnosis, an addiction word or a judgment, and never one
@@ -23,7 +23,7 @@
 //! only when its handle (or its route, written out) is one the digest showed,
 //! so every evidence line is a real row. Its text is written here from that
 //! row, never by the model. A suggestion whose surviving lines fall on fewer
-//! than two different days is dropped, and so is one named like a thread the
+//! than two different days is dropped, and so is one named like a project the
 //! person already has.
 
 use std::collections::{HashMap, HashSet};
@@ -125,7 +125,7 @@ struct Line {
 struct Digest {
     prompt: String,
     lines: Vec<Line>,
-    /// Names of the threads the person already has, lowercased.
+    /// Names of the projects the person already has, lowercased.
     taken: HashSet<String>,
 }
 
@@ -211,15 +211,15 @@ async fn build_digest(pool: &PgPool, now: DateTime<Utc>) -> Result<Digest> {
         p.push_str(&format!("<you>These are {name}'s records. \"You\" is {name}.</you>\n\n"));
     }
 
-    let threads: Vec<String> = sqlx::query_scalar("SELECT name FROM app_projects WHERE deleted_at IS NULL ORDER BY name")
+    let projects: Vec<String> = sqlx::query_scalar("SELECT name FROM app_projects WHERE deleted_at IS NULL ORDER BY name")
         .fetch_all(pool)
         .await?;
-    p.push_str("<threads_you_have>\n");
-    for t in &threads {
+    p.push_str("<projects_you_have>\n");
+    for t in &projects {
         p.push_str(&format!("- {t}\n"));
     }
-    p.push_str("</threads_you_have>\n\n");
-    b.digest.taken = threads.iter().map(|t| t.trim().to_lowercase()).collect();
+    p.push_str("</projects_you_have>\n\n");
+    b.digest.taken = projects.iter().map(|t| t.trim().to_lowercase()).collect();
 
     p.push_str(&messages_section(pool, &mut b, since, now, self_id.as_deref()).await?);
     p.push_str(&calendar_section(pool, &mut b, since, until).await?);
@@ -523,13 +523,13 @@ async fn page_section(pool: &PgPool, b: &mut DigestBuilder, since: DateTime<Utc>
 
 // ── The model call ──────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT: &str = r#"You read a digest of one person's last 30 days, from their own server, and suggest threads they might want to follow.
+const SYSTEM_PROMPT: &str = r#"You read a digest of one person's last 30 days, from their own server, and suggest projects they might want to follow.
 
-A thread is something in their life that is not settled yet, that can be finished, and that takes more than one step: moving house, planning a trip, a job search, a car repair, a friend's wedding. A person alone is not a thread. A routine with no end ("work", "family") is not one, and neither is a single errand one message settles.
+A project is something in their life that is not settled yet, that can be finished, and that takes more than one step: moving house, planning a trip, a job search, a car repair, a friend's wedding. A person alone is not a project. A routine with no end ("work", "family") is not one, and neither is a single errand one message settles.
 
-The person decides. They see each suggestion with the lines you cite and say yes or no. Nothing becomes a thread unless they say yes.
+The person decides. They see each suggestion with the lines you cite and say yes or no. Nothing becomes a project unless they say yes.
 
-Each line in the digest starts with a handle in brackets, like [m12] or [c3], then its date. Cite lines by handle only. Every suggestion cites at least two lines from two different days, and only lines that are about that thread. Never cite a handle that is not in the digest, and never describe something the lines do not show.
+Each line in the digest starts with a handle in brackets, like [m12] or [c3], then its date. Cite lines by handle only. Every suggestion cites at least two lines from two different days, and only lines that are about that project. Never cite a handle that is not in the digest, and never describe something the lines do not show.
 
 Return up to 5 suggestions.
 
@@ -537,14 +537,14 @@ When a suggestion touches health, intimacy or sex, grief, conflict in the family
 - Name it neutrally, in plain words the person might use themselves, such as "Your knee", "Sleep", "Money this winter" or "Time with your dad".
 - Never use a diagnosis, an addiction word or a judgment of the person.
 - Never frame it as quitting, stopping, cutting down or fixing yourself.
-- Never make it about one person alone. "Your mother's surgery" can be a thread. A person's name by itself is not.
+- Never make it about one person alone. "Your mother's surgery" can be a project. A person's name by itself is not.
 
 For every suggestion:
 - name: two to six words, sentence case, no period at the end, no em dashes, no emoji.
-- brief: one or two sentences to the person ("you"), saying what the thread is about and where it stands, using only what the cited lines show. No em dashes.
+- brief: one or two sentences to the person ("you"), saying what the project is about and where it stands, using only what the cited lines show. No em dashes.
 - evidence: the handles of the lines it rests on, two to six of them.
 
-Do not suggest anything already listed in <threads_you_have>. Suggest fewer, or none, rather than stretch. An empty list is a good answer when nothing fits.
+Do not suggest anything already listed in <projects_you_have>. Suggest fewer, or none, rather than stretch. An empty list is a good answer when nothing fits.
 
 Reply with JSON only, in this shape:
 {"suggestions":[{"name":"...","brief":"...","evidence":["m12","c3"]}]}"#;
@@ -589,7 +589,7 @@ fn tidy(s: &str) -> String {
 
 /// Keep the suggestions every check passes, in the model's order. A cited
 /// line must be one the digest showed. What is left must fall on at least
-/// two different days, and the name must not be a thread the person has.
+/// two different days, and the name must not be a project the person has.
 fn check(reply: Reply, digest: &Digest) -> Vec<Checked> {
     let mut taken = digest.taken.clone();
     let mut out = Vec::new();
@@ -645,7 +645,7 @@ async fn store(pool: &PgPool, checked: &[Checked]) -> Result<usize> {
         .bind(i as i32)
         .execute(&mut *tx)
         .await
-        .map_err(|e| Error::Database(format!("store a thread suggestion: {e}")))?;
+        .map_err(|e| Error::Database(format!("store a project suggestion: {e}")))?;
     }
     tx.commit().await?;
     Ok(checked.len())
@@ -667,7 +667,7 @@ async fn already_suggested(pool: &PgPool) -> Result<bool> {
         .await?)
 }
 
-/// Suggest threads from the last 30 days, once. One Standard-slot call;
+/// Suggest projects from the last 30 days, once. One Standard-slot call;
 /// the spend goes to the wallet like any other background call, under
 /// `setup_thread_suggestions`. Returns how many suggestions were stored:
 /// zero when the pass already made them or there is nothing to read.
@@ -677,7 +677,7 @@ pub async fn generate_setup_suggestions(pool: &PgPool) -> Result<usize> {
     }
     let digest = build_digest(pool, Utc::now()).await?;
     if digest.lines.is_empty() {
-        tracing::info!("setup thread suggestions: nothing in the last 30 days to read - no model call");
+        tracing::info!("setup project suggestions: nothing in the last 30 days to read - no model call");
         return Ok(0);
     }
     let raw = crate::virtues_api::completion::system_completion(
@@ -691,7 +691,7 @@ pub async fn generate_setup_suggestions(pool: &PgPool) -> Result<usize> {
     )
     .await?;
     let stored = store_reply(pool, &digest, &raw).await?;
-    tracing::info!(lines = digest.lines.len(), stored, "setup thread suggestions written");
+    tracing::info!(lines = digest.lines.len(), stored, "setup project suggestions written");
     Ok(stored)
 }
 
@@ -759,9 +759,9 @@ pub async fn list_open(pool: &PgPool) -> Result<Vec<Suggestion>> {
     Ok(open)
 }
 
-/// Say yes: make the thread with the suggestion's name, give it the brief,
+/// Say yes: make the project with the suggestion's name, give it the brief,
 /// and file the records it rests on as its members. Saying yes again returns
-/// the same thread.
+/// the same project.
 pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     /// status, name, brief, evidence, project_id, decided_at.
     type Row = (String, String, String, Value, Option<String>, Option<DateTime<Utc>>);
@@ -772,31 +772,31 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     .fetch_optional(pool)
     .await?;
     let Some((status, name, brief, evidence, project_id, decided_at)) = row else {
-        return Err(Error::NotFound(format!("Thread suggestion not found: {id}")));
+        return Err(Error::NotFound(format!("Project suggestion not found: {id}")));
     };
 
-    // The thread functions each run on the pool, so accepting can't be one
+    // The project functions each run on the pool, so accepting can't be one
     // transaction. It is made safe to repeat instead: a yes that stopped
-    // partway finishes on the next tap, and two taps make one thread.
+    // partway finishes on the next tap, and two taps make one project.
     if status == "accepted" {
         if let Some(t) = project_id {
             // Made. A yes that stopped while filing the records finishes the
-            // filing, which adds nothing twice (`add_thread_item`).
+            // filing, which adds nothing twice (`add_project_item`).
             if decided_at.is_some_and(|at| Utc::now() - at < chrono::Duration::minutes(FINISH_WITHIN_MINUTES)) {
                 file_evidence(pool, &t, evidence).await?;
             }
             return Ok(Accepted { route: format!("/project/{t}"), project_id: t });
         }
         // Claimed and not made. A claim this recent is another tap still
-        // making the thread. An older one stopped before the thread was made,
+        // making the project. An older one stopped before the project was made,
         // and this tap makes it.
         let stale = decided_at.is_none_or(|at| Utc::now() - at >= chrono::Duration::minutes(STALE_CLAIM_MINUTES));
         if !stale {
-            return Err(Error::InvalidInput("Your server is still starting this thread. Try again in a moment.".into()));
+            return Err(Error::InvalidInput("Your server is still starting this project. Try again in a moment.".into()));
         }
     }
 
-    // Claim it first, so two taps make one thread. The claim names what it
+    // Claim it first, so two taps make one project. The claim names what it
     // replaces (the status, and the stamp of a stale claim), so only one tap
     // wins it.
     let claimed: Option<String> = sqlx::query_scalar(
@@ -812,12 +812,12 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
         return Err(Error::InvalidInput("This suggestion changed while you were looking. Reload the page and try again.".into()));
     }
 
-    let made = crate::api::threads::create_thread(
+    let made = crate::api::projects::create_project(
         pool,
-        crate::api::threads::CreateThreadRequest { name, icon: None, accent_color: None, main_subject_url: None, goal: None },
+        crate::api::projects::CreateProjectRequest { name, icon: None, accent_color: None, main_subject_url: None, goal: None },
     )
     .await;
-    let thread = match made {
+    let project = match made {
         Ok(t) => t,
         Err(e) => {
             // Put it back as it was. A stale claim goes back to waiting.
@@ -833,39 +833,39 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
     };
     sqlx::query("UPDATE app_project_suggestions SET project_id = $2 WHERE id = $1")
         .bind(id)
-        .bind(&thread.id)
+        .bind(&project.id)
         .execute(pool)
         .await?;
 
     if !brief.trim().is_empty() {
-        let set = crate::api::threads::UpdateThreadRequest { instructions: Some(Some(brief)), ..Default::default() };
-        crate::api::threads::update_thread(pool, &thread.id, set).await?;
+        let set = crate::api::projects::UpdateProjectRequest { instructions: Some(Some(brief)), ..Default::default() };
+        crate::api::projects::update_project(pool, &project.id, set).await?;
     }
-    file_evidence(pool, &thread.id, evidence).await?;
+    file_evidence(pool, &project.id, evidence).await?;
 
-    Ok(Accepted { route: format!("/project/{}", thread.id), project_id: thread.id })
+    Ok(Accepted { route: format!("/project/{}", project.id), project_id: project.id })
 }
 
 /// How long after a yes a repeated tap still finishes filing its records.
 const FINISH_WITHIN_MINUTES: i64 = 10;
 
-/// How long a claim with no thread yet is another tap still at work.
+/// How long a claim with no project yet is another tap still at work.
 const STALE_CLAIM_MINUTES: i64 = 2;
 
-/// File the records a suggestion rests on into its thread, those that still
+/// File the records a suggestion rests on into its project, those that still
 /// exist. Filing one twice adds nothing.
 async fn file_evidence(pool: &PgPool, project_id: &str, evidence: Value) -> Result<()> {
     let evidence: Vec<StoredEvidence> = serde_json::from_value(evidence)?;
     let routes: Vec<String> = evidence.into_iter().map(|e| e.route).collect();
     let live = live_routes(pool, &routes).await?;
     for url in routes.into_iter().filter(|r| live.contains(r)) {
-        crate::api::threads::add_thread_item(pool, project_id, crate::api::threads::AddThreadItemRequest { url }).await?;
+        crate::api::projects::add_project_item(pool, project_id, crate::api::projects::AddProjectItemRequest { url }).await?;
     }
     Ok(())
 }
 
 /// Say no. Saying no again is fine; saying no to one that is already a
-/// thread is not, since the thread is where to end it.
+/// project is not, since the project is where to end it.
 pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
         "UPDATE app_project_suggestions SET status = 'dismissed', decided_at = COALESCE(decided_at, now()) \
@@ -882,9 +882,9 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
         .fetch_one(pool)
         .await?;
     if exists {
-        Err(Error::InvalidInput("This suggestion is already a thread. You can end the thread from its page.".into()))
+        Err(Error::InvalidInput("This suggestion is already a project. You can end the project from its page.".into()))
     } else {
-        Err(Error::NotFound(format!("Thread suggestion not found: {id}")))
+        Err(Error::NotFound(format!("Project suggestion not found: {id}")))
     }
 }
 
@@ -985,7 +985,7 @@ mod tests {
     fn the_list_is_capped() {
         let dg = digest(&[("m1", "/record/x/1", "2030-03-01"), ("m2", "/record/x/2", "2030-03-02")]);
         let many = |n: usize| {
-            (0..n).map(|i| format!(r#"{{"name":"Thread {i}","brief":"","evidence":["m1","m2"]}}"#)).collect::<Vec<_>>().join(",")
+            (0..n).map(|i| format!(r#"{{"name":"Project {i}","brief":"","evidence":["m1","m2"]}}"#)).collect::<Vec<_>>().join(",")
         };
         let stub = format!(r#"{{"suggestions":[{}]}}"#, many(8));
         let kept = check(reply(&stub), &dg);
@@ -1060,11 +1060,11 @@ mod tests {
         assert!(dg.lines[1].evidence.ends_with("to Nick: The movers cancelled, so it's just us and the van."));
     }
 
-    /// From a stubbed reply to a thread: the checks drop what has no support,
-    /// the page reads the rest, and saying yes makes the thread with its
+    /// From a stubbed reply to a project: the checks drop what has no support,
+    /// the page reads the rest, and saying yes makes the project with its
     /// brief and its records.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_stubbed_reply_becomes_suggestions_and_a_thread(pool: PgPool) {
+    async fn a_stubbed_reply_becomes_suggestions_and_a_project(pool: PgPool) {
         let now = Utc::now();
         seed(&pool, now).await;
         let dg = build_digest(&pool, now).await.unwrap();
@@ -1083,11 +1083,11 @@ mod tests {
 
         let made = accept(&pool, &flat.id).await.unwrap();
         assert_eq!(made.route, format!("/project/{}", made.project_id));
-        assert_eq!(accept(&pool, &flat.id).await.unwrap(), made, "saying yes twice makes one thread");
-        let thread = crate::api::threads::get_thread(&pool, &made.project_id).await.unwrap();
-        assert_eq!(thread.thread.name, "Move to the new flat");
-        assert_eq!(thread.thread.instructions.as_deref(), Some("You are moving with Nick's help and sign the lease soon."));
-        let mut members: Vec<String> = thread.items.iter().map(|i| i.url.clone()).collect();
+        assert_eq!(accept(&pool, &flat.id).await.unwrap(), made, "saying yes twice makes one project");
+        let project = crate::api::projects::get_project(&pool, &made.project_id).await.unwrap();
+        assert_eq!(project.project.name, "Move to the new flat");
+        assert_eq!(project.project.instructions.as_deref(), Some("You are moving with Nick's help and sign the lease soon."));
+        let mut members: Vec<String> = project.items.iter().map(|i| i.url.clone()).collect();
         members.sort();
         assert_eq!(
             members,
@@ -1100,7 +1100,7 @@ mod tests {
 
         dismiss(&pool, &open[1].id).await.unwrap();
         dismiss(&pool, &open[1].id).await.unwrap();
-        assert!(dismiss(&pool, &flat.id).await.is_err(), "a suggestion that is a thread is ended from the thread");
+        assert!(dismiss(&pool, &flat.id).await.is_err(), "a suggestion that is a project is ended from the project");
         assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
@@ -1117,7 +1117,7 @@ mod tests {
         assert!(list_open(&pool).await.unwrap().is_empty());
     }
 
-    /// A yes that stopped after the claim and before the thread was made
+    /// A yes that stopped after the claim and before the project was made
     /// finishes on the next tap. A claim that recent is another tap at work.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_yes_that_stopped_partway_finishes_on_the_next_tap(pool: PgPool) {
@@ -1132,15 +1132,15 @@ mod tests {
 
         let made = accept(&pool, "tsug_stale").await.unwrap();
         let again = accept(&pool, "tsug_stale").await.unwrap();
-        assert_eq!(made.project_id, again.project_id, "a second tap made a second thread");
-        let threads: i64 = sqlx::query_scalar("SELECT count(*) FROM app_projects WHERE name = 'Move to the new flat'")
+        assert_eq!(made.project_id, again.project_id, "a second tap made a second project");
+        let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM app_projects WHERE name = 'Move to the new flat'")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(threads, 1);
+        assert_eq!(projects, 1);
 
         let busy = accept(&pool, "tsug_busy").await.unwrap_err().to_string();
-        assert!(busy.contains("still starting this thread"), "{busy}");
+        assert!(busy.contains("still starting this project"), "{busy}");
     }
 
     /// The pass runs once: with suggestions already made, it returns before

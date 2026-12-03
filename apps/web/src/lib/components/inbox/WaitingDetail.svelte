@@ -10,7 +10,7 @@
 	 * for an answer your server cannot see, given in person or by phone.
 	 * Later takes it out until a time you pick. The ⋯ menu at the top right
 	 * says why it is here and offers "Don't bring…": from this person, for
-	 * this thread, or the whole kind (`dontBringChoices`).
+	 * this project, or the whole kind (`dontBringChoices`).
 	 */
 	import type { Waiting } from '$lib/api/client';
 	import { Button, IconButton } from '$lib';
@@ -37,10 +37,10 @@
 	} = $props();
 
 	const OPEN_IN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
-	const thread = $derived(waiting.project_id ? (projectStore.projects.find((p) => p.id === waiting.project_id) ?? null) : null);
+	const project = $derived(waiting.project_id ? (projectStore.projects.find((p) => p.id === waiting.project_id) ?? null) : null);
 
 	let whyOpen = $state(false);
-	const choices = $derived(dontBringChoices(waiting, thread?.name ?? null));
+	const choices = $derived(dontBringChoices(waiting, project?.name ?? null));
 	let laterOpen = $state(false);
 
 	const when = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(undefined, opts);
@@ -82,10 +82,10 @@
 	<p class="crumb">
 		<Icon icon="mynaui:user" width="16" />
 		<span>{waiting.who}</span>
-		{#if thread}
+		{#if project}
 			<span aria-hidden="true">/</span>
-			<ProjectGlyph project={thread} size={14} tinted />
-			<span>{thread.name}</span>
+			<ProjectGlyph project={project} size={14} tinted />
+			<span>{project.name}</span>
 		{/if}
 	</p>
 

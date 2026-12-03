@@ -19,7 +19,7 @@ export type TabType =
 	| 'place' // Wiki places: /place, /place/place_{id}
 	| 'org' // Wiki organizations: /org, /org/org_{id}
 	| 'object' // Wiki things: /object/thing_{id}
-	| 'project' // Threads: the door at /projects, a thread at /project/{id}
+	| 'project' // Projects: the door at /projects, a project at /project/{id}
 	| 'task' // One task's page: /task/{id}
 	| 'insight' // One note's page: /insight/{key}
 	| 'inbox' // What waits on you: /inbox

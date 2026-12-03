@@ -4,7 +4,7 @@
 	 * read before you open it. A day shows its opening paragraph and a dot
 	 * for each part of it; a person, their line and the start of their
 	 * article; a page, its opening text with your words marked; a chat, your
-	 * question and the start of the answer; a thread, a dot per record filed
+	 * question and the start of the answer; a project, a dot per record filed
 	 * in each of the last twelve weeks and its latest records.
 	 *
 	 * What is on the device draws at once. What needs the server (a page's
@@ -99,8 +99,8 @@
 			});
 	}
 
-	/** A thread's filed records by week, oldest week first, and its latest few. */
-	function threadPreview(id: string, title: string): Preview {
+	/** A project's filed records by week, oldest week first, and its latest few. */
+	function projectPreview(id: string, title: string): Preview {
 		const members = recentRows().filter((r) => projectOfRow(r) === id);
 		const now = Date.now();
 		const weeks = Array.from({ length: 12 }, () => 0);
@@ -147,10 +147,10 @@
 				if (rec.kind === "chat") return { kind: "chat", title: rec.title, meta: `Last active ${dateOf(rec.ts)}`, question: null, answer: null };
 				if (rec.kind === "page") {
 					// A server older than the field sends no `threads`.
-					const threads = (rec.page.threads ?? []).map((t) => t.name).join(", ");
-					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${threads ? `, in ${threads}` : ""}`, text: rec.page.excerpt || null };
+					const projects = (rec.page.threads ?? []).map((t) => t.name).join(", ");
+					return { kind: "page", title: rec.title, meta: `Edited ${dateOf(rec.page.updated_at)}${projects ? `, in ${projects}` : ""}`, text: rec.page.excerpt || null };
 				}
-				if (rec.kind === "project") return threadPreview(rec.project.id, rec.title);
+				if (rec.kind === "project") return projectPreview(rec.project.id, rec.title);
 				return { kind: "plain", title: rec.title, meta: null, text: rec.skill.description };
 			}
 			case "bookmark": {

@@ -1,18 +1,18 @@
 /**
- * Time spent in the app on a thread, for its week (agents/plan/threads-plan.md,
+ * Time spent in the app on a project, for its week (agents/plan/threads-plan.md,
  * decision 11).
  *
- * The clock runs while the focused tab belongs to a thread (its page, a chat
+ * The clock runs while the focused tab belongs to a project (its page, a chat
  * filed in it, or a page in its Folder), the window has focus and is shown,
  * and there was a key, click, scroll or touch in the last two minutes. Two
- * panes count once: only the focused tab counts. A page in two threads counts
+ * panes count once: only the focused tab counts. A page in two projects counts
  * for both. Spans are sent in batches every minute and when the window is
  * hidden; the server merges overlapping spans from two devices.
  *
  * Nothing here is shown to anyone as a number of its own: the week bars add
- * it to the time spent on each thread.
+ * it to the time spent on each project.
  */
-import { recordThreadTime, type ThreadTimeSpan } from '$lib/api/client';
+import { recordProjectTime, type ProjectTimeSpan } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -24,10 +24,10 @@ const TICK_MS = 15 * 1000;
 /** How often spans are sent. */
 const FLUSH_MS = 60 * 1000;
 
-/** The threads the focused tab belongs to. */
-function threadsOfRoute(route: string): string[] {
-	const thread = route.match(/^\/project\/([^/?#]+)/);
-	if (thread) return [thread[1]];
+/** The projects the focused tab belongs to. */
+function projectsOfRoute(route: string): string[] {
+	const project = route.match(/^\/project\/([^/?#]+)/);
+	if (project) return [project[1]];
 	const chat = route.match(/^\/chat\/([^/?#]+)/);
 	if (chat) {
 		const id = chatSessions.sessions.find((s) => s.conversation_id === chat[1])?.project_id;
@@ -54,31 +54,31 @@ function deviceId(): string {
 let started = false;
 
 /** Start counting. Call once, from the app's layout. Returns a stop. */
-export function startThreadTime(): () => void {
+export function startProjectTime(): () => void {
 	if (started) return () => {};
 	started = true;
 	const device = deviceId();
 	let lastInput = Date.now();
-	/** Open spans by thread: when each started and when it was last seen live. */
+	/** Open spans by project: when each started and when it was last seen live. */
 	const open = new Map<string, { from: number; seen: number }>();
-	let pending: ThreadTimeSpan[] = [];
+	let pending: ProjectTimeSpan[] = [];
 
 	const live = () => document.visibilityState === 'visible' && document.hasFocus() && Date.now() - lastInput < IDLE_MS;
 
-	function close(thread: string) {
-		const span = open.get(thread);
-		open.delete(thread);
+	function close(project: string) {
+		const span = open.get(project);
+		open.delete(project);
 		if (!span || span.seen - span.from < 1000) return;
-		pending.push({ project_id: thread, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
+		pending.push({ project_id: project, started_at: new Date(span.from).toISOString(), ended_at: new Date(span.seen).toISOString() });
 	}
 
 	function tick() {
 		const now = Date.now();
-		const threads = live() ? threadsOfRoute(windowShellStore.activeTab?.route ?? '') : [];
+		const projects = live() ? projectsOfRoute(windowShellStore.activeTab?.route ?? '') : [];
 		for (const id of [...open.keys()]) {
-			if (!threads.includes(id)) close(id);
+			if (!projects.includes(id)) close(id);
 		}
-		for (const id of threads) {
+		for (const id of projects) {
 			const span = open.get(id);
 			if (span && now - span.seen <= TICK_MS * 2) span.seen = now;
 			else {
@@ -101,10 +101,10 @@ export function startThreadTime(): () => void {
 		const batch = pending;
 		pending = [];
 		try {
-			await recordThreadTime(device, batch);
+			await recordProjectTime(device, batch);
 		} catch (e) {
 			// Kept for the next send: a server that is briefly away loses nothing.
-			console.error('[threadTime] sending time spent failed:', e);
+			console.error('[projectTime] sending time spent failed:', e);
 			pending = [...batch, ...pending].slice(-500);
 		}
 	}

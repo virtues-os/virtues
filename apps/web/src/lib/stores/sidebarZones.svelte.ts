@@ -15,7 +15,7 @@
  * the one kept.
  */
 
-/** Zones that start folded: Recent, so the sidebar opens on your threads. */
+/** Zones that start folded: Recent, so the sidebar opens on your projects. */
 const CLOSED_AT_FIRST = new Set(['chats.recent']);
 
 const STORAGE_KEY = 'virtues-sidebar-zones-collapsed';

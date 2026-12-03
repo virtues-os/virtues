@@ -169,7 +169,7 @@ async function undoTrashAll(kind: TrashedKind, all: TrashedOptions[]): Promise<v
 }
 
 /**
- * A thread archived. No View: archiving leaves it open in front of you, and
+ * A project archived. No View: archiving leaves it open in front of you, and
  * the fold it went to is one click down the projects list.
  */
 export function notifyEnded(id: string, name: string | null | undefined): void {

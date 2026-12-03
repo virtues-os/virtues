@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
-	 * The phone's menu: your threads and chats, with search and settings.
+	 * The phone's menu: your projects and chats, with search and settings.
 	 *
 	 * It lies under the view and shows when the view slides aside
 	 * (MobileShell), so it is as wide as the window less the sliver of the
 	 * view that stays showing. The mark and Virtues sit small at the top with
-	 * Settings and New chat. The list is every active thread in your order,
-	 * as the sidebar lists them, then the chats outside any thread. The
-	 * thread you are in shows its latest chats along a tree line; any other
-	 * thread's chats are on its page. The foot, where the thumb is, holds
+	 * Settings and New chat. The list is every active project in your order,
+	 * as the sidebar lists them, then the chats outside any project. The
+	 * project you are in shows its latest chats along a tree line; any other
+	 * project's chats are on its page. The foot, where the thumb is, holds
 	 * search and the + for making something new (DrawerAdd).
 	 *
 	 * Search happens here, in place (`mobileLayout.searchOpen`). The shell
@@ -26,7 +26,7 @@
 	 */
 
 
-	import { threadState } from "$lib/api/client";
+	import { projectState } from "$lib/api/client";
 	import { untitled } from "$lib/refs/identity.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
@@ -137,20 +137,20 @@
 		return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 	}
 
-	const THREAD_CHATS = 3;
+	const PROJECT_CHATS = 3;
 	const OTHER_CAP = 8;
 	const activeChatId = $derived(activeRoute.startsWith("/chat/") ? activeRoute.slice("/chat/".length) : null);
-	const activeThreadId = $derived(
+	const activeProjectId = $derived(
 		activeRoute.startsWith("/project/")
 			? activeRoute.slice("/project/".length)
 			: (chatSessions.sessions.find((s) => s.conversation_id === activeChatId)?.project_id ?? null),
 	);
-	// Every active thread in your order, the list the sidebar shows; All
-	// threads holds the rest (background and ended).
-	const threads = $derived(projectStore.projects.filter((p) => threadState(p) === "active"));
+	// Every active project in your order, the list the sidebar shows; All
+	// projects holds the rest (background and ended).
+	const projects = $derived(projectStore.projects.filter((p) => projectState(p) === "active"));
 	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.project_id).slice(0, OTHER_CAP));
-	function chatsIn(threadId: string) {
-		return chatSessions.sessions.filter((s) => s.project_id === threadId).slice(0, THREAD_CHATS);
+	function chatsIn(projectId: string) {
+		return chatSessions.sessions.filter((s) => s.project_id === projectId).slice(0, PROJECT_CHATS);
 	}
 
 	function newChat() {
@@ -195,7 +195,7 @@
 				All projects<Icon icon="mynaui:chevron-right" width={12} />
 			</button>
 		</div>
-		{#each threads as t (t.id)}
+		{#each projects as t (t.id)}
 			{@const route = `/project/${t.id}`}
 			<button
 				class="row"
@@ -206,8 +206,8 @@
 				<span class="mark"><ProjectGlyph project={t} size={16} /></span>
 				<span class="text">{t.name}</span>
 			</button>
-			{#if t.id === activeThreadId}
-				<!-- The thread you are in shows its chats along a tree line. -->
+			{#if t.id === activeProjectId}
+				<!-- The project you are in shows its chats along a tree line. -->
 				<div class="branch">
 					{#each chatsIn(t.id) as s (s.conversation_id)}
 						{@const chatRoute = `/chat/${s.conversation_id}`}
@@ -241,7 +241,7 @@
 				aria-current={activeRoute === route ? "page" : undefined}
 				onclick={() => go(route, s.title || "Chat")}
 			>
-				<!-- An empty mark, so a chat's title starts where a thread's name does. -->
+				<!-- An empty mark, so a chat's title starts where a project's name does. -->
 				<span class="mark"></span>
 				<span class="text">{s.title || untitled("chat")}</span>
 				<span class="when">{dayLabel(s.last_message_at || s.first_message_at)}</span>
@@ -456,7 +456,7 @@
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 	}
 
-	/* The tree line starts under the thread's icon. */
+	/* The tree line starts under the project's icon. */
 	.branch {
 		margin: 0 0 4px 16px;
 		padding-left: 12px;

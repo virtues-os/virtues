@@ -2,7 +2,7 @@
 	/**
 	 * The choices for where a task lives, wherever a home is picked: the New
 	 * task dialog and a task's page and preview. A field to narrow them, then
-	 * no home, your open threads in their own glyph and color, your things,
+	 * no home, your open projects in their own glyph and color, your things,
 	 * and a search for a person, place or organization. Return picks the
 	 * first match.
 	 *
@@ -30,7 +30,7 @@
 	let filter = $state('');
 	let field = $state<HTMLInputElement | null>(null);
 	const q = $derived(filter.trim().toLowerCase());
-	const threads = $derived(projectStore.projects.filter((p) => !q || p.name.toLowerCase().includes(q)));
+	const projects = $derived(projectStore.projects.filter((p) => !q || p.name.toLowerCase().includes(q)));
 	const things = $derived(thingsStore.things.filter((t) => !q || t.title.toLowerCase().includes(q)));
 	/** A person, place or organization home is not in either list, so it is shown on its own. */
 	const searched = $derived(value && (value.kind === 'person' || value.kind === 'place' || value.kind === 'org') ? value : null);
@@ -42,7 +42,7 @@
 	});
 
 	function first(): TaskLink | null {
-		if (threads[0]) return { kind: 'project', id: threads[0].id };
+		if (projects[0]) return { kind: 'project', id: projects[0].id };
 		if (things[0]) return { kind: 'object', id: things[0].id };
 		return null;
 	}
@@ -68,9 +68,9 @@
 		<MenuItem role="menuitemradio" icon={subjectIcon(searched.kind)} checked label={subjectName(searched)} onclick={() => onPick(searched)} />
 	{/if}
 {/if}
-{#if threads.length > 0}
+{#if projects.length > 0}
 	<p class="menu-label">Projects</p>
-	{#each threads as p (p.id)}
+	{#each projects as p (p.id)}
 		<MenuItem
 			role="menuitemradio"
 			checked={sameLink(value, { kind: 'project', id: p.id })}

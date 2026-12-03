@@ -1,22 +1,22 @@
 <!--
-	Start with these threads: the step after Meet yourself's wall. Each
-	ordinary thread your server suggested, with what it rests on and a box to
-	start it. A thread you check shows its first tasks (from the compose
-	step, each from a record in the thread's evidence), all kept until you
+	Start with these projects: the step after Meet yourself's wall. Each
+	ordinary project your server suggested, with what it rests on and a box to
+	start it. A project you check shows its first tasks (from the compose
+	step, each from a record in the project's evidence), all kept until you
 	uncheck one.
 
-	Nothing becomes a thread until you check it. "Open Virtues" starts each
-	checked thread with the tasks you kept (POST /api/project-suggestions/:id/
-	accept with `task_ids`), then goes into the app on Threads. A thread you
+	Nothing becomes a project until you check it. "Open Virtues" starts each
+	checked project with the tasks you kept (POST /api/project-suggestions/:id/
+	accept with `task_ids`), then goes into the app on Projects. A project you
 	leave unchecked stays a suggestion in the Inbox. "Not now" goes in
 	without starting any. No task here has a date or a deadline.
 -->
 <script lang="ts">
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
-	import { ApiError, acceptThreadSuggestion, type SetupTaskProposal, type ThreadSuggestion } from "$lib/api/client";
+	import { ApiError, acceptProjectSuggestion, type SetupTaskProposal, type ProjectSuggestion } from "$lib/api/client";
 
 	interface Props {
-		ordinary: ThreadSuggestion[];
+		ordinary: ProjectSuggestion[];
 		/** First tasks by suggestion id. */
 		tasks: Record<string, SetupTaskProposal[]>;
 		/** Into the app at `to`, through the Setup gate's release. */
@@ -27,7 +27,7 @@
 	let { ordinary, tasks, onenter, entering = false }: Props = $props();
 
 	const picked = new SvelteSet<string>();
-	/** Tasks unchecked inside a checked thread. */
+	/** Tasks unchecked inside a checked project. */
 	const dropped = new SvelteSet<string>();
 	const errors = new SvelteMap<string, string>();
 	let starting = $state(false);
@@ -51,7 +51,7 @@
 		const chosen = ordinary.filter((s) => picked.has(s.id));
 		const results = await Promise.allSettled(
 			chosen.map((s) =>
-				acceptThreadSuggestion(
+				acceptProjectSuggestion(
 					s.id,
 					(tasks[s.id] ?? []).filter((t) => !dropped.has(t.id)).map((t) => t.id),
 				),
@@ -72,7 +72,7 @@
 	}
 </script>
 
-{#snippet row(s: ThreadSuggestion)}
+{#snippet row(s: ProjectSuggestion)}
 	<li class="row">
 		<input
 			id="meet-t-{s.id}"
@@ -108,9 +108,9 @@
 	</li>
 {/snippet}
 
-<div class="threads">
-	<section class="lq sheet" aria-labelledby="meet-threads-title">
-		<h1 id="meet-threads-title">Start with these projects</h1>
+<div class="projects">
+	<section class="lq sheet" aria-labelledby="meet-projects-title">
+		<h1 id="meet-projects-title">Start with these projects</h1>
 		<p class="lead">
 			Your server found these in your last month. Start the ones you want, and keep the first tasks that help. You can start
 			more later in Projects.
@@ -128,7 +128,7 @@
 </div>
 
 <style>
-	.threads {
+	.projects {
 		box-sizing: border-box;
 		min-height: 100vh;
 		display: flex;

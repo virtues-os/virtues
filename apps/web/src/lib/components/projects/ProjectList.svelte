@@ -1,22 +1,22 @@
 <script lang="ts">
 	/**
-	 * What a thread holds, as one table. Its insights come first, under their
-	 * own heading: what your server noticed about the thread, the ones still
+	 * What a project holds, as one table. Its insights come first, under their
+	 * own heading: what your server noticed about the project, the ones still
 	 * in your Inbox marked so, then the ones you set aside, which stay here
 	 * after they leave the Inbox. Then its open tasks, then everything else
-	 * in the thread: pages, files, links, chats, events and messages. The people,
-	 * places and organizations a thread links are not rows here: the header's
+	 * in the project: pages, files, links, chats, events and messages. The people,
+	 * places and organizations a project links are not rows here: the header's
 	 * line names them, and a name there opens or removes its link.
 	 *
-	 * A change your server suggests for the thread (`changes`) sits where
+	 * A change your server suggests for the project (`changes`) sits where
 	 * it would land. A task it would add is a row
 	 * under the tasks, with the task's name and "Add task". Filing a record
-	 * or archiving the thread is a line with the other lines from your
+	 * or archiving the project is a line with the other lines from your
 	 * server. Each has "Why?", which lists the records it rests on, and "Not
 	 * now", which sets it aside for good. Nothing changes until you accept.
 	 *
 	 * How it is shown comes from the header's View menu
-	 * (`threadViewPrefs`): as lines or as icons; in your order, newest first
+	 * (`projectViewPrefs`): as lines or as icons; in your order, newest first
 	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
 	 * view, since a task is checked off and an icon is opened.
 	 *
@@ -34,17 +34,17 @@
 	 * narrows the tasks and the rows by name and by first words, marks the
 	 * match, and ends with a row that searches everything you have.
 	 *
-	 * A row can be dragged out, onto a thread in the sidebar or into a page.
+	 * A row can be dragged out, onto a project in the sidebar or into a page.
 	 * Its menu opens it, peeks, marks a page as your draft or a source, files
-	 * it in another thread, or takes it out of this one.
+	 * it in another project, or takes it out of this one.
 	 */
 	import { tick, type Snippet } from 'svelte';
 	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
-	import { getThreadPreviews, reextractDriveFile } from '$lib/api/client';
+	import { getProjectPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
-	import { openInsight } from '$lib/components/threads/NoteBox.svelte';
+	import { openInsight } from '$lib/components/projects/NoteBox.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -53,13 +53,13 @@
 	import { flip } from '$lib/utils/transitions';
 	import { dueLabel } from '$lib/tasks/due';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
+	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
 
 	let {
-		thread,
+		project,
 		readonly = false,
 		active = false,
 		show,
@@ -73,7 +73,7 @@
 		onOpen,
 		onReorderDrag,
 	}: {
-		thread: ProjectDetail;
+		project: ProjectDetail;
 		readonly?: boolean;
 		/** This tab is the one in front, so its keys are the list's. */
 		active?: boolean;
@@ -81,15 +81,15 @@
 		show: ShowKind;
 		/** The find field is open. */
 		finding?: boolean;
-		/** What your server noticed about the thread, still in your Inbox. */
+		/** What your server noticed about the project, still in your Inbox. */
 		notes?: Note[];
 		/** What it noticed that you have already set aside, which stays here. */
 		pastNotes?: Note[];
-		/** The changes your server suggests for this thread. */
+		/** The changes your server suggests for this project. */
 		changes?: Suggestion[];
 		onAcceptChange?: (change: Suggestion) => void;
 		onSetAsideChange?: (change: Suggestion) => void;
-		/** The thread's task list, given the text being looked for. */
+		/** The project's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
 		onOpen: (url: string) => void;
 		/** Says when a row is being dragged to reorder, so the page does not offer to add it. */
@@ -132,7 +132,7 @@
 		};
 		return kinds[url.split('/')[1] ?? ''] ?? ['Added', 'Other'];
 	}
-	/** In a thread a file is one thing among pages and links, so it wears a sheet, and a picture wears a picture. */
+	/** In a project a file is one thing among pages and links, so it wears a sheet, and a picture wears a picture. */
 	function fileIcon(name: string): string {
 		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
 	}
@@ -153,10 +153,10 @@
 	/** The groups the header's line names, which this table leaves out. */
 	const IN_THE_LINE = new Set(['People', 'Places', 'Organizations', 'Objects']);
 
-	/** Everything the thread holds, in your order. The order is kept across all of it. */
+	/** Everything the project holds, in your order. The order is kept across all of it. */
 	const allRows = $derived.by<Row[]>(() => {
-		const chats = new Map((thread.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
-		const ordered = [...thread.items]
+		const chats = new Map((project.chats ?? []).map((c) => [`/chat/${c.id}`, c]));
+		const ordered = [...project.items]
 			.sort((a, b) => b.sort_order - a.sort_order || b.added_at.localeCompare(a.added_at))
 			.map((i): Row => {
 				const chat = chats.get(i.url);
@@ -175,7 +175,7 @@
 				};
 			});
 		const listed = new Set(ordered.map((r) => r.url));
-		const loose = (thread.chats ?? [])
+		const loose = (project.chats ?? [])
 			.filter((c) => !listed.has(`/chat/${c.id}`))
 			.map((c): Row => ({
 				url: `/chat/${c.id}`,
@@ -199,18 +199,18 @@
 	// ── the first words of each thing ──────────────────────────────────────
 	let previews = $state<Record<string, ItemPreview>>({});
 	$effect(() => {
-		void thread.items.length;
-		void (thread.chats ?? []).length;
-		const id = thread.id;
+		void project.items.length;
+		void (project.chats ?? []).length;
+		const id = project.id;
 		boxApiVersion()
 			// The route came with API 7; an older server has no previews to give.
-			.then((v) => ((v ?? 0) >= 7 ? getThreadPreviews(id) : {}))
+			.then((v) => ((v ?? 0) >= 7 ? getProjectPreviews(id) : {}))
 			.then((p) => {
-				if (id === thread.id) previews = p;
+				if (id === project.id) previews = p;
 			})
 			.catch((e) => {
 				// An aid, not the content: peek and find do without it.
-				console.error('[ThreadList] previews failed:', e);
+				console.error('[ProjectList] previews failed:', e);
 				previews = {};
 			});
 	});
@@ -256,7 +256,7 @@
 	}
 
 	// ── what is listed, and in what order ──────────────────────────────────
-	const arrange = $derived(threadViewPrefs.arrange);
+	const arrange = $derived(projectViewPrefs.arrange);
 	const shown = $derived.by(() => {
 		const groups = SHOWN[show];
 		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
@@ -299,16 +299,16 @@
 			await reextractDriveFile(fileId);
 			statusOverride = { ...statusOverride, [url]: 'pending' };
 		} catch (e) {
-			console.error('[ThreadList] reading the file again failed:', e);
+			console.error('[ProjectList] reading the file again failed:', e);
 			toast.error("Your server couldn't read that file again", { description: 'Try again in a moment' });
 		}
 	}
 
 	async function setRole(url: string, role: ProjectItemRole) {
 		try {
-			await projectStore.setItemRole(thread.id, url, role);
+			await projectStore.setItemRole(project.id, url, role);
 		} catch (e) {
-			console.error('[ThreadList] role change failed:', e);
+			console.error('[ProjectList] role change failed:', e);
 			toast.error("Your server couldn't change that", { description: 'Nothing changed. Try again' });
 		}
 	}
@@ -343,7 +343,7 @@
 				icon: 'mynaui:x',
 				dividerBefore: true,
 				variant: 'destructive',
-				action: () => void removeFromProject(thread, r.url),
+				action: () => void removeFromProject(project, r.url),
 			});
 		}
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
@@ -368,15 +368,15 @@
 	/** A change is not made again until the rows it moved have had time to travel. */
 	let settleUntil = 0;
 	const SETTLE_MS = 120;
-	const icons = $derived(threadViewPrefs.showAs === 'icons');
+	const icons = $derived(projectViewPrefs.showAs === 'icons');
 	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
 
 	async function saveOrder(urls: string[]) {
 		try {
 			// Shown highest first, stored lowest first.
-			await projectStore.reorderItems(thread.id, [...urls].reverse());
+			await projectStore.reorderItems(project.id, [...urls].reverse());
 		} catch (e) {
-			console.error('[ThreadList] reorder failed:', e);
+			console.error('[ProjectList] reorder failed:', e);
 			toast.error("Your server couldn't keep that order", { description: 'Try moving it again' });
 		}
 	}
@@ -543,7 +543,7 @@
 	function act(n: Note) {
 		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
 	}
-	const here = $derived(`/project/${thread.id}`);
+	const here = $derived(`/project/${project.id}`);
 
 	// ── what your server suggests ──────────────────────────────────────────
 	/** The pill that accepts, in the words of what it does. */
@@ -569,8 +569,8 @@
 			<input
 				bind:this={findEl}
 				bind:value={query}
-				placeholder={`Find in ${thread.name}`}
-				aria-label={`Find in ${thread.name}`}
+				placeholder={`Find in ${project.name}`}
+				aria-label={`Find in ${project.name}`}
 				onkeydown={(e) => {
 					if (e.key === 'Escape') {
 						e.preventDefault();
@@ -607,7 +607,7 @@
 	{#if showTasks}
 		<section class="tasks" aria-label="Tasks">
 			<!-- Under the insights the tasks need a heading of their own, or they
-			     read as more insights. It hides when the thread has no tasks. -->
+			     read as more insights. It hides when the project has no tasks. -->
 			{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}<h3 class="kind tasks-head">Tasks</h3>{/if}
 			{@render tasks?.(q ? query.trim() : '')}
 			{#if !q}
@@ -769,7 +769,7 @@
 			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
 		{:else if r.filedBecause && !readonly}
 			<span class="retry"
-				>Filed: {r.filedBecause}. <TextAction inline onclick={() => void removeFromProject(thread, r.url)}>Remove</TextAction></span
+				>Filed: {r.filedBecause}. <TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span
 			>
 		{/if}
 {/snippet}

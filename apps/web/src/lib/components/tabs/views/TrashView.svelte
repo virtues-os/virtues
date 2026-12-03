@@ -1,7 +1,7 @@
 <!--
 	Recently deleted — one list for everything deleted anywhere in the app.
 
-	Chats, pages and threads (the box's `api::trash`, migration 0030) and
+	Chats, pages and projects (the box's `api::trash`, migration 0030) and
 	Drive files (the older `/api/drive/trash`) wait here 30 days with a
 	restore, and then the server removes them for good. Two APIs, one room:
 	a second "trash" would be two lists that must agree, and the person
@@ -32,7 +32,7 @@
 	import { refreshAfterRestore } from "$lib/utils/toasts";
 	import { toast } from "svelte-sonner";
 	import { onMount } from "svelte";
-	import { THREAD_ICON } from "$lib/utils/iconHelpers";
+	import { PROJECT_ICON } from "$lib/utils/iconHelpers";
 
 	let { tab: _tab, active: _active }: { tab: Tab; active: boolean } = $props();
 
@@ -71,7 +71,7 @@
 	const KIND_ICON: Record<RowKind, string> = {
 		chat: "mynaui:message",
 		page: "mynaui:file-text",
-		project: THREAD_ICON,
+		project: PROJECT_ICON,
 		file: "mynaui:file",
 	};
 

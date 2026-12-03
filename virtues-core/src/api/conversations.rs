@@ -120,22 +120,23 @@ pub struct Conversation {
     pub earlier: Option<Neighbor>,
     pub later: Option<Neighbor>,
     pub links: Vec<Link>,
-    /// The threads it, or one of its exchanges, is filed in.
-    pub threads: Vec<InThread>,
+    /// The projects it, or one of its exchanges, is filed in.
+    #[serde(rename = "threads")]
+    pub projects: Vec<InProject>,
 }
 
-/// A thread a conversation is filed in, for the page's "In" row.
+/// A project a conversation is filed in, for the page's "In" row.
 #[derive(Debug, Serialize, PartialEq)]
-pub struct InThread {
+pub struct InProject {
     pub id: String,
     pub name: String,
     /// Why the model filed it there; None when you did.
     pub reason: Option<String>,
 }
 
-/// The threads holding the session at `route` (`/conversation/<id>`,
+/// The projects holding the session at `route` (`/conversation/<id>`,
 /// `/browsing/<id>`), or any of its exchanges.
-pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThread>> {
+pub(crate) async fn in_projects(pool: &PgPool, route: &str) -> Result<Vec<InProject>> {
     let rows = sqlx::query(
         "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_project_items i \
          JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL \
@@ -147,7 +148,7 @@ pub(crate) async fn in_threads(pool: &PgPool, route: &str) -> Result<Vec<InThrea
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        out.push(InThread { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
+        out.push(InProject { id: r.try_get("id")?, name: r.try_get("name")?, reason: r.try_get("reason")? });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -451,7 +452,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let later = neighbor(pool, &mut zones, Kind::Messages, &conversation_id, started_at, false).await?;
     let links = links(pool, &mut zones, &id).await?;
 
-    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
+    let projects = in_projects(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: "messages",
@@ -471,7 +472,7 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
         how: how.unwrap_or_else(|| "Messages".to_string()),
         with,
         exchanges,
-        threads,
+        projects,
         earlier,
         later,
         links,
@@ -557,7 +558,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     let earlier = neighbor(pool, &mut zones, kind, &conversation_id, started_at, true).await?;
     let later = neighbor(pool, &mut zones, kind, &conversation_id, started_at, false).await?;
 
-    let threads = in_threads(pool, &format!("/conversation/{id}")).await?;
+    let projects = in_projects(pool, &format!("/conversation/{id}")).await?;
     Ok(Conversation {
         id,
         kind: if kind == Kind::Email { "email" } else { "ai_chat" },
@@ -577,7 +578,7 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
         how,
         with,
         exchanges,
-        threads,
+        projects,
         earlier,
         later,
         links: Vec::new(),
@@ -1225,7 +1226,7 @@ mod db_tests {
         cut(&pool).await;
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
-        // You filed the morning in a thread, and one of its exchanges too.
+        // You filed the morning in a project, and one of its exchanges too.
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
             .bind(format!("/conversation/{morning}"))
@@ -1251,7 +1252,7 @@ mod db_tests {
         let merged = get_conversation(&pool, &morning).await.unwrap();
         assert_eq!(merged.id, night);
         let url: String = sqlx::query_scalar("SELECT url FROM app_project_items").fetch_one(&pool).await.unwrap();
-        assert_eq!(url, format!("/conversation/{night}"), "the thread item moved with the merge");
-        assert_eq!(merged.threads, vec![InThread { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
+        assert_eq!(url, format!("/conversation/{night}"), "the project item moved with the merge");
+        assert_eq!(merged.projects, vec![InProject { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }
 }

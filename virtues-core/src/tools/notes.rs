@@ -1,15 +1,15 @@
 //! `add_note`: keep something the owner asked to have noted.
 //!
-//! **With no thread named**, the note goes into the day's notes, the ones
+//! **With no project named**, the note goes into the day's notes, the ones
 //! "Write a note" on the day page writes (`wiki_notes` on the day). It is the
 //! owner's note, in their words: a skill run heard them ask for it, so it is
 //! stored as theirs and names the record it was said in.
 //!
-//! **With a thread named**, it goes into that thread's folder, on a page
-//! called Notes. A thread page has no list of notes (the project owner,
+//! **With a project named**, it goes into that project's folder, on a page
+//! called Notes. A project page has no list of notes (the project owner,
 //! 2026-11-27: "no notes. just folder & chats"), so the notes are a page in
 //! the folder like any other, one dated line per note with a link to the
-//! record it was said in. The page is found by its name among the thread's
+//! record it was said in. The page is found by its name among the project's
 //! pages and made on the first note; a page the owner renamed is theirs, and
 //! the next note makes a new Notes page.
 //!
@@ -28,7 +28,7 @@ use crate::api::pages::{self, PageFormat};
 
 pub const ADD_TOOL: &str = "add_note";
 
-/// The name of the page in a thread's folder that spoken notes are kept on.
+/// The name of the page in a project's folder that spoken notes are kept on.
 const NOTES_PAGE: &str = "Notes";
 
 /// The longest note taken. A spoken note is a sentence or two.
@@ -63,12 +63,12 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
     let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
     let day = said_at.unwrap_or_else(chrono::Utc::now).with_timezone(&zone).date_naive();
 
-    if let Some(thread) = args.get("thread").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
-        let project_id = match open_thread(pool, thread).await {
+    if let Some(project) = args.get("thread").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+        let project_id = match open_project(pool, project).await {
             Ok(id) => id,
             Err(e) => return ToolResult::error(e),
         };
-        return match thread_note(pool, editor, context, &project_id, body, day, source.as_deref()).await {
+        return match project_note(pool, editor, context, &project_id, body, day, source.as_deref()).await {
             Ok(page_id) => ToolResult::success(json!({
                 "note": { "thread": format!("/project/{project_id}"), "page": format!("/page/{page_id}"), "body": body }
             })),
@@ -102,10 +102,10 @@ pub async fn add(pool: &PgPool, editor: &PageEditorTool, args: &Value, context: 
     }
 }
 
-/// The id of the open thread a `/project/<id>` ref names.
-async fn open_thread(pool: &PgPool, thread: &str) -> Result<String, String> {
-    let bad = || format!("`{thread}` is not a thread. Pass `thread` as /project/<id>, from app_projects.");
-    let id = match crate::api::refs::split_ref(thread) {
+/// The id of the open project a `/project/<id>` ref names.
+async fn open_project(pool: &PgPool, project: &str) -> Result<String, String> {
+    let bad = || format!("`{project}` is not a project. Pass `thread` as /project/<id>, from app_projects.");
+    let id = match crate::api::refs::split_ref(project) {
         Some(("project", id)) => id.to_string(),
         _ => return Err(bad()),
     };
@@ -117,13 +117,13 @@ async fn open_thread(pool: &PgPool, thread: &str) -> Result<String, String> {
     if open {
         Ok(id)
     } else {
-        Err(format!("There is no thread at `{thread}`."))
+        Err(format!("There is no project at `{project}`."))
     }
 }
 
-/// Add one dated line to the thread's Notes page, making the page on the
-/// thread's first note. Returns the page's id.
-async fn thread_note(
+/// Add one dated line to the project's Notes page, making the page on the
+/// project's first note. Returns the page's id.
+async fn project_note(
     pool: &PgPool,
     editor: &PageEditorTool,
     context: &ToolContext,
@@ -191,7 +191,7 @@ async fn thread_note(
     };
     match editor.edit_page(edit, context).await {
         Ok(result) if result.success => Ok(page_id),
-        Ok(result) => Err(result.error.unwrap_or_else(|| "The note could not be added to the thread's Notes page.".into())),
+        Ok(result) => Err(result.error.unwrap_or_else(|| "The note could not be added to the project's Notes page.".into())),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -274,15 +274,15 @@ mod tests {
         assert_eq!((all.len(), &all[1].3), (2, &json!([])));
     }
 
-    /// A note for a thread is a dated line on the Notes page in that
-    /// thread's folder. The page is made on the first note and added to
+    /// A note for a project is a dated line on the Notes page in that
+    /// project's folder. The page is made on the first note and added to
     /// after that; a page the owner renamed is left alone.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_note_for_a_thread_goes_on_its_notes_page(pool: PgPool) {
+    async fn a_note_for_a_project_goes_on_its_notes_page(pool: PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_house', 'House')").execute(&pool).await.unwrap();
         sqlx::query(
             "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
-             VALUES ('tr_1', 'Virtues, note for the house thread that the boiler was serviced.', '2030-01-03T18:00:00Z', 'rec_1', \
+             VALUES ('tr_1', 'Virtues, note for the house project that the boiler was serviced.', '2030-01-03T18:00:00Z', 'rec_1', \
                      'stream_ios_microphone', 'ios')",
         )
         .execute(&pool)
@@ -291,7 +291,7 @@ mod tests {
         let ctx = ToolContext { timezone: Some("UTC".into()), ..Default::default() };
         let tool = editor(&pool);
         let source = "/record/communication_transcription/tr_1";
-        let pages_in_thread = || async {
+        let pages_in_project = || async {
             sqlx::query_as::<_, (String, String)>(
                 "SELECT p.id, p.title FROM app_project_items i JOIN app_pages p ON i.url = '/page/' || p.id \
                   WHERE i.project_id = 'nb_house' ORDER BY i.added_at",
@@ -310,7 +310,7 @@ mod tests {
 
         let first = add(&pool, &tool, &json!({ "body": "The boiler was serviced.", "source": source, "thread": "/project/nb_house" }), &ctx).await;
         assert!(first.success, "{:?}", first.error);
-        let pages = pages_in_thread().await;
+        let pages = pages_in_project().await;
         assert_eq!(pages.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["Notes"]);
         assert_eq!(first.data["note"]["page"], format!("/page/{}", pages[0].0));
         let text = text_of(pages[0].0.clone()).await;
@@ -318,7 +318,7 @@ mod tests {
 
         let second = add(&pool, &tool, &json!({ "body": "The plumber's quote was 400.", "thread": "/project/nb_house" }), &ctx).await;
         assert!(second.success, "{:?}", second.error);
-        assert_eq!(pages_in_thread().await.len(), 1, "the same page");
+        assert_eq!(pages_in_project().await.len(), 1, "the same page");
         let text = text_of(pages[0].0.clone()).await;
         assert!(text.contains("The boiler was serviced.") && text.contains("The plumber's quote was 400."), "{text}");
 
@@ -336,12 +336,12 @@ mod tests {
         sqlx::query("UPDATE app_pages SET title = 'House log' WHERE id = $1").bind(&pages[0].0).execute(&pool).await.unwrap();
         let third = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": "/project/nb_house" }), &ctx).await;
         assert!(third.success, "{:?}", third.error);
-        let titles: Vec<String> = pages_in_thread().await.into_iter().map(|p| p.1).collect();
+        let titles: Vec<String> = pages_in_project().await.into_iter().map(|p| p.1).collect();
         assert_eq!(titles, ["House log", "Notes"]);
 
-        for thread in ["/project/nb_none", "/person/person_1", "House"] {
-            let refused = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": thread }), &ctx).await;
-            assert!(!refused.success, "{thread} should be refused");
+        for project in ["/project/nb_none", "/person/person_1", "House"] {
+            let refused = add(&pool, &tool, &json!({ "body": "The gate code changed.", "thread": project }), &ctx).await;
+            assert!(!refused.success, "{project} should be refused");
         }
     }
 

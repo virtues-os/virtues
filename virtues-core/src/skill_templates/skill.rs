@@ -1003,7 +1003,7 @@ const NEVER_LISTED: &[&str] = &["browse", "send_imessage"];
 /// were skills, `add_note`, which writes a note
 /// as the owner's (`crate::tools::notes`), `answer_in_chat`, which writes
 /// a question into a chat as theirs (`crate::tools::answers`), and
-/// `suggest_task` and `tell_skill`, which offer a task with no thread and
+/// `suggest_task` and `tell_skill`, which offer a task with no project and
 /// start one of the owner's own skills (`crate::tools::heard`). The shipped root is written
 /// only by the installer, and a folder elsewhere with the same name is read
 /// as unshipped, so it is refused.

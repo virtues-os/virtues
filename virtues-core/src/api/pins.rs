@@ -1,9 +1,9 @@
 //! Sidebar pins API.
 //!
 //! A pin is a single URL pointer you chose to keep in the sidebar's
-//! "Pinned" section: a chat, page, thread, day, person or external URL.
-//! Distinct from thread membership (`app_project_items`): a pin is global to
-//! your sidebar, not scoped to a thread.
+//! "Pinned" section: a chat, page, project, day, person or external URL.
+//! Distinct from project membership (`app_project_items`): a pin is global to
+//! your sidebar, not scoped to a project.
 //!
 //! Same URL convention as the rest of the app: `/person/per_xxx`,
 //! `/page/page_xxx`, `/person/p_xxx`, or `https://...` for externals.
@@ -41,7 +41,7 @@ pub struct Pin {
 pub struct PinView {
     pub id: String,
     pub url: String,
-    /// `chat`, `page`, `thread`, a wiki kind, `web` for an external URL, or
+    /// `chat`, `page`, `project`, a wiki kind, `web` for an external URL, or
     /// `route` for an app screen with no record behind it.
     pub kind: String,
     /// The thing's name now. For an external URL, the pin's label or host.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iconForName, poolIcon } from './iconWords';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 
 describe('iconForName', () => {
 	it('picks the icon of the first word that matches', () => {
@@ -23,11 +23,11 @@ describe('iconForName', () => {
 });
 
 describe('poolIcon', () => {
-	it('gives one id the same icon every time, never the Threads glyph', () => {
+	it('gives one id the same icon every time, never the Projects glyph', () => {
 		const first = poolIcon('thr_123');
 		expect(poolIcon('thr_123')).toBe(first);
 		expect(first).toMatch(/^mynaui:/);
-		expect(first).not.toBe(THREAD_ICON);
+		expect(first).not.toBe(PROJECT_ICON);
 	});
 
 	it('spreads ids across the pool', () => {

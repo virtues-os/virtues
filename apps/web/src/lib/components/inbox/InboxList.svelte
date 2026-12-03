@@ -27,21 +27,21 @@
 	/**
 	 * The Inbox's list, the same in every view that shows one. A row is one
 	 * line: what it is at the start, the title, and when it is for at the
-	 * end. A task of yours starts with a dot in its thread's color, and the
+	 * end. A task of yours starts with a dot in its project's color, and the
 	 * dot becomes its check when you point at the row, so it can be finished
-	 * from the list. A task in no thread has a gray dot. Anything
+	 * from the list. A task in no project has a gray dot. Anything
 	 * else wears its mark, and a result that waits for you says so where the
  * time goes.
 	 *
 	 * The host hands it `sections`, which `listSections` builds. A heading
-	 * folds its section. A thread's heading wears the thread's icon and opens
-	 * the thread, a person's or a place's heading opens that page, and the
+	 * folds its section. A project's heading wears the project's icon and opens
+	 * the project, a person's or a place's heading opens that page, and the
 	 * arrow beside either folds the section. A section shows
 	 * its first few rows, and "Show all" opens the rest. A question is
 	 * answered beside the list, or under its row in a narrow pane, where the
 	 * place is on a map to answer from.
 	 *
-	 * Where the host takes an order (`onMoveThread`, `onMoveTask`), a thread's
+	 * Where the host takes an order (`onMoveProject`, `onMoveTask`), a project's
 	 * heading and a task under it can be dragged to a new place with the
 	 * mouse, or moved a step with Alt and an arrow key. A press that does not
 	 * move is a click.
@@ -54,8 +54,8 @@
 	 * time you see it, it carries a wash that fades.
 	 *
 	 * A phone has no pointer to hover with, so there a task starts with its
-	 * check, drawn as a ring in its thread's color, and ends with the
-	 * thread's icon and its day in a word or two (`shortWhen`). Pulling a
+	 * check, drawn as a ring in its project's color, and ends with the
+	 * project's icon and its day in a word or two (`shortWhen`). Pulling a
 	 * task's row to the right finishes it (a message's, an email's or an
 	 * invite's is Done), and pulling it to the left opens
 	 * its Later times; what letting go will do shows in the space the row
@@ -90,13 +90,13 @@
 		folded,
 		onFold,
 		picked = null,
-		pickedThread = null,
-		threadOf,
-		threadById,
+		pickedProject = null,
+		projectOf,
+		projectById,
 		onPick,
-		onThread,
+		onProject,
 		onSubject,
-		onMoveThread,
+		onMoveProject,
 		onMoveTask,
 		onLater,
 		later = $bindable(null),
@@ -120,20 +120,20 @@
 		/** Unset while folding would do nothing (a search shows every section open). */
 		onFold?: (key: string, folded: boolean) => void;
 		picked?: string | null;
-		/** The thread whose page is open beside the list, if one is. */
-		pickedThread?: string | null;
-		/** The thread a thing sits in, when it sits in one. */
-		threadOf: (it: InboxItem) => ProjectSummary | null;
-		/** The thread a section is for, by id. */
-		threadById: (id: string) => ProjectSummary | null;
+		/** The project whose page is open beside the list, if one is. */
+		pickedProject?: string | null;
+		/** The project a thing sits in, when it sits in one. */
+		projectOf: (it: InboxItem) => ProjectSummary | null;
+		/** The project a section is for, by id. */
+		projectById: (id: string) => ProjectSummary | null;
 		/** Choose a thing. `el` is its row, for a popover to open beside. */
 		onPick: (key: string, el?: HTMLElement) => void;
-		/** Open a thread from its heading. `el` is the heading. */
-		onThread: (id: string, el?: HTMLElement) => void;
+		/** Open a project from its heading. `el` is the heading. */
+		onProject: (id: string, el?: HTMLElement) => void;
 		/** Open a person's or a place's page from its heading. */
 		onSubject?: (link: TaskLink) => void;
-		/** The threads that have a section, in their new order. Given, a thread's heading can be dragged. */
-		onMoveThread?: (ids: string[]) => void;
+		/** The projects that have a section, in their new order. Given, a project's heading can be dragged. */
+		onMoveProject?: (ids: string[]) => void;
 		/** A task and the keys of its section's rows in their new order. Given, a task can be dragged within its section. */
 		onMoveTask?: (key: string, keys: string[]) => void;
 		/** Set a task for later, at `when`. Given, a task's row offers its clock. */
@@ -159,27 +159,27 @@
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
-		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a thread's id. */
+		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a project's id. */
 		lit?: string | null;
-		/** Given, a row or a thread's heading says when the pointer is on it (null when it leaves), so the calendar can light its time. */
+		/** Given, a row or a project's heading says when the pointer is on it (null when it leaves), so the calendar can light its time. */
 		onLink?: (id: string | null) => void;
-		/** A thread's time on the calendar beside, in minutes, shown at the end of its heading. */
+		/** A project's time on the calendar beside, in minutes, shown at the end of its heading. */
 		minutes?: ReadonlyMap<string, number>;
 	} = $props();
 
 
-	// ── putting threads and tasks in order ─────────────────────────────────
-	type Moving = { kind: 'thread'; id: string } | { kind: 'task'; key: string; section: string };
-	/** What is being dragged, and the order it has reached so far: thread ids, or the keys of the task's section. */
+	// ── putting projects and tasks in order ─────────────────────────────────
+	type Moving = { kind: 'project'; id: string } | { kind: 'task'; key: string; section: string };
+	/** What is being dragged, and the order it has reached so far: project ids, or the keys of the task's section. */
 	let drag = $state<Moving | null>(null);
 	let live = $state<string[] | null>(null);
 	/** A drag ends with a click on whatever is under the pointer. This keeps that click from opening it. */
 	let justDragged = false;
 
-	const threadIds = (list: ListSection[]) => list.flatMap((s) => (s.thread ? [s.thread] : []));
+	const projectIds = (list: ListSection[]) => list.flatMap((s) => (s.project ? [s.project] : []));
 	const rowKeys = (section: string) => sections.find((s) => s.key === section)?.rows.map((r) => r.key) ?? [];
-	const orderOf = (what: Moving) => (what.kind === 'thread' ? threadIds(sections) : rowKeys(what.section));
-	const idOf = (what: Moving) => (what.kind === 'thread' ? what.id : what.key);
+	const orderOf = (what: Moving) => (what.kind === 'project' ? projectIds(sections) : rowKeys(what.section));
+	const idOf = (what: Moving) => (what.kind === 'project' ? what.id : what.key);
 	const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 	/** The sections as drawn: while a drag is under way, in the order it has reached. */
@@ -190,11 +190,11 @@
 		if (d.kind === 'task') {
 			return sections.map((s) => (s.key !== d.section ? s : { ...s, rows: order.flatMap((k) => s.rows.find((r) => r.key === k) ?? []) }));
 		}
-		// Thread sections trade places among themselves; the others stay where they are.
-		const slots = sections.flatMap((s, i) => (s.thread ? [i] : []));
+		// Project sections trade places among themselves; the others stay where they are.
+		const slots = sections.flatMap((s, i) => (s.project ? [i] : []));
 		const out = [...sections];
 		order.forEach((id, k) => {
-			const s = sections.find((x) => x.thread === id);
+			const s = sections.find((x) => x.project === id);
 			if (s && slots[k] !== undefined) out[slots[k]] = s;
 		});
 		return out;
@@ -203,13 +203,13 @@
 	/** Hand the host the new order, if it changed. */
 	function commit(what: Moving, order: string[]) {
 		if (same(order, orderOf(what))) return;
-		if (what.kind === 'thread') onMoveThread?.(order);
+		if (what.kind === 'project') onMoveProject?.(order);
 		else onMoveTask?.(what.key, order);
 	}
 
 	/**
 	 * A press on a heading or a task. Moving the mouse a little starts the
-	 * drag. From then on each move finds the thread or task under the
+	 * drag. From then on each move finds the project or task under the
 	 * pointer, and the dragged one takes its place once the pointer passes
 	 * its middle. The middle rule keeps a short section from trading places
 	 * back and forth with a tall one under a still pointer.
@@ -221,7 +221,7 @@
 	 */
 	function press(e: PointerEvent, what: Moving, movable = true) {
 		if (e.button !== 0 || e.pointerType !== 'mouse') return;
-		const reorders = movable && (what.kind === 'thread' ? !!onMoveThread : !!onMoveTask);
+		const reorders = movable && (what.kind === 'project' ? !!onMoveProject : !!onMoveTask);
 		if (!reorders && !(what.kind === 'task' && canDrop())) return;
 		if (e.target instanceof Element && e.target.closest('.mk, .remind')) return;
 		const x0 = e.clientX;
@@ -266,8 +266,8 @@
 		const order = live;
 		if (!d || !order) return;
 		const under = document.elementFromPoint(x, y);
-		const hit = under?.closest<HTMLElement>(d.kind === 'thread' ? '[data-thread-section]' : 'li[data-inbox-key]');
-		const target = d.kind === 'thread' ? hit?.dataset.threadSection : hit?.dataset.inboxKey;
+		const hit = under?.closest<HTMLElement>(d.kind === 'project' ? '[data-project-section]' : 'li[data-inbox-key]');
+		const target = d.kind === 'project' ? hit?.dataset.projectSection : hit?.dataset.inboxKey;
 		const mine = idOf(d);
 		if (!hit || !target || target === mine) return;
 		const i = order.indexOf(mine);
@@ -286,7 +286,7 @@
 	/** Alt and an arrow key move the focused heading or task one place, and focus stays on it. */
 	async function nudge(e: KeyboardEvent, what: Moving) {
 		if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-		if (what.kind === 'thread' ? !onMoveThread : !onMoveTask) return;
+		if (what.kind === 'project' ? !onMoveProject : !onMoveTask) return;
 		e.preventDefault();
 		e.stopPropagation();
 		const order = orderOf(what);
@@ -298,7 +298,7 @@
 		next.splice(j, 0, idOf(what));
 		commit(what, next);
 		await tick();
-		const again = what.kind === 'thread' ? `[data-thread-section="${CSS.escape(what.id)}"] .open` : `li[data-inbox-key="${CSS.escape(what.key)}"] .title`;
+		const again = what.kind === 'project' ? `[data-project-section="${CSS.escape(what.id)}"] .open` : `li[data-inbox-key="${CSS.escape(what.key)}"] .title`;
 		listEl?.querySelector<HTMLElement>(again)?.focus();
 	}
 
@@ -330,7 +330,7 @@
 		return it.meta.startsWith(`${section} `) ? it.meta.slice(section.length + 1) : it.meta;
 	}
 
-	/** The phone layout: a ring to tap, the thread and the day at the end of a row, and swipes. */
+	/** The phone layout: a ring to tap, the project and the day at the end of a row, and swipes. */
 	const phone = $derived(mobileLayout.isMobile);
 
 	/**
@@ -484,9 +484,9 @@
 <div class="list" class:dragging={!!drag} class:phone bind:this={listEl}>
 {#each shown as s (s.key)}
 	{@const open = !folded.has(s.key)}
-	{@const head = s.thread ? threadById(s.thread) : null}
+	{@const head = s.project ? projectById(s.project) : null}
 	{@const total = head ? minutes?.get(head.id) : undefined}
-	<section aria-label={s.name} data-thread-section={s.thread} class:lifted={drag?.kind === 'thread' && drag.id === s.thread}>
+	<section aria-label={s.name} data-project-section={s.project} class:lifted={drag?.kind === 'project' && drag.id === s.project}>
 		<!-- A section with no name is the whole list, as the Inbox's is: it has no heading to fold. -->
 		{#if s.name}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -500,10 +500,10 @@
 				<button
 					type="button"
 					class="open"
-					aria-pressed={pickedThread === head.id}
-					onpointerdown={(e) => press(e, { kind: 'thread', id: head.id })}
-					onkeydown={(e) => nudge(e, { kind: 'thread', id: head.id })}
-					onclick={(e) => !justDragged && onThread(head.id, e.currentTarget)}
+					aria-pressed={pickedProject === head.id}
+					onpointerdown={(e) => press(e, { kind: 'project', id: head.id })}
+					onkeydown={(e) => nudge(e, { kind: 'project', id: head.id })}
+					onclick={(e) => !justDragged && onProject(head.id, e.currentTarget)}
 				>
 					<ProjectGlyph project={head} size={16} tinted />
 					<span class="gname">{s.name}</span>
@@ -545,7 +545,7 @@
 			<div class="rows" transition:slide>
 				<ul>
 					{#each s.rows as it (it.key)}
-						{@const thread = threadOf(it)}
+						{@const project = projectOf(it)}
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
 						{@const openUnder = !!under && !!(it.question || it.suggestion || it.change || it.waiting) && it.key === picked}
@@ -553,10 +553,10 @@
 						{@const answer = !phone && answerOf ? answerOf(it) : null}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
 						{@const pulled = swipe?.key === it.key ? swipe : null}
-						<!-- A thread's color, or gray for a task in no thread. -->
-						{@const color = thread ? projectColor(thread) : 'var(--color-foreground-subtle)'}
-						<!-- Only a task under a thread's heading, or No thread, keeps an order you give it. -->
-						{@const movable = it.kind === 'task' && !!it.task && (!!s.thread || s.key === 'thread:')}
+						<!-- A project's color, or gray for a task in no project. -->
+						{@const color = project ? projectColor(project) : 'var(--color-foreground-subtle)'}
+						<!-- Only a task under a project's heading, or No project, keeps an order you give it. -->
+						{@const movable = it.kind === 'task' && !!it.task && (!!s.project || s.key === 'project:')}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 						<li
 							class="row"
@@ -633,8 +633,8 @@
 								<span class="when ghost">{ghost}</span>
 							{:else if phone && it.task}
 								{@const short = shortWhen(it, s.name)}
-								<!-- Under a thread's own heading the icon would only repeat it. -->
-								{@const glyph = thread && thread.id !== s.thread ? thread : null}
+								<!-- Under a project's own heading the icon would only repeat it. -->
+								{@const glyph = project && project.id !== s.project ? project : null}
 								{#if glyph || short}
 									<span class="end">
 										{#if glyph}<ProjectGlyph project={glyph} size={12} tinted />{/if}
@@ -740,7 +740,7 @@
 	.fold {
 		gap: 4px;
 	}
-	/* A thread's heading is the thread: its icon and its name, which open it. */
+	/* A project's heading is the project: its icon and its name, which open it. */
 	.open {
 		gap: 8px;
 		min-width: 0;
@@ -821,7 +821,7 @@
 	.row.lit {
 		background: var(--hover-bg);
 	}
-	/* A thread's time on the calendar beside, at the far end of its heading. */
+	/* A project's time on the calendar beside, at the far end of its heading. */
 	.total {
 		margin-left: auto;
 		font-family: var(--font-sans);
@@ -954,7 +954,7 @@
 		width: 20px;
 		height: 20px;
 	}
-	/* A thread's color, as the dot its tasks and results start with. */
+	/* A project's color, as the dot its tasks and results start with. */
 	.dot {
 		width: 8px;
 		height: 8px;
@@ -964,7 +964,7 @@
 		display: grid;
 		place-items: center;
 	}
-	/* A task shows its dot, in its thread's color or gray with no thread,
+	/* A task shows its dot, in its project's color or gray with no project,
 	   until you point at its row or reach its check with the keyboard, and
 	   then the check takes the dot's place. */
 	.mk.swap .check {
@@ -1040,7 +1040,7 @@
 		border-radius: 0;
 		touch-action: pan-y;
 	}
-	/* The check is a ring in the thread's color, and takes a tap anywhere
+	/* The check is a ring in the project's color, and takes a tap anywhere
 	   in the row's height. The class is `tick` because `ring` is a Tailwind
 	   utility that would outline the mark's box. */
 	.mk.tick :global(.check.glyph) {
@@ -1050,7 +1050,7 @@
 	.mk.tick :global(.check.glyph::after) {
 		inset: -16px -12px;
 	}
-	/* The end of a task's row: its thread's icon, then its day. */
+	/* The end of a task's row: its project's icon, then its day. */
 	.end {
 		display: inline-flex;
 		flex: none;

@@ -1,21 +1,21 @@
-//! The week of threads: for each active thread and each day of a week, the
+//! The week of projects: for each active project and each day of a week, the
 //! minutes spent and the minutes ahead, and each day's recorded time that is
-//! in no thread. The Threads door draws it as dots, one per fifteen minutes.
+//! in no project. The Projects door draws it as dots, one per fifteen minutes.
 //!
 //! It counts only what needs no model to place:
 //!
 //! - A record with a start and an end (a calendar event, a workout, any
 //!   `data_*` row with `started_at` and `ended_at`) that the owner added to the
-//!   thread. The part before now is spent; the part after is ahead.
-//! - The thread's own tasks. A task counts for the time it takes, or one dot
+//!   project. The part before now is spent; the part after is ahead.
+//! - The project's own tasks. A task counts for the time it takes, or one dot
 //!   when it has none: an open
 //!   task with a date is ahead on that day (or today, once its day has
 //!   passed, since it is still to do), and a task finished that week is spent
 //!   on the day it was finished. A task counts only in its home.
-//! - Time spent in the app on the thread's tabs (`app_project_time`), merged
-//!   per thread so two devices at once count once. The app sends these spans
+//! - Time spent in the app on the project's tabs (`app_project_time`), merged
+//!   per project so two devices at once count once. The app sends these spans
 //!   through [`record_time`].
-//! - A calendar event in no thread is recorded time in no thread, on the days
+//! - A calendar event in no project is recorded time in no project, on the days
 //!   before now.
 //!
 //! A span of twelve hours or more is left out, because an all-day or
@@ -44,7 +44,7 @@ pub struct WeekDay {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThreadWeek {
+pub struct ProjectWeek {
     pub id: String,
     pub name: String,
     pub icon: Option<String>,
@@ -56,8 +56,9 @@ pub struct ThreadWeek {
 pub struct Week {
     pub start: NaiveDate,
     pub today: NaiveDate,
-    pub threads: Vec<ThreadWeek>,
-    /// Recorded minutes in no thread, one per day.
+    #[serde(rename = "threads")]
+    pub projects: Vec<ProjectWeek>,
+    /// Recorded minutes in no project, one per day.
     pub unfiled_minutes: Vec<i64>,
 }
 
@@ -76,27 +77,27 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         .unwrap_or_else(|_| now.date_naive());
     let (week_start, week_end) = (bounds[0].0, bounds[6].1);
 
-    let threads: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let projects: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT id, name, icon, accent_color FROM app_projects
          WHERE deleted_at IS NULL AND state = 'active'
          ORDER BY sort_order ASC, updated_at DESC",
     )
     .fetch_all(pool)
     .await?;
-    let ids: Vec<String> = threads.iter().map(|t| t.0.clone()).collect();
+    let ids: Vec<String> = projects.iter().map(|t| t.0.clone()).collect();
     let mut tally: HashMap<String, Vec<WeekDay>> = ids
         .iter()
         .map(|id| (id.clone(), days.iter().map(|d| WeekDay { date: *d, ..Default::default() }).collect()))
         .collect();
 
-    // Records with a span, added to a thread by hand.
+    // Records with a span, added to a project by hand.
     for (project_id, started, ended) in filed_spans(pool, &ids, week_start, week_end).await? {
         if let Some(row) = tally.get_mut(&project_id) {
             add_span(row, &bounds, started, ended, now);
         }
     }
 
-    // Each thread's own tasks: the time each takes, or one dot when it has none.
+    // Each project's own tasks: the time each takes, or one dot when it has none.
     let tasks: Vec<(String, Option<NaiveDate>, Option<DateTime<Utc>>, String, Option<i32>)> = sqlx::query_as(
         "SELECT project_id, due_on, closed_at, status, duration_minutes FROM app_tasks
          WHERE project_id = ANY($1)
@@ -123,7 +124,7 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         }
     }
 
-    // Time in the app on the thread's tabs, merged so overlapping spans from
+    // Time in the app on the project's tabs, merged so overlapping spans from
     // two devices count once.
     let app_spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT project_id, started_at, ended_at FROM app_project_time
@@ -135,18 +136,18 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     .bind(week_end)
     .fetch_all(pool)
     .await?;
-    let mut by_thread: HashMap<String, Vec<(DateTime<Utc>, DateTime<Utc>)>> = HashMap::new();
-    for (thread, started, ended) in app_spans {
-        by_thread.entry(thread).or_default().push((started, ended));
+    let mut by_project: HashMap<String, Vec<(DateTime<Utc>, DateTime<Utc>)>> = HashMap::new();
+    for (project, started, ended) in app_spans {
+        by_project.entry(project).or_default().push((started, ended));
     }
-    for (thread, spans) in by_thread {
-        let Some(row) = tally.get_mut(&thread) else { continue };
+    for (project, spans) in by_project {
+        let Some(row) = tally.get_mut(&project) else { continue };
         for (started, ended) in merge_spans(spans) {
             add_span(row, &bounds, started, ended, now);
         }
     }
 
-    // Calendar time in no thread, before now.
+    // Calendar time in no project, before now.
     let unfiled_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT e.started_at, e.ended_at FROM data_calendar_event e
          WHERE e.started_at < $2 AND e.ended_at > $1 AND NOT e.is_all_day
@@ -168,9 +169,9 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
     Ok(Week {
         start,
         today,
-        threads: threads
+        projects: projects
             .into_iter()
-            .map(|(id, name, icon, accent_color)| ThreadWeek {
+            .map(|(id, name, icon, accent_color)| ProjectWeek {
                 days: tally.remove(&id).unwrap_or_default(),
                 id,
                 name,
@@ -195,7 +196,7 @@ fn merge_spans(mut spans: Vec<(DateTime<Utc>, DateTime<Utc>)>) -> Vec<(DateTime<
     out
 }
 
-/// One span of time spent in the app on a thread's tabs.
+/// One span of time spent in the app on a project's tabs.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TimeSpan {
     pub project_id: String,
@@ -213,9 +214,9 @@ pub struct RecordTimeRequest {
 /// The most spans one request may carry.
 const MAX_SPANS: usize = 500;
 
-/// Store spans of time spent in the app on threads. A span that ends before
+/// Store spans of time spent in the app on projects. A span that ends before
 /// it starts, lasts twelve hours or more, ends in the future, or names a
-/// thread that is gone is left out. Sending the same span twice stores it
+/// project that is gone is left out. Sending the same span twice stores it
 /// once. Returns how many were stored.
 pub async fn record_time(pool: &PgPool, req: RecordTimeRequest) -> Result<u64> {
     let device = req.device_id.trim();
@@ -274,19 +275,19 @@ fn add_span(
     }
 }
 
-/// `(thread, started_at, ended_at)` for every record with a span that is in
-/// one of `threads` and touches the window. Only tables with both columns
+/// `(project, started_at, ended_at)` for every record with a span that is in
+/// one of `projects` and touches the window. Only tables with both columns
 /// are read.
 async fn filed_spans(
     pool: &PgPool,
-    threads: &[String],
+    projects: &[String],
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<Vec<(String, DateTime<Utc>, DateTime<Utc>)>> {
     let items: Vec<(String, String)> = sqlx::query_as(
         "SELECT project_id, url FROM app_project_items WHERE project_id = ANY($1) AND url LIKE '/record/%'",
     )
-    .bind(threads)
+    .bind(projects)
     .fetch_all(pool)
     .await?;
     let mut by_table: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -335,7 +336,7 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
-    /// Time in the app counts as spent, and two devices on the thread at once
+    /// Time in the app counts as spent, and two devices on the project at once
     /// count once. A span that ends before it starts is left out.
     #[sqlx::test(migrations = "./migrations")]
     async fn time_in_the_app_counts_once(pool: PgPool) {
@@ -354,7 +355,7 @@ mod tests {
 
         let start = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
         let w = week_at(&pool, start, at("2026-01-07T12:00:00Z")).await.unwrap();
-        let tide = &w.threads.iter().find(|t| t.id == "nb_tide").unwrap().days;
+        let tide = &w.projects.iter().find(|t| t.id == "nb_tide").unwrap().days;
         assert_eq!(tide[1].done_minutes, 45, "10:00 to 10:45 on Tuesday, counted once");
     }
 
@@ -373,7 +374,7 @@ mod tests {
 
     /// A filed event splits at now into spent and ahead, a dated task is a
     /// dot ahead, a finished one a dot spent, a past open task waits on
-    /// today, and an unfiled event is time in no thread. Background threads
+    /// today, and an unfiled event is time in no project. Background projects
     /// stay out, and so does an all-day span.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
@@ -427,8 +428,8 @@ mod tests {
             .unwrap();
 
         let week = week_at(&pool, start, now).await.unwrap();
-        assert_eq!(week.threads.len(), 1, "a backlog thread is not in the week");
-        let hall = &week.threads[0].days;
+        assert_eq!(week.projects.len(), 1, "a backlog project is not in the week");
+        let hall = &week.projects[0].days;
         // The filed event: an hour before noon spent, an hour after ahead.
         assert_eq!((hall[2].done_minutes, hall[2].ahead_minutes - DOT_MINUTES), (60, 60));
         // "Pick a color" was due Monday and is still open, so it waits on today.
@@ -437,7 +438,7 @@ mod tests {
         assert_eq!(hall[3], WeekDay { date: start + Duration::days(3), ..Default::default() }, "an all-day span is left out");
         assert_eq!(hall[1].done_minutes, DOT_MINUTES, "Sand was finished on Tuesday");
         assert_eq!(hall.iter().map(|d| d.done_minutes).sum::<i64>(), 60 + DOT_MINUTES);
-        assert_eq!(week.unfiled_minutes[1], 60, "lunch is time in no thread");
+        assert_eq!(week.unfiled_minutes[1], 60, "lunch is time in no project");
         assert_eq!(week.today, NaiveDate::from_ymd_opt(2030, 1, 9).unwrap());
     }
 

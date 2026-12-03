@@ -28,7 +28,7 @@
 		 *  list sorted newest first puts the group with the newest row on top. */
 		groupSort?: 'appearance';
 		/** The groups a row belongs to, when it can be in several (a page in
-		 *  two threads). The row appears under each. Overrides the rendered value. */
+		 *  two projects). The row appears under each. Overrides the rendered value. */
 		groupValues?: (item: T) => string[];
 		/** The group for a row with no group value, listed last. Default '—'. */
 		groupFallback?: string;
@@ -950,7 +950,7 @@
 	/**
 	 * Where each open group starts in visual order. A row's index is its
 	 * group's start plus its place in the group, so a row listed in two
-	 * groups (a page in two threads) is two rows to the keyboard, each with
+	 * groups (a page in two projects) is two rows to the keyboard, each with
 	 * its own index. Used for RowMeta, the stagger and range selection.
 	 */
 	const groupStart = $derived.by(() => {
@@ -1697,7 +1697,7 @@
 	}
 
 	/* Group and Sort: a menu button that names what it sets and states its
-	   value, "Group: Thread". An icon alone read as a link to the thing it
+	   value, "Group: Project". An icon alone read as a link to the thing it
 	   pictured. */
 	.menu-btn {
 		display: flex;

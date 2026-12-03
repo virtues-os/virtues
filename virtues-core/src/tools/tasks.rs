@@ -77,15 +77,15 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
                 Err(e) => return ToolResult::error(e.to_string()),
             }
         }
-        // A task given no home is filed in the chat's thread.
-        let home = home.or_else(|| context.project_id.clone().map(|id| TaskLink { kind: Subject::Thread, id }));
+        // A task given no home is filed in the chat's project.
+        let home = home.or_else(|| context.project_id.clone().map(|id| TaskLink { kind: Subject::Project, id }));
         let at = |kind: Subject| home.as_ref().filter(|h| h.kind == kind).map(|h| h.id.clone());
         new.push(NewTask {
             title: title.to_string(),
             notes: item.get("notes").and_then(Value::as_str).map(str::to_string),
             due_on,
             planned_at,
-            project_id: at(Subject::Thread),
+            project_id: at(Subject::Project),
             object_id: at(Subject::Thing),
             person_id: at(Subject::Person),
             place_id: at(Subject::Place),
@@ -175,7 +175,7 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         }
         Ok(Some(Some(link))) => {
             let slot = match link.kind {
-                Subject::Thread => &mut patch.project_id,
+                Subject::Project => &mut patch.project_id,
                 Subject::Thing => &mut patch.object_id,
                 Subject::Person => &mut patch.person_id,
                 Subject::Place => &mut patch.place_id,
@@ -412,7 +412,7 @@ fn subject(url: &str) -> Result<TaskLink, String> {
     let bad = || format!("`{url}` is not a project, person, place, org or object ref, such as /person/<id>.");
     let (kind, id) = crate::api::refs::split_ref(url.trim()).ok_or_else(bad)?;
     let kind = match kind {
-        "project" => Subject::Thread,
+        "project" => Subject::Project,
         "person" => Subject::Person,
         "place" => Subject::Place,
         "org" => Subject::Org,

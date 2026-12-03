@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
 	 * A task's home, and the menu that moves it (HomeMenu): no home, an open
-	 * thread, a thing, or a person, place or organization found by search.
+	 * project, a thing, or a person, place or organization found by search.
 	 *
 	 * With `linked`, the home's name opens the home, so a task leads to its
-	 * thread, and "Move" beside it opens the menu. Without it, the name is the
+	 * project, and "Move" beside it opens the menu. Without it, the name is the
 	 * trigger.
 	 */
 	import type { Task, TaskLink, TaskPatch } from '$lib/api/client';
@@ -29,7 +29,7 @@
 	}: {
 		task: Task;
 		onSave: (patch: TaskPatch) => void;
-		/** The home's icon before its name; a thread's own glyph and color. */
+		/** The home's icon before its name; a project's own glyph and color. */
 		showIcon?: boolean;
 		/** The trigger's words, when they should not be the home's name. */
 		label?: string;
@@ -45,10 +45,10 @@
 	let anchor = $state<HTMLElement | null>(null);
 
 	const home = $derived(homeOf(task));
-	const thread = $derived(
+	const project = $derived(
 		home?.kind === 'project' ? [...projectStore.projects, ...projectStore.archived].find((p) => p.id === home.id) : undefined,
 	);
-	const name = $derived(home ? (thread?.name ?? subjectName(home)) : 'No project');
+	const name = $derived(home ? (project?.name ?? subjectName(home)) : 'No project');
 
 	function pick(link: TaskLink | null) {
 		open = false;
@@ -76,8 +76,8 @@
 
 {#snippet glyph()}
 	{#if showIcon && home}
-		{#if thread}
-			<ProjectGlyph project={thread} size={14} tinted />
+		{#if project}
+			<ProjectGlyph project={project} size={14} tinted />
 		{:else}
 			<Icon icon={subjectIcon(home.kind)} width="14" />
 		{/if}

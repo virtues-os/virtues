@@ -51,7 +51,7 @@
 		items,
 		picked = null,
 		onPick,
-		threadOf,
+		projectOf,
 		now,
 		stateKey = 'default',
 		range = $bindable(mapState.ranges[stateKey] ?? 'day'),
@@ -60,7 +60,7 @@
 		items: InboxItem[];
 		picked?: string | null;
 		onPick: (key: string) => void;
-		threadOf: (it: InboxItem) => ProjectSummary | null;
+		projectOf: (it: InboxItem) => ProjectSummary | null;
 		now: Date;
 		/** The range shown. Bind it to follow or set it from outside. It is kept for the session (map-state). */
 		range?: MapRange;
@@ -509,7 +509,7 @@
 	const blank = $derived(loaded && !drawn && neverPlaced);
 	const sizeKey = $derived(`${W}x${H}`);
 	const tone = (it: InboxItem) => {
-		const th = threadOf(it);
+		const th = projectOf(it);
 		return th ? projectColor(th) : undefined;
 	};
 </script>
@@ -1003,7 +1003,7 @@
 		border-color: var(--color-primary);
 	}
 
-	/* A thing in the Inbox at its place: its mark in its thread's color, on a disc of paper. */
+	/* A thing in the Inbox at its place: its mark in its project's color, on a disc of paper. */
 	.pin {
 		position: absolute;
 		z-index: 3;

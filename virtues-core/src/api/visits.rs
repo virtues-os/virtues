@@ -49,7 +49,7 @@ pub struct Frecency {
 pub async fn record_visit(pool: &PgPool, req: RecordVisitRequest) -> Result<()> {
     if !KINDS.contains(&req.kind.as_str()) {
         return Err(Error::InvalidInput(format!(
-            "unknown visit kind '{}' (chat | page | thread | skill)",
+            "unknown visit kind '{}' (chat | page | project | skill)",
             req.kind
         )));
     }

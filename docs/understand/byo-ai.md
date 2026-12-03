@@ -35,7 +35,7 @@ covers the end of Setup.
 ## What your ChatGPT plan covers
 
 While you're signed in, every text job goes to your plan: chat, deep
-research, your day pages, thread suggestions, titles and summaries. For each
+research, your day pages, project suggestions, titles and summaries. For each
 kind of work, your server picks a model from your plan's list: the one
 Virtues would use anyway when your plan offers it, otherwise the first model
 in OpenAI's list.

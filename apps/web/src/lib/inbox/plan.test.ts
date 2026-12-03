@@ -5,8 +5,8 @@ import type { InboxItem } from './items';
 import { freeSlot, proposePlan, zonedAt } from './plan';
 
 const task = (key: string, title: string, minutes: number | null, extra: Partial<Task> = {}): InboxItem =>
-	({ key, kind: 'task', title, threadId: null, task: { id: key, title, duration_minutes: minutes, due_on: '2026-11-24', planned_at: null, ...extra } as Task }) as unknown as InboxItem;
-const ev = (day: string, start: number, end: number, title = 'Meeting'): Block => ({ key: `${day}|${title}|${start}`, day, start, end, title, threadId: null, url: '/x' });
+	({ key, kind: 'task', title, projectId: null, task: { id: key, title, duration_minutes: minutes, due_on: '2026-11-24', planned_at: null, ...extra } as Task }) as unknown as InboxItem;
+const ev = (day: string, start: number, end: number, title = 'Meeting'): Block => ({ key: `${day}|${title}|${start}`, day, start, end, title, projectId: null, url: '/x' });
 
 describe('freeSlot', () => {
 	it('finds the first quarter hour that fits between 9 AM and 6 PM', () => {
@@ -46,7 +46,7 @@ describe('proposePlan', () => {
 	});
 	it('moves an evening task into the day', () => {
 		const a = task('a', 'Sort the boxes', 60);
-		const late: Block = { key: 'a', day: '2026-11-24', start: 19, end: 20, title: 'Sort the boxes', item: a, threadId: null };
+		const late: Block = { key: 'a', day: '2026-11-24', start: 19, end: 20, title: 'Sort the boxes', item: a, projectId: null };
 		const plan = proposePlan('evenings', { days, today: '2026-11-24', nowHour: 8, timed: (d) => (d === '2026-11-24' ? [late] : []), allDay: () => [] });
 		expect(plan.moves.map((m) => [m.day, m.start, m.from])).toEqual([['2026-11-24', 9, { day: '2026-11-24', start: 19 }]]);
 	});

@@ -1,31 +1,31 @@
 <script lang="ts">
 	/**
-	 * The top of a thread's page, under its cover: the tile, the name edited
+	 * The top of a project's page, under its cover: the tile, the name edited
 	 * in place, the description on one line, and a quiet line of facts.
 	 *
-	 * The line says, in order: where the thread stands (Active, Finished or
+	 * The line says, in order: where the project stands (Active, Finished or
 	 * Archived, which opens a menu to change it), its target date (a day,
-	 * week, month or season, `$lib/threads/target`), and who and what it is
+	 * week, month or season, `$lib/projects/target`), and who and what it is
 	 * about: the people, places, organizations and things its items link,
 	 * the main one first. Each is there before it is set, as a quiet button
 	 * ("Target date", "Who or what it's about"). A name opens its page; its
 	 * menu (right-click) makes it the main subject, or takes it out of the
-	 * thread when the thread holds it directly. The thread's list leaves
+	 * project when the project holds it directly. The project's list leaves
 	 * these out, so the line is the one place they show.
 	 *
 	 * The controls are View (lines or icons), Arrange (your order, newest
 	 * first, by kind), Filter (which kinds, finished tasks), Find, Add and the
-	 * settings menu. In a thread's own tab they sit in the page bar, or on
+	 * settings menu. In a project's own tab they sit in the page bar, or on
 	 * a phone in its top bar (`usePageActions`); inside another view (`inBar`
 	 * false: the Inbox) they sit beside the name, with what the view adds
 	 * (`extra`).
 	 *
-	 * The tile is paper with only its glyph in the thread's color. With a
+	 * The tile is paper with only its glyph in the project's color. With a
 	 * cover the tile overlaps the cover's bottom edge. The settings menu
-	 * leaves out what the server is too old to keep. An ended thread says so
+	 * leaves out what the server is too old to keep. An ended project says so
 	 * once, with Reopen, and is read-only until then.
 	 */
-	import { threadState, type ProjectDetail, type ProjectGraphNode, type ThreadState } from '$lib/api/client';
+	import { projectState, type ProjectDetail, type ProjectGraphNode, type ProjectState } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import CoverImagePicker from '$lib/components/CoverImagePicker.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -37,10 +37,10 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ThreadTarget } from '$lib/threads/target';
-	import { threadViewPrefs, type ShowKind } from '$lib/threads/viewPrefs.svelte';
+	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ProjectTarget } from '$lib/projects/target';
+	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { deleteProject, endProject, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
@@ -48,7 +48,7 @@
 	import type { Snippet } from 'svelte';
 
 	let {
-		thread: given,
+		project: given,
 		links = [],
 		linksReady = false,
 		inBar = false,
@@ -64,12 +64,12 @@
 		onUpload,
 		onPick,
 	}: {
-		thread: ProjectDetail;
+		project: ProjectDetail;
 		/** The people, places, organizations and things its items link. */
 		links?: ProjectGraphNode[];
-		/** The links have been read, so an empty list means the thread links none. */
+		/** The links have been read, so an empty list means the project links none. */
 		linksReady?: boolean;
-		/** Put the controls in the page bar, in a thread's own tab. */
+		/** Put the controls in the page bar, in a project's own tab. */
 		inBar?: boolean;
 		/** Find is open, so its button shows held. */
 		finding?: boolean;
@@ -90,14 +90,14 @@
 	} = $props();
 
 	/**
-	 * The thread, kept through a switch. The controls are drawn in the page
+	 * The project, kept through a switch. The controls are drawn in the page
 	 * bar (`usePageActions`), which lets go of them a moment after this
-	 * header goes; in that moment the page has no thread to give, and the
-	 * controls would read a thread that is not there.
+	 * header goes; in that moment the page has no project to give, and the
+	 * controls would read a project that is not there.
 	 */
 	// svelte-ignore state_referenced_locally
 	let kept: ProjectDetail = given;
-	const thread = $derived.by(() => {
+	const project = $derived.by(() => {
 		if (given) kept = given;
 		return given ?? kept;
 	});
@@ -110,9 +110,9 @@
 	let goalDraft = $state('');
 	let goalOpen = $state(false);
 	$effect(() => {
-		if (!nameFocused) nameDraft = thread.name;
-		if (!briefOpen) briefDraft = thread.instructions ?? '';
-		if (!goalOpen) goalDraft = thread.goal ?? '';
+		if (!nameFocused) nameDraft = project.name;
+		if (!briefOpen) briefDraft = project.instructions ?? '';
+		if (!goalOpen) goalDraft = project.goal ?? '';
 	});
 
 	type Patch = {
@@ -122,16 +122,16 @@
 		accent_color?: string | null;
 		cover_url?: string | null;
 		target_on?: string | null;
-		target_span?: ThreadTarget['span'];
+		target_span?: ProjectTarget['span'];
 		main_subject_url?: string | null;
 		answers_from?: number;
 		goal?: string | null;
 		is_tracking?: boolean;
-		state?: ThreadState;
+		state?: ProjectState;
 	};
 	async function save(patch: Patch) {
 		try {
-			await projectStore.update(thread.id, patch);
+			await projectStore.update(project.id, patch);
 		} catch (e) {
 			toast.error("Your server couldn't save that", {
 				description: e instanceof Error ? e.message : 'Nothing changed. Try again',
@@ -143,10 +143,10 @@
 		nameFocused = false;
 		const name = nameDraft.trim();
 		if (!name) {
-			nameDraft = thread.name;
+			nameDraft = project.name;
 			return;
 		}
-		if (name !== thread.name) await save({ name });
+		if (name !== project.name) await save({ name });
 	}
 
 	/**
@@ -167,25 +167,25 @@
 	async function commitBrief() {
 		briefOpen = false;
 		const brief = briefDraft.trim() || null;
-		if (brief !== (thread.instructions ?? null)) await save({ instructions: brief });
+		if (brief !== (project.instructions ?? null)) await save({ instructions: brief });
 	}
 
 	async function commitGoal() {
 		goalOpen = false;
 		const goal = goalDraft.trim() || null;
-		if (goal !== (thread.goal ?? null)) await save({ goal });
+		if (goal !== (project.goal ?? null)) await save({ goal });
 	}
 
 	/**
 	 * Moves the project to a state. An ended project is reopened first, and
 	 * ending goes through the store so the lists move it.
 	 */
-	async function setState(next: ThreadState) {
+	async function setState(next: ProjectState) {
 		if (next === current) return;
-		if (next === 'archived') return endProject(thread);
+		if (next === 'archived') return endProject(project);
 		if (next === 'finished') {
 			try {
-				await projectStore.archive(thread.id, 'finished');
+				await projectStore.archive(project.id, 'finished');
 			} catch (e) {
 				toast.error("Your server couldn't finish that project", {
 					description: e instanceof Error ? e.message : 'Nothing changed. Try again',
@@ -193,18 +193,18 @@
 			}
 			return;
 		}
-		if (ended) await reopenProject(thread);
+		if (ended) await reopenProject(project);
 		if (next === 'backlog' || current === 'backlog') await save({ state: next });
 	}
 
 	let iconOpen = $state(false);
 	let menuOpen = $state(false);
 	let coverOpen = $state(false);
-	const color = $derived(projectColor(thread));
-	const current = $derived(threadState(thread));
-	const covered = $derived(!!thread.cover_url);
-	/** An ended thread is read, not edited, until it is reopened. */
-	const ended = $derived(!!thread.archived_at);
+	const color = $derived(projectColor(project));
+	const current = $derived(projectState(project));
+	const covered = $derived(!!project.cover_url);
+	/** An ended project is read, not edited, until it is reopened. */
+	const ended = $derived(!!project.archived_at);
 
 	function choose(close: () => void, change: () => void | Promise<void>) {
 		close();
@@ -218,14 +218,14 @@
 	});
 
 	// ── the line ─────────────────────────────────────────────────────────
-	const STATE_WORD: Record<ThreadState, string> = { backlog: 'Backlog', active: 'Active', finished: 'Finished', archived: 'Archived' };
-	const STATE_ORDER: ThreadState[] = ['backlog', 'active', 'finished', 'archived'];
+	const STATE_WORD: Record<ProjectState, string> = { backlog: 'Backlog', active: 'Active', finished: 'Finished', archived: 'Archived' };
+	const STATE_ORDER: ProjectState[] = ['backlog', 'active', 'finished', 'archived'];
 	// Tracking works toward an end, so it needs a goal and a target date.
-	const canTrack = $derived(!!thread.goal && !!thread.target_on);
+	const canTrack = $derived(!!project.goal && !!project.target_on);
 
 	// The target date: a date you set, shown as written. The picker starts on
 	// the target's day, or today, and offers the four spans that day sits in.
-	const target = $derived(targetOf(thread));
+	const target = $derived(targetOf(project));
 	const targetText = $derived(target ? `${target.span === 'day' ? 'By ' : ''}${targetLabel(target)}` : '');
 	const canTarget = $derived(!ended && boxApi >= TARGET_MIN_API);
 	let targetDay = $state(getLocalDateSlug());
@@ -240,7 +240,7 @@
 	const canLink = $derived(!ended && linksReady && !!onAddLink);
 	/** Choosing the main link came with API 11. */
 	const canMain = $derived(!ended && boxApi >= 11);
-	const main = $derived(thread.main_subject_url ?? null);
+	const main = $derived(project.main_subject_url ?? null);
 	/** The main link first, then the rest as the graph orders them. */
 	const ordered = $derived(main ? [...links.filter((l) => l.url === main), ...links.filter((l) => l.url !== main)] : links);
 	// The line shows eight names until you ask for the rest.
@@ -250,7 +250,7 @@
 
 	/**
 	 * A name's menu: open it, make it the main link, take it out of the
-	 * thread. A click opens it under the badge, so it works by touch and
+	 * project. A click opens it under the badge, so it works by touch and
 	 * keyboard too; a right-click opens it at the pointer.
 	 */
 	function linkMenu(e: MouseEvent, link: ProjectGraphNode, under = false) {
@@ -263,14 +263,14 @@
 		if (canMain && link.url !== main) {
 			items.push({ id: 'main', label: 'Make it the main link', icon: 'mynaui:target', action: () => void save({ main_subject_url: link.url }) });
 		}
-		if (!ended && thread.items.some((i) => i.url === link.url)) {
+		if (!ended && project.items.some((i) => i.url === link.url)) {
 			items.push({
 				id: 'remove',
 				label: 'Remove from project',
 				icon: 'mynaui:x',
 				dividerBefore: true,
 				variant: 'destructive',
-				action: () => removeFromProject(thread, link.url),
+				action: () => removeFromProject(project, link.url),
 			});
 		}
 		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -278,16 +278,16 @@
 	}
 
 	// ── settings ─────────────────────────────────────────────────────────
-	// Answers from: 0 is only this thread, 100 is everything with no boost.
+	// Answers from: 0 is only this project, 100 is everything with no boost.
 	let reach = $state(50);
 	$effect(() => {
-		reach = Math.round((thread.answers_from ?? 0.5) * 100);
+		reach = Math.round((project.answers_from ?? 0.5) * 100);
 	});
 
 	// No confirm: a trip to Recently deleted, with the Undo in the toast. The
 	// page it was on goes, so the window lands on the list.
 	async function doDelete() {
-		if (await deleteProject(thread)) openProjects();
+		if (await deleteProject(project)) openProjects();
 	}
 
 	function day(iso: string): string {
@@ -302,7 +302,7 @@
 		{ id: 'links', label: 'Links' },
 		{ id: 'chats', label: 'Chats' },
 	];
-	const filtering = $derived(show !== 'all' || threadViewPrefs.finished);
+	const filtering = $derived(show !== 'all' || projectViewPrefs.finished);
 
 	const bar = usePageActions(() => (inBar ? controls : null), { phone: true });
 	const inline = $derived(!inBar || !bar.inToolbar);
@@ -313,14 +313,14 @@
 	<div class="actions">
 		<Popover placement="bottom-end" offset={4}>
 			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon={threadViewPrefs.showAs === 'icons' ? 'mynaui:grid' : 'mynaui:list'} label="View" expanded={open} haspopup="menu" onclick={toggle} />
+				<IconButton icon={projectViewPrefs.showAs === 'icons' ? 'mynaui:grid' : 'mynaui:list'} label="View" expanded={open} haspopup="menu" onclick={toggle} />
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
 				<div class="menu" role="menu" aria-label="View">
-					<MenuItem role="menuitemradio" icon="mynaui:list" checked={threadViewPrefs.showAs === 'lines'} label="Lines"
-						onclick={() => choose(close, () => threadViewPrefs.set({ showAs: 'lines' }))} />
-					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={threadViewPrefs.showAs === 'icons'} label="Icons"
-						onclick={() => choose(close, () => threadViewPrefs.set({ showAs: 'icons' }))} />
+					<MenuItem role="menuitemradio" icon="mynaui:list" checked={projectViewPrefs.showAs === 'lines'} label="Lines"
+						onclick={() => choose(close, () => projectViewPrefs.set({ showAs: 'lines' }))} />
+					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={projectViewPrefs.showAs === 'icons'} label="Icons"
+						onclick={() => choose(close, () => projectViewPrefs.set({ showAs: 'icons' }))} />
 				</div>
 			{/snippet}
 		</Popover>
@@ -330,12 +330,12 @@
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
 				<div class="menu" role="menu" aria-label="Arrange">
-					<MenuItem role="menuitemradio" checked={threadViewPrefs.arrange === 'order'} label="Your order"
-						onclick={() => choose(close, () => threadViewPrefs.set({ arrange: 'order' }))} />
-					<MenuItem role="menuitemradio" checked={threadViewPrefs.arrange === 'recent'} label="Newest first"
-						onclick={() => choose(close, () => threadViewPrefs.set({ arrange: 'recent' }))} />
-					<MenuItem role="menuitemradio" checked={threadViewPrefs.arrange === 'kind'} label="By kind"
-						onclick={() => choose(close, () => threadViewPrefs.set({ arrange: 'kind' }))} />
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'order'} label="Your order"
+						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'order' }))} />
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'recent'} label="Newest first"
+						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'recent' }))} />
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'kind'} label="By kind"
+						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'kind' }))} />
 				</div>
 			{/snippet}
 		</Popover>
@@ -351,9 +351,9 @@
 					<div class="gap"></div>
 					<MenuItem
 						role="menuitemcheckbox"
-						checked={threadViewPrefs.finished}
+						checked={projectViewPrefs.finished}
 						label="Finished tasks"
-						onclick={() => threadViewPrefs.set({ finished: !threadViewPrefs.finished })}
+						onclick={() => projectViewPrefs.set({ finished: !projectViewPrefs.finished })}
 					/>
 				</div>
 			{/snippet}
@@ -371,7 +371,7 @@
 					<div class="menu" role="menu" aria-label="Add">
 						<MenuItem icon="mynaui:check-circle" label="Task" onclick={() => choose(close, onNewTask)} />
 						<MenuItem icon="mynaui:file-text" label="Page" onclick={() => choose(close, onNewPage)} />
-						<MenuItem icon="mynaui:message" label="Chat" onclick={() => choose(close, () => newChatInProject(thread, { beside: true }))} />
+						<MenuItem icon="mynaui:message" label="Chat" onclick={() => choose(close, () => newChatInProject(project, { beside: true }))} />
 						<div class="gap"></div>
 						<MenuItem icon="mynaui:upload" label="Upload files…" onclick={() => choose(close, onUpload)} />
 						<MenuItem
@@ -418,11 +418,11 @@
 						<div class="gap"></div>
 						<div class="reach">
 							<div class="reach-head">
-								<label class="reach-label" for={`reach-${thread.id}`}>Answers from</label>
-								<output class="reach-num" for={`reach-${thread.id}`}>{reach}</output>
+								<label class="reach-label" for={`reach-${project.id}`}>Answers from</label>
+								<output class="reach-num" for={`reach-${project.id}`}>{reach}</output>
 							</div>
 							<input
-								id={`reach-${thread.id}`}
+								id={`reach-${project.id}`}
 								type="range"
 								min="0"
 								max="100"
@@ -437,10 +437,10 @@
 					{#if boxApi >= 13 && !ended}
 						<MenuItem
 							role="menuitemcheckbox"
-							checked={!!thread.is_tracking}
+							checked={!!project.is_tracking}
 							disabled={!canTrack}
 							label={canTrack ? 'Virtues Tracking' : 'Virtues Tracking needs a goal and a target date'}
-							onclick={() => save({ is_tracking: !thread.is_tracking })}
+							onclick={() => save({ is_tracking: !project.is_tracking })}
 						/>
 					{/if}
 					<div class="gap"></div>
@@ -473,18 +473,18 @@
 				data-tip="Icon and color"
 				onclick={toggle}
 			>
-				<ProjectGlyph project={thread} size={covered ? 24 : 22} inherit />
+				<ProjectGlyph project={project} size={covered ? 24 : 22} inherit />
 			</button>
 		{/snippet}
 		{#snippet children({ close }: { close: () => void })}
 			<IconPicker
-				value={thread.icon ?? null}
+				value={project.icon ?? null}
 				onSelect={(icon) => save({ icon })}
 				{close}
-				color={thread.accent_color ?? null}
+				color={project.accent_color ?? null}
 				onColorSelect={(accent_color) => save({ accent_color })}
-				label={thread.name}
-				fallback={THREAD_ICON}
+				label={project.name}
+				fallback={PROJECT_ICON}
 			/>
 		{/snippet}
 	</Popover>
@@ -506,7 +506,7 @@
 					e.currentTarget.blur();
 				}
 				if (e.key === 'Escape') {
-					nameDraft = thread.name;
+					nameDraft = project.name;
 					e.currentTarget.blur();
 				}
 			}}
@@ -518,7 +518,7 @@
 	<Popover bind:open={coverOpen} placement="bottom-end" offset={4}>
 		{#snippet trigger()}<span class="cover-anchor" aria-hidden="true"></span>{/snippet}
 		{#snippet children({ close }: { close: () => void })}
-			<CoverImagePicker value={thread.cover_url ?? null} onSelect={(url) => save({ cover_url: url })} {close} />
+			<CoverImagePicker value={project.cover_url ?? null} onSelect={(url) => save({ cover_url: url })} {close} />
 		{/snippet}
 	</Popover>
 </header>
@@ -539,7 +539,7 @@
 		onblur={commitBrief}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
-				briefDraft = thread.instructions ?? '';
+				briefDraft = project.instructions ?? '';
 				e.currentTarget.blur();
 			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
@@ -547,8 +547,8 @@
 			}
 		}}
 	></textarea>
-{:else if thread.instructions}
-	<p class="dek">{thread.instructions}</p>
+{:else if project.instructions}
+	<p class="dek">{project.instructions}</p>
 {/if}
 
 <!-- The goal is optional. A project with one can be finished and tracked. -->
@@ -564,7 +564,7 @@
 		onblur={commitGoal}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
-				goalDraft = thread.goal ?? '';
+				goalDraft = project.goal ?? '';
 				e.currentTarget.blur();
 			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
@@ -572,8 +572,8 @@
 			}
 		}}
 	></textarea>
-{:else if thread.goal}
-	<p class="dek goal">{thread.goal}</p>
+{:else if project.goal}
+	<p class="dek goal">{project.goal}</p>
 {/if}
 
 <div class="facts">
@@ -587,8 +587,8 @@
 					<MenuItem
 						role="menuitemradio"
 						checked={current === s}
-						disabled={s === 'finished' && !thread.goal && current !== 'finished'}
-						label={s === 'finished' && !thread.goal && current !== 'finished' ? 'Finished needs a goal' : STATE_WORD[s]}
+						disabled={s === 'finished' && !project.goal && current !== 'finished'}
+						label={s === 'finished' && !project.goal && current !== 'finished' ? 'Finished needs a goal' : STATE_WORD[s]}
 						onclick={() => choose(close, () => setState(s))}
 					/>
 				{/each}
@@ -610,7 +610,7 @@
 				<div class="menu aim" role="dialog" aria-label="Target date">
 					<div class="menu-label">Target date</div>
 					<div class="aim-day">
-						<Input type="date" bind:value={targetDay} id={`target-${thread.id}`} />
+						<Input type="date" bind:value={targetDay} id={`target-${project.id}`} />
 					</div>
 					{#each choices as c (c.span)}
 						<MenuItem
@@ -660,9 +660,9 @@
 	<div class="ended">
 		<Icon icon="mynaui:archive" width="16" />
 		<span>
-			You {current === 'finished' ? 'finished' : 'archived'} this project on {day(thread.archived_at!)}. Reopen it to add more.
+			You {current === 'finished' ? 'finished' : 'archived'} this project on {day(project.archived_at!)}. Reopen it to add more.
 		</span>
-		<Button variant="secondary" onclick={() => reopenProject(thread)}>Reopen</Button>
+		<Button variant="secondary" onclick={() => reopenProject(project)}>Reopen</Button>
 	</div>
 {/if}
 
@@ -686,7 +686,7 @@
 		flex: 1 1 auto;
 		min-width: 0;
 	}
-	/* Paper, with only the glyph in the thread's color. */
+	/* Paper, with only the glyph in the project's color. */
 	.tile {
 		display: grid;
 		place-items: center;

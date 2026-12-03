@@ -193,7 +193,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((name.as_str(), n), ("Signing the Elm lease", 3), "named after the newest");
-        let open = crate::api::thread_suggestions::list_open(&pool).await.unwrap();
+        let open = crate::api::project_suggestions::list_open(&pool).await.unwrap();
         assert_eq!(open.len(), 1, "it shows where project suggestions show, its evidence found");
 
         sqlx::query("UPDATE app_project_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();

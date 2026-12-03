@@ -22,17 +22,17 @@ import {
 	addProjectItem,
 	removeProjectItem,
 	reorderProjectItems,
-	reorderThreads,
+	reorderProjects,
 	setProjectItemRole,
 	type ProjectItemRole,
 	type ProjectOutcome,
-	type ThreadState,
+	type ProjectState,
 	type Project,
 	type ProjectSummary,
 	type ProjectDetail
 } from '$lib/api/client';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
-import type { TargetSpan } from '$lib/threads/target';
+import type { TargetSpan } from '$lib/projects/target';
 
 /**
  * A chat is filed by its own `project_id`, which is what the project page and
@@ -91,9 +91,9 @@ export class ProjectStore {
 	}
 
 	/**
-	 * Put the named threads in this order, most significant first, showing
-	 * it before the server answers. Threads that are not named keep their
-	 * places among them, so a list that shows only some threads can reorder
+	 * Put the named projects in this order, most significant first, showing
+	 * it before the server answers. Projects that are not named keep their
+	 * places among them, so a list that shows only some projects can reorder
 	 * the ones it shows. A failed save puts the order back.
 	 */
 	async reorder(ids: string[]): Promise<void> {
@@ -108,7 +108,7 @@ export class ProjectStore {
 		});
 		this.all = next.map((p, i) => ({ ...p, sort_order: i }));
 		try {
-			await reorderThreads(this.all.map((p) => p.id));
+			await reorderProjects(this.all.map((p) => p.id));
 		} catch (e) {
 			this.all = before;
 			throw e;
@@ -205,14 +205,14 @@ export class ProjectStore {
 			...(opts?.instructions ? { instructions: opts.instructions } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
-		// The thread exists once the first call succeeds. If the rest fails it
+		// The project exists once the first call succeeds. If the rest fails it
 		// is still returned, and the toast says what did not save, so a retry
-		// does not make a second thread.
+		// does not make a second project.
 		if (Object.keys(rest).length > 0) {
 			try {
 				project = await updateProject(project.id, rest);
 			} catch (e) {
-				console.error('[projectStore] the new thread was made but its settings did not save:', e);
+				console.error('[projectStore] the new project was made but its settings did not save:', e);
 				toast.error(`"${name}" was created, but its other settings didn't save`, {
 					description: 'Open it to set them again',
 				});
@@ -231,20 +231,20 @@ export class ProjectStore {
 			accent_color?: string | null;
 			cover_url?: string | null;
 			instructions?: string | null;
-			/** A day inside the target's span; null removes the target (`$lib/threads/target`). */
+			/** A day inside the target's span; null removes the target (`$lib/projects/target`). */
 			target_on?: string | null;
 			target_span?: TargetSpan;
 			main_subject_url?: string | null;
 			sort_order?: number;
 			current_status?: string | null;
-			state?: ThreadState;
+			state?: ProjectState;
 			is_adding_automatic?: boolean;
 			answers_from?: number;
 			goal?: string | null;
 			is_tracking?: boolean;
 		}
 	): Promise<Project> {
-		// A new name shows at once wherever the thread is listed, as a renamed
+		// A new name shows at once wherever the project is listed, as a renamed
 		// chat or page does. Waiting for the server would leave the old name
 		// in the row for a round trip after the rename field closes.
 		const before = patch.name !== undefined ? this.byId(id)?.name : undefined;
@@ -294,7 +294,7 @@ export class ProjectStore {
 					: [...cached.items, item]
 			});
 			// A server that answers an add without the item's name would leave
-			// it listed by its kind ("Person"), so the thread is read again.
+			// it listed by its kind ("Person"), so the project is read again.
 			// The server works out the main link from the links, so a subject
 			// added means the project is read again.
 			if (!item.title || isSubjectUrl(url)) void this.get(id, { force: true }).catch((e) => console.error('[projectStore] reading the project again failed:', e));

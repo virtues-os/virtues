@@ -1,7 +1,7 @@
 /**
  * The "Don't bring…" choices a message, an email or an invite offers in its
  * ⋯ menu and its row menu: from its person (or its sender, when your server
- * does not know them), for its thread, and the whole kind. Each is a rule
+ * does not know them), for its project, and the whole kind. Each is a rule
  * your server keeps (`app_inbox_rules`); Settings lists them.
  */
 import type { NewInboxRule, Waiting } from '$lib/api/client';
@@ -19,17 +19,17 @@ export interface DontBring {
 }
 
 /**
- * The choices for one item, narrowest first. `threadName` names its thread,
+ * The choices for one item, narrowest first. `projectName` names its project,
  * when it has one. Mail you asked to bring offers only its sender: a rule
- * for its thread or the whole kind would not keep it out.
+ * for its project or the whole kind would not keep it out.
  */
-export function dontBringChoices(w: Waiting, threadName: string | null): DontBring[] {
+export function dontBringChoices(w: Waiting, projectName: string | null): DontBring[] {
 	const out: DontBring[] = [];
 	const words = WORDS[w.kind];
 	if (w.person_id) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, person_id: w.person_id } });
 	else if (w.sender) out.push({ label: `Don't bring ${words} from ${w.who}`, rule: { kind: w.kind, sender: w.sender } });
 	if (w.brought) return out;
-	if (w.project_id && threadName) out.push({ label: `Don't bring ${words} for ${threadName}`, rule: { kind: w.kind, project_id: w.project_id } });
+	if (w.project_id && projectName) out.push({ label: `Don't bring ${words} for ${projectName}`, rule: { kind: w.kind, project_id: w.project_id } });
 	out.push({ label: KIND_ALL[w.kind], rule: { kind: w.kind } });
 	return out;
 }

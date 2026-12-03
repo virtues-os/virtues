@@ -1,12 +1,12 @@
 ---
 title: Meet yourself
-description: The last step of Setup in Virtues, where your server reads your last week, shows what it found and suggests threads to start with.
+description: The last step of Setup in Virtues, where your server reads your last week, shows what it found and suggests projects to start with.
 updated: 2026-11-29
 ---
 
 Meet yourself is the last step of Setup, after Connections. It starts a
 one-time setup pass with the AI you connected, waits while the pass reads,
-then shows what it found, then suggests threads to start with.
+then shows what it found, then suggests projects to start with.
 
 ## When there's little to read
 
@@ -74,7 +74,7 @@ On one side is your week as pictures, read on your server in code:
 
 On the other side:
 
-- **What you're in the middle of.** The threads your server suggests from
+- **What you're in the middle of.** The projects your server suggests from
   your last 30 days, each with the records it rests on.
 - **Your server noticed.** Your server looks through your records once more
   for things the other cards don't show. A find shows only when it names a
@@ -94,19 +94,19 @@ both.
 What you chose on the Welcome page sets which cards stand first on each
 side. Nothing on the page counts or ranks anything you did.
 
-## Start with these threads
+## Start with these projects
 
-Choose **Get started** to see the threads your server suggests, with what
-each rests on. Check the ones you want to start. A thread you check shows
-its first tasks, each from one of the thread's records, and you can
+Choose **Get started** to see the projects your server suggests, with what
+each rests on. Check the ones you want to start. A project you check shows
+its first tasks, each from one of the project's records, and you can
 uncheck any you don't want. No task has a date. A suggestion that touches
 health, grief, money or a habit you may be changing is named in plain
 words, never with a diagnosis or a judgment of you.
 
-Choose **Start and open Virtues** to start the threads you checked, with
-the tasks you kept, and go to Threads. A thread you leave unchecked stays a
+Choose **Start and open Virtues** to start the projects you checked, with
+the tasks you kept, and go to Projects. A project you leave unchecked stays a
 suggestion in your Inbox. **Not now** goes into Virtues without starting
-any. When your server suggested no threads, the button on the cards reads
+any. When your server suggested no projects, the button on the cards reads
 **Open Virtues** instead of **Get started**.
 
 ## Next steps
@@ -128,9 +128,9 @@ last 30 days searchable before anything older.
 
 After the days, the pass reads the people and places of your longer history
 in code, then writes Meet yourself's two sentences, the first read, the line
-from your days and each thread's first tasks in one more call, from the day
+from your days and each project's first tasks in one more call, from the day
 pages, findings, suggestions and that longer history. It makes no call when fewer than three days
-were written and no thread was suggested. Then it runs the `meet-yourself`
+were written and no project was suggested. Then it runs the `meet-yourself`
 skill once for the few more finds. The skill searches and queries your
 records, and runs only when at least five days were written. It stops after
 3 minutes, and its own limit is $0.40. Every card is checked before it is

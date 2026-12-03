@@ -6,7 +6,7 @@
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import type { NoteDetail } from '$lib/api/client';
-	import InsightDetail from '$lib/components/threads/InsightDetail.svelte';
+	import InsightDetail from '$lib/components/projects/InsightDetail.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
 	let { tab }: { tab: Tab; active?: boolean } = $props();

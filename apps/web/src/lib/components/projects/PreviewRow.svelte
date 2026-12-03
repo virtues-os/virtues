@@ -17,7 +17,7 @@
 		children,
 	}: {
 		icon: string;
-		/** The icon's own color, such as a thread's. */
+		/** The icon's own color, such as a project's. */
 		iconColor?: string | null;
 		quiet?: boolean;
 		/** The row's full words, shown on hover when the row cuts them off. */

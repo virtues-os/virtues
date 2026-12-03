@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * New task, on the frame New thread shares: where it will live, a title,
+	 * New task, on the frame New project shares: where it will live, a title,
 	 * a description, then chips for its home, due day or planned time,
 	 * duration and links (what else it is about). A date at the end of the
 	 * title sets it: "fri" is the due day, "tomorrow 5pm" the planned time.
@@ -25,7 +25,7 @@
 	import { parseDue, taskWhen } from '$lib/tasks/due';
 	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
 	import { homePatch, linkFromUrl, sameLink, subjectIcon, subjectName } from '$lib/tasks/homes';
-	import { THREAD_ICON } from '$lib/utils/iconHelpers';
+	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 
@@ -66,7 +66,7 @@
 	/** The title without a typed date, unless a date or No date was picked instead. */
 	const cleanTitle = $derived((draft.due ? draft.title : typed.title).trim());
 
-	const homeThread = $derived(
+	const homeProject = $derived(
 		draft.home?.kind === 'project' ? projectStore.projects.find((p) => p.id === draft.home!.id) : undefined,
 	);
 
@@ -149,8 +149,8 @@
 	onCreate={create}
 >
 	{#snippet crumb()}
-		{#if homeThread}
-			<ProjectGlyph project={homeThread} size={14} tinted />
+		{#if homeProject}
+			<ProjectGlyph project={homeProject} size={14} tinted />
 		{:else}
 			<Icon icon={draft.home ? subjectIcon(draft.home.kind) : 'mynaui:circle'} width="14" />
 		{/if}
@@ -163,8 +163,8 @@
 		<span class="chip-anchor" bind:this={homeChipEl}>
 			<CreateChip
 				bind:open={homeOpen}
-				icon={homeThread ? homeThread.icon || THREAD_ICON : draft.home ? subjectIcon(draft.home.kind) : 'atlas:projects'}
-				color={homeThread ? projectColor(homeThread) : null}
+				icon={homeProject ? homeProject.icon || PROJECT_ICON : draft.home ? subjectIcon(draft.home.kind) : 'atlas:projects'}
+				color={homeProject ? projectColor(homeProject) : null}
 				label={draft.home ? subjectName(draft.home) : 'No project'}
 				quiet={!draft.home}
 			>

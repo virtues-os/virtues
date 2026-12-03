@@ -408,7 +408,7 @@ async fn file_into_projects(
             None => format!("/conversation/{session_id}"),
         };
         let result = if t.is_automatic {
-            crate::api::threads::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
+            crate::api::projects::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
         } else {
             propose(
                 pool,
@@ -1477,7 +1477,7 @@ mod db_tests {
         // You take the filing out. A later title call that matches the same
         // project does not put it back, and the set-aside filing does not use
         // up the project's suggestion for the day.
-        crate::api::threads::remove_thread_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
+        crate::api::projects::remove_project_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
         file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
         // The next title call matches the whole conversation this time.
         let whole = vec![ProjectMatch { project: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];

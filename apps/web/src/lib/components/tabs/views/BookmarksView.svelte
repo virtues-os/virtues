@@ -196,7 +196,7 @@
 	</form>
 {/snippet}
 {#snippet heading()}
-	<!-- The page keeps its own title on the desktop too, as Threads does. -->
+	<!-- The page keeps its own title on the desktop too, as Projects does. -->
 	<PageHeading
 		title="Bookmarks"
 		description="Everything you saved, from every app you connected."

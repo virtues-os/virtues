@@ -304,8 +304,8 @@ same frame. The rules:
     (`api::setup_wall`), the two composed sentences, and the suggested
     projects with their evidence. Every line a model wrote stands beside the
     record it cites. Welcome's answer orders the parts.
-  - **Threads** (`MeetThreads`; projects, still called threads in code): a
-    checkbox per suggestion. Accepting enters on `/threads`; **Not now**
+  - **Projects** (`MeetProjects`): a
+    checkbox per suggestion. Accepting enters on `/projects`; **Not now**
     enters on `/chat`.
 
   Rules for Meet yourself:
@@ -422,7 +422,7 @@ the only callers. The pass:
 2. matches people across contacts, calendar and mail from 90 days back to 30
    ahead;
 3. asks once for project suggestions over the last 30 days
-   (`api/thread_suggestions.rs`, table `app_thread_suggestions`);
+   (`api/project_suggestions.rs`, table `app_project_suggestions`);
 4. writes each of the last 7 finished days, oldest first, through the
    nightly chain. A day with too little in it gets no page, and a day that
    already has a page keeps it;

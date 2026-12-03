@@ -48,7 +48,7 @@ For the requests that ask for something to be done, call create_task once with `
 - `due`: only if they said a day or time, as a date in their time (2026-12-04, or 2026-12-04T17:00 for a time). Work it out from `started_at`.
 - `notes`: the words they said, exactly as written in `text`, in quotation marks.
 - `source`: the row's `source`.
-- `home`: only if they named a thread ("for the house thread"). Look it up with sql_query: `SELECT id, name FROM app_projects WHERE state = 'active' AND deleted_at IS NULL`. Use `/project/<id>` when one plainly matches; otherwise leave `home` out.
+- `home`: only if they named a project ("for the house project"). Look it up with sql_query: `SELECT id, name FROM app_projects WHERE state = 'active' AND deleted_at IS NULL`. Use `/project/<id>` when one plainly matches; otherwise leave `home` out.
 
 For example: `{"tasks": [{"title": "Renew the parking permit", "due": "2026-12-04", "notes": "\"Virtues, remind me to renew the parking permit on Friday.\"", "source": "/record/communication_transcription/tr_1"}]}`.
 
@@ -57,7 +57,7 @@ For each request that asks for something to be remembered and not done ("Virtues
 - `body`: the note in their words, without the words that asked for it: "The spare key is in the blue drawer."
 - `source`: the row's `source`.
 
-- `thread`: only if they named a thread for the note ("note for the house thread that the boiler was serviced"). Look it up as you do for a task's `home` and pass `/project/<id>` when one plainly matches; otherwise leave it out, and the note goes to the day's notes.
+- `thread`: only if they named a project for the note ("note for the house project that the boiler was serviced"). Look it up as you do for a task's `home` and pass `/project/<id>` when one plainly matches; otherwise leave it out, and the note goes to the day's notes.
 
 Something to do is a task and something to remember is a note: "note to self, call Nick" is a task.
 

@@ -20,7 +20,7 @@ export function browserLabel(url: string | null): string {
 	}
 }
 import { getLocalDateSlug } from '$lib/utils/dateUtils';
-import { THREAD_ICON } from '$lib/utils/iconHelpers';
+import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 import { SITES_ROUTE, homeRoute, readAddress, type AddressWord } from '$lib/skills/routes';
 
 // Views are loaders (see ./lazy.ts): each chunk arrives the first time a
@@ -53,8 +53,8 @@ const PhotoDetailView: ViewLoader = () => import('$lib/components/tabs/views/Pho
 const BookmarkDetailView: ViewLoader = () => import('$lib/components/tabs/views/BookmarkDetailView.svelte');
 const ConversationView: ViewLoader = () => import('$lib/components/tabs/views/ConversationView.svelte');
 const BrowsingView: ViewLoader = () => import('$lib/components/tabs/views/BrowsingView.svelte');
-const ThreadsView: ViewLoader = () => import('$lib/components/tabs/views/ThreadsView.svelte');
-const ThreadView: ViewLoader = () => import('$lib/components/tabs/views/ThreadView.svelte');
+const ProjectsView: ViewLoader = () => import('$lib/components/tabs/views/ProjectsView.svelte');
+const ProjectView: ViewLoader = () => import('$lib/components/tabs/views/ProjectView.svelte');
 const TaskView: ViewLoader = () => import('$lib/components/tabs/views/TaskView.svelte');
 const InsightView: ViewLoader = () => import('$lib/components/tabs/views/InsightView.svelte');
 const NarrativeIdentityView: ViewLoader = () => import('$lib/components/tabs/views/NarrativeIdentityView.svelte');
@@ -534,15 +534,12 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// THREAD NAMESPACE: /projects (the door), /project/{id} (a thread's page)
+	// PROJECT NAMESPACE: /projects (the door), /project/{id} (a project's page)
 	//
-	// A thread is something happening that you follow. It holds tasks, filed
+	// A project is something happening that you follow. It holds tasks, filed
 	// chats, pages, files and records.
-	// TODO(2026-11-17): migrate projectStore, projectActions, ProjectGlyph and
-	// the Project* types in api/client.ts to thread names once the files that
-	// import them hold no other session's uncommitted work.
 	//
-	// `/projects` is the list of every thread, and `/projects?view=graph` its
+	// `/projects` is the list of every project, and `/projects?view=graph` its
 	// Graph. Tasks live at `/tasks`.
 	// ========================================================================
 	project: {
@@ -553,30 +550,30 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		parse: (path, params) => {
 			if (!/^\/project\/[^/]+$/.test(path)) {
 				const query = params?.get('view') === 'graph' ? '?view=graph' : '';
-				return { type: 'project', label: 'Projects', icon: THREAD_ICON, normalizedRoute: `/projects${query}` };
+				return { type: 'project', label: 'Projects', icon: PROJECT_ICON, normalizedRoute: `/projects${query}` };
 			}
 			const match = path.match(/^\/project\/([^/]+)$/);
 			return {
 				type: 'project',
 				label: 'Project',
-				icon: THREAD_ICON,
+				icon: PROJECT_ICON,
 				entityId: match?.[1],
 			};
 		},
 		// Prefixed like `bookmark_`, not bare like `person_…`: a bare `nb_…` id
 		// has no tab type in front of it, so `deserializeTab` read it as type
-		// "nb" and every thread tab restored as Home.
+		// "nb" and every project tab restored as Home.
 		serialize: (id) => (id ? `project_${id}` : 'projects'),
 		deserialize: (serialized) =>
 			serialized.startsWith('project_') ? `/project/${serialized.slice(8)}` : '/projects',
-		icon: THREAD_ICON,
+		icon: PROJECT_ICON,
 		defaultLabel: 'Projects',
-		component: ThreadsView,
-		detailComponent: ThreadView,
+		component: ProjectsView,
+		detailComponent: ProjectView,
 	},
 
 	// ========================================================================
-	// INSIGHT: /insight/{key}, one note's page. It sits under the Threads
+	// INSIGHT: /insight/{key}, one note's page. It sits under the Projects
 	// door. A note's key holds colons, so the route carries it encoded.
 	// ========================================================================
 	insight: {

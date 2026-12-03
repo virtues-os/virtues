@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * One insight, whole: on its own page (InsightView) and in the Threads
+	 * One insight, whole: on its own page (InsightView) and in the Projects
 	 * door's Insights view beside the list. What it is about, the insight as
 	 * its heading, when it leaves, and its action. "Why your server raised it" says the rule in
 	 * one line and draws the evidence: for a clash, the two calendar entries
@@ -30,10 +30,10 @@
 	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { threadIcon } from '$lib/threads/icon.svelte';
+	import { projectIcon } from '$lib/projects/icon.svelte';
 	import PaneColumns from '$lib/components/PaneColumns.svelte';
 	import SideGroup from '$lib/components/SideGroup.svelte';
-	import PreviewRow from '$lib/components/threads/PreviewRow.svelte';
+	import PreviewRow from '$lib/components/projects/PreviewRow.svelte';
 	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 
 	let {
@@ -83,7 +83,7 @@
 
 	/**
 	 * Start a chat that runs the insight report skill on this insight, filed
-	 * in its thread, so the report lands beside the thread's other pages. The
+	 * in its project, so the report lands beside the project's other pages. The
 	 * skill list is loaded first, so the new chat reads `/insight-report` as
 	 * the skill.
 	 */
@@ -98,8 +98,8 @@
 			});
 			return;
 		}
-		const thread = d.subjects.find((s) => s.startsWith('/project/'))?.slice('/project/'.length) ?? null;
-		askVirtues(`/insight-report Write up this insight as a report: [${d.text.replace(/[[\]]/g, "")}](/insight/${encodeURIComponent(d.key)})`, thread);
+		const project = d.subjects.find((s) => s.startsWith('/project/'))?.slice('/project/'.length) ?? null;
+		askVirtues(`/insight-report Write up this insight as a report: [${d.text.replace(/[[\]]/g, "")}](/insight/${encodeURIComponent(d.key)})`, project);
 	}
 
 	function run() {
@@ -189,7 +189,7 @@
 	/**
 	 * The afternoon the clash sits in: whole hours from an hour before the
 	 * first entry starts to an hour after the last one ends, each entry a bar
-	 * in its thread's color, the overlap shaded.
+	 * in its project's color, the overlap shaded.
 	 */
 	const axis = $derived.by(() => {
 		if (!detail || detail.events.length < 2) return null;
@@ -217,7 +217,7 @@
 		};
 	});
 
-	const threads = $derived.by(() => {
+	const projects = $derived.by(() => {
 		if (!detail) return [];
 		if (detail.events.length) {
 			const seen = new Map<string, NoteEvent>();
@@ -279,7 +279,7 @@
 									<button class="event" onclick={() => windowShellStore.openRouteBeside(`/record/calendar_event/${e.id}`)}>
 										<Icon icon="atlas:calendar" width="16" />
 										<span class="event-title">{e.title}</span>
-										<span class="event-thread">{e.project_name}</span>
+										<span class="event-project">{e.project_name}</span>
 										<span class="event-when">{span(e)}</span>
 									</button>
 								</li>
@@ -293,7 +293,7 @@
 								<button class="event" onclick={() => windowShellStore.openRouteBeside(`/task/${detail?.task?.id}`)}>
 									<span class="ring" aria-hidden="true"></span>
 									<span class="event-title">{detail.task.title}</span>
-									<span class="event-thread">{detail.task.project_name}</span>
+									<span class="event-project">{detail.task.project_name}</span>
 									<span class="event-when">{detail.when}</span>
 								</button>
 							</li>
@@ -369,9 +369,9 @@
 					{@const t = detail.task}
 					<PreviewRow icon="mynaui:circle" onclick={() => windowShellStore.openRouteBeside(`/task/${t.id}`)}>{t.title}</PreviewRow>
 				{/if}
-				{#each threads as t (t.id)}
+				{#each projects as t (t.id)}
 					<PreviewRow
-						icon={threadIcon(t)}
+						icon={projectIcon(t)}
 						iconColor={projectColor(t)}
 						onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}
 					>
@@ -400,9 +400,9 @@
 					{#if detail.task}
 						<span class="about-name">{detail.task.title}</span>
 					{:else}
-						{#each threads as t, i (t.id)}
+						{#each projects as t, i (t.id)}
 							{#if i > 0}and{/if}
-							<span class="about-thread"><ProjectGlyph project={t} size={14} /><span class="about-name">{t.name}</span></span>
+							<span class="about-project"><ProjectGlyph project={t} size={14} /><span class="about-name">{t.name}</span></span>
 						{/each}
 					{/if}
 				</p>
@@ -451,8 +451,8 @@
 				<dl class="props">
 					<dt>About</dt>
 					<dd>
-						{#each threads as t (t.id)}
-							<button class="thread-link" onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}>
+						{#each projects as t (t.id)}
+							<button class="project-link" onclick={() => windowShellStore.openTabFromRoute(`/project/${t.id}`, { label: t.name, focusExisting: true })}>
 								<ProjectGlyph project={t} size={16} tinted />
 								<span>{t.name}</span>
 							</button>
@@ -538,7 +538,7 @@
 	.mark.quiet {
 		background: var(--color-foreground-subtle);
 	}
-	.about-thread {
+	.about-project {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
@@ -664,7 +664,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.event-thread {
+	.event-project {
 		flex: 0 1 auto;
 		min-width: 0;
 		overflow: hidden;
@@ -764,7 +764,7 @@
 	.found {
 		color: var(--color-foreground-muted);
 	}
-	.thread-link {
+	.project-link {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -777,7 +777,7 @@
 		color: var(--color-foreground);
 		cursor: pointer;
 	}
-	.thread-link:hover {
+	.project-link:hover {
 		color: var(--color-primary);
 	}
 	@media (prefers-reduced-motion: reduce) {

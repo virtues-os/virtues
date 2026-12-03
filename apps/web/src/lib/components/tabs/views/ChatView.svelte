@@ -126,7 +126,7 @@
 		getChat,
 		getAssistantProfile,
 		setChatTitle,
-		declineThreadSuggestion,
+		declineProjectSuggestion,
 		cancelChat,
 	} from "$lib/api/client";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
@@ -155,7 +155,7 @@
 	import { skills } from "$lib/stores/skillMenu.svelte";
 	import { type SkillSummary } from "$lib/api/client";
 	import { chatUsage } from "$lib/stores/chatUsage.svelte";
-	import { threadCrumb, threadsCrumb } from "$lib/tabs/crumbs";
+	import { projectCrumb, projectsCrumb } from "$lib/tabs/crumbs";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { untitled, renameRef } from "$lib/refs/identity.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
@@ -336,46 +336,46 @@
 	// picker; filing happens from "Move to project".
 	const chatProject = $derived(chatProjectId ? projectStore.byId(chatProjectId) : undefined);
 
-	// A thread your server suggests for a chat in none. The title call picks
+	// A project your server suggests for a chat in none. The title call picks
 	// it; filing the chat anywhere or saying no ends it.
-	let suggestedThreadId = $state<string | null>(null);
-	const suggestedThread = $derived(
-		!chatProject && suggestedThreadId ? projectStore.byId(suggestedThreadId) : undefined,
+	let suggestedProjectId = $state<string | null>(null);
+	const suggestedProject = $derived(
+		!chatProject && suggestedProjectId ? projectStore.byId(suggestedProjectId) : undefined,
 	);
 
 	async function acceptSuggestion() {
-		if (!suggestedThread) return;
-		const thread = suggestedThread;
-		suggestedThreadId = null;
-		await fileIntoProject(thread, `/chat/${conversationId}`);
+		if (!suggestedProject) return;
+		const project = suggestedProject;
+		suggestedProjectId = null;
+		await fileIntoProject(project, `/chat/${conversationId}`);
 	}
 
 	async function declineSuggestion() {
 		const id = conversationId;
-		suggestedThreadId = null;
+		suggestedProjectId = null;
 		try {
-			await declineThreadSuggestion(id);
+			await declineProjectSuggestion(id);
 		} catch (e) {
-			console.error("[ChatView] declining the thread suggestion failed:", e);
+			console.error("[ChatView] declining the project suggestion failed:", e);
 		}
 	}
 
-	// A chat filed in a thread is a page under it: the toolbar's name opens
-	// Threads / the thread / this chat. The tab already says the chat's own
-	// name, so the path stops at the thread.
+	// A chat filed in a project is a page under it: the toolbar's name opens
+	// Projects / the project / this chat. The tab already says the chat's own
+	// name, so the path stops at the project.
 	$effect(() => {
 		if (!chatProject || isGhost || mobileLayout.isMobile || inRoom) return;
 		return paneActions.setCrumbs(tab.id, {
 			glyph: "projects",
-			crumbs: [threadsCrumb(), threadCrumb(chatProject.id, chatProject.name || untitled("project"))],
+			crumbs: [projectsCrumb(), projectCrumb(chatProject.id, chatProject.name || untitled("project"))],
 			withoutPage: true,
 		});
 	});
 
 	/** The project's own menu, from the chip: right-click here, a tap on the phone's bar. */
-	/** The essay layout's "Add to thread": the thread list from the chat menu's filing item. */
-	/** The thread open in another pane, which is the likeliest home for this chat. */
-	const threadBeside = $derived.by(() => {
+	/** The essay layout's "Add to project": the project list from the chat menu's filing item. */
+	/** The project open in another pane, which is the likeliest home for this chat. */
+	const projectBeside = $derived.by(() => {
 		for (const pane of windowShellStore.panes) {
 			const open = pane.tabs.find((t) => t.id === pane.activeTabId);
 			const id = open && open.id !== tab.id ? open.route.match(/^\/project\/([^/?#]+)/)?.[1] : undefined;
@@ -383,9 +383,9 @@
 		}
 		return undefined;
 	});
-	function openAddToThread(e: MouseEvent) {
+	function openAddToProject(e: MouseEvent) {
 		const target = targetForTab(tab);
-		const items = projectMenuItems(target, { recommended: suggestedThread ?? threadBeside })[0]?.submenu ?? [];
+		const items = projectMenuItems(target, { recommended: suggestedProject ?? projectBeside })[0]?.submenu ?? [];
 		if (!items.length) return;
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show({ x: rect.left, y: rect.bottom }, items, {
@@ -478,7 +478,7 @@
 		if (data.conversation && data.conversation.project_id !== undefined) {
 			chatSessions.noteProject(id, data.conversation.project_id ?? null);
 		}
-		suggestedThreadId = data.conversation?.suggested_project_id ?? null;
+		suggestedProjectId = data.conversation?.suggested_project_id ?? null;
 		// A reload of the chat on screen keeps what the reader had drawn.
 		const drawnBefore = undrawnFor === id ? uniqueMessages.length - undrawn : 0;
 		chat.messages = deduplicateMessages(data.messages || []).map(
@@ -774,7 +774,7 @@
 		liveReplies.clear();
 		titleDone = false;
 		titleRetried = false;
-		suggestedThreadId = null;
+		suggestedProjectId = null;
 		isAwaitingResponse = false;
 		turnPhase.reset();
 		isGhost = isTemporaryRoute(route);
@@ -1593,7 +1593,7 @@
 			// kept, and `done` once it will never write another. A server that
 			// predates `done` generated on every ask, so its answer stops us.
 			titleDone = data.done ?? true;
-			if (data.suggested_project_id) suggestedThreadId = data.suggested_project_id;
+			if (data.suggested_project_id) suggestedProjectId = data.suggested_project_id;
 			if (data.title) {
 				windowShellStore.updateTab(tab.id, { label: data.title });
 				// Optimistically seed the shared session store so the header
@@ -2062,13 +2062,13 @@
 	});
 </script>
 
-<!-- The thread your server suggests for a chat in none: under the title in
+<!-- The project your server suggests for a chat in none: under the title in
      the essay layout, above the first message otherwise. -->
-{#snippet threadSuggestion(name: string)}
+{#snippet projectSuggestion(name: string)}
 	<span class="suggestion-words">Add to <span class="suggestion-name">{name || untitled("project")}</span>?</span>
 	<button type="button" class="suggestion-button suggestion-yes" onclick={acceptSuggestion}>Add</button>
 	<button type="button" class="suggestion-button" onclick={declineSuggestion}>No</button>
-	<button type="button" class="suggestion-button" onclick={openAddToThread}>Other project</button>
+	<button type="button" class="suggestion-button" onclick={openAddToProject}>Other project</button>
 {/snippet}
 
 {#if conversationId && canManageChat}
@@ -2173,18 +2173,18 @@
 												onclick={showProjectChipMenu}
 												oncontextmenu={showProjectChipMenu}
 											/>
-										{:else if suggestedThread}
-											{@render threadSuggestion(suggestedThread.name)}
+										{:else if suggestedProject}
+											{@render projectSuggestion(suggestedProject.name)}
 										{:else}
-											<button type="button" class="essay-add-thread" onclick={openAddToThread}>
+											<button type="button" class="essay-add-project" onclick={openAddToProject}>
 												<Icon icon="mynaui:plus" width="14" />Add to project
 											</button>
 										{/if}
 									</p>
 								</header>
 							{/if}
-							{#if !chatEssay.on && suggestedThread && !inRoom && !inInterview && !isGhost && uniqueMessages.length > 0}
-								<p class="suggestion-line">{@render threadSuggestion(suggestedThread.name)}</p>
+							{#if !chatEssay.on && suggestedProject && !inRoom && !inInterview && !isGhost && uniqueMessages.length > 0}
+								<p class="suggestion-line">{@render projectSuggestion(suggestedProject.name)}</p>
 							{/if}
 							{#if undrawn > 0}
 								<div class="earlier-edge" bind:this={earlierEdge}>
@@ -3483,7 +3483,7 @@
 	.page-container.essay.carrying :global(.init-hero) {
 		visibility: hidden;
 	}
-	.page-container.essay .essay-add-thread {
+	.page-container.essay .essay-add-project {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.25rem;
@@ -3498,12 +3498,12 @@
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium), color var(--motion-hover-out) var(--ease-premium);
 	}
-	.page-container.essay .essay-add-thread:hover {
+	.page-container.essay .essay-add-project:hover {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
-	/* The thread suggestion, in either layout. In the default one it is its
+	/* The project suggestion, in either layout. In the default one it is its
 	   own line above the first message; in the essay one it sits in the
 	   details line, which sets its size and color. */
 	.suggestion-line {

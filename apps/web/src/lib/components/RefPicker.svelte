@@ -3,7 +3,7 @@
 	 * RefPicker - entity search with its own search box
 	 *
 	 * For places with no text to type a query into: a task's home and what
-	 * it is also about, what a thread holds, a PDF highlight's page. A page's
+	 * it is also about, what a project holds, a PDF highlight's page. A page's
 	 * `@` is MentionMenu instead, which reads the query typed in the page,
 	 * and the chat composer's is ContextPanel.
 	 *

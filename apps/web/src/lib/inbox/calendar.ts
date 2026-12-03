@@ -115,8 +115,8 @@ export interface Block {
 	item?: InboxItem;
 	/** Set on an event; the record it opens. */
 	url?: string;
-	/** The active thread it belongs to. */
-	threadId: string | null;
+	/** The active project it belongs to. */
+	projectId: string | null;
 }
 
 /**
@@ -140,7 +140,7 @@ export function placeTasks(items: InboxItem[], zone?: string | null): { timed: M
 		if (startAt && !Number.isNaN(startAt.getTime())) {
 			const { day, hour: start } = wallClock(startAt, zone);
 			const minutes = t.duration_minutes && t.duration_minutes > 0 ? t.duration_minutes : DEFAULT_MINUTES;
-			push(timed, day, { key: it.key, day, start, end: Math.min(24, start + minutes / 60), title: it.title, item: it, threadId: it.threadId });
+			push(timed, day, { key: it.key, day, start, end: Math.min(24, start + minutes / 60), title: it.title, item: it, projectId: it.projectId });
 			continue;
 		}
 		const day = itemDay(it, zone);
@@ -152,8 +152,8 @@ export function placeTasks(items: InboxItem[], zone?: string | null): { timed: M
 /**
  * Your calendar's entries in a week, by day: the ones with hours as blocks,
  * and the all-day ones for the all-day strip (their `start` and `end` are
- * -1, as an all-day task's are). An entry filed in an active thread carries
- * that thread (`active`).
+ * -1, as an all-day task's are). An entry filed in an active project carries
+ * that project (`active`).
  */
 export function weekEvents(week: CalendarWeek, active: ReadonlySet<string>): { timed: Map<string, Block[]>; allDay: Map<string, Block[]> } {
 	const timed = new Map<string, Block[]>();
@@ -162,8 +162,8 @@ export function weekEvents(week: CalendarWeek, active: ReadonlySet<string>): { t
 		const hours: Block[] = [];
 		const whole: Block[] = [];
 		for (const e of d.events) {
-			const threadId = e.project_id && active.has(e.project_id) ? e.project_id : null;
-			const base = { key: `${d.date}|event:${e.id}`, day: d.date, title: e.title, url: e.url, threadId };
+			const projectId = e.project_id && active.has(e.project_id) ? e.project_id : null;
+			const base = { key: `${d.date}|event:${e.id}`, day: d.date, title: e.title, url: e.url, projectId };
 			if (e.is_all_day) {
 				whole.push({ ...base, start: -1, end: -1 });
 				continue;
@@ -261,15 +261,15 @@ export function firstHour(blocks: Iterable<Block>): number {
 }
 
 /**
- * How much time each thread has on the calendar, in minutes rounded to 5:
+ * How much time each project has on the calendar, in minutes rounded to 5:
  * its timed tasks and its events. An all-day task has no hours and adds
  * nothing.
  */
-export function threadMinutes(blocks: Iterable<Block>): Map<string, number> {
+export function projectMinutes(blocks: Iterable<Block>): Map<string, number> {
 	const hours = new Map<string, number>();
 	for (const b of blocks) {
-		if (!b.threadId || b.start < 0 || b.end <= b.start) continue;
-		hours.set(b.threadId, (hours.get(b.threadId) ?? 0) + (b.end - b.start));
+		if (!b.projectId || b.start < 0 || b.end <= b.start) continue;
+		hours.set(b.projectId, (hours.get(b.projectId) ?? 0) + (b.end - b.start));
 	}
 	const out = new Map<string, number>();
 	for (const [id, h] of hours) {

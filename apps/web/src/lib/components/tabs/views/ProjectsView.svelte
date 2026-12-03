@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
-	 * The Threads page: every thread you have, under two tabs.
+	 * The Projects page: every project you have, under two tabs.
 	 *
-	 *   Active    open threads
-	 *   Archived  threads you archived, and ones an older app marked finished
+	 *   Active    open projects
+	 *   Archived  projects you archived, and ones an older app marked finished
 	 *
-	 * Graph, beside the tabs, shows the same threads as a field of points.
-	 * Tasks live in Tasks. The sidebar's Threads heading opens this page. A click opens a thread, J and K
+	 * Graph, beside the tabs, shows the same projects as a field of points.
+	 * Tasks live in Tasks. The sidebar's Projects heading opens this page. A click opens a project, J and K
 	 * walk the list, Enter opens the chosen one, F2 renames it, C makes a new
-	 * thread. A row takes a dropped chat, page or pin.
+	 * project. A row takes a dropped chat, page or pin.
 	 */
 	import type { Tab } from '$lib/tabs/types';
 	import type { ProjectSummary } from '$lib/api/client';
@@ -18,7 +18,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { dialogStore } from '$lib/stores/dialog.svelte';
-	import { newThreadDialog } from '$lib/stores/newThread.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { dropZone } from '$lib/actions/dropZone';
 	import { formatRelativeTimestamp } from '$lib/utils/dateUtils';
@@ -66,8 +66,8 @@
 	});
 
 	/**
-	 * What a thread's row says under its name: the newest thing your server
-	 * noticed about it, else its next task and that task's day. A thread with
+	 * What a project's row says under its name: the newest thing your server
+	 * noticed about it, else its next task and that task's day. A project with
 	 * neither says where it stands, if you wrote that.
 	 */
 	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
@@ -102,7 +102,7 @@
 		);
 		const next = chosenId ? rows[(from + by + rows.length) % rows.length] : rows[0];
 		chosenId = next.id;
-		const el = document.getElementById(`thread-row-${next.id}`);
+		const el = document.getElementById(`project-row-${next.id}`);
 		el?.scrollIntoView({ block: 'nearest' });
 		if (document.activeElement?.closest('[role="listbox"]')) el?.focus();
 	}
@@ -110,7 +110,7 @@
 	function onKey(e: KeyboardEvent) {
 		if (!active || graph || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 		if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button, a, [role="dialog"]')) return;
-		if (newTaskDialog.isOpen || newThreadDialog.isOpen || dialogStore.pending) return;
+		if (newTaskDialog.isOpen || newProjectDialog.isOpen || dialogStore.pending) return;
 		const target = e.target;
 		if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"], [role="menu"]')) return;
 		if (e.key === 'c' || e.key === 'C') {
@@ -140,7 +140,7 @@
 
 	// ── renaming a row in place ───────────────────────────────────────────
 	// Rename (the row's menu) or F2 makes the name a field. A click opens the
-	// thread, so it does not rename.
+	// project, so it does not rename.
 	let renaming = $state<{ id: string; draft: string; original: string } | null>(null);
 
 	function startRename(p: ProjectSummary) {
@@ -171,7 +171,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet newThread()}
+{#snippet newProject()}
 	<Button variant="secondary" icon="mynaui:plus" onclick={() => newProject()} tip="New project" tipKey="c">New project</Button>
 {/snippet}
 {#snippet heading()}
@@ -180,7 +180,7 @@
 	<PageHeading
 		title="Projects"
 		description="Each project gathers the chats, pages, events and emails about one part of your life."
-		actions={newThread}
+		actions={newProject}
 	/>
 {/snippet}
 
@@ -217,7 +217,7 @@
 			{#each rows as p (p.id)}
 				{@const line = rowLine(p)}
 				<div
-					id={`thread-row-${p.id}`}
+					id={`project-row-${p.id}`}
 					class="row"
 					class:drop-on={dropTarget === p.id}
 					class:renaming={renaming?.id === p.id}
@@ -250,7 +250,7 @@
 					<span class="text">
 						{#if renaming?.id === p.id}
 							<!-- The field keeps its keys and clicks: the row's own Enter
-							     and click would open the thread. -->
+							     and click would open the project. -->
 							<input
 								class="rename-input name name-field"
 								aria-label="Name"
@@ -399,7 +399,7 @@
 		white-space: nowrap;
 	}
 	/* Something your server noticed wears its mark, in the accent like the
-	   thread page's insights. */
+	   project page's insights. */
 	.line.insight :global(svg) {
 		display: inline-block;
 		vertical-align: -2px;

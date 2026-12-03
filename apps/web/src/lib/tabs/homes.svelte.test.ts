@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseRoute } from './registry';
 
 /**
- * The Inbox, Tasks and Threads each answer their own addresses. A type that
+ * The Inbox, Tasks and Projects each answer their own addresses. A type that
  * is in `tabRegistry` but missing from `parseRoute`'s order falls back to a
  * new chat, so each home is routed here.
  */
@@ -22,7 +22,7 @@ describe('the three homes route to their own tabs', () => {
 		expect(parseRoute('/timeline/2026-03-04')).toMatchObject({ type: 'tasks', normalizedRoute: '/tasks?view=map' });
 	});
 
-	it('opens a task under Tasks and the Threads page in List or Graph', () => {
+	it('opens a task under Tasks and the Projects page in List or Graph', () => {
 		expect(parseRoute('/task/task_abc')).toMatchObject({ type: 'task', entityId: 'task_abc' });
 		expect(parseRoute('/projects')).toMatchObject({ type: 'project', normalizedRoute: '/projects' });
 		expect(parseRoute('/projects?view=graph')).toMatchObject({ type: 'project', normalizedRoute: '/projects?view=graph' });

@@ -318,7 +318,7 @@
 			});
 		}
 
-		// File it in a thread (an unsent chat files its draft), and pin it.
+		// File it in a project (an unsent chat files its draft), and pin it.
 		// The tab exists for every route, so anything you can open you can
 		// pin from here.
 		if (tab.route) {

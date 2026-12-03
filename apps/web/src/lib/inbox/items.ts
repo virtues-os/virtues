@@ -6,7 +6,7 @@
  * matters, and a kind, which picks its mark. Every view of the Inbox reads
  * the one list.
  */
-import type { AttentionItem, Note, Suggestion, Task, TaskLink, ThreadSuggestion, Waiting } from '$lib/api/client';
+import type { AttentionItem, Note, Suggestion, Task, TaskLink, ProjectSuggestion, Waiting } from '$lib/api/client';
 import { dueGroup, taskDay, taskWhen } from '$lib/tasks/due';
 import { remindLabel, reminderState } from '$lib/tasks/reminders';
 import type { Question } from './questions';
@@ -37,8 +37,8 @@ export interface InboxItem {
 	glyph?: string;
 	/** When it is for, or where it came from, in a few words. */
 	meta: string;
-	/** The active thread it sits in, or null. */
-	threadId: string | null;
+	/** The active project it sits in, or null. */
+	projectId: string | null;
 	task?: Task;
 	/**
 	 * Set on a task you asked to be reminded of later, which is out of the
@@ -57,7 +57,7 @@ export interface InboxItem {
 	note?: Note;
 	attention?: AttentionItem;
 	question?: Question;
-	suggestion?: ThreadSuggestion;
+	suggestion?: ProjectSuggestion;
 	/** A change your server suggests (`Suggestion`). */
 	change?: Suggestion;
 	/** A message, an email or an invite that waits on you (`Waiting`). */
@@ -73,7 +73,7 @@ const WAITING_GLYPH: Record<Waiting['kind'], string> = {
 
 /**
  * Something that waits on you, as a row: who it is from and what they
- * asked. Its home is the thread the person is linked to, when it is active.
+ * asked. Its home is the project the person is linked to, when it is active.
  */
 export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem {
 	return {
@@ -83,7 +83,7 @@ export function waitingItem(w: Waiting, active: ReadonlySet<string>): InboxItem 
 		title: w.title,
 		glyph: WAITING_GLYPH[w.kind],
 		meta: w.who,
-		threadId: w.project_id && active.has(w.project_id) ? w.project_id : null,
+		projectId: w.project_id && active.has(w.project_id) ? w.project_id : null,
 		waiting: w,
 	};
 }
@@ -135,16 +135,16 @@ function attentionGlyph(a: AttentionItem): string {
  */
 export function questionItem(q: Question): InboxItem {
 	const glyph = q.place.ask === 'home' ? 'mynaui:map-pin-house' : 'mynaui:map-pin';
-	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, title: q.text, glyph, meta: q.about, threadId: null, question: q };
+	return { key: `ask:${q.key}`, kind: 'needs', ring: 0, title: q.text, glyph, meta: q.about, projectId: null, question: q };
 }
 
 /**
- * A thread your server suggests as a thing in the list. It wears the
- * thread's icon and says what it is where a task says when it is for.
+ * A project your server suggests as a thing in the list. It wears the
+ * project's icon and says what it is where a task says when it is for.
  * Only the List draws it.
  */
-export function suggestionItem(s: ThreadSuggestion): InboxItem {
-	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested project', threadId: null, suggestion: s };
+export function suggestionItem(s: ProjectSuggestion): InboxItem {
+	return { key: `suggest:${s.id}`, kind: 'insight', ring: 2, title: s.name, glyph: 'mynaui:layers-three', meta: 'Suggested project', projectId: null, suggestion: s };
 }
 
 /** The mark a suggested change wears, by what accepting it does. */
@@ -157,11 +157,11 @@ const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 
 /**
  * A change your server suggests, as a thing in the list. It says what it
- * would do and, where a task says when it is for, which thread it is for. A
- * suggestion about no thread says nothing there. Only the List draws it.
+ * would do and, where a task says when it is for, which project it is for. A
+ * suggestion about no project says nothing there. Only the List draws it.
  */
 export function changeItem(s: Suggestion): InboxItem {
-	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.project_name ?? '', threadId: s.project_id, change: s };
+	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.project_name ?? '', projectId: s.project_id, change: s };
 }
 
 /** How many rows a section of the List shows before "Show all". */
@@ -174,7 +174,7 @@ export const ARRANGE_LABEL: Record<Arrangement, string> = { time: 'Time', thread
 
 /**
  * The first section in every arrangement: what nobody has decided about
- * yet. It holds your server's questions, the threads it suggests, and
+ * yet. It holds your server's questions, the projects it suggests, and
  * tasks with no place. Each leaves once you decide.
  */
 export const TRIAGE_SECTION = 'Triage';
@@ -197,22 +197,22 @@ export const UPKEEP_SECTION = 'Your server';
 /** How many rows the upkeep section shows before "Show all". */
 export const UPKEEP_SHOWN = 1;
 /**
- * Where a thing with no thread, no person or no place goes, after the
+ * Where a thing with no project, no person or no place goes, after the
  * named sections of its arrangement. It holds tasks and what your server
  * noticed alike.
  */
-export const NO_THREAD = 'No project';
+export const NO_PROJECT = 'No project';
 export const NO_PERSON = 'No person';
 export const NO_PLACE = 'No place';
 
 /**
  * A section of the List under its heading: the rows it shows, and how many
- * it holds in all. `thread` is set when the heading is a thread, and
+ * it holds in all. `project` is set when the heading is a project, and
  * `subject` when it is a person or a place. Each opens from its heading.
  * `cap` is how many rows it shows before "Show all", when that is not
  * `SECTION_SHOWN`.
  */
-export type ListSection = { key: string; name: string; rows: InboxItem[]; total: number; thread?: string; subject?: TaskLink; cap?: number };
+export type ListSection = { key: string; name: string; rows: InboxItem[]; total: number; project?: string; subject?: TaskLink; cap?: number };
 
 /**
  * Each section's first rows (`cap`, or `SECTION_SHOWN`), or all of them for
@@ -234,7 +234,7 @@ function linkOf(t: Task, kind: 'person' | 'place'): TaskLink | null {
 /**
  * The person or place something your server noticed is about: one it names
  * (`/person/…`, `/place/…`), or the one a task it names is tied to. A
- * thread has no person or place of its own, so a note about a thread alone
+ * project has no person or place of its own, so a note about a project alone
  * has none.
  */
 function noteLink(n: Note, kind: 'person' | 'place', among: InboxItem[]): TaskLink | null {
@@ -250,7 +250,7 @@ function noteLink(n: Note, kind: 'person' | 'place', among: InboxItem[]): TaskLi
 }
 
 /**
- * A thread's tasks in the order you gave them, which is each task's
+ * A project's tasks in the order you gave them, which is each task's
  * `sort_order`. Tasks that share a number keep the order they came in,
  * nearest first.
  */
@@ -291,15 +291,15 @@ export function reorderValues(order: { id: string; sort_order: number }[], moved
  * The Inbox's List, section by section.
  *
  * "Triage" is first in every arrangement: your server's questions, then
- * the threads it suggests, then the tasks that wait to be sorted. Your own things follow, grouped as `arrange` says: your sorted
+ * the projects it suggests, then the tasks that wait to be sorted. Your own things follow, grouped as `arrange` says: your sorted
  * tasks, and what your server noticed, which is read and asks nothing.
  * "Your server" is last in every arrangement: what your server needs to
  * keep running, one row until you open it.
  *
  *   time     Today, This week, Later. Today holds anything for today or
  *            earlier.
- *   threads  one section per thread, in the order `threads` gives, then
- *            what is in no thread. Inside each, tasks keep the order you
+ *   projects  one section per project, in the order `threads` gives, then
+ *            what is in no project. Inside each, tasks keep the order you
  *            gave them (`byOrder`).
  *   people   one section per person, by name, then "No person"
  *   places   one section per place, by name, then "No place"
@@ -312,11 +312,11 @@ export function reorderValues(order: { id: string; sort_order: number }[], moved
 export function listSections(src: {
 	items: InboxItem[];
 	questions: InboxItem[];
-	/** The threads your server suggests. */
+	/** The projects your server suggests. */
 	suggestions?: InboxItem[];
 	arrange: Arrangement;
-	/** The threads to show sections for, in the order they are listed. */
-	threads: { id: string; name: string }[];
+	/** The projects to show sections for, in the order they are listed. */
+	projects: { id: string; name: string }[];
 	nameOf: (link: TaskLink) => string;
 	open: ReadonlySet<string>;
 }): ListSection[] {
@@ -332,11 +332,11 @@ export function listSections(src: {
 			{ key: 'time:later', name: RINGS[3], rows: yours.filter((it) => it.ring === 3) },
 		);
 	} else if (arrange === 'threads') {
-		for (const t of src.threads) {
-			out.push({ key: `thread:${t.id}`, name: t.name, thread: t.id, rows: byOrder(yours.filter((it) => it.threadId === t.id)) });
+		for (const t of src.projects) {
+			out.push({ key: `project:${t.id}`, name: t.name, project: t.id, rows: byOrder(yours.filter((it) => it.projectId === t.id)) });
 		}
-		const shown = new Set(src.threads.map((t) => t.id));
-		out.push({ key: 'thread:', name: NO_THREAD, rows: byOrder(yours.filter((it) => !it.threadId || !shown.has(it.threadId))) });
+		const shown = new Set(src.projects.map((t) => t.id));
+		out.push({ key: 'project:', name: NO_PROJECT, rows: byOrder(yours.filter((it) => !it.projectId || !shown.has(it.projectId))) });
 	} else {
 		const kind = arrange === 'people' ? 'person' : 'place';
 		const by = new Map<string, { name: string; link: TaskLink; rows: InboxItem[] }>();
@@ -381,11 +381,11 @@ export function noteRing(n: Pick<Note, 'until'>, now: Date): Ring {
 	return until <= endOfToday ? 1 : until <= endOfWeek ? 2 : 3;
 }
 
-/** The thread a note is listed under: its first thread, or its first task's thread. */
-function noteThread(n: Note, tasks: Task[]): string | null {
+/** The project a note is listed under: its first project, or its first task's project. */
+function noteProject(n: Note, tasks: Task[]): string | null {
 	for (const subject of n.subjects) {
-		const thread = subject.match(/^\/project\/([^/?#]+)/);
-		if (thread) return thread[1];
+		const project = subject.match(/^\/project\/([^/?#]+)/);
+		if (project) return project[1];
 		const task = subject.match(/^\/task\/([^/?#]+)/);
 		const home = task && tasks.find((t) => t.id === task[1])?.project_id;
 		if (home) return home;
@@ -397,7 +397,7 @@ export function buildItems(src: {
 	tasks: Task[];
 	notes: Note[];
 	attention: AttentionItem[];
-	/** Ids of the active threads. A thing in any other thread shows with no thread. */
+	/** Ids of the active projects. A thing in any other project shows with no project. */
 	active: ReadonlySet<string>;
 	/** List the tasks you asked to be reminded of later too, marked as such. */
 	showReminded?: boolean;
@@ -407,10 +407,10 @@ export function buildItems(src: {
 	const home = (id: string | null) => (id && src.active.has(id) ? id : null);
 	const items: InboxItem[] = [];
 	for (const a of src.attention) {
-		items.push({ key: `attention:${a.key}`, kind: 'needs', ring: 0, title: a.title, glyph: attentionGlyph(a), meta: 'Your server', threadId: null, attention: a });
+		items.push({ key: `attention:${a.key}`, kind: 'needs', ring: 0, title: a.title, glyph: attentionGlyph(a), meta: 'Your server', projectId: null, attention: a });
 	}
 	for (const n of src.notes) {
-		items.push({ key: `note:${n.key}`, kind: 'insight', ring: noteRing(n, now), title: n.title || n.text, meta: n.when, threadId: home(noteThread(n, src.tasks)), note: n });
+		items.push({ key: `note:${n.key}`, kind: 'insight', ring: noteRing(n, now), title: n.title || n.text, meta: n.when, projectId: home(noteProject(n, src.tasks)), note: n });
 	}
 	for (const t of src.tasks) {
 		const reminders = reminderState(t, now);
@@ -427,7 +427,7 @@ export function buildItems(src: {
 			cameBackFrom: reminders.cameBackFrom ?? undefined,
 			title: t.title,
 			meta: taskWhen(t, now) || 'No date',
-			threadId: home(t.project_id),
+			projectId: home(t.project_id),
 			task: t,
 		});
 	}

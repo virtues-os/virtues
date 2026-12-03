@@ -296,7 +296,7 @@ pub(crate) async fn day_chunks<'e>(db: impl sqlx::PgExecutor<'e>, start: &str, e
 /// Sessionize one day and rebuild its `data_audio_session` rows.
 ///
 /// The day is cut again from scratch, and each new session keeps the id of
-/// the old session it shares the most chunks with, so a link, a thread item or
+/// the old session it shares the most chunks with, so a link, a project item or
 /// a search hit that names it survives the re-cut. An old id that no session
 /// kept redirects to the session holding most of its chunks. It runs on a
 /// finished day, so every session it writes is closed.

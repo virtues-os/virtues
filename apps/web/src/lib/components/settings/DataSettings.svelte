@@ -9,7 +9,7 @@
 	 *   writes on the server and the server has no export endpoint.
 	 * - Keep recordings is `keep_recordings_days`, enforced by the maintenance
 	 *   sweeper (`api/recordings.rs`).
-	 * - Recently deleted holds chats, pages, threads and Drive files for 30 days.
+	 * - Recently deleted holds chats, pages, projects and Drive files for 30 days.
 	 * - A record (a purchase, a visit) is deleted through the assistant's
 	 *   `delete_data` tool or `/delete-data` (`api/deletions.rs`). It is gone at
 	 *   once and tombstoned, so it never passes through Recently deleted; the

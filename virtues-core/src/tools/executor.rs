@@ -1191,21 +1191,21 @@ impl ToolExecutor {
         } else if let Some(project_id) = item_url
             .strip_prefix("/project/")
         {
-            match crate::api::threads::get_thread(pool, project_id).await {
+            match crate::api::projects::get_project(pool, project_id).await {
                 Ok(detail) => {
                     let members: Vec<&str> =
                         detail.items.iter().map(|i| i.url.as_str()).collect();
                     // The target with its span ("April 18, 2027", "the week
-                    // of April 12, 2027"), as the chat's thread context words it.
-                    let target = match (detail.thread.target_on, detail.thread.target_span.as_deref()) {
-                        (Some(on), Some(span)) => Some(crate::api::threads::target_words(on, span)),
+                    // of April 12, 2027"), as the chat's project context words it.
+                    let target = match (detail.project.target_on, detail.project.target_span.as_deref()) {
+                        (Some(on), Some(span)) => Some(crate::api::projects::target_words(on, span)),
                         _ => None,
                     };
                     Ok(ToolResult::success(serde_json::json!({
                         "type": "project",
-                        "id": detail.thread.id,
-                        "name": detail.thread.name,
-                        "brief": detail.thread.instructions,
+                        "id": detail.project.id,
+                        "name": detail.project.name,
+                        "brief": detail.project.instructions,
                         "target": target,
                         "members": members,
                     })))

@@ -1,14 +1,14 @@
-//! Notes: what your server noticed about your tasks and threads while you
-//! can still act on it. The Threads door's Insights view lists them, a
-//! thread's or task's preview shows the ones about it, and home's notes line
+//! Notes: what your server noticed about your tasks and projects while you
+//! can still act on it. The Projects door's Insights view lists them, a
+//! project's or task's preview shows the ones about it, and home's notes line
 //! shows them in turn.
 //!
 //! A note is worked out each time it is read, from the owner's tasks,
-//! threads and calendar, so it leaves on its own once its condition clears
+//! projects and calendar, so it leaves on its own once its condition clears
 //! or its moment passes. Its key names the condition, so "Not now"
 //! (`app_note_dismissals`) sets aside that condition only; a changed one is a
 //! new note. "Fewer like this" (`app_note_mutes`) stops a kind of note for the
-//! threads it names. What happened to a note is kept in `app_note_events` for
+//! projects it names. What happened to a note is kept in `app_note_events` for
 //! its page. Every rule here needs no model to find. The sentence is fixed
 //! wording for now. The owner reads them as "insights", so that is the word
 //! in every sentence they see.
@@ -19,10 +19,10 @@
 //!
 //! The rules:
 //!
-//! - Two calendar events in the coming week, filed in different threads,
+//! - Two calendar events in the coming week, filed in different projects,
 //!   overlap.
-//! - An open task in a thread is due within the next three days, from
-//!   tomorrow, and no calendar time is set aside for that thread before the
+//! - An open task in a project is due within the next three days, from
+//!   tomorrow, and no calendar time is set aside for that project before the
 //!   end of its day. On the day itself it is not raised: by then there is
 //!   little time left to set aside, and a note on the day reads as an alarm.
 
@@ -50,7 +50,7 @@ pub struct Note {
     pub kind: &'static str,
     /// The note, in one sentence.
     pub text: String,
-    /// The note in a few words, for a row in a list. The thread and the time
+    /// The note in a few words, for a row in a list. The project and the time
     /// sit beside it there, so the title leaves them out.
     pub title: String,
     /// What it is about, as routes (`/project/…`, `/task/…`); the first is
@@ -91,7 +91,7 @@ pub struct NoteDetail {
     pub raised_at: Option<DateTime<Utc>>,
     /// What happened to it, oldest first.
     pub history: Vec<NoteHistory>,
-    /// "Fewer like this" is on for its kind and threads.
+    /// "Fewer like this" is on for its kind and projects.
     pub is_muted: bool,
     /// The "Fewer like this" choice, in words.
     pub mute_label: String,
@@ -219,13 +219,13 @@ async fn every_note(pool: &PgPool, now: DateTime<Utc>) -> Result<Seen> {
     Ok(Seen { notes, dismissed: dismissed.into_iter().collect(), muted: muted.into_iter().collect(), tz, zone })
 }
 
-/// The kind of note and the threads it names, which "Fewer like this" keys
-/// on: a clash by its two threads in sorted order, a task with no time set
-/// aside by its thread.
+/// The kind of note and the projects it names, which "Fewer like this" keys
+/// on: a clash by its two projects in sorted order, a task with no time set
+/// aside by its project.
 fn mute_scope(note: &Note) -> (String, String) {
-    let mut threads: Vec<&str> = note.subjects.iter().filter_map(|s| s.strip_prefix("/project/")).collect();
-    threads.sort_unstable();
-    (note.kind.to_string(), threads.join(":"))
+    let mut projects: Vec<&str> = note.subjects.iter().filter_map(|s| s.strip_prefix("/project/")).collect();
+    projects.sort_unstable();
+    (note.kind.to_string(), projects.join(":"))
 }
 
 async fn find(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<(Note, Seen)> {
@@ -288,10 +288,10 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
                 "Don't raise clashes between {} and {}",
                 first.project_name, second.project_name
             ),
-            _ => "Don't raise clashes between these two threads".into(),
+            _ => "Don't raise clashes between these two projects".into(),
         };
         return Ok(NoteDetail {
-            why: "Two entries on your calendar overlap, and they belong to different threads.".into(),
+            why: "Two entries on your calendar overlap, and they belong to different projects.".into(),
             kind_label: "A calendar clash",
             found_by: "A rule that compares your calendar entries. The sentence is fixed wording.",
             note,
@@ -316,15 +316,15 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
     .bind(&task_id)
     .fetch_optional(pool)
     .await?;
-    let thread = task.as_ref().map_or("its thread".to_string(), |t| t.project_name.clone());
-    let why = format!("It is due soon, and nothing on your calendar is filed in {thread} between now and then.");
+    let project = task.as_ref().map_or("its project".to_string(), |t| t.project_name.clone());
+    let why = format!("It is due soon, and nothing on your calendar is filed in {project} between now and then.");
     let remedy = format!(
-        "Put time for {thread} on your calendar before then and file it in that thread, and this insight leaves."
+        "Put time for {project} on your calendar before then and file it in that project, and this insight leaves."
     );
     Ok(NoteDetail {
         why,
         kind_label: "No time set aside",
-        found_by: "A rule that compares a task's day with the calendar entries in its thread. The sentence is fixed wording.",
+        found_by: "A rule that compares a task's day with the calendar entries in its project. The sentence is fixed wording.",
         note,
         is_dismissed,
         events: Vec::new(),
@@ -334,7 +334,7 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
         raised_at,
         history,
         is_muted,
-        mute_label: format!("Don't raise these for {thread}"),
+        mute_label: format!("Don't raise these for {project}"),
         time_zone: seen.zone,
     })
 }
@@ -380,9 +380,9 @@ pub async fn restore(pool: &PgPool, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// "Fewer like this": stop raising this kind of note for the threads it
+/// "Fewer like this": stop raising this kind of note for the projects it
 /// names, or start again. The note itself has to still hold, since its
-/// threads come from it.
+/// projects come from it.
 pub async fn set_muted(pool: &PgPool, key: &str, muted: bool) -> Result<()> {
     set_muted_at(pool, key, muted, Utc::now()).await
 }
@@ -446,7 +446,7 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
         .into_iter()
         .map(|row| {
             // The event that starts first leads the sentence and lists the note.
-            let (a_thread, a_name, a_id, a_title, a_start, b_thread, b_name, b_id, b_title, b_start) =
+            let (a_project, a_name, a_id, a_title, a_start, b_project, b_name, b_id, b_title, b_start) =
                 if row.9 < row.4 { (row.5, row.6, row.7, row.8, row.9, row.0, row.1, row.2, row.3, row.4) } else { row };
             // The overlap begins when the later of the two starts.
             let start = a_start.max(b_start);
@@ -456,7 +456,7 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
                 kind: "clash",
                 text: format!("{a_title} for {a_name} and {b_title} for {b_name} overlap on {}.", at_label(start, tz)),
                 title: format!("{a_title} overlaps {b_title}"),
-                subjects: vec![format!("/project/{a_thread}"), format!("/project/{b_thread}")],
+                subjects: vec![format!("/project/{a_project}"), format!("/project/{b_project}")],
                 about: a_name,
                 when: at_label(start, tz),
                 action: "See the day".into(),
@@ -524,7 +524,7 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().to_utc()
     }
 
-    async fn event(pool: &PgPool, id: &str, title: &str, start: &str, end: &str, thread: &str) {
+    async fn event(pool: &PgPool, id: &str, title: &str, start: &str, end: &str, project: &str) {
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider)
              VALUES ($1, $2, $3, $4, 'stream_' || $1, 'google_calendar', 'google')",
@@ -537,14 +537,14 @@ mod tests {
         .await
         .unwrap();
         sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ($1, '/record/calendar_event/' || $2)")
-            .bind(thread)
+            .bind(project)
             .bind(id)
             .execute(pool)
             .await
             .unwrap();
     }
 
-    /// Overlapping events in two threads make one note about both, a task
+    /// Overlapping events in two projects make one note about both, a task
     /// due soon with nothing set aside makes another, and "Not now" sets a
     /// note aside until its condition changes.
     #[sqlx::test(migrations = "./migrations")]
@@ -561,9 +561,9 @@ mod tests {
         event(&pool, "ev_call", "Call with the agent", "2030-01-12T12:00:00Z", "2030-01-12T12:30:00Z", "nb_trip").await;
         event(&pool, "ev_later", "Pack", "2030-01-12T15:00:00Z", "2030-01-12T16:00:00Z", "nb_trip").await;
 
-        let task = |title: &str, thread: &str, due: &str| crate::api::tasks::NewTask {
+        let task = |title: &str, project: &str, due: &str| crate::api::tasks::NewTask {
             title: title.into(),
-            project_id: Some(thread.into()),
+            project_id: Some(project.into()),
             due_on: Some(due.parse().unwrap()),
             ..Default::default()
         };
@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(clash.subjects, ["/project/nb_hall", "/project/nb_trip"]);
         assert_eq!(clash.action_route, "/day/day_2030-01-12");
         assert!(clash.text.contains("Second coat") && clash.text.contains("Call with the agent"), "{}", clash.text);
-        assert!(!clash.title.contains(" for "), "the title leaves the threads to the row: {}", clash.title);
+        assert!(!clash.title.contains(" for "), "the title leaves the projects to the row: {}", clash.title);
 
         // Receipts are due tomorrow with nothing set aside for Tax paperwork.
         // Buy tape has the second coat set aside before its day, the ferry is
@@ -610,7 +610,7 @@ mod tests {
         assert!(notes_at(&pool, now).await.unwrap().iter().any(|n| n.kind == "clash"));
         assert!(set_aside_at(&pool, now).await.unwrap().is_empty());
 
-        // Its page has both events, in order, with their threads, and still
+        // Its page has both events, in order, with their projects, and still
         // opens once it is set aside.
         dismiss(&pool, &clash.key).await.unwrap();
         let detail = note_at(&pool, &clash.key, now).await.unwrap();
@@ -631,7 +631,7 @@ mod tests {
         assert!(detail.remedy.starts_with("If Call with the agent started on Saturday at 1:00 PM, when Second coat ends"), "{}", detail.remedy);
         assert_eq!(detail.mute_label, "Don't raise clashes between Repaint the hallway and Plan the trip");
 
-        // "Fewer like this" hides clashes between these two threads; the page
+        // "Fewer like this" hides clashes between these two projects; the page
         // still opens and can turn it off.
         set_muted_at(&pool, &clash.key, true, now).await.unwrap();
         assert!(notes_at(&pool, now).await.unwrap().iter().all(|n| n.kind != "clash"));

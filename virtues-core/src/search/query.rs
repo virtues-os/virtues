@@ -118,14 +118,14 @@ pub struct SearchFilters {
     pub nb_records: Vec<String>,
     pub nb_entities: Vec<String>,
     pub scope_mode: ScopeMode,
-    /// The additive boost for the thread's members under `Weighted`. `None`
-    /// is [`PROJECT_BOOST`]; `prepare_filters` sets it from the thread's
+    /// The additive boost for the project's members under `Weighted`. `None`
+    /// is [`PROJECT_BOOST`]; `prepare_filters` sets it from the project's
     /// `answers_from`.
     pub project_boost: Option<f64>,
 }
 
-/// How far a thread's chats reach, from `app_projects.answers_from` (0 to 1):
-/// near 0 only the thread's items (`Exclusive`), near 1 everything with no
+/// How far a project's chats reach, from `app_projects.answers_from` (0 to 1):
+/// near 0 only the project's items (`Exclusive`), near 1 everything with no
 /// boost, and between them the boost runs from twice [`PROJECT_BOOST`] down to
 /// none, with 0.5, the default, at exactly [`PROJECT_BOOST`].
 fn reach(answers_from: f32, asked: ScopeMode) -> (ScopeMode, f64) {
@@ -295,7 +295,7 @@ impl SemanticSearchEngine {
             Some(nb) => self.resolve_project_scope(nb).await?,
             None => (Vec::new(), Vec::new()),
         };
-        // The thread's own setting decides how far its chats reach. A thread
+        // The project's own setting decides how far its chats reach. A project
         // that is gone reads as the default.
         let (scope_mode, boost) = match &opts.project_id {
             Some(nb) => {
@@ -304,8 +304,8 @@ impl SemanticSearchEngine {
                         .bind(nb)
                         .fetch_optional(self.pool.as_ref())
                         .await
-                        .map_err(|e| anyhow::anyhow!("Failed to read the thread's reach: {e}"))?;
-                // absent-ok: a thread that is gone reads as the default reach; the query's own error is `?` above.
+                        .map_err(|e| anyhow::anyhow!("Failed to read the project's reach: {e}"))?;
+                // absent-ok: a project that is gone reads as the default reach; the query's own error is `?` above.
                 reach(answers_from.unwrap_or(0.5), opts.scope_mode)
             }
             None => (opts.scope_mode, PROJECT_BOOST),
@@ -659,8 +659,8 @@ impl SemanticSearchEngine {
             // hand-rolled copy of it. (No "thing" arm — wiki_things was
             // dropped by migration 0071 and its stored urls swept.)
             if url.starts_with("https://") || url.starts_with("http://") {
-                // A link is saved as a bookmark when it joins a thread
-                // (`threads::add_thread_item`), and the bookmark is indexed.
+                // A link is saved as a bookmark when it joins a project
+                // (`projects::add_project_item`), and the bookmark is indexed.
                 links.push(url);
                 continue;
             }
@@ -750,7 +750,7 @@ impl SemanticSearchEngine {
 
 #[cfg(test)]
 mod tests {
-    /// The slider's ends and middle: only the thread at the left, today's
+    /// The slider's ends and middle: only the project at the left, today's
     /// boost in the middle, no boost at the right.
     #[test]
     fn reach_follows_the_slider() {
