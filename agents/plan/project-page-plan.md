@@ -68,16 +68,18 @@ Delete this page when the work ships.
 - **The list has no section headers, rules or group labels, and the
   description has no "Written by Virtues".** He removed each of these on
   the board by hand.
+- **"All" shows the tasks and what the person made, then the latest few
+  records Smart folder gathered.** The rest are under the Records pill. He
+  chose "Latest few in All".
 
 ### The designer's choices, not confirmed
 
 - An Ask button in the page bar takes the place of the ask box.
 - Insights are a sentence in EB Garamond with a small source line, two at
   most in the rail.
-- "All" lists open tasks, then what the person made, then what Smart folder
-  added, each added row marked with a star. A suggested task is a row with
-  Add and Not now. There is no "Show all": the list is the main column and
-  scrolls.
+- Each row Smart folder added is marked with a star. A suggested task is a
+  row with Add and Not now. There is no "Show all": the list is the main
+  column and scrolls.
 - A kind pill hides when there is nothing of that kind.
 - A task Virtues checked off shows the star and Undo, and its source is in
   the hover.
@@ -194,8 +196,8 @@ Delete this page when the work ships.
    [threads-plan.md](threads-plan.md#the-model-from-2026-12-01): no state
    or status but an Archive action, both switches off until a goal and on
    with one, tracking turning Smart folder on, no "add this record?"
-   suggestion, and the description your server writes each night. The
-   screens below read all of it.
+   suggestion, the description your server drafts once, and Smart folder's
+   first sync with its two choices. The screens below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel.
 3. **The New project dialog,** which reuses the page's fields and the
@@ -205,17 +207,38 @@ Delete this page when the work ships.
 
 ## Open
 
-- Whose words win when your server rewrites a description the person
-  edited, how broad a description can be before your server shows it again
-  before adding, and what the old archive suggestion becomes. They are
-  items 15 and 16 in
-  [threads-plan.md](threads-plan.md#open-after-2026-12-01) and item 2 in
-  [project-shaping-plan.md](project-shaping-plan.md#open).
-- Whether "All" includes the records Smart folder gathered, or keeps them
-  under the Records pill with only the latest few in "All".
 - The copy marked as the designer's choice above.
+- The ontology's Description row and its statement 7 still say your server
+  updates the description each night. Fix them once the server-model work
+  in `ontology.md` is committed, so two writers are not in that file.
+
+Settled on 2026-12-02, in the owner's answers:
+
+- Your server never suggests archiving a project ("Drop it").
+- "All" keeps only the latest few gathered records ("Latest few in All").
+- **The description is written once, then it is the person's.** He was
+  unsure about a nightly rewrite ("im not 100% sure on the model writing
+  the projects desc overnight tbh") and asked whether it was a status, a
+  description, a memory like memory.md, or only Smart folder's input. He
+  chose "Written once, then yours": your server drafts it when the project
+  is made or Smart folder turns on, never rewrites it after that, and
+  suggests an update in the Inbox when the goal or the main link changes.
+  Smart folder and chats in the project read it. A memory of the project
+  is a separate idea and not decided.
+- **Smart folder's first sync asks how far back and how close.** He asked
+  for a sync people can shape ("maybe a user wants a ton of records, maybe
+  only a few, maybe just in last x months, maybe throughout all time") and
+  chose "How far back and how close": from today, the last 3 months, the
+  last year or all time, and only close matches or anything related. Your
+  server proposes both from the goal and from when matching records start,
+  and the sample changes as either does.
+- **The check says roughly how many records would come in,** in one line
+  such as "About 140 records, from October on". He chose "Yes, roughly".
+  The number appears only in that check.
 
 ## Not drawn
 
 Dark, the phone, a project with hundreds of records, the full rail opened
-from the narrow strip, an insight's own page, and archiving a project.
+from the narrow strip, an insight's own page, archiving a project, and the
+first sync's two choices and size line, which the Smart folder board and
+the dialog do not show yet.
