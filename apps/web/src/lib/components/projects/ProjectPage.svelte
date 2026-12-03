@@ -108,6 +108,12 @@
 		if (projectId) load();
 	});
 
+	// Opening the page is the look that clears the project's sidebar dot. A
+	// tab restored behind others has not been looked at.
+	$effect(() => {
+		if (projectId && active && !embedded) void projectStore.markSeen(projectId);
+	});
+
 	const archived = $derived(!!detail?.archived_at);
 
 	// Notes about the project. The task list loads and refreshes its own tasks.

@@ -19,6 +19,7 @@ import {
 	deleteProject,
 	archiveProject,
 	unarchiveProject,
+	markProjectSeen,
 	addProjectItem,
 	removeProjectItem,
 	reorderProjectItems,
@@ -110,6 +111,22 @@ export class ProjectStore {
 		} catch (e) {
 			this.all = before;
 			throw e;
+		}
+	}
+
+	/**
+	 * You opened the project's page: its sidebar dot goes at once, and your
+	 * server records the look. A server below API 17 has no route, and then
+	 * there is no dot to clear either.
+	 */
+	async markSeen(id: string): Promise<void> {
+		if (this.all.some((p) => p.id === id && p.has_unseen)) {
+			this.all = this.all.map((p) => (p.id === id ? { ...p, has_unseen: false } : p));
+		}
+		try {
+			await markProjectSeen(id);
+		} catch (e) {
+			console.warn('[ProjectStore] could not record the look:', e);
 		}
 	}
 

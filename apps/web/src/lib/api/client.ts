@@ -1295,6 +1295,26 @@ export function getWaiting(): Promise<Waiting[]> {
 	return apiGet<Waiting[]>('/inbox/waiting');
 }
 
+/** Your server's Inbox items that were showing at your last look. */
+export interface InboxSeen {
+	keys: string[];
+	seen_at: string;
+}
+
+/**
+ * GET /api/inbox/seen — your last look at the Inbox, null if you have not
+ * opened it since your server began keeping it. A server below API 17 has
+ * no route and answers 404.
+ */
+export function getInboxSeen(): Promise<InboxSeen | null> {
+	return apiGet<InboxSeen | null>('/inbox/seen');
+}
+
+/** PUT /api/inbox/seen — you opened the Inbox, and these keys showed. */
+export function putInboxSeen(keys: string[]): Promise<void> {
+	return apiSend<void>('PUT', '/inbox/seen', { keys });
+}
+
 /** Done: you answered it somewhere your server cannot see. */
 export function markWaitingDone(key: string): Promise<void> {
 	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/done`);
@@ -2324,6 +2344,8 @@ export interface ProjectSummary extends Project {
 	chat_count: number;
 	/** Every subject linked, as ref urls in the order added. Absent from a server below API 14. */
 	link_urls?: string[];
+	/** Tracking is on and your server filed something in after you last opened the page. Absent below API 17. */
+	has_unseen?: boolean;
 }
 
 /** A subject whose whole name a new project's name matches. */
@@ -2462,6 +2484,11 @@ export async function reorderProjects(ids: string[]): Promise<void> {
  */
 export function archiveProject(id: string): Promise<void> {
 	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/archive`);
+}
+
+/** POST /api/projects/:id/seen — you opened the project's page. Below API 17 the route is missing. */
+export function markProjectSeen(id: string): Promise<void> {
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/seen`);
 }
 
 /** POST /api/projects/:id/unarchive — unarchive it. */

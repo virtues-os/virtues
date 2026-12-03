@@ -155,6 +155,10 @@ pub struct ProjectSummary {
     pub is_tracking: bool,
     #[serde(default)]
     pub is_adding_automatic: bool,
+    /// Tracking is on and your server filed something into the project
+    /// after you last opened its page: the sidebar's dot.
+    #[serde(default)]
+    pub has_unseen: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -473,7 +477,15 @@ pub async fn list_projects(
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE project_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
-            s.is_adding_automatic, s.created_at, s.updated_at
+            s.is_adding_automatic,
+            (s.is_tracking AND EXISTS (
+                SELECT 1 FROM app_project_items i
+                 WHERE i.project_id = s.id AND i.added_by <> 'user'
+                   AND i.added_at > COALESCE(
+                       (SELECT ps.seen_at FROM app_project_seen ps WHERE ps.project_id = s.id),
+                       s.created_at)
+            )) AS has_unseen,
+            s.created_at, s.updated_at
         FROM app_projects s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
@@ -719,6 +731,21 @@ pub async fn archive_project(pool: &PgPool, id: &str) -> Result<()> {
     .await
     .map_err(|e| Error::Database(format!("Failed to archive project {id}: {e}")))?;
     hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
+}
+
+/// You opened the project's page: what your server filed into it so far is
+/// seen, and its sidebar dot clears.
+pub async fn mark_project_seen(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_project_seen (project_id, seen_at) \
+         SELECT id, now() FROM app_projects WHERE id = $1 AND deleted_at IS NULL \
+         ON CONFLICT (project_id) DO UPDATE SET seen_at = now()",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to mark project {id} seen: {e}")))?;
+    Ok(())
 }
 
 /// Unarchive a project: it is back in the working lists, with its switches as
@@ -1557,6 +1584,63 @@ mod tests {
 
     fn named(name: &str) -> CreateProjectRequest {
         CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
+    }
+
+    async fn unseen(pool: &PgPool, id: &str) -> bool {
+        let list = list_projects(pool, false, None).await.expect("list");
+        list.projects.into_iter().find(|p| p.id == id).expect("listed").has_unseen
+    }
+
+    async fn filed_by_server(pool: &PgPool, project: &str, url: &str) {
+        sqlx::query(
+            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
+             VALUES ($1, $2, 0, 'library', 'model', now() - interval '1 minute')",
+        )
+        .bind(project)
+        .bind(url)
+        .execute(pool)
+        .await
+        .expect("file");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_tracked_project_shows_unseen_until_its_page_is_opened(pool: PgPool) {
+        let tracked = create_project(&pool, named("Half marathon")).await.expect("create");
+        // Made an hour ago, so what is filed a minute ago comes after it.
+        sqlx::query(
+            "UPDATE app_projects SET goal = 'Run 21 km', is_adding_automatic = true, is_tracking = true, \
+             created_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(&tracked.id)
+            .execute(&pool)
+            .await
+            .expect("track");
+        let plain = create_project(&pool, named("Garden plan")).await.expect("create plain");
+        sqlx::query("UPDATE app_projects SET created_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(&plain.id)
+            .execute(&pool)
+            .await
+            .expect("age plain");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        filed_by_server(&pool, &tracked.id, "/conversation/conv_run").await;
+        filed_by_server(&pool, &plain.id, "/conversation/conv_soil").await;
+        assert!(unseen(&pool, &tracked.id).await, "your server filed into a tracked project");
+        assert!(!unseen(&pool, &plain.id).await, "a project without tracking never shows one");
+
+        mark_project_seen(&pool, &tracked.id).await.expect("seen");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        // What you file yourself is not news.
+        sqlx::query(
+            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
+             VALUES ($1, '/page/page_plan', 0, 'library', 'user', now())",
+        )
+        .bind(&tracked.id)
+        .execute(&pool)
+        .await
+        .expect("add yours");
+        assert!(!unseen(&pool, &tracked.id).await);
     }
 
     #[sqlx::test(migrations = "./migrations")]

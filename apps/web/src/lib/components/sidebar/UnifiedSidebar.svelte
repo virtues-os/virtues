@@ -838,7 +838,7 @@
 		pointer-events: none;
 	}
 
-	/* In the rail a project is its tile: what is in it stays out of the way. */
+	/* In the rail a project is its glyph: what is in it stays out of the way. */
 	.railed :global(:is(.project-kids, .project-chev)) {
 		display: none;
 	}

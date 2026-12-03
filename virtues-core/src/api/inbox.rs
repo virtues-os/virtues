@@ -571,6 +571,44 @@ pub async fn later_at(pool: &PgPool, key: &str, remind_at: DateTime<Utc>, now: D
     Ok(())
 }
 
+/// The Inbox items of your server's that were showing at your last look.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InboxSeen {
+    pub keys: Vec<String>,
+    pub seen_at: DateTime<Utc>,
+}
+
+/// Your last look at the Inbox, or None if you have not opened it since
+/// your server began keeping it.
+pub async fn seen(pool: &PgPool) -> Result<Option<InboxSeen>> {
+    let row: Option<(Vec<String>, DateTime<Utc>)> =
+        sqlx::query_as("SELECT keys, seen_at FROM app_inbox_seen").fetch_optional(pool).await?;
+    Ok(row.map(|(keys, seen_at)| InboxSeen { keys, seen_at }))
+}
+
+/// The most keys one look records. The Inbox shows far fewer.
+const SEEN_KEYS_MAX: usize = 2000;
+
+/// You opened the Inbox: what is showing now is what you have seen. The
+/// set replaces the last one, so an item that left and comes back later
+/// reads as new.
+pub async fn mark_seen(pool: &PgPool, keys: &[String]) -> Result<()> {
+    if keys.len() > SEEN_KEYS_MAX {
+        return Err(Error::InvalidInput(format!("At most {SEEN_KEYS_MAX} keys at once")));
+    }
+    let mut keys: Vec<&str> = keys.iter().map(|k| k.trim()).filter(|k| !k.is_empty()).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    sqlx::query(
+        "INSERT INTO app_inbox_seen (id, keys, seen_at) VALUES (true, $1, now())
+         ON CONFLICT (id) DO UPDATE SET keys = $1, seen_at = now()",
+    )
+    .bind(&keys)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Undo Done or Later: the item is back if it still waits on you.
 pub async fn unmark(pool: &PgPool, key: &str) -> Result<()> {
     check_key(key)?;
@@ -644,6 +682,19 @@ mod tests {
         message(&pool, "m14", "c_run", true, "Sunday at 8 works", "2030-01-09T08:00:00Z", false).await;
         let keys: Vec<String> = waiting_at(&pool, now).await.unwrap().into_iter().map(|w| w.key).collect();
         assert_eq!(keys, vec!["message:c_lease:m6"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_look_at_the_inbox_replaces_the_keys_seen(pool: PgPool) {
+        assert_eq!(seen(&pool).await.unwrap(), None, "never opened");
+        mark_seen(&pool, &["who:b".into(), "note:a".into(), " ".into(), "note:a".into()]).await.unwrap();
+        assert_eq!(seen(&pool).await.unwrap().unwrap().keys, vec!["note:a".to_string(), "who:b".to_string()]);
+        mark_seen(&pool, &["who:c".into()]).await.unwrap();
+        assert_eq!(seen(&pool).await.unwrap().unwrap().keys, vec!["who:c".to_string()]);
+        mark_seen(&pool, &[]).await.unwrap();
+        assert_eq!(seen(&pool).await.unwrap().unwrap().keys, Vec::<String>::new(), "opened while empty is still a look");
+        let too_many: Vec<String> = (0..=SEEN_KEYS_MAX).map(|i| format!("note:{i}")).collect();
+        assert!(mark_seen(&pool, &too_many).await.is_err());
     }
 
     #[sqlx::test(migrations = "./migrations")]

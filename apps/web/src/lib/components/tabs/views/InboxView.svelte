@@ -32,6 +32,7 @@
 	 * ProjectsView draw this view with their `home`.
 	 */
 	import { onMount, untrack } from 'svelte';
+	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
 	import type { Note, ProjectSummary, Task } from '$lib/api/client';
@@ -272,6 +273,14 @@
 	const waits = $derived(at === 'inbox' ? waitingStore.items.map((w) => waitingItem(w, new Set(activeProjects.map((p) => p.id)))) : []);
 	/** The rows that are not in `items`, which only the List draws. */
 	const listOnly = $derived([...asks, ...suggests, ...changes, ...waits]);
+	// Looking at the Inbox is what clears its sidebar dot: what shows while it
+	// is in front is seen, including what arrives while you read.
+	$effect(() => {
+		if (at !== 'inbox' || !active) return;
+		void inboxDot.keys;
+		void inboxDot.markSeen();
+	});
+
 	/** Every part of the list has arrived once, so its rows do not move down as you start to read. */
 	const listReady = $derived(
 		tasksStore.loaded && questionsStore.loaded && projectSuggestionsStore.loaded && suggestionsStore.loaded && attention.loaded && (at !== 'inbox' || waitingStore.loaded),

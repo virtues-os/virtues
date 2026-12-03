@@ -56,6 +56,7 @@
 	import { deleteChat, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
+	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
@@ -733,7 +734,10 @@
 	// the doors name themselves in a tooltip, and a
 	// row's hover controls stay hidden: they would float over the glyph.
 	const railed = $derived(sidebarState.collapsed);
-	onMount(() => void sidebarDoors.load());
+	onMount(() => {
+		void sidebarDoors.load();
+		inboxDot.start();
+	});
 	// A door being dragged, and the gap it would land in among the doors.
 	let draggingDoorId = $state<DoorId | null>(null);
 	let doorGap = $state<number | null>(null);
@@ -1097,6 +1101,9 @@
 		>
 			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
+			{#if door.id === 'threads' && inboxDot.shown}
+				{@render newDot()}
+			{/if}
 			{#if act.key}
 				<span class="door-key" aria-hidden="true">{shortcuts.format(act.key)}</span>
 			{/if}
@@ -1266,6 +1273,13 @@
 	{/if}
 {/snippet}
 
+<!-- Your server put something new in the Inbox, or filed something into a
+     tracked project, since you last opened it. One mark, no number: it
+     says there is news, never how much. -->
+{#snippet newDot()}
+	<span class="row-unread new-dot" role="img" aria-label="Something new"></span>
+{/snippet}
+
 <!-- A reply landed while the chat was off screen. It sits where the row's
      controls appear, and gives way to them on hover. -->
 {#snippet unreadDot(chatId: string | null)}
@@ -1394,6 +1408,9 @@
 						{:else}
 							{@render rowTitle(`/project/${t.id}`, t.name, false)}
 						{/if}
+						{#if t.has_unseen}
+							{@render newDot()}
+						{/if}
 						<span class="row-actions">
 							<button
 								type="button"
@@ -1408,7 +1425,7 @@
 					<!-- A project opens and shuts as a group does (.fold). A shut
 					     project's rows are out of reach, and only the open project
 					     and the one folding shut have rows at all. -->
-					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(PROJECT_CHILDREN + 1)}>
+					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(PROJECT_CHILDREN)}>
 						<div class="sidebar-expandable-inner">
 					{#if open || closingProjectId === t.id}
 						{@const kids = projectChildren(t.id)}
@@ -1447,10 +1464,9 @@
 									<span class="panel-row-text" data-tip-text>{kid.title}</span>
 								</div>
 							{/each}
+							<!-- The project's own row opens its page, which lists the rest. -->
 							{#if kids.length === 0}
 								<div class="panel-row panel-empty project-kid">Nothing in it yet</div>
-							{:else if kids.length > PROJECT_CHILDREN}
-								<button type="button" class="panel-row panel-more project-kid" onclick={() => openProject(t)}>See all</button>
 							{/if}
 						</div>
 					{/if}
@@ -2208,6 +2224,25 @@
 		opacity: 0;
 	}
 
+	/* At a row's end, where a chat's unread dot sits. */
+	.new-dot {
+		margin-left: auto;
+	}
+
+	/* In the rail a row is its glyph alone, so the dot sits on the glyph's
+	   upper right, inside the row. It stays when the rail hides the rows'
+	   other marks (UnifiedSidebar), since the closed sidebar is where news
+	   would otherwise go unseen. */
+	:global(.sidebar-column.railed) .new-dot {
+		opacity: 1;
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		width: 6px;
+		height: 6px;
+		margin: 0;
+	}
+
 	/* The controls appear where the pointer is and nowhere else. They float
 	   over the end of the row, and the title fades out under them, so the
 	   title never moves: reflowing it to make room shortened it and jumped its
@@ -2274,10 +2309,6 @@
 
 	.row-action.on {
 		color: var(--color-foreground);
-	}
-
-	.panel-more {
-		color: var(--color-foreground-muted);
 	}
 
 	.panel-empty {

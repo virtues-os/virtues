@@ -102,6 +102,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/rules", get(inbox_rules_handler).post(add_inbox_rule_handler))
         .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route("/api/inbox/notices", get(inbox_notices_handler))
+        .route("/api/inbox/seen", get(inbox_seen_handler).put(mark_inbox_seen_handler))
         .route(
             "/api/projects/:id",
             get(get_project_handler)
@@ -110,6 +111,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/projects/:id/archive", post(archive_project_handler))
         .route("/api/projects/:id/unarchive", post(unarchive_project_handler))
+        .route("/api/projects/:id/seen", post(mark_project_seen_handler))
         .route(
             "/api/projects/:id/items",
             post(add_project_item_handler).delete(remove_project_item_handler),
@@ -392,6 +394,11 @@ pub async fn archive_project_handler(State(state): State<AppState>, Path(id): Pa
     }
 }
 
+/// POST /api/projects/:id/seen - You opened the project's page; its sidebar dot clears
+pub async fn mark_project_seen_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::projects::mark_project_seen(state.db.pool(), &id).await)
+}
+
 /// POST /api/projects/:id/unarchive
 pub async fn unarchive_project_handler(
     State(state): State<AppState>,
@@ -559,6 +566,21 @@ pub async fn inbox_later_handler(
     Json(body): Json<InboxLaterBody>,
 ) -> Response {
     api_response(crate::api::inbox::later(state.db.pool(), &key, body.remind_at).await)
+}
+
+/// GET /api/inbox/seen - Your server's Inbox items seen at the last look, or null
+pub async fn inbox_seen_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::seen(state.db.pool()).await)
+}
+
+#[derive(serde::Deserialize)]
+pub struct InboxSeenBody {
+    pub keys: Vec<String>,
+}
+
+/// PUT /api/inbox/seen - You opened the Inbox: these keys are what showed
+pub async fn mark_inbox_seen_handler(State(state): State<AppState>, Json(body): Json<InboxSeenBody>) -> Response {
+    api_response(crate::api::inbox::mark_seen(state.db.pool(), &body.keys).await)
 }
 
 /// DELETE /api/inbox/waiting/:key/mark - Undo Done or Later
