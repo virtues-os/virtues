@@ -5,8 +5,9 @@
 	 * on the left in muted text.
 	 *
 	 * - **Goal** is the goal in your words, and after them the end
-	 *   date (a day, week, month or season, `$lib/projects/target`), there as
-	 *   a quiet "End date" before it is set. A date past is a plain date.
+	 *   date (a day, week, month or season, `$lib/projects/target`) as a
+	 *   pill. Once there is a goal and no date, the pill is an outlined
+	 *   "End date". A date past is a plain date.
 	 * - **Description** shows on one line and opens in full on a click, where
 	 *   it is edited. Smart folder and chats in the project read it.
 	 * - **Links** are the people, places, organizations and objects its items
@@ -506,15 +507,18 @@
 			{:else}
 				<p class="field">{project.goal ?? ''}</p>
 			{/if}
-			{#if target || canTarget}
-				<Popover bind:open={targetOpen} placement="bottom-end" offset={4}>
+			<!-- An end date is offered once there is a goal for it to end. -->
+			{#if target || (canTarget && goalDraft.trim())}
+				<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
 					{#snippet trigger({ toggle }: { toggle: () => void })}
 						{#if target && canTarget}
 							<button type="button" class="date" aria-haspopup="dialog" aria-expanded={targetOpen} aria-label={`End date: ${targetText}. Press to change`} onclick={toggle}>{targetText}</button>
 						{:else if target}
 							<span class="date">{targetText}</span>
 						{:else}
-							<button type="button" class="date empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}>End date</button>
+							<button type="button" class="date empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}
+								><Icon icon="mynaui:plus" width="12" />End date</button
+							>
 						{/if}
 					{/snippet}
 					{#snippet children({ close }: { close: () => void })}
@@ -592,7 +596,7 @@
 				<button type="button" class="link" onclick={() => (allLinks = true)}>and {ordered.length - shownLinks.length} more</button>
 			{/if}
 			{#if canLink}
-				<button type="button" class="add-link" aria-label="Add a link" data-tip="Add who or what it's about" onclick={(e) => onAddLink?.(e)}>
+				<button type="button" class="add-link" aria-label="Add a link: a person, place, organization or object" onclick={(e) => onAddLink?.(e)}>
 					<Icon icon="mynaui:plus" width="12" />
 				</button>
 			{/if}
@@ -803,29 +807,40 @@
 		display: inline-flex;
 		flex: none;
 	}
-	/* The end date, quiet at the end of the goal's row. */
+	/* The end date: a pill after the goal's words, as a link is a pill, so
+	   it reads as a thing to press and not as more of the goal. Before it is
+	   set it is the outline with a plus, as Add a link is. */
 	.date {
-		height: 32px;
-		padding: 0 4px;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 24px;
+		margin-top: 4px;
+		padding: 0 12px;
 		border: 0;
-		background: transparent;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
 		font: inherit;
 		font-size: var(--text-small);
 		white-space: nowrap;
 		color: var(--color-foreground-muted);
 		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 	span.date {
-		display: inline-flex;
-		align-items: center;
 		cursor: default;
 	}
 	.date.empty {
-		color: var(--color-foreground-subtle);
+		padding-left: 8px;
+		background: transparent;
+		outline: 1px solid var(--color-border);
+		outline-offset: -1px;
 	}
-	.date:hover,
+	button.date:hover,
 	.date[aria-expanded='true'] {
+		background: var(--hover-bg);
 		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
 	}
 	.links {
 		display: flex;
@@ -972,7 +987,8 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.tile,
-		.link {
+		.link,
+		.date {
 			transition: none;
 		}
 	}

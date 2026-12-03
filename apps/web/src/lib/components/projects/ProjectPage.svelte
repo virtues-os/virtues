@@ -243,7 +243,11 @@
 	let pickerLinks = $state(false);
 	function openPicker(e: MouseEvent, linksOnly = false) {
 		pickerLinks = linksOnly;
-		pickerPos = { x: e.clientX, y: e.clientY };
+		// Add a link opens its picker under the button, so it covers neither
+		// the button nor the row. The Add menu's row has closed by then, so
+		// that picker opens where you pressed.
+		const box = linksOnly ? (e.currentTarget as HTMLElement | null)?.getBoundingClientRect() : null;
+		pickerPos = box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY };
 	}
 	const LINKABLE = /^\/(person|place|org|object)\//;
 	async function addMember(entity: { url: string }) {

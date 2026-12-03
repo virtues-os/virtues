@@ -475,9 +475,13 @@
 		{/if}
 		<span class="spacer"></span>
 		<span class="meta">
-		{#each (t.also_about ?? []).slice(0, 3) as link (link.kind + link.id)}
-			<span class="also" title={subjectName(link)}><Icon icon={subjectIcon(link.kind)} width="14" /></span>
-		{/each}
+		<!-- A project's page lists what is in it, so a task there says only where
+		     else it lives, in words; its other ties are on its own page. -->
+		{#if !serif}
+			{#each (t.also_about ?? []).slice(0, 3) as link (link.kind + link.id)}
+				<span class="also" title={subjectName(link)}><Icon icon={subjectIcon(link.kind)} width="14" /></span>
+			{/each}
+		{/if}
 		{#if home}
 			<button
 				type="button"
@@ -486,7 +490,9 @@
 				onclick={(e) => openHome(home.url, home.name, e)}
 				ondblclick={(e) => e.stopPropagation()}
 			>
-				{#if home.project}
+				{#if serif}
+					<!-- Named in words alone, as All tasks names a project. -->
+				{:else if home.project}
 					<ProjectGlyph project={home.project} size={14} tinted />
 				{:else}
 					<Icon icon={home.icon} width="14" />
@@ -715,7 +721,13 @@
 		line-height: 24px;
 	}
 	.task-list.serif .due {
+		width: auto;
+		min-width: 52px;
 		font-size: var(--text-small);
+	}
+	.task-list.serif .home-name {
+		font-family: var(--font-sans);
+		font-size: var(--text-caption);
 	}
 	.suggested {
 		display: inline-flex;

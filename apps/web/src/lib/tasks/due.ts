@@ -214,14 +214,15 @@ export function taskWhen(t: { due_on: string | null; planned_at?: string | null 
 /**
  * How a day reads on a row: "Today", "Tomorrow", a weekday inside the
  * coming week, else a short date (a day gone by included), with the time
- * of `at` when one is given. `short` leaves the weekday off that date
- * ("Nov 17"), for a list whose other rows are dated that way.
+ * of `at` when one is given. `short` leaves the weekday and the time off
+ * that date ("Nov 17"), for a list whose other rows are dated that way.
  */
 export function dueLabel(due_on: string, at: string | null, now: Date = new Date(), short = false): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 	const day = fromIsoDay(due_on);
 	const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
 	let label: string;
+	const far = diff < 0 || diff >= 7;
 	// A day gone by reads as its date, never as a count of days since: a
 	// count reads as an alarm, and someone in recovery reads these pages too.
 	if (diff === 0) label = 'Today';
@@ -234,7 +235,7 @@ export function dueLabel(due_on: string, at: string | null, now: Date = new Date
 			day: 'numeric',
 			year: day.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
 		});
-	if (at) {
+	if (at && !(short && far)) {
 		label += ` ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
 	}
 	return label;
