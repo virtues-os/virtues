@@ -4,8 +4,8 @@
 	 * (stores/glass), the background behind pages (stores/pageBackground),
 	 * heading font, body font and text size, which are the page display settings a
 	 * page's Aa menu also sets (stores/pageDisplay), Reduce motion
-	 * (stores/motion), and the chat essay layout (stores/chatEssay). A sample
-	 * under the three type settings shows them as a page will. All six
+	 * (stores/motion). A sample under the three type settings shows them as a
+	 * page will. All of these
 	 * are kept in this browser, so a phone and a Mac can differ; the theme
 	 * and accent above are saved to your profile and follow you.
 	 */
@@ -17,7 +17,6 @@
 	import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
 	import { pageBackground } from '$lib/stores/pageBackground.svelte';
 	import Slider from './Slider.svelte';
-	import { chatEssay } from '$lib/stores/chatEssay.svelte';
 	import { titleOf, findSetting } from '$lib/settings';
 
 	let { assistantName }: { assistantName: string } = $props();
@@ -94,10 +93,6 @@
 		<h3>A heading on a page</h3>
 		<p>This is the text of a page, a chat reply or a wiki article, in the fonts and the size you chose above.</p>
 	</div>
-
-	<SettingRow id="chat-essay" label="Essay layout for chats" help="Replies are set in the serif under the chat's name, with charts and tables framed. You can also switch it from a chat's menu.">
-		<Switch checked={chatEssay.on} label="Essay layout for chats" onchange={(on) => chatEssay.set(on)} />
-	</SettingRow>
 
 	<SettingRow id="reduce-motion" label={title('reduce-motion')} help={motionHelp}>
 		<Switch
