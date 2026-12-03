@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/ridges.js in the design folder).
+// Ported from the dot labs chart kit (charts/ridges.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -21,6 +21,9 @@
      change once the rows have landed.
    - Rest on a ridge, or tab to the chart and use the arrow keys, to lift it out and read its date, the step and its
      value. Up and down move between rows and left and right move along one. The rows in front of it fade.
+   - Words: a step since the row began reads "+45 min" or "+1 h 30 min", on the axis and in the readout. A value in
+     hours, minutes, dollars or bpm, by the value column's name or the call's unit, reads in that unit ("6 h 55 min",
+     "$45.20", "54 bpm"); any other value is a plain number. The axis's labels are in the 11px label sans.
    - One accent: every ridge is the primary, lighter toward the back. Nothing marks a better or a worse day.
    Block: readout 26 + plot 320 + foot 26 = 372px. The plot is taller than a chart's 200px because ten weeks of
    rows need about 4px each to stay separate lines, and the back row needs room above it for its ridge to rise.
@@ -50,7 +53,6 @@ export const STAGES = Object.freeze({
 const HEIGHT = 320;
 const PAD = Object.freeze({ top: 10, right: 8, bottom: 22, left: 44 });
 const INSET = 6;             /* the rows start this far right of the left rule */
-const END_R = 1.75;          /* the ink dots at the top and the foot of the left rule */
 const DOT_R = 0.7, STIP_R = 0.6, HOT_R = 1;
 const SLIDE = 0.6;           /* a row's slide when the order changes, s */
 const LIFT_D = 0.28, LIFT_B = 0.12, HOT_D = 0.22, FADE_D = 0.25;
@@ -97,12 +99,14 @@ function clockText(h) {
   if (m % 60) return TIME_FMT ? TIME_FMT.format(t) : kit.formatTime(t);
   return HOUR_FMT ? HOUR_FMT.format(t) : kit.formatTime(t);
 }
-/* Time since the row began: "+45 m", "+1 h 30 m". */
-function sinceText(min) {
-  const m = Math.max(0, Math.round(min));
-  const h = Math.floor(m / 60), r = m % 60;
-  if (!h) return `+${r} m`;
-  return r ? `+${h} h ${r} m` : `+${h} h`;
+/* Time since the row began: "+45 min", "+1 h 30 min". */
+const sinceText = (min) => kit.formatDuration(Math.max(0, min), { signed: true });
+/* The value column's unit, from the call's unit or the column's own name. The title is left out: a ridgeline's title
+   says "by hour", which names the position, not the value. Steps stay a plain number beside their column's name. */
+const VALUE_UNITS = Object.freeze(['hours', 'minutes', 'dollars', 'bpm']);
+function valueUnit(out, valCol) {
+  const u = kit.unitOf({ unit: out && out.unit }, ['', valCol || '']);
+  return VALUE_UNITS.includes(u) ? u : null;
 }
 
 /* ---------- the model: rows into days, days onto one grid ---------- */
@@ -193,7 +197,7 @@ function model(out) {
   }
   return {
     columns, keyCol, posCol, valCol, unit, isStage, days, n: days.length, step, lo, hi, nb, vmax,
-    valueLabel: kit.columnLabel(valCol || 'value'),
+    valueLabel: kit.columnLabel(valCol || 'value'), valueUnit: valueUnit(out, valCol),
   };
 }
 
@@ -452,12 +456,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
   /* Hour ticks at least 70px apart: every 2 hours over a 16-hour day at 640px, every 6 on a phone. */
   function axisTicks() {
     const span = M.hi - M.lo, per = M.unit === 'minute' ? 60 : 1;
@@ -467,7 +465,7 @@ export function mount(el, output, options = {}) {
     const first = Math.ceil(M.lo / per / every) * every;
     for (let h = first; h * per <= M.hi + 1e-9; h += every) {
       const pos = h * per;
-      ticks.push({ x: G.x0 + ((pos - M.lo) / span) * G.plotW, text: M.unit === 'minute' ? (h === 0 ? '0' : `+${h} h`) : clockText(pos) });
+      ticks.push({ x: G.x0 + ((pos - M.lo) / span) * G.plotW, text: M.unit === 'minute' ? sinceText(pos) : clockText(pos) });
     }
     return ticks;
   }
@@ -489,7 +487,7 @@ export function mount(el, output, options = {}) {
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(G.x0, G.bottom + 5, G.plotW, 1);
     ctx.globalAlpha = labelA;
-    ctx.font = `9.5px ${T.mono}`; ctx.textBaseline = 'alphabetic';
+    ctx.font = kit.labelFont(T); ctx.textBaseline = 'alphabetic';
     for (const tk of axisTicks()) {
       ctx.fillStyle = T.borderStrong;
       ctx.beginPath(); ctx.arc(tk.x, G.bottom + 5.5, 1.1, 0, TAU); ctx.fill();
@@ -500,19 +498,14 @@ export function mount(el, output, options = {}) {
     ctx.restore();
 
     /* the left rule: fine dots from the foot to the top with an ink dot at each end */
-    dotted(ctx, G.L, G.bottom, G.L, G.top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath();
-    ctx.moveTo(G.L + END_R, G.top); ctx.arc(G.L, G.top, END_R, 0, TAU);
-    ctx.moveTo(G.L + END_R, G.bottom); ctx.arc(G.L, G.bottom, END_R, 0, TAU);
-    ctx.fill();
+    kit.dotAxis(ctx, T, G.L, G.top, G.bottom);
 
     /* Row labels: in date order, the date at each Monday's row (every row when there are few), and the row you rest
        on in ink; by weekday, the day's name at the middle of its group. They change once the rows have landed. */
     const outA = 1 - kit.seg(clock, labelsOut, labelsOut + 0.15), inA = kit.seg(clock, labelsIn, labelsIn + 0.25);
     const setA = (set) => (labelsFrom === labelsTo ? (set === labelsTo ? 1 : 0) : set === labelsTo ? inA : set === labelsFrom ? outA : 0);
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.font = kit.labelFont(T); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     const dA = setA('date') * labelA, wA = setA('weekday') * labelA;
     if (dA > 0.001) {
       ctx.globalAlpha = dA;
@@ -608,14 +601,14 @@ export function mount(el, output, options = {}) {
       if (!M.n) { kit.setReadout(parts.readout, []); return; }
       kit.setReadout(parts.readout, M.isStage
         ? [{ label: 'Taller is deeper sleep' }]
-        : [{ label: `${M.valueLabel}, up to`, value: kit.formatNumber(M.vmax) }]);
+        : [{ label: `${M.valueLabel}, up to`, value: kit.formatValue(M.vmax, M.valueUnit) }]);
       return;
     }
     const d = M.days[hover], k = hoverStep;
     const pos = M.lo + k * M.step;
     const at = M.unit === 'minute' ? sinceText(pos) : clockText(pos);
     let value = '-';
-    if (d.has[k]) value = d.stageAt[k] ? STAGES[d.stageAt[k]].word : kit.formatNumber(d.vals[k]);
+    if (d.has[k]) value = d.stageAt[k] ? STAGES[d.stageAt[k]].word : kit.formatValue(d.vals[k], M.valueUnit);
     kit.setReadout(parts.readout, [{ when: `${dayText(d.t)}, ${at}` }, { label: M.valueLabel, value }]);
   }
 

@@ -1,13 +1,13 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/moments.js in the design folder).
+// Ported from the dot labs chart kit (charts/moments.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
 /* moments.js: Swimlane event plot. kind "chart", mark "swimlanes".
 
    One named lane for each group, with a dot at the real time of each event in it, so the timing of events shows
-   across groups. It fits irregular events over weeks or months where the timing matters more than any total: what
-   happened in each thread, activities by kind, purchases by category. A quiet stretch stays plain track, and
+   across groups. It fits irregular events over weeks or months where the timing matters more than any total: the
+   steps in each of your projects, activities by kind, purchases by category. A quiet stretch stays plain track, and
    nothing is counted.
 
    - Three columns, found by name: lane (the group's name; a column named thread or project works too), at (a time,
@@ -16,20 +16,24 @@
      is not a time is left out, and rows past the twelfth lane are left out. A row with no lane name goes in a lane
      called "A lane without a name".
    - One lane per group, in the order the groups first appear in the rows, so the query's order is the order the
-     person sees. Each lane is its name in ink over a quiet track, and each event is a dot in the primary at its time
-     on the track.
+     person sees. A column at the left names each lane in ink and, under the name, its latest step and that step's
+     date ("Launch day plan, Nov 16"), so where each one stands needs no hover. Each event is a dot in the primary
+     at its time on the lane's dotted track.
    - Time is real time across the window, from the day of the earliest event to the result's as_of, the day the
-     query ran, or to the latest event when there is no as_of. Mondays are marked on the axis under the lanes. The
-     chart draws no grid of days, counts nothing, and leaves a stretch with no events as plain track: nothing marks
-     a gap as missed and nothing marks a busy stretch as good.
+     query ran, or to the latest event when there is no as_of. as_of is marked as today with a dotted rule and the
+     word Today. Mondays are marked on the axis under the lanes. The chart draws no grid of days, counts nothing,
+     and leaves a stretch with no events as plain track: nothing marks a quiet lane as late or a busy stretch as
+     good.
    - Dots that would touch in one lane step a little above or below the track, so each one can be seen and read.
+   - At rest the readout names the lane with the latest step and when the others last moved: "The boat's spring
+     launch moved last, yesterday  The others Nov 7 to Nov 16". A narrow column keeps fewer words.
    - Rest on a dot, or tab to the chart and use the arrow keys: left and right move through a lane's events in time,
      up and down move to the nearest event in the lane above or below, Home and End jump to the first and last, and
      Escape clears it. A ring grows on the dot, its words appear beside it on the track, the other lanes dim, and the
      readout says when, the lane and what happened: "Tue, Nov 10, 7:00 PM  Learning Portuguese  Lesson".
    Height: the lanes set it. Before the result arrives the block is drawn for four lanes; a result with another
-   number settles it once, as the rows land. Lanes are 38px apart up to six and 32px up to twelve.
-   Block: readout 26 + plot (184 for four lanes) + foot 26 = 236px.
+   number settles it once, as the rows land. Lanes are 46px apart up to six and 34px up to twelve.
+   Block: readout 26 + plot (212 for four lanes) + foot 26 = 264px.
 
    Contract: see the top of kit.js. While a query runs past 300 ms the frame's dot runs along the time axis (box.bottom).
    When the rows arrive the dots grow as the frame's sweep passes them, through setReveal. */
@@ -40,25 +44,27 @@ export const meta = Object.freeze({ name: 'moments', kinds: ['chart'], marks: ['
 const MAX_ROWS = 400;
 const MAX_LANES = 12;
 const NOMINAL = 4;             /* the lanes a result is drawn for before it says how many */
-const TOP = 4;
-const SPINE_X = 4;             /* the spine at the left edge */
-const INDENT = 14;             /* names and time start here, clear of the spine */
+/* The column of lane names at the left: its text, then COL_GAP to the spine, then INSET to the first moment. */
+const NAME_PX = 13;
+const COL_GAP = 16, COL_MIN = 72, COL_FRAC = 0.4, COL_GUESS = 150;
+const INSET = 10;
 const RIGHT = 10;
-const AXIS_GAP = 18;           /* from the last track down to the time axis */
-const AXIS_FOOT = 22;          /* under the axis, for its dates */
+const TODAY_ROOM = 48;         /* right of the plot for the word Today, when the column is wide enough */
+const WIDE = 560;
+const AXIS_GAP = 24;           /* from the last track down to the time axis */
+const AXIS_FOOT = 24;          /* under the axis, for its dates */
+/* Each lane's track, and its name above it and its latest step below it, in the column. */
 const TIERS = Object.freeze([
-  Object.freeze({ upTo: 6, pitch: 38, name: 14, track: 28 }),
-  Object.freeze({ upTo: MAX_LANES, pitch: 32, name: 13, track: 24 }),
+  Object.freeze({ upTo: 6, pitch: 46, first: 26, nameUp: 4, stepDown: 12 }),
+  Object.freeze({ upTo: MAX_LANES, pitch: 34, first: 24, nameUp: 3, stepDown: 11 }),
 ]);
-const DOT_R = 3.1;
-const DODGE = Object.freeze([0, -3.6, 3.6]);
-const END_R = 1.75;
+const DOT_R = 3.6;
+const DODGE = Object.freeze([0, -3.8, 3.8]);
 const GROW = 0.45, GROW_BOUNCE = 0.12;
 const TAU = Math.PI * 2;
 const DAY_MS = 864e5;
 const MIN_SPAN_DAYS = 7;
 
-const CSS = '.vk-moments .vk-readout.vk-tight{gap:0 10px}';
 
 const tierFor = (n) => TIERS.find((t) => n <= t.upTo) || TIERS[TIERS.length - 1];
 const LANE_NAMES = Object.freeze(['lane', 'thread', 'project']);
@@ -72,7 +78,7 @@ function lanesIn(input) {
   for (const r of rows) { seen.add(String(r[key] ?? '')); if (seen.size >= MAX_LANES) break; }
   return kit.clamp(seen.size, 1, MAX_LANES);
 }
-const trackY = (k, t) => TOP + k * t.pitch + t.track;
+const trackY = (k, t) => t.first + k * t.pitch;
 const axisY = (n) => trackY(n - 1, tierFor(n)) + AXIS_GAP;
 const plotHeight = (n) => axisY(n) + AXIS_FOOT;
 
@@ -80,9 +86,11 @@ export function blockHeight(input, options = {}) {
   return kit.ROWS.readout + plotHeight(lanesIn(input)) + (options.foot === false ? 0 : kit.ROWS.foot);
 }
 
-export function box(width, input) {
+const rightPad = (width) => (width >= WIDE ? TODAY_ROOM : RIGHT);
+/* The plot's rect. Before the lane names are measured the column is a guess; mount measures it. */
+export function box(width, input, col = Math.min(COL_GUESS, Math.round(width * COL_FRAC))) {
   const n = lanesIn(input), t = tierFor(n);
-  return { left: SPINE_X, right: Math.max(SPINE_X + 1, width - RIGHT), top: trackY(0, t), bottom: axisY(n), width, height: plotHeight(n) };
+  return { left: col, right: Math.max(col + 1, width - rightPad(width)), top: trackY(0, t), bottom: axisY(n), width, height: plotHeight(n) };
 }
 
 /* ---------- words ---------- */
@@ -94,6 +102,17 @@ const F_DAY = formatter({ weekday: 'short', month: 'short', day: 'numeric' });
 const F_TIME = formatter({ hour: 'numeric', minute: '2-digit' });
 const fmt = (f, t, fallback) => (f ? f.format(t) : fallback(t));
 const shortDate = (t) => fmt(F_SHORT, t, (x) => kit.formatTime(x, { withDate: true, withTime: false }));
+/* A day said from today when it is today or yesterday, else its date. */
+function dayWords(t, today) {
+  if (today) {
+    const d = Math.round((startOfDay(t) - startOfDay(today)) / DAY_MS);
+    if (d === 0) return 'today';
+    if (d === -1) return 'yesterday';
+  }
+  return shortDate(t);
+}
+/* A lane's latest step as the column writes it: "Launch day plan, Nov 16". */
+const latestText = (m) => (m.what ? `${m.what}, ${shortDate(m.t)}` : shortDate(m.t));
 function whenOf(m) {
   const day = fmt(F_DAY, m.t, (x) => kit.formatTime(x, { withDate: true, withTime: false }));
   return m.dateOnly ? day : `${day}, ${fmt(F_TIME, m.t, (x) => kit.formatTime(x))}`;
@@ -137,27 +156,22 @@ function model(out) {
   let start = startOfDay(new Date(lo)).getTime();
   let end = endOfDay(new Date(asOf && asOf.getTime() >= hi ? asOf.getTime() : hi)).getTime();
   if (end - start < MIN_SPAN_DAYS * DAY_MS) start = end - MIN_SPAN_DAYS * DAY_MS;
+  /* today, marked where as_of falls: at its time, or at midday when it is a bare date */
+  let todayMs = null;
+  if (asOf) {
+    const bare = typeof out.as_of === 'string' && DATE_ONLY.test(out.as_of.trim());
+    todayMs = kit.clamp(asOf.getTime() + (bare ? DAY_MS / 2 : 0), start, end);
+  }
   const n = Math.max(1, lanes.length);
-  return { columns, lanes, order, start, end, n, tier: tierFor(n) };
+  return { columns, lanes, order, start, end, n, tier: tierFor(n), today: asOf, todayMs };
 }
 
 function ariaLabel(M) {
   if (!M.order.length) return 'Swimlane plot of events, with no events to draw.';
   const names = listText(M.lanes.map((p) => p.name));
   const last = new Date(M.end - 1);
-  return `Swimlane plot of events, one lane each for ${names}, each event set on its date, from ${shortDate(new Date(M.start))} to ${shortDate(last)}.`;
-}
-
-/* Writes the first of `levels` that fits the readout's line; the last one is written whatever its width. */
-const fits = (node) => node.scrollWidth <= node.clientWidth + 1
-  && [...node.querySelectorAll('.vk-lab')].every((e) => e.scrollWidth <= e.clientWidth + 1);
-function fitReadout(node, levels) {
-  if (!node) return;
-  for (let l = 0; l < levels.length; l++) {
-    node.classList.toggle('vk-tight', l > 0);
-    kit.setReadout(node, levels[l]);
-    if (!node.clientWidth || l === levels.length - 1 || fits(node)) return;
-  }
+  const latest = M.lanes.map((p) => `${p.name}, ${latestText(p.moments[p.moments.length - 1])}`).join('; ');
+  return `Swimlane plot of events, one lane each for ${names}, each event set on its date, from ${shortDate(new Date(M.start))} to ${shortDate(last)}. The latest step in each: ${latest}.`;
 }
 
 /* Cuts text to `room` px with an ellipsis. */
@@ -170,7 +184,6 @@ function cut(ctx, text, room) {
 
 export function mount(el, output, options = {}) {
   kit.ensureStyles();
-  kit.ensureCss('moments', CSS);
   let opts = { ...options };
   const root = kit.h('div', 'vk vk-moments');
   el.appendChild(root);
@@ -182,8 +195,10 @@ export function mount(el, output, options = {}) {
   });
   const canvas = kit.h('canvas', null, { 'aria-hidden': 'true' });
   blk.plot.appendChild(canvas);
+  const measure = kit.h('canvas').getContext('2d');
 
   let width = 0;
+  let col = 0;
   let tokens = kit.readTokens(root);
   let hover = null, hoverFrom = null;
   const ring = { x: 1, v: 0 }, dim = { x: 0, v: 0 };
@@ -197,14 +212,27 @@ export function mount(el, output, options = {}) {
   const loop = kit.loop(step);
 
   /* ---------- geometry ---------- */
+  /* The column's width: the longest lane name or latest step, held to COL_FRAC of the chart. */
+  function fitColumn() {
+    if (!width) return;
+    let w = 0;
+    if (measure) {
+      measure.font = `${NAME_PX}px ${tokens.sans}`;
+      for (const p of M.lanes) w = Math.max(w, measure.measureText(p.name).width);
+      measure.font = kit.labelFont(tokens);
+      for (const p of M.lanes) w = Math.max(w, measure.measureText(latestText(p.moments[p.moments.length - 1])).width);
+    }
+    col = kit.clamp(Math.ceil(w) + COL_GAP, COL_MIN, Math.max(COL_MIN, Math.floor(width * COL_FRAC)));
+    dodgeKey = '';
+  }
   const H = () => plotHeight(M.n);
-  const B = () => box(width, out);
-  const x0 = () => SPINE_X + INDENT;
+  const B = () => box(width, out, col || undefined);
+  const x0 = () => B().left + INSET;
   const X = (ms) => { const R = B().right; return x0() + ((ms - M.start) / Math.max(1, M.end - M.start)) * (R - x0()); };
   const rowTrack = (k) => trackY(k, M.tier);
   /* Each dot's step off the track: dots that would touch in one lane take the next free step. */
   function offsets() {
-    const key = `${width}|${M.order.length}|${M.start}|${M.end}`;
+    const key = `${width}|${col}|${M.order.length}|${M.start}|${M.end}`;
     if (key === dodgeKey) return dodge;
     dodge = new Array(M.order.length).fill(0);
     for (const p of M.lanes) {
@@ -230,14 +258,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
-  const disc = (ctx, x, y, r) => { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); };
-
   function draw() {
     if (!width || !M.order.length) return;
     const HH = H();
@@ -251,22 +271,28 @@ export function mount(el, output, options = {}) {
     const hm = hv !== null ? M.order[hv] : null;
     const dimA = hv !== null ? kit.lerp(1, 0.4, dim.x) : 1;
 
-    /* the names, each over its track */
+    /* the column: each lane's name, and under it its latest step and that step's date */
     ctx.save();
-    ctx.font = `13px ${T.sans}`;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.globalAlpha = labelA;
+    const room = L - COL_GAP;
+    const fade = (c) => kit.rgba(T.rgb[c], T.rgb[c][3] * kit.lerp(1, 0.6, dim.x));
     M.lanes.forEach((p, k) => {
-      ctx.fillStyle = hm && hm.k !== k ? kit.rgba(T.rgb.ink, T.rgb.ink[3] * kit.lerp(1, 0.6, dim.x)) : T.ink;
-      ctx.fillText(cut(ctx, p.name, R - X0), X0, TOP + k * M.tier.pitch + M.tier.name);
+      const y = rowTrack(k), quiet = hm && hm.k !== k;
+      ctx.font = `${NAME_PX}px ${T.sans}`;
+      ctx.fillStyle = quiet ? fade('ink') : T.ink;
+      ctx.fillText(cut(ctx, p.name, room), 0, y - M.tier.nameUp);
+      ctx.font = kit.labelFont(T);
+      ctx.fillStyle = quiet ? fade('muted') : T.muted;
+      ctx.fillText(cut(ctx, latestText(p.moments[p.moments.length - 1]), room), 0, y + M.tier.stepDown);
     });
     ctx.restore();
 
     /* the tracks and the time axis arrive behind the sweep */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HH); ctx.clip(); }
-    M.lanes.forEach((p, k) => dotted(ctx, X0, rowTrack(k) + 0.5, R, rowTrack(k) + 0.5, 4, 1, T.border));
+    M.lanes.forEach((p, k) => kit.dotted(ctx, X0, rowTrack(k) + 0.5, R, rowTrack(k) + 0.5, { gap: 4, width: 1, color: T.border }));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(L, floor, R - L, 1);
     /* a pinprick on each Monday, under the axis */
@@ -286,7 +312,7 @@ export function mount(el, output, options = {}) {
 
     /* dates: the first day, then each Monday, any that would touch the one before left out */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
@@ -294,7 +320,7 @@ export function mount(el, output, options = {}) {
     for (const [x, d, isFirst] of [[X0, first, true], ...mondaysAt]) {
       const text = shortDate(d), w = ctx.measureText(text).width;
       let a0 = isFirst ? x - 2 : x - w / 2;
-      if (a0 + w > width - 2) a0 = width - 2 - w;
+      if (a0 + w > R + 6) a0 = R + 6 - w;
       if (a0 < lastEnd + 8) continue;
       lastEnd = a0 + w;
       const a = labelA * (clipX < Infinity ? kit.seg(clipX - x, 0, 24) : 1);
@@ -305,9 +331,29 @@ export function mount(el, output, options = {}) {
     ctx.restore();
 
     /* the spine: fine dots from the first track to the axis, an ink dot at each end */
-    dotted(ctx, L, floor, L, b.top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath(); disc(ctx, L, b.top, END_R); disc(ctx, L, floor, END_R); ctx.fill();
+    kit.dotAxis(ctx, T, L, b.top, floor);
+
+    /* today: a dotted rule in the primary from above the first lane to the axis, with its word at the top on a
+       halo of the page, clear of a dot stepped up off the first track */
+    if (M.todayMs !== null) {
+      const tx = X(M.todayMs), top = b.top - 16;
+      const a = labelA * (clipX < Infinity ? kit.seg(clipX - tx, 0, 24) : 1);
+      if (a > 0) {
+        ctx.save();
+        ctx.globalAlpha = a;
+        kit.dotted(ctx, tx, top, tx, floor, { gap: 3.5, width: 1.2, color: kit.rgba(T.rgb.s0, T.rgb.s0[3] * 0.5) });
+        ctx.font = kit.labelFont(T);
+        ctx.fillStyle = T.muted;
+        ctx.textBaseline = 'alphabetic';
+        const w = ctx.measureText('Today').width;
+        const right = tx + 6 + w <= width - 2;
+        ctx.textAlign = right ? 'left' : 'right';
+        ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = T.page;
+        ctx.strokeText('Today', right ? tx + 6 : tx - 6, top + 6);
+        ctx.fillText('Today', right ? tx + 6 : tx - 6, top + 6);
+        ctx.restore();
+      }
+    }
 
     /* the events: a dot in the primary for each, on page-colored halos so touching dots stay apart */
     const s0 = T.rgb.s0;
@@ -336,8 +382,8 @@ export function mount(el, output, options = {}) {
       ctx.strokeStyle = kit.rgba(s0, Math.min(1, s0[3] * 1.1) * 0.9);
       ctx.beginPath(); ctx.arc(x, y, DOT_R + 1.5 + 3.5 * ring.x, 0, TAU); ctx.stroke();
       if (hm.what) {
-        /* beside the dot on its track, clear of the names above, on the page's own paint so the dots it passes
-           over do not show through; left of the dot where it would run past the right edge */
+        /* beside the dot on its track, on the page's own paint so the dots it passes over do not show through;
+           left of the dot where it would run past the right edge */
         ctx.font = `12px ${T.sans}`;
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
@@ -360,12 +406,21 @@ export function mount(el, output, options = {}) {
     const node = blk.readout;
     if (!node || !M.order.length) return;
     if (hover === null || !M.order[hover]) {
-      fitReadout(node, [[{ when: `${shortDate(new Date(M.start))} to ${shortDate(new Date(M.end - 1))}` }]]);
+      /* at rest: the lane that moved last, then when each of the others did, then the span of those days */
+      const last = (p) => p.moments[p.moments.length - 1];
+      const lanes = M.lanes.filter((p) => p.moments.length).sort((a, b) => last(b).ms - last(a).ms);
+      const [top, ...rest] = lanes;
+      const lead = { label: rest.length ? `${top.name} moved last,` : `${top.name} last moved`, value: dayWords(last(top).t, M.today) };
+      const each = [lead, ...rest.map((p) => ({ label: p.name, value: dayWords(last(p).t, M.today) }))];
+      if (rest.length < 2) { kit.fitReadout(node, [each, [lead]]); return; }
+      const lo = last(rest[rest.length - 1]).t, hi = last(rest[0]).t;
+      const span = startOfDay(lo).getTime() === startOfDay(hi).getTime() ? dayWords(lo, M.today) : `${shortDate(lo)} to ${shortDate(hi)}`;
+      kit.fitReadout(node, [each, [lead, { label: 'The others', value: span }], [lead]]);
       return;
     }
     const m = M.order[hover], name = M.lanes[m.k].name;
     const what = m.what || '-';
-    fitReadout(node, [
+    kit.fitReadout(node, [
       [{ when: whenOf(m) }, { label: name, value: what }],
       [{ when: shortDate(m.t) }, { label: name, value: what }],
     ]);
@@ -422,7 +477,7 @@ export function mount(el, output, options = {}) {
   /* The lane under the pointer, then its event nearest in time. */
   function nearest(px, py) {
     let k = 0, dy = Infinity;
-    M.lanes.forEach((p, i) => { const d = Math.abs(rowTrack(i) - 6 - py); if (d < dy) { dy = d; k = i; } });
+    M.lanes.forEach((p, i) => { const d = Math.abs(rowTrack(i) - py); if (d < dy) { dy = d; k = i; } });
     let best = null, dx = Infinity;
     for (const m of M.lanes[k].moments) { const d = Math.abs(X(m.ms) - px); if (d < dx) { dx = d; best = m.j; } }
     return best;
@@ -471,6 +526,7 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
+    fitColumn();
     dodgeKey = '';
     born = [];
     hover = null; hoverFrom = null;
@@ -483,16 +539,21 @@ export function mount(el, output, options = {}) {
   }
   const stopWidth = kit.observeWidth(blk.plot, (w) => {
     width = w;
+    fitColumn();
     if (mode === 'live') markBorn();
     readout();
     draw();
   });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; fitColumn(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });
+  /* the column is measured in the sans, so it is measured again once the page's fonts arrive */
+  const fonts = typeof document !== 'undefined' && document.fonts && document.fonts.addEventListener ? document.fonts : null;
+  const onFonts = () => { fitColumn(); draw(); };
+  if (fonts) fonts.addEventListener('loadingdone', onFonts);
   apply();
   if (mode === 'live') { revealAt = clock; loop.wake(); }
 
@@ -506,6 +567,7 @@ export function mount(el, output, options = {}) {
     setReveal,
     destroy() {
       loop.stop(); stopKeys(); stopWidth(); stopTheme(); stopDpr(); stopMotion();
+      if (fonts) fonts.removeEventListener('loadingdone', onFonts);
       blk.plot.removeEventListener('pointermove', onMove);
       blk.plot.removeEventListener('pointerdown', onDown);
       blk.plot.removeEventListener('pointerleave', onLeave);

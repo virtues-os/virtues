@@ -1,10 +1,11 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/split.js in the design folder).
+// Ported from the dot labs chart kit (charts/split.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* split.js: the interrupted time series. A dot series split at a known moment, with each side's usual range and
-   middle drawn as its own band, so a change in level at that moment shows plainly.
+/* split.js: the interrupted time series. A dot series split at a known moment, with each side's usual value drawn
+   as a line and the difference between them written out beside a bracket, so a change in level at that moment
+   reads without any subtraction.
 
    A chart mark for before and after a dated change that was known before looking at the data: a new schedule, a
    move, a new medication, a new routine. The call gives mark "interrupted", split_at (a date, or the x value the
@@ -12,22 +13,28 @@
    the x axis first, then one numeric value column, 2 to 199 rows. A row whose x is on or after split_at is after
    the change; every other row is before it.
 
-   What it draws, in series.js's grammar:
-   - One dot for each row, in the accent, with a faint dotted line joining the dots on each side. The line breaks
-     at the change, so the two sides read as two runs.
-   - A dotted rule at the change, with split_label at its top on whichever side is emptier there. A date axis is
-     spaced by time; the rule sits between the last row before and the first row after, half a usual step before
-     split_at, so it never runs through a dot.
-   - Each side has a soft band for its usual range, its middle half (the 25th to the 75th percentile, as
-     percentile_cont reads it), and a dotted line at its middle. A quiet label by each band says what that side
-     shows, such as "Before, middle 7 h 20 m". It sits where it covers no dot; when either side's label cannot (a
-     narrow column, a crowded band), both move into the readout while nothing is hovered. The words never rank the
-     sides or give a cause: the chart shows the two sides and says nothing about why they differ.
-   - Values in a column named in hours or minutes read in hours and minutes.
-   - Resting on the chart, or tabbing to it and using the left and right arrow keys, rings the nearest row and the
-     readout gives its x, its value and its side. Home and End jump to the ends and Escape clears.
-   - In the frame the dots grow behind its dot, and the bands and labels fade in once it has passed them. Under
-     reduced motion everything is there at once.
+   What it draws:
+   - One dot for each row: muted ink before the change, the primary after it, each side joined by a faint dotted
+     line that breaks at the change.
+   - A dotted ink rule at the change, with split_label at its top on whichever side covers fewer dots. A time in
+     the label written as "8 am" or "8:30pm" reads 8 AM and 8:30 PM; the rest of the label stands as the call
+     wrote it. A date axis is spaced by time; the rule sits between the last row before and the first row after,
+     half a usual step before split_at, so it never runs through a dot.
+   - The side after the change has a light tint of the primary behind it.
+   - Each side's usual value, its median as percentile_cont reads it, is a solid line across that side: muted
+     before, the primary after. The first side's line is labelled "Usually 7 h 20 min" and the second's with its
+     value alone, each where it covers no dot; a label with no clear spot is left off, since the readout says it.
+   - Right of the plot, a bracket joins the two usual lines with the difference beside it, "53 min" over "less".
+     The words never rank the sides or give a cause: less and more are the only words for the difference.
+   - The unit comes from kit.unitOf: hours and minutes read as 7 h 20 min, dollars as $1,450, and any other word
+     (bpm, steps) is written once above the y axis. A duration axis ticks on whole minutes or hours.
+   - At rest the readout says the two usual values and the difference, "Before Oct 30, usually 7 h 20 min  after,
+     6 h 27 min  53 min less", shortening its words in a narrow column. Resting on the chart, or tabbing to it
+     and using the left and right arrow keys, rings the nearest row and the readout gives its x, its value and its
+     side. Home and End jump to the ends and Escape clears.
+   - The grid is dotted and the y axis is a rule of fine dots with an ink dot at each end (kit.dotGrid,
+     kit.dotAxis). In the frame the dots grow behind its dot, and the lines and labels fade in once it has passed
+     them. Under reduced motion everything is there at once.
 
    Contract: see the top of kit.js. Block: readout 26 + plot 200 + foot 26 = 252px, the same as bar and line. */
 import * as kit from './kit.js';
@@ -36,12 +43,16 @@ export const meta = Object.freeze({ name: 'split', kinds: ['chart'], marks: ['in
 
 const HEIGHT = kit.PLOT.height;
 const PAD = kit.PLOT.pad;
-const LABEL_W = 52;
+const WORD_TOP = 24;               /* the top pad when a unit word is written above the y axis */
+const LEFT_MAX = 84;
+const LABEL_W = 80;                /* the room one x label gets, so the dates keep an even, open rhythm */
 const INSET_L = 10, INSET_R = 6;   /* the first and last dots stand clear of the y axis and the edge */
-const END_R = 1.75;
+const BRACKET = Object.freeze({ gap: 16, arm: 6, text: 6 });   /* right of the plot: to the bracket, its arms, to its words */
+const HEAD = 3.2;
 const GROW = 0.45, GROW_BOUNCE = 0.1;
 const TAU = Math.PI * 2;
-const SIDES = ['Before', 'After'];
+const UNIT_MAX = 12;
+const MINUTE_STEPS = [1, 2, 5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 720, 1440];
 
 export function blockHeight(input, options = {}) {
   return kit.ROWS.readout + HEIGHT + (options.foot === false ? 0 : kit.ROWS.foot);
@@ -51,22 +62,30 @@ export function box(width) {
   return kit.plotBox(width, HEIGHT, PAD);
 }
 
-function fmtHM(minutes) {
-  const t = Math.round(Math.round(Math.abs(minutes) * 1000) / 1000), h = Math.floor(t / 60), m = t % 60, s = minutes < 0 ? '-' : '';
-  if (!h) return `${s}${m} m`;
-  return m ? `${s}${h} h ${m} m` : `${s}${h} h`;
-}
-function valueFormat(column) {
-  const c = String(column || '').toLowerCase();
-  if (/\b(hours?|hrs?)\b/.test(c)) return (v) => fmtHM(v * 60);
-  if (/\b(minutes?|mins?)\b/.test(c)) return (v) => `${kit.formatNumber(v)} min`;
-  return (v) => kit.formatNumber(v);
-}
 /* percentile_cont's interpolation, on sorted values */
 function quantile(sorted, p) {
   if (!sorted.length) return null;
   const at = (sorted.length - 1) * p, a = Math.floor(at), b = Math.ceil(at);
   return sorted[a] + (sorted[b] - sorted[a]) * (at - a);
+}
+/* Round minutes for a duration axis: the smallest step that covers the values in three steps or fewer. */
+function minuteTicks(lo, hi) {
+  if (!(hi > lo)) { lo -= 30; hi += 30; }
+  const step = MINUTE_STEPS.find((s) => Math.ceil(hi / s - 1e-9) - Math.floor(lo / s + 1e-9) <= 3) || 1440;
+  const out = [];
+  for (let t = Math.floor(lo / step + 1e-9) * step; t <= Math.ceil(hi / step - 1e-9) * step + 1e-9; t += step) out.push(t);
+  return out;
+}
+/* A time written as "8 am", "8am" or "8:30 p.m." reads 8 AM or 8:30 PM, as on every axis. */
+const CLOCK = /\b(\d{1,2})(?::([0-5]\d))?\s?([ap])\.?\s?m\b\.?/gi;
+function clockWords(text) {
+  return text.replace(CLOCK, (all, h, m, ap) => (Number(h) >= 1 && Number(h) <= 12 ? `${Number(h)}${m ? `:${m}` : ''} ${ap.toUpperCase()}M` : all));
+}
+/* The word written once above the y axis: bpm, steps or the call's own unit. Hours, minutes and dollars are in
+   every tick label already. */
+function unitWord(unit) {
+  if (!unit || unit === 'dollars' || unit === 'hours' || unit === 'minutes') return '';
+  return String(unit).slice(0, UNIT_MAX);
 }
 
 /* ---------- the model ---------- */
@@ -101,30 +120,51 @@ function model(out) {
     const k = order.findIndex((j) => String(xs[j]) === String(at));
     return k >= 0 && rank[i] >= k ? 1 : 0;
   });
-  const fmt = valueFormat(vKey);
+  const unit = kit.unitOf(out, columns);
+  const duration = unit === 'hours' || unit === 'minutes';
+  /* A duration is rounded to a millionth of a minute first, so a median of 7.325 h reads 7 h 20 min and not the
+     7 h 19 min that 7.325 * 60 = 439.4999... would round to. */
+  const minutesOf = (v) => Math.round((unit === 'hours' ? v * 60 : v) * 1e6) / 1e6;
+  const fmt = (v) => (duration ? kit.formatDuration(minutesOf(v)) : kit.formatValue(v, unit));
   const sides = [0, 1].map((s) => {
     const idx = order.filter((i) => side[i] === s && values[i] !== null);
-    const sorted = idx.map((i) => values[i]).sort((a, b) => a - b);
-    return { idx, mid: quantile(sorted, 0.5), q1: quantile(sorted, 0.25), q3: quantile(sorted, 0.75) };
+    return { idx, mid: quantile(idx.map((i) => values[i]).sort((a, b) => a - b), 0.5) };
   });
+
+  /* the y axis: whole minutes or hours for a duration, round numbers for anything else */
   const present = values.filter((v) => v !== null);
   let ticks = [0, 1];
   if (present.length) {
     const lo = Math.min(...present), hi = Math.max(...present);
-    ticks = kit.niceTicks(lo, hi);
-    if (ticks.length < 2) ticks = [lo, hi === lo ? lo + 1 : hi];
+    if (unit === 'hours') ticks = minuteTicks(lo * 60, hi * 60).map((m) => m / 60);
+    else if (unit === 'minutes') ticks = minuteTicks(lo, hi);
+    else {
+      ticks = kit.niceTicks(lo, hi);
+      if (ticks.length < 2) ticks = [lo, hi === lo ? lo + 1 : hi];
+    }
   }
-  const label = typeof (out && out.split_label) === 'string' && out.split_label.trim() ? out.split_label.trim() : 'The change';
+  const tickLabel = duration || unit === 'dollars' ? fmt : unit === 'steps' ? (v) => fmt(v).replace(/ steps$/, '') : (v) => kit.formatNumber(v);
+  const label = typeof (out && out.split_label) === 'string' && out.split_label.trim() ? clockWords(out.split_label.trim()) : 'The change';
   return { columns, rows, xKey, vKey, xs, dates, times, tLo: times ? Math.min(...times) : 0, tHi: times ? Math.max(...times) : 0,
-    order, rank, values, side, at, tS, sides, ticks, yMin: ticks[0], yMax: ticks[ticks.length - 1], label, fmt,
-    vLabel: vKey ? kit.columnLabel(vKey) : 'Value' };
+    order, rank, values, side, at, tS, sides, ticks, yMin: ticks[0], yMax: ticks[ticks.length - 1], label, unit, fmt, tickLabel,
+    word: unitWord(unit), diff: difference(sides, unit, fmt, duration ? minutesOf : null), vLabel: vKey ? kit.columnLabel(vKey) : 'Value' };
 }
 
-function sideWords(M, s) {
-  const S = M.sides[s];
-  if (S.mid === null) return `No rows ${s ? 'after' : 'before'} the change.`;
-  return `${SIDES[s]}, the middle is ${M.fmt(S.mid)}, usually ${M.fmt(S.q1)} to ${M.fmt(S.q3)}.`;
+/* The after side's usual against the before side's, in words: { value: "53 min", dir: "less" }, the same when the
+   two read alike, or null when a side has no rows. A duration subtracts the whole minutes as written, so the
+   difference is exactly what a reader gets from the two figures. */
+function difference(sides, unit, fmt, minutesOf) {
+  const [b, a] = [sides[0].mid, sides[1].mid];
+  if (a === null || b === null) return null;
+  const d = minutesOf ? Math.round(minutesOf(a)) - Math.round(minutesOf(b)) : a - b;
+  const value = minutesOf ? kit.formatDuration(Math.abs(d)) : fmt(Math.abs(d));
+  if (fmt(a) === fmt(b) || /^\$?0( |$)/.test(value)) return { value: '', dir: 'the same' };
+  const [less, more] = unit === 'steps' ? ['fewer', 'more'] : unit === 'hours' || unit === 'minutes' || unit === 'dollars' ? ['less', 'more'] : ['lower', 'higher'];
+  return { value, dir: d < 0 ? less : more };
 }
+const diffText = (D) => (D.value ? `${D.value} ${D.dir}` : D.dir);
+const splitWhen = (M) => (M.at === null ? '' : kit.formatX(M.at, M.dates));
+
 function ariaLabel(M) {
   const what = M.vLabel.charAt(0).toLowerCase() + M.vLabel.slice(1);
   let label = `Dot chart of ${what} by ${kit.columnLabel(M.xKey || 'row').toLowerCase()}`;
@@ -132,12 +172,15 @@ function ariaLabel(M) {
     const first = kit.formatX(M.xs[M.order[0]], M.dates), last = kit.formatX(M.xs[M.order[M.order.length - 1]], M.dates);
     label += `, from ${first} to ${last}`;
   }
-  if (M.at !== null) label += `, split at ${kit.formatX(M.at, M.dates)}: ${M.label}.`;
-  return `${label} ${sideWords(M, 0)} ${sideWords(M, 1)}`;
+  if (M.at !== null) label += `, split at ${splitWhen(M)}: ${M.label}`;
+  const [b, a] = M.sides;
+  label += '.';
+  label += b.mid === null ? ' No rows before the change.' : ` Before it, usually ${M.fmt(b.mid)}.`;
+  label += a.mid === null ? ' No rows after the change.' : ` After it, usually ${M.fmt(a.mid)}${M.diff ? `, ${diffText(M.diff)}` : ''}.`;
+  return label;
 }
 
-const SW_DOT = '<svg class="vk-sw" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="2.6" style="fill:var(--vk-s0)"/></svg>';
-const SW_BAND = '<svg class="vk-sw" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true"><rect x="0" y="1" width="14" height="8" rx="1" style="fill:var(--vk-ink);opacity:.09"/><line x1="1.5" y1="5" x2="12.5" y2="5" style="stroke:var(--vk-ink);stroke-width:1.2;stroke-linecap:round;stroke-dasharray:0 3;opacity:.5"/></svg>';
+const dotSwatch = (s) => `<svg class="vk-sw" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="2.6" style="fill:var(${s ? '--vk-s0' : '--vk-muted'})"/></svg>`;
 
 /* ---------- the component ---------- */
 
@@ -155,18 +198,37 @@ export function mount(el, output, options = {}) {
   let width = 0;
   let tokens = kit.readTokens(root);
   let hover = null, hoverFrom = null;
-  let inPlot = true;   /* whether the two side labels sit in the plot, or in the readout */
   const ring = { x: 1, v: 0 }, dim = { x: 0, v: 0 };
   let mode = Number.isFinite(opts.reveal) ? 'live' : 'none';
   let reveal = Number.isFinite(opts.reveal) ? opts.reveal : Infinity;
   let born = [];
-  const sideLabel = (s) => `${SIDES[s]}, middle ${M.fmt(M.sides[s].mid)}`;
   let clock = 0, revealAt = 0;
   const reduced = () => (typeof opts.reduced === 'boolean' ? opts.reduced : kit.prefersReducedMotion());
   const loop = kit.loop(step);
 
   /* ---------- geometry ---------- */
-  const B = () => box(width);
+  /* The left pad fits the widest tick label, the right pad the bracket's words, and the top a unit word. Before
+     the rows arrive they are the kit's. */
+  let pad = { ...PAD };
+  const measure = kit.h('canvas').getContext('2d');
+  function fitPad() {
+    pad = { ...PAD };
+    if (!measure || !M.rows.length) return;
+    measure.font = kit.labelFont(tokens);
+    const widest = Math.max(0, ...M.ticks.map((t) => measure.measureText(M.tickLabel(t)).width));
+    pad.left = kit.clamp(Math.ceil(widest) + 10, PAD.left, LEFT_MAX);
+    if (M.word) pad.top = WORD_TOP;
+    if (M.diff) {
+      const words = bracketWords();
+      measure.font = `500 ${kit.labelFont(tokens)}`;
+      const w0 = measure.measureText(words[0]).width;
+      measure.font = kit.labelFont(tokens);
+      const w = Math.max(w0, words[1] ? measure.measureText(words[1]).width : 0);
+      pad.right = Math.ceil(BRACKET.gap + BRACKET.text + w + 4);
+    }
+  }
+  const bracketWords = () => (M.diff.value ? [M.diff.value, M.diff.dir] : [M.diff.dir, '']);
+  const B = () => kit.plotBox(width, HEIGHT, pad);
   const Y = (v) => { const b = B(), h = b.bottom - b.top; return b.top + h - ((v - M.yMin) / (M.yMax - M.yMin || 1)) * h; };
   const xOfTime = (t) => { const b = B(); return b.left + INSET_L + (M.tHi === M.tLo ? 0.5 : (t - M.tLo) / (M.tHi - M.tLo)) * (b.right - b.left - INSET_L - INSET_R); };
   function xAt(i) {
@@ -198,12 +260,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
   function halo(ctx, text, x, y, color) {
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = tokens.page;
@@ -213,50 +269,55 @@ export function mount(el, output, options = {}) {
   }
   const overlap = (a, c) => a.x0 < c.x1 + 4 && c.x0 < a.x1 + 4 && a.y0 < c.y1 + 2 && c.y0 < a.y1 + 2;
 
+  /* The x labels: the first row, the first row after the change and the last, then every k-th row where they fit. */
+  function xLabels(ctx, L, R) {
+    const n = M.rows.length;
+    const most = Math.max(2, Math.floor((R - L) / LABEL_W));
+    const every = Math.max(1, Math.ceil((n - 1) / (most - 1)));
+    const firstAfter = M.order.find((i) => M.side[i] === 1);
+    const want = [M.order[0]];
+    if (firstAfter !== undefined) want.push(firstAfter);
+    want.push(M.order[n - 1]);
+    for (let k = every; k < n - 1; k += every) want.push(M.order[k]);
+    const kept = [];
+    for (const i of want) {
+      if (kept.some((p) => p.i === i)) continue;
+      const x = xAt(i), text = kit.formatX(M.xs[i], M.dates), w = ctx.measureText(text).width;
+      const x0 = kit.clamp(x - w / 2, L, R + pad.right - w);
+      const p = { i, x, text, x0, x1: x0 + w };
+      if (!kept.some((q) => p.x0 < q.x1 + 10 && q.x0 < p.x1 + 10)) kept.push(p);
+    }
+    return kept;
+  }
+
   function draw() {
     if (!width || !M.rows.length) return;
     const ctx = kit.fitCanvas(canvas, width, HEIGHT);
     const T = tokens, b = B();
     const L = b.left, R = b.right, top = b.top, floor = b.bottom;
-    const n = M.rows.length;
     const live = mode === 'live';
     const clipX = live && reveal < Infinity ? reveal + 3 : Infinity;
     const labelA = live && !reduced() ? kit.seg(clock - revealAt, 0, 0.3) : 1;
     const passed = (x) => (clipX < Infinity ? kit.seg(clipX - x, 0, 24) : 1);
     const rx = Math.round(ruleX()) + 0.5;
+    const hasAfter = M.sides[1].idx.length > 0 && M.at !== null;
 
-    /* the grid and the floor */
+    /* the side after the change, tinted, then the grid and the floor */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    for (const t of M.ticks) {
-      const y = Math.round(Y(t));
-      if (Math.abs(y - floor) < 1) continue;
-      dotted(ctx, L, y + 0.5, R, y + 0.5, 5, 1.1, T.borderStrong);
+    if (hasAfter && R - rx > 1) {
+      ctx.fillStyle = kit.rgba(T.rgb.s0, T.rgb.s0[3] * 0.08);
+      ctx.fillRect(rx, top, R - rx, floor - top);
     }
+    kit.dotGrid(ctx, T, L, R, M.ticks.map(Y).filter((y) => Math.abs(Math.round(y) - floor) >= 1));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(L, floor, R - L, 1);
     ctx.restore();
 
-    /* x labels, as series spaces them, each fading in once the dot has passed it */
+    /* x labels, each fading in once the dot has passed it */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textBaseline = 'alphabetic';
-    /* every k-th row, so the labels keep an even rhythm, and the last row */
-    const most = Math.max(2, Math.floor((R - L) / LABEL_W));
-    const every = Math.max(1, Math.ceil((n - 1) / (most - 1)));
-    const labelled = [];
-    for (let k = 0; k < n; k += every) labelled.push(M.order[k]);
-    if (labelled[labelled.length - 1] !== M.order[n - 1]) labelled.push(M.order[n - 1]);
-    const placed = labelled.map((i) => {
-      const x = xAt(i), text = kit.formatX(M.xs[i], M.dates), w = ctx.measureText(text).width;
-      const x0 = kit.clamp(x - w / 2, L, R + PAD.right - w);
-      return { x, text, x0, x1: x0 + w };
-    });
-    const kept = [];
-    placed.forEach((p, k) => {
-      if (k === placed.length - 1) while (kept.length > 1 && p.x0 < kept[kept.length - 1].x1 + 6) kept.pop();
-      if (!kept.length || p.x0 >= kept[kept.length - 1].x1 + 6) kept.push(p);
-    });
-    for (const p of kept) {
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textBaseline = 'alphabetic';
+    for (const p of xLabels(ctx, L, R)) {
       const a = labelA * passed(p.x);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
@@ -264,18 +325,24 @@ export function mount(el, output, options = {}) {
     }
     ctx.restore();
 
-    /* the y axis: fine dots from the foot to the top with an ink dot at each end */
-    dotted(ctx, L, floor, L, top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath(); ctx.moveTo(L + END_R, top); ctx.arc(L, top, END_R, 0, TAU); ctx.moveTo(L + END_R, floor); ctx.arc(L, floor, END_R, 0, TAU); ctx.fill();
+    /* the y axis: fine dots from the foot to the top with an ink dot at each end, and its unit word above it */
+    kit.dotAxis(ctx, T, L, top, floor);
     ctx.save();
     ctx.globalAlpha = labelA;
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    for (const t of M.ticks) ctx.fillText(kit.formatNumber(t), L - 6, Y(t));
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const t of M.ticks) ctx.fillText(M.tickLabel(t), L - 6, Y(t));
+    if (M.word) ctx.fillText(M.word, L - 6, top - 14);
     ctx.restore();
 
-    /* each side's usual range, and its middle */
-    const spans = [[L + 1, rx - 3], [rx + 3, R]];
+    /* the rule at the change */
+    ctx.save();
+    if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
+    if (M.at !== null) kit.dotted(ctx, rx, top, rx, floor, { gap: 3, width: 1.25, color: T.ink });
+    ctx.restore();
+
+    /* each side's usual value as a solid line across it: muted before, the primary after */
+    const spans = [[L + 1, rx - 6], [rx + 6, R]];
+    const lineColor = (s) => (s ? T.s0 : kit.rgba(T.rgb.muted, T.rgb.muted[3] * 0.55));
     for (const s of [0, 1]) {
       const S = M.sides[s];
       if (S.mid === null) continue;
@@ -285,30 +352,26 @@ export function mount(el, output, options = {}) {
       if (fade <= 0) continue;
       ctx.save();
       ctx.globalAlpha = fade;
-      const y1 = Y(S.q3), y2 = Y(S.q1);
-      ctx.fillStyle = kit.rgba(T.rgb.ink, T.rgb.ink[3] * 0.075);
-      ctx.fillRect(a, Math.min(y1, y2), z - a, Math.max(1, Math.abs(y2 - y1)));
-      dotted(ctx, a + 1.5, Math.round(Y(S.mid)) + 0.5, z - 1.5, Math.round(Y(S.mid)) + 0.5, 3, 1.2, kit.rgba(T.rgb.ink, T.rgb.ink[3] * 0.45));
+      ctx.strokeStyle = lineColor(s); ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
+      const y = Math.round(Y(S.mid)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(z, y); ctx.stroke();
       ctx.restore();
     }
 
-    /* the rule at the change */
-    ctx.save();
-    if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    dotted(ctx, rx, top, rx, floor, 3.5, 1.25, kit.rgba(T.rgb.ink, T.rgb.ink[3] * 0.55));
-    ctx.restore();
-
-    /* the dots, joined faintly on each side and never across the change */
+    /* the dots joined faintly on each side, never across the change */
     const hv = hover;
     const dimA = hv !== null ? kit.lerp(1, 0.45, dim.x) : 1;
-    const col = T.rgb.s0, st = kit.SERIES_STYLE[0];
+    const color = (s) => (s ? T.rgb.s0 : T.rgb.muted);
+    const n = M.rows.length;
     const spacing = (R - L) / Math.max(1, n - 1);
-    const headR = kit.clamp(spacing * 0.36, 1.2, st.head);
+    const headR = kit.clamp(spacing * 0.36, 1.2, HEAD);
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
     if (spacing >= 7) {
-      ctx.strokeStyle = kit.rgba(col, col[3] * 0.32 * dimA); ctx.lineWidth = 1.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([0, 3]);
+      ctx.lineWidth = 1.1; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([0, 3]);
       for (const s of [0, 1]) {
+        const c = color(s);
+        ctx.strokeStyle = kit.rgba(c, c[3] * (s ? 0.32 : 0.45) * dimA);
         ctx.beginPath();
         let pen = false;
         for (const i of M.sides[s].idx) {
@@ -323,94 +386,152 @@ export function mount(el, output, options = {}) {
       ctx.setLineDash([]);
     }
     ctx.restore();
-    /* the words: the change at the top of its rule, and each side's middle by its band, each placed where it
+
+    /* the bracket right of the plot, from one usual line to the other, with the difference beside it */
+    const taken = [];
+    const [S0, S1] = M.sides;
+    if (M.diff && S0.mid !== null && S1.mid !== null) {
+      const fade = labelA * passed(R);
+      const ya = Math.round(Y(S0.mid)) + 0.5, yb = Math.round(Y(S1.mid)) + 0.5;
+      const bx = Math.round(R + BRACKET.gap) + 0.5;
+      const words = bracketWords();
+      const mid = (ya + yb) / 2;
+      const y0 = words[1] ? mid - 2 : mid + 4;
+      if (fade > 0) {
+        ctx.save();
+        ctx.globalAlpha = fade;
+        if (Math.abs(yb - ya) >= 3) {
+          ctx.strokeStyle = T.ink; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(bx - BRACKET.arm, ya); ctx.lineTo(bx, ya); ctx.lineTo(bx, yb); ctx.lineTo(bx - BRACKET.arm, yb); ctx.stroke();
+        }
+        ctx.fillStyle = T.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        ctx.font = `500 ${kit.labelFont(T)}`;
+        ctx.fillText(words[0], bx + BRACKET.text, y0);
+        ctx.font = kit.labelFont(T);
+        if (words[1]) ctx.fillText(words[1], bx + BRACKET.text, y0 + 14);
+        ctx.restore();
+      }
+      taken.push({ x0: bx - BRACKET.arm, x1: width, y0: y0 - 10, y1: y0 + 18 });
+    }
+
+    /* the words: the change at the top of its rule, and each side's usual by its line, each placed where it
        covers the fewest dots */
     ctx.save();
-    ctx.font = `11px ${T.sans}`; ctx.textBaseline = 'alphabetic';
+    ctx.font = kit.labelFont(T); ctx.textBaseline = 'alphabetic';
     const dots = [];
     for (let i = 0; i < n; i++) if (M.values[i] !== null) dots.push({ x: xAt(i), y: Y(M.values[i]) });
     const covers = (bx) => dots.reduce((c, d) => c + (d.x + headR + 2 > bx.x0 && d.x - headR - 2 < bx.x1 && d.y + headR + 1 > bx.y0 && d.y - headR - 1 < bx.y1 ? 1 : 0), 0);
+    /* points every 4px along the faint lines that join the dots, so a label prefers a spot clear of them too */
+    const trail = [];
+    if (spacing >= 7) for (const s of [0, 1]) {
+      const idx = M.sides[s].idx;
+      for (let k = 1; k < idx.length; k++) {
+        const x1 = xAt(idx[k - 1]), y1 = Y(M.values[idx[k - 1]]), x2 = xAt(idx[k]), y2 = Y(M.values[idx[k]]);
+        const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 4));
+        for (let j = 1; j < steps; j++) trail.push({ x: kit.lerp(x1, x2, j / steps), y: kit.lerp(y1, y2, j / steps) });
+      }
+    }
+    const crosses = (bx) => trail.reduce((c, d) => c + (d.x > bx.x0 - 2 && d.x < bx.x1 + 2 && d.y > bx.y0 - 1 && d.y < bx.y1 + 1 ? 1 : 0), 0);
     /* no words across the rule at the change: a line through text reads as struck through */
-    const fits = (bx) => bx.x0 >= L + 2 && bx.x1 <= R + PAD.right && bx.y0 >= top - 4 && bx.y1 <= floor - 2 && !(bx.x0 < rx + 5 && bx.x1 > rx - 5);
-    const taken = [];
+    const fitsIn = (bx) => bx.x0 >= L + 2 && bx.x1 <= R + pad.right && bx.y0 >= top - 4 && bx.y1 <= floor - 2 && !(bx.x0 < rx + 5 && bx.x1 > rx - 5);
     const at = (x0, y, w, cost) => ({ x0, x1: x0 + w, y0: y - 9, y1: y + 3, y, cost });
     function choose(cands) {
       let best = null, score = Infinity;
       cands.forEach((c, k) => {
-        if (!fits(c)) return;
-        const sc = covers(c) * 10 + (taken.some((o) => overlap(o, c)) ? 1000 : 0) + c.cost + k * 0.01;
+        if (!fitsIn(c)) return;
+        const sc = covers(c) * 10 + crosses(c) * 0.5 + (taken.some((o) => overlap(o, c)) ? 1000 : 0) + c.cost + k * 0.01;
         if (sc < score) { score = sc; best = c; }
       });
       if (best) taken.push(best);
       return best;
     }
-    const ruleW = ctx.measureText(M.label).width;
-    const rb = choose([at(rx + 6, top + 10, ruleW, 0), at(rx - 6 - ruleW, top + 10, ruleW, 0.05)]);
-    const ruleA = labelA * passed(rx);
-    if (rb && ruleA > 0) { ctx.globalAlpha = ruleA; halo(ctx, M.label, rb.x0, rb.y, kit.rgba(T.rgb.ink, T.rgb.ink[3] * 0.78)); }
+    if (M.at !== null) {
+      const ruleW = ctx.measureText(M.label).width;
+      const rb = choose([at(rx - 6 - ruleW, top + 12, ruleW, 0), at(rx + 6, top + 12, ruleW, 0.05)]);
+      const ruleA = labelA * passed(rx);
+      if (rb && ruleA > 0) { ctx.globalAlpha = ruleA; halo(ctx, M.label, rb.x0, rb.y, T.ink); }
+    }
 
-    /* A side's label sits by its band when it can do so without covering a dot. When either cannot (a narrow
-       column, a crowded band), both go to the readout instead, so a label never floats away from its band. */
-    const chosen = [0, 1].map((s) => {
+    /* A side's label sits by its line where it covers no dot, inside its own side, and away from the other side's
+       line, so the space the bracket spans stays clear. One with no such spot is left off, since the readout says
+       every figure the labels do. */
+    const firstSide = S0.mid !== null ? 0 : 1;
+    for (const s of [0, 1]) {
       const S = M.sides[s];
-      if (S.mid === null) return null;
-      const text = sideLabel(s);
+      if (S.mid === null) continue;
+      const text = s === firstSide ? `Usually ${M.fmt(S.mid)}` : M.fmt(S.mid);
       const w = ctx.measureText(text).width;
       const [a, z] = spans[s];
-      const ya = Math.min(Y(S.q3), Y(S.mid) - 3) - 6, yb = Math.max(Y(S.q1), Y(S.mid) + 3) + 13;
-      const xs = [a + 4, z - 4 - w, (a + z - w) / 2];
-      /* leaving its own side costs a little, so a label stays over its band when it can */
-      const spill = (x0) => (x0 < a - 1 || x0 + w > z + 1 ? 0.5 : 0);
+      const y = Y(S.mid);
+      const other = M.sides[1 - s].mid;
+      const up = other === null || Y(other) >= y;
+      const away = up ? [y - 7, y - 21, y - 35] : [y + 15, y + 29, y + 43];
+      const toward = up ? [y + 15, y + 29] : [y - 7, y - 21];
+      const xs = s ? [(a + z - w) / 2, a + 4, z - 4 - w] : [a + 8, (a + z - w) / 2, z - 4 - w];
       const cands = [];
-      [ya, yb, ya - 14].forEach((y, k) => { for (const x0 of xs) cands.push(at(x0, y, w, spill(x0) + k * 0.2)); });
+      [...away.map((yy, k) => [yy, k * 0.2]), ...toward.map((yy, k) => [yy, 0.7 + k * 0.2])].forEach(([yy, cost]) => {
+        for (const x0 of xs) if (x0 >= a - 1 && x0 + w <= z + 1) cands.push(at(x0, yy, w, cost));
+      });
       const bx = choose(cands);
-      return bx && covers(bx) === 0 && !taken.some((o) => o !== bx && overlap(o, bx)) ? { bx, text, z } : false;
-    });
-    const fit = !chosen.includes(false);
-    if (fit !== inPlot) { inPlot = fit; readout(); }
-    if (fit) for (const c of chosen) {
-      if (!c) continue;
-      const fade = labelA * passed(c === chosen[1] ? c.z : c.bx.x1);
+      if (!bx || covers(bx) > 0 || taken.some((o) => o !== bx && overlap(o, bx))) continue;
+      const fade = labelA * passed(s ? z : bx.x1);
       if (fade <= 0) continue;
       ctx.globalAlpha = fade;
-      halo(ctx, c.text, c.bx.x0, c.bx.y, T.muted);
+      halo(ctx, text, bx.x0, bx.y, s ? T.s0 : T.muted);
     }
     ctx.restore();
 
     /* the dots last, so a label never hides one */
-    const heads = [new Path2D(), new Path2D()];
     let ringAt = null;
-    for (const s of [0, 1]) for (const i of M.sides[s].idx) {
-      const g = growth(i);
-      if (g <= 0) continue;
-      const x = xAt(i), y = floor + (Y(M.values[i]) - floor) * g;
-      const r = headR * kit.clamp(g * 3, 0, 1) + (hv === i ? 0.6 : 0);
-      const k = hv !== null && hv !== i ? 1 : 0;
-      heads[k].moveTo(x + r, y); heads[k].arc(x, y, r, 0, TAU);
-      if (hv === i) ringAt = [x, y];
+    for (const s of [0, 1]) {
+      const c = color(s);
+      const heads = [new Path2D(), new Path2D()];
+      for (const i of M.sides[s].idx) {
+        const g = growth(i);
+        if (g <= 0) continue;
+        const x = xAt(i), y = floor + (Y(M.values[i]) - floor) * g;
+        const r = headR * kit.clamp(g * 3, 0, 1) + (hv === i ? 0.6 : 0);
+        const k = hv !== null && hv !== i ? 1 : 0;
+        heads[k].moveTo(x + r, y); heads[k].arc(x, y, r, 0, TAU);
+        if (hv === i) ringAt = [x, y, c];
+      }
+      ctx.fillStyle = kit.rgba(c); ctx.fill(heads[0]);
+      ctx.fillStyle = kit.rgba(c, c[3] * dimA); ctx.fill(heads[1]);
     }
-    ctx.fillStyle = kit.rgba(col); ctx.fill(heads[0]);
-    ctx.fillStyle = kit.rgba(col, col[3] * dimA); ctx.fill(heads[1]);
     if (ringAt) {
-      ctx.lineWidth = 1; ctx.strokeStyle = kit.rgba(col, Math.min(1, col[3] * 1.1) * 0.9);
+      const c = ringAt[2];
+      ctx.lineWidth = 1; ctx.strokeStyle = kit.rgba(c, Math.min(1, c[3] * 1.1) * 0.9);
       ctx.beginPath(); ctx.arc(ringAt[0], ringAt[1], headR + 1.5 + 3.5 * ring.x, 0, TAU); ctx.stroke();
     }
-
   }
 
   /* ---------- the readout ---------- */
   function readout() {
     if (!parts.readout) return;
     if (hover === null) {
-      if (inPlot) kit.setReadout(parts.readout, [{ swatch: SW_DOT, label: M.vLabel }, { swatch: SW_BAND, label: 'Usual range on each side' }]);
-      else kit.setReadout(parts.readout, [0, 1].filter((s) => M.sides[s].mid !== null).map((s, k) => ({ swatch: k ? '' : SW_BAND, label: `${SIDES[s]}, middle`, value: M.fmt(M.sides[s].mid) })));
+      const [b, a] = M.sides;
+      const when = splitWhen(M);
+      if (b.mid === null && a.mid === null) { kit.fitReadout(parts.readout, [[{ label: M.vLabel }]]); return; }
+      if (a.mid === null || M.at === null) {
+        kit.fitReadout(parts.readout, [[{ label: when ? `Before ${when}, usually` : 'Usually', value: M.fmt(b.mid) }, ...(when ? [{ label: 'Nothing after it yet' }] : [])], [{ label: 'Usually', value: M.fmt(b.mid) }]]);
+        return;
+      }
+      if (b.mid === null) { kit.fitReadout(parts.readout, [[{ label: `From ${when}, usually`, value: M.fmt(a.mid) }], [{ label: 'Usually', value: M.fmt(a.mid) }]]); return; }
+      const diff = { label: '', value: diffText(M.diff) };
+      kit.fitReadout(parts.readout, [
+        [{ label: `Before ${when}, usually`, value: M.fmt(b.mid) }, { label: 'after,', value: M.fmt(a.mid) }, diff],
+        [{ label: 'Usually', value: M.fmt(b.mid) }, { label: 'after,', value: M.fmt(a.mid) }, diff],
+        [{ label: 'Before', value: M.fmt(b.mid) }, { label: 'after', value: M.fmt(a.mid) }, diff],
+      ]);
       return;
     }
     const v = M.values[hover];
-    kit.setReadout(parts.readout, [
-      { when: kit.formatX(M.xs[hover], M.dates) },
-      { swatch: SW_DOT, label: '', value: v === null ? '-' : M.fmt(v) },
-      { label: M.side[hover] ? 'After the change' : 'Before the change' },
+    const s = M.side[hover];
+    const when = { when: kit.formatX(M.xs[hover], M.dates) };
+    const value = { swatch: dotSwatch(s), label: '', value: v === null ? '-' : M.fmt(v) };
+    kit.fitReadout(parts.readout, [
+      [when, value, { label: s ? 'After the change' : 'Before the change' }],
+      [when, value, { label: s ? 'After' : 'Before' }],
     ]);
   }
 
@@ -495,6 +616,7 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
+    fitPad();
     born = [];
     hover = null; hoverFrom = null;
     kit.setLabel(parts.plot, ariaLabel(M));
@@ -506,11 +628,12 @@ export function mount(el, output, options = {}) {
   const stopWidth = kit.observeWidth(parts.plot, (w) => {
     width = w;
     if (mode === 'live') markBorn();
+    readout();
     draw();
   });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; fitPad(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });

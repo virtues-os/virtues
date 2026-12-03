@@ -70,6 +70,14 @@
      isNumericColumn(rows, column), hasValues(rows, column), isTimeValues(rows, column)
      columnLabel(column)                 an alias stands as written; `calendar_name` becomes "Calendar name"
      rowRef(row)                         a row's own record ref, or null
+     formatDuration(minutes, { signed }) the one length format: 53 min, 7 h, 6 h 55 min (a minus sign below zero,
+                                         + above it when signed). Never "m", which also reads as meters or miles.
+     formatMoney(n, { cents })           $1,450, or $45.20 under $100 when cents is 'small' (the default), with a
+                                         minus sign below zero. cents true always writes them, false never.
+     unitOf(output, columns)             what the values are in: 'dollars', 'hours', 'minutes', 'steps', 'bpm', a
+                                         word the call gave, or null. output.unit (USD, or a word) wins; then the
+                                         value columns' names, then the title, then the first column's name.
+     formatValue(v, unit)                a value in its unit: $1,450, 6 h 55 min, 42 min, 8,210 steps, 54 bpm
 
    Motion:
      clamp(x, a, b), lerp(a, b, t), seg(t, a, b)    seg is the 0..1 progress of t through [a, b]
@@ -83,6 +91,18 @@
                                                      frame and returns true while something still moves. When it
                                                      returns false no frame is requested until wake(). dt is in
                                                      seconds and capped at 1/20 s, so a hidden tab never jumps.
+
+   Labels drawn on a canvas:
+     LABEL_PX                             11: the size of every tick, axis and on-chart label
+     labelFont(T, px = LABEL_PX)          '11px <the sans>': the one font for labels drawn on a canvas
+
+   The dot grammar on a canvas:
+     dotted(ctx, x1, y1, x2, y2, { gap, width, color })   a line of round dots, `gap` px apart (default 5)
+     dotAxis(ctx, T, x, top, floor)                       the y axis: fine dots from the foot to the top, an ink
+                                                         dot at each end
+     dotGrid(ctx, T, left, right, ys)                     a dotted gridline at each y
+     dotScreen(ctx, color, { pitch, r, ground })          a canvas pattern of dots for a leftover or "other" part,
+                                                         so a gray that would be hard to look at reads as texture
 
    Tokens (the app's CSS variables, with the lab values as fallbacks):
      readTokens(el)        resolved colors and fonts for el's theme:
@@ -120,7 +140,14 @@
      block(el, { plotHeight, label, hint, readout, foot }) -> { root, readout, plot, foot, hint }
      setLabel(plot, text)                     sets the figure's aria-label
      setReadout(node, parts)                  parts: [{ when }, { swatch, label, value }, ...]; rewrites the readout
-                                              only when its content changed, so aria-live speaks only real changes
+                                              only when its content changed, so aria-live speaks only real changes.
+                                              { swatch, value, label, lead: true } writes the figure before its words
+                                              ("360 min in all"); { say: [text | { b: figure }, ...] } writes one
+                                              sentence with its figures in ink ("$2,892 in all, rent is half").
+     sentence(bits)                           the { say } part: sentence(['Thursday ', { b: '26 min less' }])
+     fitReadout(node, levels)                 writes the first of `levels` (each a parts list) that fits the readout's
+                                              line, and the last one whatever its width. Every level after the first
+                                              marks the readout vk-tight, which narrows its gaps.
      SERIES_STYLE                             the three series' weights and dashes: [{ line, dash, head, hollow, pin }]
      swatch(series, mark) -> svg string       the readout's mark for series 0, 1 or 2, in its own color
      foot(node, output, options)              writes "From your records" and, with output.ref and
@@ -135,6 +162,12 @@
 
    Additions since the first version, all additive:
      2026-11-16  ensureCss(id, css, doc); the `reply` option; `sentence` written down as a string.
+     2026-12-02  spreadLabels, clipText, lowerFirst, listWords, formatTick; figureCandidates, figureUnit,
+                 figureUnitWord, sameValue, PROSE_DURATION, PROSE_QUANTITY, windowName (figures in a reply's prose);
+                 valueKind, INTERVAL, NUMERIC, DURATION_STEPS. Each was copied word for word in two or three marks.
+     2026-12-02  formatDuration, formatMoney, unitOf, formatValue; LABEL_PX and labelFont; dotted, dotAxis,
+                 dotGrid, dotScreen; fitReadout, sentence, and setReadout's `lead` and `say` parts. A module moves its
+                 own copy of any of these onto the kit's when it changes.
 
    ============================================================================================================
    ADDING A COMPONENT TO THE PAGE  (charts/build.sh writes ../dot-lab-charts.html)
@@ -191,6 +224,61 @@ export function formatNumber(n, { compactAbove = 1e6 } = {}) {
   if (Math.abs(n) >= compactAbove) return NF_COMPACT.format(n);
   if (Math.abs(n) >= 100) return NF_WHOLE.format(n);
   return NF_PLAIN.format(n);
+}
+
+const MINUS = '−';
+
+/* The one length format. A length rounds to the minute; an hour and more keeps its minutes unless they are zero. */
+export function formatDuration(minutes, { signed = false } = {}) {
+  if (!Number.isFinite(minutes)) return '-';
+  const total = Math.round(Math.round(minutes * 1e6) / 1e6);
+  const sign = total < 0 ? MINUS : signed && total > 0 ? '+' : '';
+  const a = Math.abs(total), h = Math.floor(a / 60), m = a % 60;
+  if (!h) return `${sign}${m} min`;
+  return m ? `${sign}${h} h ${m} min` : `${sign}${h} h`;
+}
+
+const NF_MONEY = numberFormat({ maximumFractionDigits: 0, useGrouping: true });
+const NF_CENTS = numberFormat({ minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true });
+
+export function formatMoney(n, { cents = 'small' } = {}) {
+  if (!Number.isFinite(n)) return '-';
+  const a = Math.abs(n);
+  const withCents = cents === true || (cents === 'small' && a < 100 && Math.round(a * 100) % 100 !== 0);
+  return `${n < 0 ? MINUS : ''}$${withCents ? NF_CENTS.format(a) : NF_MONEY.format(Math.round(a))}`;
+}
+
+const UNIT_WORDS = Object.freeze([
+  ['dollars', /\$|\busd\b|\bdollars?\b|\bspent\b|\bspending\b|\bcost\b|\bamount\b/],
+  ['hours', /\bhours?\b|\bhrs?\b/],
+  ['minutes', /\bminutes?\b|\bmins?\b/],
+  ['bpm', /\bbpm\b|\bheart rate\b/],
+  ['steps', /\bsteps?\b/],
+]);
+
+export function unitOf(output, columns) {
+  const given = output && typeof output.unit === 'string' ? output.unit.trim() : '';
+  if (given) {
+    for (const [u, re] of UNIT_WORDS) if (re.test(given.toLowerCase())) return u;
+    return given;
+  }
+  const cols = Array.isArray(columns) ? columns : Array.isArray(output && output.columns) ? output.columns : [];
+  for (const text of [cols.slice(1).join(' '), output && typeof output.title === 'string' ? output.title : '', cols[0] || '']) {
+    const t = String(text).toLowerCase();
+    for (const [u, re] of UNIT_WORDS) if (re.test(t)) return u;
+  }
+  return null;
+}
+
+export function formatValue(v, unit) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '-';
+  if (unit === 'dollars') return formatMoney(v);
+  if (unit === 'hours') return formatDuration(v * 60);
+  if (unit === 'minutes') return formatDuration(v);
+  if (unit === 'bpm') return `${formatNumber(Math.round(v))} bpm`;
+  if (unit === 'steps') return `${formatNumber(Math.round(v))} steps`;
+  if (typeof unit === 'string' && unit) return `${formatNumber(v)} ${unit}`;
+  return formatNumber(v);
 }
 
 /* RFC 3339 (`timestamptz`) or the box's naive `YYYY-MM-DD HH:MM:SS`. */
@@ -487,6 +575,157 @@ export function watchTheme(el, cb) {
 
 /* ---------- DOM, canvas and size ---------- */
 
+/* ---------- shared by several marks ---------- */
+
+/* Moves names apart along y so none overlaps the next, keeping each as near its own y as it can, inside lo..hi.
+   Each item has `want` (the y it would center on) and `h`; this sets `top`. `sep` is the gap between two. */
+export function spreadLabels(items, lo, hi, sep = 2) {
+  const list = items.slice().sort((a, b) => a.want - b.want);
+  let prev = lo;
+  for (const it of list) { it.top = Math.max(it.want - it.h / 2, prev); prev = it.top + it.h + sep; }
+  let next = hi;
+  for (let j = list.length - 1; j >= 0; j--) {
+    const it = list[j];
+    if (it.top + it.h > next) it.top = Math.max(lo, next - it.h);
+    next = it.top - sep;
+  }
+  return list;
+}
+
+/* Shortens text with an ellipsis until it fits `room` px. */
+export function clipText(ctx, text, room) {
+  if (ctx.measureText(text).width <= room) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > room) t = t.slice(0, -1);
+  return `${t.trimEnd()}…`;
+}
+
+/* "Rowing" -> "rowing", "HRV" stays: a name inside a sentence. */
+export const lowerFirst = (s) => (s.length > 1 && s[1] === s[1].toUpperCase() && s[1] !== s[1].toLowerCase() ? s : s.charAt(0).toLowerCase() + s.slice(1));
+
+/* "a, b and c". */
+export const listWords = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '');
+
+/* A tick's label in its unit: $2,000, 7 h 30 min, 0 h, or a plain number. */
+export function formatTick(t, unit) {
+  if (unit === 'dollars') return formatMoney(t, { cents: false });
+  if (unit === 'hours') return t === 0 ? '0 h' : formatDuration(t * 60);
+  return formatNumber(t);
+}
+
+/* Figures in a reply's prose, for the marks that work in the sentence (number.js, spark.js). */
+export const PROSE_DURATION = /(\d+)\s*(?:h|hr|hrs|hours?)\s+(?:and\s+)?(\d+)\s*(?:m|min|mins|minutes?)(?![a-z])/gi;
+export const PROSE_QUANTITY = /(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:\s*(minutes?|mins?|hours?|hrs?|h|m|nights?|days?|weeks?|steps|km|miles?|kg|lb|%))?(?![\w.])/gi;
+
+export function figureUnitWord(w) {
+  const s = (w || '').toLowerCase();
+  if (/^(h|hrs?|hours?)$/.test(s)) return 'hours';
+  if (/^(m|mins?|minutes?)$/.test(s)) return 'minutes';
+  return s;
+}
+
+/* Each candidate figure in a text: its span, the values it can stand for and the unit of each. */
+export function figureCandidates(text) {
+  const out = [];
+  for (const m of text.matchAll(PROSE_DURATION)) {
+    const h = Number(m[1]), mm = Number(m[2]);
+    out.push({ at: m.index, end: m.index + m[0].length, values: [h + mm / 60, h * 60 + mm], units: ['hours', 'minutes'] });
+  }
+  for (const m of text.matchAll(PROSE_QUANTITY)) {
+    const at = m.index, end = at + m[0].length;
+    if (out.some((c) => at < c.end && end > c.at)) continue;
+    out.push({ at, end, values: [Number(m[1].replace(/,/g, ''))], units: [figureUnitWord(m[2])] });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+export const sameValue = (a, b) => Math.abs(a - b) <= Math.max(0.005, Math.abs(b) * 1e-6);
+
+/* The unit a figure was quoted in, from its text in the sentence: 'hours', 'minutes', another word or ''. */
+export function figureUnit(text, value) {
+  for (const c of figureCandidates(text)) {
+    const k = c.values.findIndex((v) => typeof value !== 'number' || sameValue(v, value));
+    if (k >= 0) return c.units[k];
+  }
+  return '';
+}
+
+/* A window's name: the month when its rows fill one ("October"), else its first and last x ("Oct 18 to Oct 31"). */
+export function windowName(xs, dates) {
+  const present = xs.filter((x) => x !== null && x !== undefined);
+  if (!present.length) return '';
+  const sorted = dates ? [...present].sort() : present;
+  const a = sorted[0], z = sorted[sorted.length - 1];
+  if (dates) {
+    const t0 = parseTime(a), t1 = parseTime(z);
+    if (t0 && t1 && t0.getFullYear() === t1.getFullYear() && t0.getMonth() === t1.getMonth()) {
+      const monthDays = new Date(t0.getFullYear(), t0.getMonth() + 1, 0).getDate();
+      if (t0.getDate() <= 3 && t1.getDate() >= monthDays - 3) return t0.toLocaleDateString(undefined, { month: 'long' });
+    }
+  }
+  const fa = formatX(a, dates), fz = formatX(z, dates);
+  return fa === fz ? fa : `${fa} to ${fz}`;
+}
+
+/* A Postgres interval as the box sends it ("0 months 0 days 25200 seconds"), and a number written as text. */
+export const INTERVAL = /^(-?\d+) months? (-?\d+) days? (-?\d+(?:\.\d+)?) seconds?$/;
+
+export const NUMERIC = /^-?\d+(?:\.\d+)?$/;
+
+/* The kind of a value column: 'number', 'duration' (every value an interval) or null. */
+export function valueKind(values) {
+  const present = values.filter((v) => v !== null && v !== undefined && v !== '');
+  if (!present.length) return null;
+  if (present.every((v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && NUMERIC.test(v.trim())))) return 'number';
+  if (present.every((v) => typeof v === 'string' && INTERVAL.test(v.trim()))) return 'duration';
+  return null;
+}
+
+/* Durations tick in whole hours once the span passes two hours, so a label stays short enough for the margin. */
+export const DURATION_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
+
+
+export const LABEL_PX = 11;
+export function labelFont(T, px = LABEL_PX) {
+  return `${px}px ${T.sans}`;
+}
+
+export function dotted(ctx, x1, y1, x2, y2, { gap = 5, width = 1.2, color } = {}) {
+  ctx.save();
+  if (color) ctx.strokeStyle = color;
+  ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.restore();
+}
+
+export function dotAxis(ctx, T, x, top, floor) {
+  dotted(ctx, x, floor, x, top, { gap: 5.5, width: 1.3, color: T.muted });
+  ctx.save();
+  ctx.fillStyle = T.ink;
+  ctx.beginPath();
+  ctx.moveTo(x + 1.75, top); ctx.arc(x, top, 1.75, 0, Math.PI * 2);
+  ctx.moveTo(x + 1.75, floor); ctx.arc(x, floor, 1.75, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function dotGrid(ctx, T, left, right, ys) {
+  for (const y of ys) dotted(ctx, left, Math.round(y) + 0.5, right, Math.round(y) + 0.5, { gap: 5, width: 1.1, color: T.borderStrong });
+}
+
+export function dotScreen(ctx, color, { pitch = 5, r = 1.25, ground = null } = {}) {
+  const k = dpr();
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = Math.max(2, Math.round(pitch * k));
+  const t = tile.getContext('2d');
+  if (ground) { t.fillStyle = ground; t.fillRect(0, 0, tile.width, tile.height); }
+  t.fillStyle = color;
+  t.beginPath(); t.arc(tile.width / 2, tile.height / 2, r * k, 0, Math.PI * 2); t.fill();
+  const pat = ctx.createPattern(tile, 'repeat');
+  if (pat && pat.setTransform && typeof DOMMatrix === 'function') pat.setTransform(new DOMMatrix().scale(1 / k));
+  return pat;
+}
+
 export function h(tag, className, attrs) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -606,12 +845,32 @@ export function setReadout(node, parts) {
   if (!node) return;
   const html = parts.map((p) => {
     if (p.when !== undefined) return `<span class="vk-when">${esc(p.when)}</span>`;
+    if (p.say) {
+      const words = p.say.map((x) => (typeof x === 'string' ? esc(x) : `<b>${esc(x.b)}</b>`)).join('');
+      return `<span class="vk-fig"><span class="vk-lab">${words}</span></span>`;
+    }
     const sw = p.swatch || '';
     const label = p.label ? `<span class="vk-lab">${esc(p.label)}</span>` : '';
     const value = p.value !== undefined ? `<b>${esc(p.value)}</b>` : '';
-    return `<span class="vk-fig">${sw}${label}${value}</span>`;
+    return `<span class="vk-fig">${sw}${p.lead ? value + label : label + value}</span>`;
   }).join('');
   if (node.__vkHtml !== html) { node.innerHTML = html; node.__vkHtml = html; }
+}
+
+export function sentence(bits) {
+  return { say: bits };
+}
+
+const readoutFits = (node) => node.scrollWidth <= node.clientWidth + 1
+  && [...node.querySelectorAll('.vk-lab')].every((e) => e.scrollWidth <= e.clientWidth + 1);
+
+export function fitReadout(node, levels) {
+  if (!node) return;
+  for (let l = 0; l < levels.length; l++) {
+    node.classList.toggle('vk-tight', l > 0);
+    setReadout(node, levels[l]);
+    if (!node.clientWidth || l === levels.length - 1 || readoutFits(node)) return;
+  }
 }
 
 /* The second series is ink at 60% and the third subtle ink drawn hollow and dotted, so three series never claim a

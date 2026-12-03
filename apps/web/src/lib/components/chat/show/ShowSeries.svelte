@@ -2,8 +2,9 @@
 	A `show` of numbers whose figures carry the rows behind them (`series`).
 	Nothing is drawn where the call sits: the figures stay in the sentence
 	that quotes them. Once the turn ends, the drill-down figure (number.js)
-	makes each one open its series under that paragraph, or the sparkline
-	(spark.js, mark spark) sets a small trend after each.
+	makes each one open its series under that paragraph, or the sparklines
+	(spark.js, mark spark) draw a row under the paragraph, one named spark
+	ending on each figure, so the sentence stays prose.
 
 	The figures are the links the model wrote to each series' ref, which
 	Markdown.svelte renders as `[data-vk-figure]` spans; without them, the

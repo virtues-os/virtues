@@ -628,7 +628,7 @@ A next step is `chart: "choices"`: a card at the end of your reply with a questi
                 "split_at": { "type": "string", "description": "interrupted; see the charts skill" },
                 "split_label": { "type": "string", "description": "interrupted; see the charts skill" },
                 "step_kind": { "type": "string", "description": "cumulative; see the charts skill" },
-                "unit": { "type": "string", "description": "cumulative; see the charts skill" },
+                "unit": { "type": "string", "description": "Any chart: USD for money, or a short word such as steps; see the charts skill" },
                 "event_label": { "type": "string", "description": "aligned; see the charts skill" },
                 "days": { "type": "integer", "description": "lollipop; see the charts skill" },
                 "period": { "type": "string", "description": "density; see the charts skill" },

@@ -1,10 +1,10 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/waterfall.js in the design folder).
+// Ported from the dot labs chart kit (charts/waterfall.js in the design folder), then redrawn as the owner's v3 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
 /* waterfall.js: the waterfall chart. How an amount moved from where it started to where it ended, one named step at
-   a time, drawn in the dot grammar of the kept tiles.
+   a time, drawn in the dot grammar.
 
    mark "waterfall". A new chart mark:
    - Two columns, by position: a label, then an amount (positive adds, negative takes away). Rows arrive as show.rs
@@ -17,16 +17,20 @@
      step that takes away is the same ink as a hairline outline with a halftone inside, the amount that left. A dotted
      connector carries the running total from each bar to the next, so you see each step leave from where the last
      one landed.
+   - Money: when the amounts are dollars (kit.unitOf: the call's unit of USD, else the column's name or the title),
+     every figure reads $1,450, a step +$3,240 or −$583, and the axis $2,000, or $12k where a tick would not fit
+     the margin. Other amounts use the app's number format, which groups digits from five.
    - Each bar carries its amount above it, signed for a step, while every amount fits its band. Labels sit under the
-     bars on one line, on two lines when a word wraps, or on two staggered rows when a column is narrow, and are cut
-     to fit only after that.
-   - The readout names what the bars mean, or the bar you rest on: "Rent, −1450 to 3652", with the app's number
-     format, which groups digits from five.
-   - Rest on a bar, or tab to the chart and use the arrow keys: the other bars dim and a hairline ring grows around
-     the bar.
-   The rest of the grammar is series.js's: the y axis is a rule of fine dots with an ink dot at its top and its foot,
-   and the grid is dotted. In the frame each bar grows from where it leaves as the frame's
-   sweep passes it, and its connector follows.
+     bars in the 11px label sans on one line, on two lines when a word wraps, or on two staggered rows when a column
+     is narrow, and are cut to fit only after that.
+   - At rest the readout names what the bars mean and says the net change from the start to the end: "up $268 over
+     October", "down $40 this week", or "in all" when the title names no period. It says up or down, never better
+     or worse. A column too narrow for both keeps the net change and drops the legend.
+   - Rest on a bar, or tab to the chart and use the arrow keys: the other bars dim, a hairline ring grows around the
+     bar, and the readout gives its step: "Rent  −$1,450  to $3,652".
+   The y axis is a rule of fine dots with an ink dot at its top and its foot, and the grid is dotted (kit.dotAxis,
+   kit.dotGrid). In the frame each bar grows from where it leaves as the frame's sweep passes it, and its connector
+   follows.
 
    Contract: see the top of kit.js. Block: readout 26 + plot 200 + foot 26 = 252px. The plot keeps 34px under the
    floor for two rows of labels. */
@@ -35,8 +39,8 @@ import * as kit from './kit.js';
 export const meta = Object.freeze({ name: 'waterfall', kinds: ['chart'], marks: ['waterfall'] });
 
 const HEIGHT = kit.PLOT.height;
-const PAD = Object.freeze({ top: kit.PLOT.pad.top, right: kit.PLOT.pad.right, bottom: 34, left: kit.PLOT.pad.left });
-const END_R = 1.75;          /* the ink dots at the top and the foot of the y axis */
+/* The left pad holds a tick of $6,000 in the label sans; a wider tick is written in thousands. */
+const PAD = Object.freeze({ top: kit.PLOT.pad.top, right: kit.PLOT.pad.right, bottom: 34, left: 48 });
 const MAX_ROWS = 20;
 const HEADROOM = 0.08;       /* the share of the range kept above the highest bar for its amount */
 const LINE_1 = 14, LINE_2 = 25.5;   /* label baselines under the floor */
@@ -56,8 +60,38 @@ export function box(width) {
 }
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const signed = (n) => (n > 0 ? `+${kit.formatNumber(n)}` : n < 0 ? `${MINUS}${kit.formatNumber(-n)}` : '0');
-const plain = (n) => (n < 0 ? `${MINUS}${kit.formatNumber(-n)}` : kit.formatNumber(n));
+/* An amount as the chart writes it: $1,862 or 1862, with a minus sign below zero; signed adds + above zero. */
+const plain = (M, n) => (M.money ? kit.formatMoney(n) : n < 0 ? `${MINUS}${kit.formatNumber(-n)}` : kit.formatNumber(n));
+const signed = (M, n) => (n > 0 ? `+${plain(M, n)}` : n < 0 ? plain(M, n) : plain(M, 0));
+/* An axis tick: $2,000 or 2000, or in thousands ($12k, 12k) when `short`. */
+function tickText(M, t, short) {
+  if (!short) return M.money ? kit.formatMoney(t, { cents: false }) : plain(M, t);
+  const k = `${kit.formatNumber(Math.abs(t) / 1000)}k`;
+  return `${t < 0 ? MINUS : ''}${M.money ? '$' : ''}${t === 0 ? '0' : k}`;
+}
+
+const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December';
+/* The period the title names, as the net change says it: "over October", "over October 2026", "this week", or
+   "in all" when it names none. */
+function periodWords(title) {
+  const t = typeof title === 'string' ? title : '';
+  const month = t.match(new RegExp(`\\b(${MONTHS})(\\s+\\d{4})?\\b`));
+  if (month) return `over ${month[0]}`;
+  const near = t.match(/\b(this|last)\s+(week|month|year)\b/i);
+  if (near) return `${near[1].toLowerCase()} ${near[2].toLowerCase()}`;
+  const year = t.match(/\b(19|20)\d{2}\b/);
+  if (year) return `over ${year[0]}`;
+  return 'in all';
+}
+/* The net change from the start to the end, as a readout part: "up $268 over October". Never better or worse. */
+function netPart(M) {
+  if (M.bars.length < 2) return null;
+  const d = M.bars[M.bars.length - 1].to - M.bars[0].to;
+  const when = periodWords(M.title);
+  const size = M.unit && !M.money ? kit.formatValue(Math.abs(d), M.unit) : plain(M, Math.abs(d));
+  if (size === plain(M, 0) || size === kit.formatValue(0, M.unit)) return { label: `no change ${when === 'in all' ? 'from start to end' : when}` };
+  return { label: d > 0 ? 'up' : 'down', value: `${size} ${when}` };
+}
 
 /* Each bar: { label, amount, from, to, kind } with kind total, rise, fall or flat. */
 function model(out) {
@@ -79,15 +113,17 @@ function model(out) {
   for (const b of bars) { lo = Math.min(lo, b.from, b.to); hi = Math.max(hi, b.from, b.to); }
   let ticks = kit.niceTicks(lo, hi + (hi - lo || 1) * HEADROOM);
   if (ticks.length < 2) ticks = [lo, hi === lo ? lo + 1 : hi];
-  return { columns, rows, labelKey, amountKey, bars, ticks, yMin: ticks[0], yMax: ticks[ticks.length - 1] };
+  const unit = kit.unitOf(out, columns);
+  const title = out && typeof out.title === 'string' ? out.title : '';
+  return { columns, rows, labelKey, amountKey, bars, ticks, yMin: ticks[0], yMax: ticks[ticks.length - 1], unit, money: unit === 'dollars', title };
 }
 
 function ariaLabel(M) {
   if (!M.bars.length) return 'Waterfall chart with no steps';
   const first = M.bars[0], end = M.bars[M.bars.length - 1];
-  const steps = M.bars.slice(1, -1).map((b) => `${b.label} ${b.amount === null ? 'no amount' : signed(b.amount)}`);
+  const steps = M.bars.slice(1, -1).map((b) => `${b.label} ${b.amount === null ? 'no amount' : signed(M, b.amount)}`);
   const what = M.amountKey ? ` of ${kit.columnLabel(M.amountKey)}` : '';
-  return `Waterfall chart${what}, from ${first.label} at ${plain(first.to)} to the end at ${plain(end.to)}${steps.length ? `: ${steps.join(', ')}` : ''}.`;
+  return `Waterfall chart${what}, from ${first.label} at ${plain(M, first.to)} to the end at ${plain(M, end.to)}${steps.length ? `: ${steps.join(', ')}` : ''}.`;
 }
 
 /* The readout's mark for a kind of bar, drawn the way the bar draws it. */
@@ -101,19 +137,6 @@ function kindSwatch(kind) {
     body = `<rect x=".5" y=".5" width="7" height="9" rx="1" style="fill:none;stroke:var(--vk-s1);stroke-width:1"/><g style="fill:var(--vk-s1)">${dots.join('')}</g>`;
   }
   return `<svg class="vk-sw" width="8" height="10" viewBox="0 0 8 10" aria-hidden="true">${body}</svg>`;
-}
-
-/* Writes the first of `levels` that fits the readout's line; the last one is written whatever its width. The line's
-   figures shrink before it overflows, so a level that does not fit shows as a name cut short. */
-const fits = (node) => node.scrollWidth <= node.clientWidth + 1
-  && [...node.querySelectorAll('.vk-lab')].every((e) => e.scrollWidth <= e.clientWidth + 1);
-function fitReadout(node, levels) {
-  if (!node) return;
-  for (let l = 0; l < levels.length; l++) {
-    node.classList.toggle('vk-tight', l > 0);
-    kit.setReadout(node, levels[l]);
-    if (!node.clientWidth || l === levels.length - 1 || fits(node)) return;
-  }
 }
 
 /* A label's words in at most two lines of `room` px, or null when a word is wider than the room or a third line
@@ -203,14 +226,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
-  const disc = (ctx, x, y, r) => { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); };
-
   /* Where each bar sits at this width, grown as far as the reveal has taken it. */
   function layout(k) {
     const snap = (v) => Math.round(v * k) / k;
@@ -240,19 +255,16 @@ export function mount(el, output, options = {}) {
     /* the grid, zero and the floor arrive behind the sweep */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    for (const t of M.ticks) {
-      const y = Math.round(Y(t));
-      if (Math.abs(y - floor) < 1) continue;
-      if (t === 0) { ctx.fillStyle = T.borderStrong; ctx.fillRect(L, y, R - L, 1); }
-      else dotted(ctx, L, y + 0.5, R, y + 0.5, 5, 1.1, T.borderStrong);
-    }
+    const zero = Math.round(Y(0));
+    if (Math.abs(zero - floor) >= 1 && M.ticks.includes(0)) { ctx.fillStyle = T.borderStrong; ctx.fillRect(L, zero, R - L, 1); }
+    kit.dotGrid(ctx, T, L, R, M.ticks.filter((t) => t !== 0).map(Y).filter((y) => Math.abs(Math.round(y) - floor) >= 1));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(L, floor, R - L, 1);
     ctx.restore();
 
     /* the labels under the bars: one line, two lines, or two staggered rows, cut only after that */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'center';
     const room = bandW - 6;
@@ -273,14 +285,14 @@ export function mount(el, output, options = {}) {
     });
     ctx.restore();
 
-    /* the y axis: fine dots from the foot to the top with an ink dot at each end */
-    dotted(ctx, L, floor, L, top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath(); disc(ctx, L, top, END_R); disc(ctx, L, floor, END_R); ctx.fill();
+    /* the y axis: fine dots from the foot to the top with an ink dot at each end, and its ticks in thousands when
+       one would not fit the margin */
+    kit.dotAxis(ctx, T, L, top, floor);
     ctx.save();
     ctx.globalAlpha = labelA;
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    for (const t of M.ticks) ctx.fillText(plain(t), L - 6, Y(t));
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    const short = M.ticks.some((t) => ctx.measureText(tickText(M, t, false)).width > L - 8);
+    for (const t of M.ticks) ctx.fillText(tickText(M, t, short), L - 6, Y(t));
     ctx.restore();
 
     const hv = hover;
@@ -293,7 +305,7 @@ export function mount(el, output, options = {}) {
       if (p.g <= 0 || q.g <= 0) continue;
       const y = p.yEnd + 0.5;
       ctx.globalAlpha = kit.clamp(q.g * 2, 0, 1) * Math.min(alphaOf(j), alphaOf(j + 1));
-      dotted(ctx, p.x1 + 2, y, q.x0 - 2, y, 3, 1, T.muted);
+      kit.dotted(ctx, p.x1 + 2, y, q.x0 - 2, y, { gap: 3, width: 1, color: T.muted });
     }
     ctx.globalAlpha = 1;
 
@@ -328,10 +340,10 @@ export function mount(el, output, options = {}) {
 
     /* each bar's amount above it, while every amount fits its band */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    const amounts = M.bars.map((bar) => (bar.kind === 'total' ? plain(bar.to) : bar.amount === null ? '' : signed(bar.amount)));
+    const amounts = M.bars.map((bar) => (bar.kind === 'total' ? plain(M, bar.to) : bar.amount === null ? '' : signed(M, bar.amount)));
     if (amounts.every((t) => ctx.measureText(t).width <= bandW - 4)) {
       P.forEach((p, j) => {
         if (p.g <= 0 || !amounts[j]) return;
@@ -365,17 +377,20 @@ export function mount(el, output, options = {}) {
     const node = blk.readout;
     if (!node || !M.bars.length) return;
     if (hover === null) {
-      fitReadout(node, [[
+      const net = netPart(M);
+      const tail = net ? [net] : [];
+      const legend = [
         { swatch: kindSwatch('total'), label: 'Start and end' },
         { swatch: kindSwatch('rise'), label: 'Adds' },
         { swatch: kindSwatch('fall'), label: 'Takes away' },
-      ]]);
+      ];
+      kit.fitReadout(node, [legend.concat(tail), tail.length ? tail : legend]);
       return;
     }
     const bar = M.bars[hover];
-    if (bar.kind === 'total') { fitReadout(node, [[{ when: bar.label }, { swatch: kindSwatch('total'), value: plain(bar.to) }]]); return; }
-    const amount = bar.amount === null ? '-' : signed(bar.amount);
-    fitReadout(node, [[{ when: bar.label }, { swatch: kindSwatch(bar.kind === 'fall' ? 'fall' : 'rise'), value: amount }, { label: 'to', value: plain(bar.to) }]]);
+    if (bar.kind === 'total') { kit.fitReadout(node, [[{ when: bar.label }, { swatch: kindSwatch('total'), value: plain(M, bar.to) }]]); return; }
+    const amount = bar.amount === null ? '-' : signed(M, bar.amount);
+    kit.fitReadout(node, [[{ when: bar.label }, { swatch: kindSwatch(bar.kind === 'fall' ? 'fall' : 'rise'), value: amount }, { label: 'to', value: plain(M, bar.to) }]]);
   }
 
   function setHover(j, from) {

@@ -71,6 +71,7 @@
 .vk-readout .vk-fig { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .vk-readout .vk-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .vk-readout b { flex: none; font-weight: 500; color: var(--vk-ink); }
+.vk-readout.vk-tight { gap: 0 10px; }
 .vk-sw { display: block; flex: none; overflow: visible; }
 
 .vk-plot {
@@ -80,7 +81,6 @@
   outline: none;
   border-radius: var(--vk-radius-sm);
 }
-.vk-plot:focus-visible { outline: 2px solid var(--vk-focus); outline-offset: 4px; }
 .vk-plot > canvas { position: absolute; left: 0; top: 0; display: block; }
 
 .vk-foot {
@@ -103,7 +103,6 @@
   border-radius: var(--radius-xs, 2px);
 }
 .vk-foot .vk-rows:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.vk-foot .vk-rows:focus-visible { outline: 2px solid var(--vk-focus); outline-offset: 2px; }
 
 /* While a chart arrives its readout and foot wait, then fade in once the dot has passed. */
 .vk-wait { opacity: 0; }

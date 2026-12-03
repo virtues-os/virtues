@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/tripline.js in the design folder).
+// Ported from the dot labs chart kit (charts/tripline.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
@@ -13,17 +13,22 @@
    Each row is a stay, in order: a place, when it began and when it ended, and optionally how it was reached.
    - The line runs across the plot in the accent. Each stay is a station on it, a capsule whose length is its days,
      with a small dot inside it at each midnight of the stay, so a four-night stay holds four dots. The legs between
-     stations share the rest of the line equally, and each carries the travel mode word the row gives.
+     stations share the rest of the line equally. Under the stays, in the accent, each leg says the travel mode the
+     row gives and how long the leg took, from the end of one stay to the start of the next ("Train, 2 h 30 min");
+     where that does not fit, the length alone, then the mode alone.
    - The first row may have no start and the last no end: those are where the run leaves from and where it arrives,
-     drawn as round ends of the line rather than sized, with the one time each has.
-   - Above each station is its name in the serif. Under it are its dates and its nights. A name or a date that would
-     run into its neighbor is set smaller, then shortened, and then left to the readout.
+     drawn as round ends of the line rather than sized, with the one time each has, under the word Left or Back
+     (Arrived when the run ends somewhere other than where it left from, or than Home).
+   - Above each station is its name in the serif. Under it are its dates and its nights, in the sans. A name or a
+     date that would run into its neighbor is set smaller, then shortened, and then left to the readout.
+   - At rest the readout gives the run's dates, its nights and its stays in order: "June 12 to 20  In all 8 nights
+     Porto, Pinhão, Porto".
    - Times or bare dates both work. A stay that ends on a bare date left during that day, so its last night counts,
      and a leg between bare dates gives its day without a length. A run that crosses a new year writes the year in
      every date, and at its shortest only the month and year (Mar 2019 to Jul 2021).
    - Rest on a station, or tab to the chart and use the left and right arrow keys, which step through the stations
      and the legs between them: the others dim, a ring grows around it, and the readout gives the stay (Pinhão,
-     June 16 to 18, 2 nights), the end (Home, Departed Jun 12, 8:00 AM) or the leg (Porto to Pinhão, Train, 2 h 30 m).
+     June 16 to 18, 2 nights), the end (Home, Left Jun 12, 8:00 AM) or the leg (Porto to Pinhão, Train, 2 h 30 min).
      Home and End jump to the ends, and Escape clears it.
    - In the frame the line draws itself from the left as the frame's sweep passes, which runs along the line itself,
      and each station opens as the line reaches it. Under reduced motion it is there at once. Nothing runs while
@@ -47,12 +52,12 @@ const EDGE = 20;              /* room at each end of the line for an end's name 
 const LEG_MIN = 26, LEG_MAX = 96;
 const U_MAX = 70;             /* px for a day, at most, so a short run of stays does not stretch */
 const MAX_DAYS = 45;          /* a stay longer than this is drawn this long */
-const NAME_Y = LINE_Y - 20, MODE_Y = LINE_Y - 9, DATE_Y = LINE_Y + 19, NIGHT_Y = LINE_Y + 31;
+const NAME_Y = LINE_Y - 20, DATE_Y = LINE_Y + 19, NIGHT_Y = LINE_Y + 31, LEG_Y = LINE_Y + 47;
 const NAME_PX = Object.freeze([15, 13]);
 const TAU = Math.PI * 2;
 const DAY_MS = 864e5;
 const UNNAMED = 'A place without a name';
-const END_WORD = Object.freeze({ first: 'Departed', last: 'Arrived' });   /* under an end, and in its readout */
+const HOME = /^(at )?home$/i;
 const HINT = 'Use the left and right arrow keys to step through the stays and the travel between them.';
 
 export function blockHeight(input, options = {}) {
@@ -116,12 +121,7 @@ function nightsText(nights, ms, dated) {
   const h = Math.round(min / 60);
   return h === 1 ? '1 hour' : `${h} hours`;
 }
-function elapsed(ms) {
-  const total = Math.round(ms / 60000);
-  if (total < 60) return `${Math.max(0, total)} min`;
-  const h = Math.floor(total / 60), m = total % 60;
-  return m ? `${h} h ${m} m` : `${h} h`;
-}
+const lengthOf = (ms) => kit.formatDuration(Math.max(0, ms) / 60000);
 const capital = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /* The midnights inside [a, b], on the reader's clock: one for each night of a stay. A stay that ends on a bare date
@@ -172,6 +172,13 @@ function model(out) {
     s.at = s.end === 'first' ? s.b : s.a;           /* the one time an end has */
     s.atBare = s.end === 'first' ? s.bBare : s.aBare;
   });
+  /* the words under the ends, and in their readout: Left, and Back when the run comes back to where it left from */
+  const first = stops[0], last = stops[n - 1];
+  if (first && first.end) first.word = 'Left';
+  if (last && last.end) {
+    const back = HOME.test(last.place) || (first && first.end && first.place.toLowerCase() === last.place.toLowerCase());
+    last.word = back ? 'Back' : 'Arrived';
+  }
   const legs = [];
   for (let i = 1; i < n; i++) {
     const from = stops[i - 1], to = stops[i];
@@ -191,7 +198,8 @@ function ariaLabel(M) {
   if (!S.length) return 'Strip map of stays in order, with no stays to draw.';
   const piece = (s, k) => {
     const leg = k > 0 ? M.legs[k - 1] : null;
-    const by = leg && leg.mode ? ` (${leg.mode.toLowerCase()})` : '';
+    const took = leg && !leg.dated && leg.ms > 0 ? lengthOf(leg.ms) : '';
+    const by = leg && (leg.mode || took) ? ` (${[leg.mode && leg.mode.toLowerCase(), took].filter(Boolean).join(', ')})` : '';
     if (s.end === 'first') return `from ${s.place}, leaving ${dayOf(s.at, false, M.years)}`;
     if (s.end === 'last') return `to ${s.place}${by}, arriving ${dayOf(s.at, false, M.years)}`;
     return `${k ? 'to ' : ''}${s.place}${by}, ${dayRange(s.a, s.b, false, M.years)}, ${nightsText(s.nights, s.ms, s.bBare).replace(/^A day$/, 'a day')}`;
@@ -296,8 +304,8 @@ export function mount(el, output, options = {}) {
       names = items;
     }
     G.names = settle(names, 10) ? greedy(names, 10) : names;
-    /* dates, then the nights under them, in the chart's mono */
-    const mono = `9.5px ${T.mono}`;
+    /* dates, then the nights under them, in the sans */
+    const sans = kit.labelFont(T);
     /* long months, then short ones, then the month only where it changes from the stop before. A run that crosses
        a year writes the year too, and at the last level only the month and year. */
     const dateText = (s, k, level) => {
@@ -314,21 +322,35 @@ export function mount(el, output, options = {}) {
     };
     let dates = null;
     for (const level of [0, 1, 2]) {
-      const items = S.map((s, k) => { const text = dateText(s, k, level); return { k, text, font: mono, cx: s.cx, w: textW(text, mono), rank: rank(s) }; });
+      const items = S.map((s, k) => { const text = dateText(s, k, level); return { k, text, font: sans, cx: s.cx, w: textW(text, sans), rank: rank(s) }; });
       dates = items;
       if (!settle(items, 8)) break;
     }
     G.dates = settle(dates, 8) ? greedy(dates, 8) : dates;
     const keptDates = new Set(G.dates.map((it) => it.k));
-    const nights = S.map((s, k) => ({ k, text: s.end ? END_WORD[s.end] : nightsText(s.nights, s.ms, s.bBare), font: mono, cx: s.cx, rank: rank(s) }))
+    const nights = S.map((s, k) => ({ k, text: s.end ? s.word : nightsText(s.nights, s.ms, s.bBare), font: sans, cx: s.cx, rank: rank(s) }))
       .filter((it) => keptDates.has(it.k));
-    for (const it of nights) it.w = textW(it.text, mono);
+    for (const it of nights) it.w = textW(it.text, sans);
     G.nights = settle(nights, 8) ? greedy(nights, 8) : nights;
-    /* each leg's mode word, above the line, while it fits between the middles of the stops either side */
-    G.modes = M.legs.filter((lg) => lg.mode).map((lg) => {
-      const w = textW(lg.mode, mono);
-      return { leg: lg.i, text: lg.mode, font: mono, cx: lg.cx, w, x0: lg.cx - w / 2, x1: lg.cx + w / 2, room: lg.to.cx - lg.from.cx - 6 };
-    }).filter((it) => it.w <= it.room);
+    /* each leg's mode and length on its own row under the stays, centered on the leg, while they fit between the
+       middles of the stops either side and clear of the leg before; then the length alone, then the mode alone. A
+       leg between bare dates has no length. */
+    const b = G.b;
+    let lastEnd = -Infinity;
+    G.modes = [];
+    for (const lg of M.legs) {
+      const took = !lg.dated && lg.ms > 0 ? lengthOf(lg.ms) : '';
+      const room = lg.to.cx - lg.from.cx - 8;
+      const texts = [lg.mode && took ? `${lg.mode}, ${took}` : '', took, lg.mode || ''].filter(Boolean);
+      for (const text of texts) {
+        const w = textW(text, sans);
+        const x0 = kit.clamp(lg.cx - w / 2, b.left + 1, b.right - 1 - w);
+        if (w > room || x0 < lastEnd + 8) continue;
+        G.modes.push({ leg: lg.i, text, font: sans, cx: lg.cx, w, x0, x1: x0 + w });
+        lastEnd = x0 + w;
+        break;
+      }
+    }
   }
 
   /* ---------- drawing ---------- */
@@ -424,7 +446,7 @@ export function mount(el, output, options = {}) {
       ctx.restore();
     }
 
-    /* the words: names above, dates and nights below, modes over their legs */
+    /* the words: names above, dates and nights below, and the legs under them */
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -443,7 +465,7 @@ export function mount(el, output, options = {}) {
     words(G.names, NAME_Y, T.ink, (it) => it.k);
     words(G.dates, DATE_Y, (it) => (hvStop === it.k ? T.ink : T.muted), (it) => it.k);
     words(G.nights, NIGHT_Y, T.subtle, (it) => it.k);
-    words(G.modes, MODE_Y, (it) => (hvLeg === it.leg ? T.ink : T.muted), (it) => it.leg);
+    words(G.modes, LEG_Y, (it) => (hvLeg === it.leg ? T.ink : T.s0), (it) => it.leg);
     ctx.restore();
   }
 
@@ -456,18 +478,19 @@ export function mount(el, output, options = {}) {
       const first = S[0], last = S[S.length - 1];
       const t0 = first.end ? first.at : first.a, t1 = last.end ? last.at : last.b;
       const through = last.end ? last.atBare : last.bBare;
-      kit.setReadout(parts.readout, [{ when: dayRange(t0, t1, false, M.years) }, { label: first.end || last.end ? 'In all' : '', value: nightsText(nightsIn(t0, t1, through), t1 - t0, through) }]);
+      const stays = S.filter((s) => !s.end).map((s) => s.place).join(', ');
+      kit.setReadout(parts.readout, [{ when: dayRange(t0, t1, false, M.years) }, { label: first.end || last.end ? 'In all' : '', value: nightsText(nightsIn(t0, t1, through), t1 - t0, through) }, ...(stays ? [{ label: stays }] : [])]);
       return;
     }
     if (hover % 2 === 0) {
       const s = S[hover / 2];
-      if (s.end) kit.setReadout(parts.readout, [{ when: s.place }, { label: END_WORD[s.end], value: momentOf(s.at, M.years) }]);
+      if (s.end) kit.setReadout(parts.readout, [{ when: s.place }, { label: s.word, value: momentOf(s.at, M.years) }]);
       else kit.setReadout(parts.readout, [{ when: s.place }, { label: dayRange(s.a, s.b, false, M.years), value: nightsText(s.nights, s.ms, s.bBare) }]);
       return;
     }
     const lg = M.legs[(hover + 1) / 2 - 1];
     const day = M.years ? dayOf(lg.t0, true, true) : kit.formatTime(lg.t0, { withDate: true, withTime: false });
-    kit.setReadout(parts.readout, [{ when: `${lg.from.place} to ${lg.to.place}` }, lg.dated ? { label: lg.mode || '', value: day } : { label: lg.mode ? `${lg.mode}, ${day}` : day, value: elapsed(lg.ms) }]);
+    kit.setReadout(parts.readout, [{ when: `${lg.from.place} to ${lg.to.place}` }, lg.dated ? { label: lg.mode || '', value: day } : { label: lg.mode ? `${lg.mode}, ${day}` : day, value: lengthOf(lg.ms) }]);
   }
 
   function setHover(k, from) {

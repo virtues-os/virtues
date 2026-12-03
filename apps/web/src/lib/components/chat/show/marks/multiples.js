@@ -1,46 +1,63 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/multiples.js in the design folder).
+// Ported from the dot labs chart kit (charts/multiples.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* multiples.js: small multiples. The same small chart once for each group, on one shared scale, so the groups
-   compare by shape and by level and the one that stands apart shows next to the others. A chart mark: kind
-   "chart", mark "multiples", for one pattern across groups such as weekdays, months, places, kinds of activity or
-   accounts, where one chart with many lines would tangle.
+/* multiples.js: small multiples. The same small chart once for each group, on one shared scale, over a band for
+   your usual, so the group that differs shows against the others. A chart mark: kind "chart", mark "multiples",
+   for one pattern across groups such as weekdays, months, places, kinds of activity or accounts, where one chart
+   with many lines would tangle.
 
-   Each panel is a small line of dots in the dot grammar of series.js: a dotted grid at the shared ticks, a floor,
-   and the first series' line with a dot at each value. Every panel has the same y scale and the same x span, so a
-   panel that sits lower reads as lower without a number. The panels wrap into a grid that fits the column: on a
-   phone seven panels sit three to a row, in the chat column four.
+   - Each panel is a line of the group's values across the shared x, over a band for your usual: the middle half
+     of every value in every panel, the same band in each panel. Every panel has the same y scale and the same x
+     span, so a panel that sits lower reads as lower without a number.
+   - The panel that differs is the one whose usual (its median) is furthest from the middle of the panels' usuals.
+     Its line is the primary and the rest are gray (T.s1); its name is in ink and its usual in the primary. The
+     readout at rest says which it is and what is usual: "Thursdays are lowest, usually 6 h 20 min  your usual
+     7 h 12 min to 7 h 50 min". Weekday names are said in the plural; any other name as it is ("Kitchen is
+     highest"). With two panels it says lower or higher. It never says better or worse.
+   - Each panel's name is under its floor with its usual under that (Mon, then 7 h 22 min). Weekday names are
+     written short. The panels sit in one row with the scale once at the left, a rule of fine dots with an ink dot
+     at each end and a dotted grid at its ticks (kit.dotAxis, kit.dotGrid). When one row would leave a panel too
+     narrow for its words, the panels wrap into two rows, each with the scale at its left, and the usual sits
+     beside the name. Narrower still, a panel gives only its name; its values are read by resting on it.
    - Panels keep the order they arrive in (ORDER BY the group), up to 12. x is shared across every panel: dates or
      times are spaced by time, anything else by its order of first appearance.
    - Rest on a point, or tab to the chart and use the arrow keys (left and right move along the panel, up and down
-     move to the previous or next panel, Home and End go to its ends, Escape clears): the point grows a ring, the
-     same x lights in every panel with a fine guide and a dot, and the readout names the panel, the x and the value.
-   - One accent: every panel's line is the primary. The panel you read has its name in ink; nothing is ranked,
-     scored or colored as good or bad.
-   - The value is a number, or a duration as sql_query writes an interval, read as spread.js reads it, so a
-     duration reads 6 h 5 m. A null value breaks a panel's line.
+     move to the previous or next panel, Home and End go to its ends, Escape clears): the same x lights in every
+     panel with a fine guide and a dot, the point you rest on grows a ring, and the readout names the panel, the x
+     and the value.
+   - The value is a number, or a duration as sql_query writes an interval, read as spread.js reads it and written
+     with kit.formatDuration (6 h 5 min). A number is written in its unit (kit.unitOf). A null value breaks a
+     panel's line.
 
    Columns: panel (the group's name, found by the name panel, else the first column), then the x axis and the value.
    2 to 12 panels and up to 400 rows.
 
-   Contract: see the top of kit.js. Block: readout 26 + plot 240 + foot 26 = 292px at any width, because the frame
-   opens at blockHeight before any data. The grid wraps inside the fixed 240px: rows share it evenly. box() is the
-   whole grid: its left is the shared axis, its top the first row's top and its bottom the last row's floor, so the
-   frame's waiting dot runs along the last row. Nothing runs while nothing moves. */
+   Contract: see the top of kit.js. Block: readout 26 + plot 168 + foot 26 = 220px at any width, because the frame
+   opens at blockHeight before any data. The rows share the fixed 168px evenly. box() is the one-row grid before
+   any data: its left is a guess at the scale's margin (the margin is measured once the ticks are known), its
+   bottom the floor under one row. Nothing runs while nothing moves. */
 import * as kit from './kit.js';
 
 export const meta = Object.freeze({ name: 'multiples', kinds: ['chart'], marks: ['multiples'] });
 
-const HEIGHT = 240;
-const PAD = Object.freeze({ top: 6, right: 6, bottom: 22, left: 40 });
-const NAME_H = 15;              /* a panel's name sits in the 15px above its plot */
-const GAP_X = 14;
-const INSET = 4;                /* the first and last x sit this far inside a panel */
-const MIN_W = 56, MIN_H = 34;
+const HEIGHT = 168;
+const ROW_TOP = 6;              /* room over each row's plot for its top tick label */
+const LEFT_GUESS = 32;          /* the scale's margin before the ticks are measured */
+const AXIS_GAP = 6;             /* between the scale's labels and its rule, and between the rule and a panel */
+const GAP_X = 10;
+const INSET = 3;                /* the first and last x sit this far inside a panel */
+/* the words under a panel: its name with its usual under it, its name with its usual beside it, or its name */
+const WORDS = Object.freeze({
+  under: Object.freeze({ height: 36, name: 15, usual: 29 }),
+  beside: Object.freeze({ height: 22, name: 15, usual: 15 }),
+  name: Object.freeze({ height: 22, name: 15, usual: null }),
+});
+const BESIDE_GAP = 6;
+const MIN_W = 56, MIN_W_NAME = 34, MIN_H = 28;
 const MAX_PANELS = 12, MAX_ROWS = 400;
-const END_R = 1.75;
+const LINE = 1.5, LINE_DIFFERS = 2;
 const GROW = 0.45, GROW_BOUNCE = 0.1;
 const TAU = Math.PI * 2;
 const HINT = 'Use the left and right arrow keys to read a panel point by point, and the up and down arrow keys to move between panels at the same point.';
@@ -50,50 +67,52 @@ export function blockHeight(input, options = {}) {
 }
 
 export function box(width) {
-  return { left: PAD.left, right: Math.max(PAD.left, width - PAD.right), top: PAD.top + NAME_H, bottom: HEIGHT - PAD.bottom, width, height: HEIGHT };
+  const left = LEFT_GUESS + AXIS_GAP;
+  return { left, right: Math.max(left, width), top: ROW_TOP, bottom: HEIGHT - WORDS.under.height, width, height: HEIGHT };
 }
 
 /* ---------- values: a number or a duration, as spread.js reads them ---------- */
 
-const INTERVAL = /^(-?\d+) months? (-?\d+) days? (-?\d+(?:\.\d+)?) seconds?$/;
-const NUMERIC = /^-?\d+(?:\.\d+)?$/;
-function valueKind(values) {
-  const present = values.filter((v) => v !== null && v !== undefined && v !== '');
-  if (!present.length) return null;
-  if (present.every((v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && NUMERIC.test(v.trim())))) return 'number';
-  if (present.every((v) => typeof v === 'string' && INTERVAL.test(v.trim()))) return 'duration';
-  return null;
-}
 function readValue(v, kind) {
   if (v === null || v === undefined || v === '') return null;
   if (kind === 'number') { const n = typeof v === 'number' ? v : Number(String(v).trim()); return Number.isFinite(n) ? n : null; }
-  const m = String(v).trim().match(INTERVAL);
+  const m = String(v).trim().match(kit.INTERVAL);
   return m ? Number(m[1]) * 30 * 86400 + Number(m[2]) * 86400 + Number(m[3]) : null;
 }
-function fmtDuration(sec, tick) {
-  const total = Math.round(sec / 60), h = Math.floor(Math.abs(total) / 60), m = Math.abs(total) % 60, sign = total < 0 ? '-' : '';
-  if (!h) return `${sign}${m} min`;
-  if (tick && !m) return `${sign}${h} h`;
-  return m ? `${sign}${h} h ${m} m` : `${sign}${h} h`;
+/* A unit written as a word after the figure (steps, bpm, km), rather than one the figure carries ($, h, min). */
+const wordUnit = (u) => !!u && u !== 'dollars' && u !== 'hours' && u !== 'minutes';
+/* A value as the words say it (a duration is held in seconds). A tick is short: money keeps its $, a word unit is
+   left off, and hours and minutes are plain numbers. */
+function format(M, n, tick) {
+  if (M.kind === 'duration') return kit.formatDuration(n / 60);
+  if (!tick) return kit.formatValue(n, M.unit);
+  if (M.unit === 'dollars') return kit.formatMoney(n);
+  if (!wordUnit(M.unit)) return kit.formatNumber(n);
+  const text = kit.formatValue(n, M.unit);
+  return text.slice(0, text.lastIndexOf(' '));
 }
-const format = (kind, n, tick) => (kind === 'duration' ? fmtDuration(n, tick) : kit.formatNumber(n));
-/* Durations tick in whole hours once the span passes two hours, so a label stays short enough for the margin. */
-const DURATION_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
+/* A number rounded to three figures of the span, for the band's ends in words (6,200 steps across 14,000). */
+function rounded(M, n) {
+  const span = M.hi - M.lo;
+  if (M.kind !== 'number' || !(span > 0)) return n;
+  const step = 10 ** (Math.floor(Math.log10(span)) - 2);
+  return Number((Math.round(n / step) * step).toPrecision(12));
+}
 function durationTicks(lo, hi, step) {
   const out = [];
   for (let t = Math.floor(lo / step) * step; t <= Math.ceil(hi / step) * step + 1e-9; t += step) out.push(t);
   return out;
 }
 /* The finest ticks whose dotted gridlines sit at least GRID_MIN px apart in a plot `px` tall, and how often to
-   label them so the labels sit at least LABEL_MIN px apart: a short phone row keeps hourly lines and labels every
-   other one, rather than stretching the scale to fit three labels. */
-const GRID_MIN = 8, LABEL_MIN = 13;
+   label them so the labels sit at least LABEL_MIN px apart: a short row keeps hourly lines and labels every other
+   one, rather than stretching the scale to fit three labels. */
+const GRID_MIN = 8, LABEL_MIN = 20;
 function ticksFor(kind, lo, hi, px) {
   const cands = [];
   if (kind !== 'duration') for (let c = 6; c >= 1; c--) cands.push(kit.niceTicks(lo, hi, c));
   else {
     if (!(hi > lo)) { lo -= 1800; hi += 1800; }
-    for (const s of DURATION_STEPS) if (hi - lo < 7200 || s >= 3600) cands.push(durationTicks(lo, hi, s));
+    for (const s of kit.DURATION_STEPS) if (hi - lo < 7200 || s >= 3600) cands.push(durationTicks(lo, hi, s));
   }
   for (const t of cands) {
     if (t.length < 2 || t.length > 7) continue;
@@ -104,6 +123,20 @@ function ticksFor(kind, lo, hi, px) {
   return { ticks: [t[0], t[t.length - 1]], every: 1 };
 }
 
+const median = (a) => { const s = a.slice().sort((x, y) => x - y); const m = (s.length - 1) / 2; return (s[Math.floor(m)] + s[Math.ceil(m)]) / 2; };
+function quantile(sorted, p) {
+  const at = (sorted.length - 1) * p, lo = Math.floor(at), hi = Math.ceil(at);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
+}
+
+/* A weekday's place in the week, from its name in full, short or plural, or -1. */
+const WEEKDAYS = Object.freeze(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
+function weekdayOf(name) {
+  const w = String(name).trim().toLowerCase();
+  return WEEKDAYS.findIndex((d) => w === d || w === `${d}s` || w === d.slice(0, 3));
+}
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
 /* ---------- the model ---------- */
 
 function model(out) {
@@ -112,7 +145,7 @@ function model(out) {
   const pKey = columns.find((c) => typeof c === 'string' && c.trim().toLowerCase() === 'panel') || columns[0];
   const rest = columns.filter((c) => c !== pKey);
   const xKey = rest[0], vKey = rest[1];
-  const kind = vKey ? valueKind(rows.map((r) => r[vKey])) : null;
+  const kind = vKey ? kit.valueKind(rows.map((r) => r[vKey])) : null;
   /* panels in the order they arrive */
   const panels = [];
   const byName = new Map();
@@ -120,7 +153,8 @@ function model(out) {
     const name = r[pKey] === null || r[pKey] === undefined ? '' : String(r[pKey]);
     if (!byName.has(name)) {
       if (panels.length >= MAX_PANELS) continue;
-      const p = { k: panels.length, name: name || 'No group', pts: [] };
+      const full = name || 'No group', day = weekdayOf(full);
+      const p = { k: panels.length, name: full, short: day >= 0 ? capital(WEEKDAYS[day].slice(0, 3)) : full, day, pts: [], usual: null };
       byName.set(name, p); panels.push(p);
     }
   }
@@ -147,15 +181,53 @@ function model(out) {
     const xi = index.get(String(r[xKey]));
     p.pts.push({ xi, f: pos[xi], v: kind ? readValue(r[vKey], kind) : null });
   }
-  for (const p of panels) p.pts.sort((a, b) => a.xi - b.xi);
+  for (const p of panels) {
+    p.pts.sort((a, b) => a.xi - b.xi);
+    const v = p.pts.map((q) => q.v).filter((x) => x !== null);
+    p.usual = v.length ? median(v) : null;
+  }
   const values = panels.flatMap((p) => p.pts.map((q) => q.v)).filter((v) => v !== null);
-  return { columns, rows, pKey, xKey, vKey, kind, panels, domain, pos, dates, values, lo: values.length ? Math.min(...values) : 0, hi: values.length ? Math.max(...values) : 1 };
+  const sorted = values.slice().sort((a, b) => a - b);
+  const band = sorted.length >= 4 ? [quantile(sorted, 0.25), quantile(sorted, 0.75)] : null;
+  const unit = kind === 'number' ? kit.unitOf(out, columns) : null;
+  const M = { columns, rows, pKey, xKey, vKey, kind, unit, panels, domain, pos, dates, values, band, lo: values.length ? Math.min(...values) : 0, hi: values.length ? Math.max(...values) : 1 };
+  M.differs = differs(panels);
+  return M;
+}
+
+/* The panel whose usual is furthest from the middle of the panels' usuals, the lower one on a tie, and whether it
+   sits low or high. None when every panel's usual is the same. */
+function differs(panels) {
+  const ps = panels.filter((p) => p.usual !== null);
+  if (ps.length < 2) return null;
+  const center = median(ps.map((p) => p.usual));
+  let best = null, far = 0;
+  for (const p of ps) {
+    const d = Math.abs(p.usual - center);
+    if (d > far + 1e-9 || (best && Math.abs(d - far) <= 1e-9 && p.usual < best.usual)) { far = Math.max(far, d); best = p; }
+  }
+  if (!best) return null;
+  const low = best.usual < center;
+  return { k: best.k, low, word: ps.length === 2 ? (low ? 'lower' : 'higher') : (low ? 'lowest' : 'highest') };
+}
+/* "Thursdays are lowest" for a weekday, "Weekends are higher" for a name that reads as plural, "Kitchen is highest"
+   for any other. */
+function differsWords(M) {
+  const p = M.panels[M.differs.k];
+  if (p.day >= 0) return `${capital(WEEKDAYS[p.day])}s are ${M.differs.word}`;
+  return `${p.name} ${/[a-z][^siu]s$/i.test(p.name) ? 'are' : 'is'} ${M.differs.word}`;
+}
+/* Your usual in words: "7 h 12 min to 7 h 50 min", or "6,200 to 10,100 steps" with a word unit written once. */
+function bandWords(M) {
+  const a = rounded(M, M.band[0]), b = rounded(M, M.band[1]);
+  const lo = format(M, a), hi = format(M, b);
+  if (lo === hi) return lo;
+  return `${wordUnit(M.unit) ? format(M, a, true) : lo} to ${hi}`;
 }
 
 /* The group's name for the words, from the panel column's name: "Weekday" gives weekday, and a column named panel
    gives group. */
 const groupWord = (M) => { const w = kit.columnLabel(M.pKey || 'group').toLowerCase(); return w === 'panel' ? 'group' : w; };
-const median = (a) => { const s = a.slice().sort((x, y) => x - y); const m = (s.length - 1) / 2; return (s[Math.floor(m)] + s[Math.ceil(m)]) / 2; };
 
 function ariaLabel(M) {
   const what = kit.columnLabel(M.vKey || 'value');
@@ -164,30 +236,24 @@ function ariaLabel(M) {
   const names = M.panels.map((p) => p.name);
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   let s = `Small multiples of ${what} by ${kit.columnLabel(M.xKey || 'row')}, one panel for each ${group}, all on one scale: ${list}.`;
-  const typical = M.panels.map((p) => { const v = p.pts.map((q) => q.v).filter((x) => x !== null); return v.length ? { name: p.name, m: median(v) } : null; }).filter(Boolean);
-  if (typical.length >= 3 && M.hi > M.lo) {
-    typical.sort((a, b) => a.m - b.m);
-    const low = typical[0], high = typical[typical.length - 1];
-    if ((typical[1].m - low.m) / (M.hi - M.lo) > 0.08) s += ` ${low.name} sits lowest, apart from the others.`;
-    else if ((high.m - typical[typical.length - 2].m) / (M.hi - M.lo) > 0.08) s += ` ${high.name} sits highest, apart from the others.`;
-    else s += ` Typically ${low.name} is lowest and ${high.name} highest.`;
-  }
+  if (M.domain.length > 1) s += ` From ${kit.formatX(M.domain[0], M.dates)} to ${kit.formatX(M.domain[M.domain.length - 1], M.dates)}.`;
+  if (M.differs) s += ` ${differsWords(M)}, usually ${format(M, M.panels[M.differs.k].usual)}.`;
+  if (M.band) s += ` Your usual is ${bandWords(M)}, drawn as a band in every panel.`;
   return s;
 }
 
-/* ---------- the grid: as many columns as give each panel a comfortable shape ---------- */
+/* ---------- the grid: one row when the panels and their words fit, else two, else more ---------- */
 
-function grid(width, n) {
-  const inner = Math.max(1, width - PAD.left - PAD.right);
-  let best = null;
-  for (let c = 1; c <= Math.max(1, n); c++) {
-    const r = Math.ceil(n / c);
-    const pw = (inner - (c - 1) * GAP_X) / c, rowH = (HEIGHT - PAD.top) / r, ph = rowH - NAME_H - PAD.bottom;
-    const ok = pw >= MIN_W && ph >= MIN_H;
-    const score = (ok ? 0 : 100) + Math.abs(Math.log(pw / Math.max(1, ph) / 1.5)) + 0.04 * (r * c - n);
-    if (!best || score < best.score) best = { c, r, pw, rowH, ph, score };
-  }
-  return best;
+function grid(inner, n, nameW, besideW, underW) {
+  const shape = (r, words) => {
+    const c = Math.ceil(n / r);
+    const pw = (inner - (c - 1) * GAP_X) / c, rowH = HEIGHT / r, ph = rowH - ROW_TOP - WORDS[words].height;
+    const need = words === 'under' ? Math.max(MIN_W, underW) : words === 'beside' ? Math.max(MIN_W, besideW) : Math.max(MIN_W_NAME, nameW);
+    return { r, c, pw, rowH, ph, words, ok: pw >= need && ph >= MIN_H };
+  };
+  const tries = [shape(1, 'under'), shape(2, 'beside'), shape(1, 'name'), shape(2, 'name')];
+  for (let r = 3; r <= n; r++) tries.push(shape(r, 'beside'), shape(r, 'name'));
+  return tries.find((t) => t.ok) || shape(Math.min(n, 3), 'name');
 }
 
 /* ---------- the component ---------- */
@@ -220,16 +286,30 @@ export function mount(el, output, options = {}) {
   function layout() {
     G = null;
     if (!width || !M.panels.length || !M.kind) return;
-    const g = grid(width, M.panels.length);
+    measure.font = kit.labelFont(tokens);
+    const textW = (t) => measure.measureText(t).width;
+    const usualOf = (p) => (p.usual === null ? '' : format(M, p.usual));
+    const nameW = Math.max(...M.panels.map((p) => textW(p.short)));
+    const underW = Math.max(...M.panels.map((p) => Math.max(textW(p.short), textW(usualOf(p)))));
+    const besideW = Math.max(...M.panels.map((p) => textW(p.short) + BESIDE_GAP + textW(usualOf(p))));
+    /* the scale's margin fits its widest label: measured on one row's ticks, then on the chosen grid's */
+    const margin = (px) => {
+      const { ticks, every } = ticksFor(M.kind, M.lo, M.hi, px);
+      return Math.ceil(Math.max(...ticks.filter((_, k) => k % every === 0).map((t) => textW(format(M, t, true))))) + AXIS_GAP;
+    };
+    let left = margin(HEIGHT - ROW_TOP - WORDS.under.height);
+    let g = grid(width - left - AXIS_GAP, M.panels.length, nameW, besideW, underW);
+    const again = margin(g.ph);
+    if (again > left) { left = again; g = grid(width - left - AXIS_GAP, M.panels.length, nameW, besideW, underW); }
     const { ticks, every } = ticksFor(M.kind, M.lo, M.hi, g.ph);
-    const yMin = ticks[0], yMax = ticks[ticks.length - 1];
+    const words = WORDS[g.words];
     const cells = M.panels.map((p, k) => {
       const col = k % g.c, row = Math.floor(k / g.c);
-      const x0 = PAD.left + col * (g.pw + GAP_X), rowTop = PAD.top + row * g.rowH;
-      const top = rowTop + NAME_H, floor = rowTop + g.rowH - PAD.bottom;
-      return { p, col, row, x0, x1: x0 + g.pw, top, floor, nameY: rowTop + 10, below: k + g.c >= M.panels.length };
+      const x0 = left + AXIS_GAP + col * (g.pw + GAP_X), rowTop = row * g.rowH;
+      const top = rowTop + ROW_TOP, floor = rowTop + g.rowH - words.height;
+      return { p, col, row, x0, x1: x0 + g.pw, rowTop, top, floor };
     });
-    G = { ...g, cells, ticks, every, yMin, yMax };
+    G = { ...g, left, cells, ticks, every, words, yMin: ticks[0], yMax: ticks[ticks.length - 1] };
   }
   const X = (cell, f) => cell.x0 + INSET + f * (G.pw - 2 * INSET);
   const Y = (cell, v) => cell.floor - ((v - G.yMin) / (G.yMax - G.yMin || 1)) * (cell.floor - cell.top);
@@ -249,12 +329,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
   const disc = (p, x, y, r) => { p.moveTo(x + r, y); p.arc(x, y, r, 0, TAU); };
   const fit = (ctx, text, w) => {
     if (ctx.measureText(text).width <= w) return text;
@@ -267,64 +341,55 @@ export function mount(el, output, options = {}) {
     if (!width) return;
     const ctx = kit.fitCanvas(canvas, width, HEIGHT);
     if (!G) return;
-    const T = tokens, b = box(width);
+    const T = tokens;
     const live = mode === 'live';
     const frac = live ? revealFrac() : Infinity;
     const labelA = live && !reduced() ? kit.seg(clock - revealAt, 0, 0.3) : 1;
     const hv = hover;
     const hxi = hv ? M.panels[hv.p].pts[hv.j].xi : null;
-    const dimA = hv ? kit.lerp(1, 0.45, dim.x) : 1;
-    const st = kit.SERIES_STYLE[0], col = T.rgb.s0;
-    ctx.font = `9.5px ${T.mono}`;
+    const lineA = hv ? kit.lerp(1, 0.7, dim.x) : 1;
+    const s0 = T.rgb.s0, s1 = T.rgb.s1;
+    const odd = M.differs ? M.differs.k : -1;
+    ctx.font = kit.labelFont(T);
 
-    /* the shared axis: dotted down each row's plot, with an ink dot at the top and the foot */
+    /* the scale at the left of each row: the dotted rule with an ink dot at each end, and its labels */
     const rows = new Map();
-    for (const c of G.cells) rows.set(c.row, c);
-    for (const c of rows.values()) dotted(ctx, b.left, c.floor, b.left, c.top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    const ends = new Path2D();
-    disc(ends, b.left, b.top, END_R); disc(ends, b.left, b.bottom, END_R);
-    ctx.fill(ends);
+    for (const c of G.cells) if (!rows.has(c.row)) rows.set(c.row, c);
+    for (const c of rows.values()) kit.dotAxis(ctx, T, G.left, c.top, c.floor);
     ctx.save();
     ctx.globalAlpha = labelA;
     ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    for (const c of rows.values()) G.ticks.forEach((t, k) => { if (k % G.every === 0) ctx.fillText(format(M.kind, t, true), b.left - 6, Y(c, t)); });
+    for (const c of rows.values()) G.ticks.forEach((t, k) => { if (k % G.every === 0) ctx.fillText(format(M, t, true), G.left - AXIS_GAP, Y(c, t)); });
     ctx.restore();
 
     for (const cell of G.cells) {
-      const p = cell.p;
+      const p = cell.p, isOdd = p.k === odd;
+      const col = isOdd ? s0 : s1;
       const clipX = frac === Infinity ? Infinity : X(cell, kit.clamp(frac, 0, 1)) + 3;
-      /* the grid and the floor, arriving behind the sweep */
+      /* the grid, your usual's band and the floor, arriving behind the sweep */
       ctx.save();
       if (clipX < Infinity) { ctx.beginPath(); ctx.rect(cell.x0 - 1, 0, clipX - cell.x0 + 1, HEIGHT); ctx.clip(); }
-      for (const t of G.ticks) {
-        const y = Math.round(Y(cell, t));
-        if (Math.abs(y - cell.floor) < 1) continue;
-        dotted(ctx, cell.x0, y + 0.5, cell.x1, y + 0.5, 5, 1.1, T.borderStrong);
+      kit.dotGrid(ctx, T, cell.x0, cell.x1, G.ticks.map((t) => Y(cell, t)).filter((y) => Math.abs(Math.round(y) - cell.floor) >= 1));
+      if (M.band) {
+        const ya = Y(cell, M.band[1]), yb = Y(cell, M.band[0]);
+        ctx.fillStyle = kit.rgba(s0, s0[3] * 0.12);
+        ctx.fillRect(cell.x0, ya, cell.x1 - cell.x0, Math.max(1, yb - ya));
       }
       ctx.fillStyle = T.borderStrong;
       ctx.fillRect(cell.x0, Math.round(cell.floor), cell.x1 - cell.x0, 1);
       ctx.restore();
 
-      /* the panel's name, in ink while you read it */
+      /* the panel's name, then its usual under it or beside it: in ink and the primary for the panel that differs */
       ctx.save();
       ctx.globalAlpha = labelA;
       ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = hv && hv.p === p.k ? T.ink : T.muted;
-      ctx.fillText(fit(ctx, p.name, G.pw), cell.x0, cell.nameY);
-      /* the first and last x under the panels with none below them */
-      if (cell.below && M.domain.length) {
-        const first = kit.formatX(M.domain[0], M.dates), last = kit.formatX(M.domain[M.domain.length - 1], M.dates);
-        const w1 = ctx.measureText(first).width, w2 = ctx.measureText(last).width;
-        ctx.fillStyle = T.muted;
-        const y = cell.floor + 16;
-        const a = clipX < Infinity ? kit.seg(clipX - cell.x0, 0, 24) : 1;
-        ctx.globalAlpha = labelA * a;
-        ctx.fillText(first, cell.x0, y);
-        if (M.domain.length > 1 && w1 + w2 + 8 <= G.pw) {
-          ctx.globalAlpha = labelA * (clipX < Infinity ? kit.seg(clipX - cell.x1, 0, 24) : 1);
-          ctx.textAlign = 'right'; ctx.fillText(last, cell.x1, y);
-        }
+      const name = fit(ctx, p.short, G.pw);
+      ctx.fillStyle = isOdd || (hv && hv.p === p.k) ? T.ink : T.muted;
+      ctx.fillText(name, cell.x0, cell.floor + G.words.name);
+      if (G.words.usual !== null && p.usual !== null) {
+        const x = G.words === WORDS.beside ? cell.x0 + ctx.measureText(name).width + BESIDE_GAP : cell.x0;
+        ctx.fillStyle = isOdd ? T.s0 : T.subtle;
+        ctx.fillText(format(M, p.usual), x, cell.floor + G.words.usual);
       }
       ctx.restore();
 
@@ -332,48 +397,36 @@ export function mount(el, output, options = {}) {
       const same = hxi === null ? -1 : p.pts.findIndex((q) => q.xi === hxi);
       if (hxi !== null) {
         const x = X(cell, M.pos[hxi]);
-        dotted(ctx, x, cell.top, x, cell.floor, 4, 1, T.borderStrong);
+        kit.dotted(ctx, x, cell.top, x, cell.floor, { gap: 4, width: 1, color: T.borderStrong });
       }
 
-      /* the line and its dots */
+      /* the line, with a dot only on the x you rest on */
       ctx.save();
       if (clipX < Infinity) { ctx.beginPath(); ctx.rect(cell.x0 - 4, 0, clipX - cell.x0 + 4, HEIGHT); ctx.clip(); }
-      ctx.strokeStyle = kit.rgba(col, col[3] * (hv ? kit.lerp(1, 0.7, dim.x) : 1));
-      ctx.lineWidth = st.line * 0.85; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.strokeStyle = kit.rgba(col, col[3] * lineA);
+      ctx.lineWidth = isOdd ? LINE_DIFFERS : LINE; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.beginPath();
-      let pen = false;
-      const pts = [];
+      let pen = false, lit = null;
       p.pts.forEach((q, j) => {
         const g = growth(`${p.k}:${j}`);
         if (q.v === null || g <= 0) { pen = false; return; }
         const x = X(cell, q.f), y = cell.floor + (Y(cell, q.v) - cell.floor) * g;
         if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y);
         pen = true;
-        pts.push([j, x, y, g]);
+        if (j === same) lit = [x, y];
       });
       ctx.stroke();
-      const spacing = (G.pw - 2 * INSET) / Math.max(1, M.domain.length - 1);
-      const r0 = spacing >= 6 ? 2 : 0;
-      const heads = [new Path2D(), new Path2D()];
-      for (const [j, x, y, g] of pts) {
-        const lit = j === same;
-        const r = (lit ? 2.2 : r0) * kit.clamp(g * 3, 0, 1) + (lit && hv.p === p.k ? 0.6 : 0);
-        if (r <= 0) continue;
-        disc(heads[hv && !lit ? 1 : 0], x, y, r);
-      }
-      ctx.fillStyle = kit.rgba(col); ctx.fill(heads[0]);
-      ctx.fillStyle = kit.rgba(col, col[3] * dimA); ctx.fill(heads[1]);
-      ctx.restore();
-      if (hv && hv.p === p.k && same >= 0) {
-        const at = pts.find(([j]) => j === same);
-        if (at) {
-          ctx.save();
+      if (lit) {
+        const mine = hv.p === p.k;
+        ctx.fillStyle = kit.rgba(col);
+        ctx.beginPath(); disc(ctx, lit[0], lit[1], mine ? 2.8 : 2.2); ctx.fill();
+        if (mine) {
           ctx.lineWidth = 1;
           ctx.strokeStyle = kit.rgba(col, Math.min(1, col[3] * 1.1) * 0.9);
-          ctx.beginPath(); ctx.arc(at[1], at[2], 2.2 + 1.5 + 3.5 * ring.x, 0, TAU); ctx.stroke();
-          ctx.restore();
+          ctx.beginPath(); ctx.arc(lit[0], lit[1], 2.2 + 1.5 + 3.5 * ring.x, 0, TAU); ctx.stroke();
         }
       }
+      ctx.restore();
     }
   }
 
@@ -395,18 +448,25 @@ export function mount(el, output, options = {}) {
     const vLabel = kit.columnLabel(M.vKey || 'value');
     if (!M.kind || !M.panels.length) { kit.setReadout(parts.readout, M.vKey ? [{ label: vLabel }] : []); return; }
     if (hover === null) {
-      const group = groupWord(M);
-      const forms = [[{ label: vLabel }, { label: `One panel for each ${group}, on one scale` }], [{ label: vLabel }, { label: 'On one scale' }], [{ label: vLabel }]];
+      /* at rest: which panel differs and what is usual */
+      const forms = [];
+      const usual = M.band ? bandWords(M) : null;
+      if (M.differs) {
+        const lead = differsWords(M), value = format(M, M.panels[M.differs.k].usual);
+        if (usual) forms.push([{ label: `${lead}, usually`, value }, { label: 'your usual', value: usual }]);
+        forms.push([{ label: `${lead}, usually`, value }], [{ label: lead }]);
+      } else if (usual) forms.push([{ label: 'Your usual', value: usual }]);
+      forms.push([{ label: vLabel }]);
       kit.setReadout(parts.readout, forms.find(fits) || forms[forms.length - 1]);
       return;
     }
     const p = M.panels[hover.p], q = p.pts[hover.j];
     const x = kit.formatX(M.domain[q.xi], M.dates);
-    const v = q.v === null ? 'No value' : format(M.kind, q.v);
+    const v = q.v === null ? 'No value' : format(M, q.v);
     const forms = [
       [{ when: p.name }, { label: kit.columnLabel(M.xKey || 'x'), value: x }, { label: vLabel, value: v }],
       [{ when: p.name }, { label: '', value: x }, { label: vLabel, value: v }],
-      [{ when: p.name }, { label: x, value: v }],
+      [{ when: p.short }, { label: x, value: v }],
     ];
     kit.setReadout(parts.readout, forms.find(fits) || forms[forms.length - 1]);
   }
@@ -423,7 +483,7 @@ export function mount(el, output, options = {}) {
     loop.wake();
   }
 
-  /* ---------- the loop: runs only while a ring grows, the others dim, or the panels grow ---------- */
+  /* ---------- the loop: runs only while a ring grows, the lines dim, or the panels grow ---------- */
   function step(dt) {
     clock += dt;
     let moving = false;
@@ -472,8 +532,7 @@ export function mount(el, output, options = {}) {
     if (!G) return null;
     let best = null, dist = Infinity;
     for (const cell of G.cells) {
-      const rowTop = cell.top - NAME_H;
-      if (py < rowTop - 2 || py > cell.floor + PAD.bottom) continue;
+      if (py < cell.rowTop || py > cell.rowTop + G.rowH) continue;
       const dx = px < cell.x0 ? cell.x0 - px : px > cell.x1 ? px - cell.x1 : 0;
       if (dx < dist) { dist = dx; best = cell; }
     }
@@ -571,7 +630,7 @@ export function mount(el, output, options = {}) {
   });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; layout(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });

@@ -1,45 +1,53 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/usual.js in the design folder).
+// Ported from the dot labs chart kit (charts/usual.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* usual.js: the baseline band. A measure as a line of dots over a soft band for its usual range, so each point
-   reads as inside, above or below what is normal for this person, without a number. A chart mark: kind "chart",
+/* usual.js: the baseline band. A measure as a solid line over a band for its usual range, with a dot only on the
+   points outside that range, so the stretch that matters stands out from the line. A chart mark: kind "chart",
    mark "baseline".
 
-   It fits any measure that has a normal range of its own. The query says what usual is: each row carries its own
+   It fits any measure that has a usual range of its own. The query says what usual is: each row carries its own
    usual_low and usual_high, such as the middle two thirds of the 90 days before it, so the band can be one steady
-   range or one that moves with the season, and the river follows it.
-   - The band is a river of fine ink dots, laid on a blue-noise field: solid inside the range, thinning past its
-     edges with no edge line, over a faint wash. It is labelled in words inside the band, "Your usual", at the end
-     the line leaves clear. There is no mean line, no target and no count.
-   - The line is the first series, as series.js draws a line: the primary, with a dot at each value. A point
-     outside the band is drawn exactly like one inside it. Nothing is colored as good or bad.
+   range or one that moves with the season. The band is always the owner's own usual, never a target: there is no
+   mean line, no goal and no count, and nothing is colored as good or bad.
+   - The band is a light solid tint of the primary. Right of the plot, at the band's end, it is named "Your usual"
+     with its latest range under it ("54 to 57").
+   - The line is solid in the primary. A point outside the band gets a dot; a point inside it does not. The point
+     furthest outside the band in the stretch the readout names is labelled with its value and day ("64 on Oct 20").
+   - At rest the readout says the usual range and the stretch outside it that matters most, by when it happened:
+     "Your usual 54 to 57 bpm  above it Oct 19 to 22  up to 64 bpm". The stretch is the run of points outside the
+     band, all on one side, that strays furthest in total. It never says how many points or days.
    - Rest on a point, or tab to the chart and use the left and right arrow keys (Home, End, Page Up and Page Down
      too, Escape clears): a ring grows on it, and the readout gives its x, its value and, in plain words, whether
      it is within your usual range, above it or below it, with the range itself where it fits.
-   - The value and the band are numbers, or durations as sql_query writes an interval ("0 months 0 days 26100.000000
-     seconds"), read as spread.js reads them, so a duration reads 7 h 15 m.
+   - The unit comes from kit.unitOf: bpm, steps or any other word is written once above the y axis and after each
+     value in the readout, dollars read as $45, and hours and minutes, or a duration as sql_query writes an interval
+     ("0 months 0 days 26100.000000 seconds"), read as 7 h 15 min with a y axis on whole minutes or hours.
    - x is spaced by time when it is dates or times, as series.js spaces a line, else evenly. A null value breaks
      the line; a null usual_low or usual_high leaves the band out there.
+   - The grid is dotted and the y axis is a rule of fine dots with an ink dot at each end (kit.dotGrid,
+     kit.dotAxis). In the frame the band and the line arrive behind its sweep and the dots grow as it passes them.
 
    Columns: the x axis first, then the value, then usual_low and usual_high (found by name, low and high work too,
    else the third and fourth columns). 2 to 199 rows.
 
    Contract: see the top of kit.js. Block: readout 26 + plot 200 + foot 26 = 252px, like series, so the frame holds
-   it. The river is drawn once per width, theme and density and kept as a bitmap;
-   resting on a point redraws the line and the bitmap. Nothing runs while nothing moves. */
+   it. Nothing runs while nothing moves. */
 import * as kit from './kit.js';
 
 export const meta = Object.freeze({ name: 'usual', kinds: ['chart'], marks: ['baseline'] });
 
 const HEIGHT = kit.PLOT.height;
 const PAD = kit.PLOT.pad;
-const LABEL_W = 52;
-const END_R = 1.75;
+const WORD_TOP = 24;            /* the top pad when a unit word is written above the y axis */
+const LEFT_MAX = 84;
+const RIGHT_MAX = 110;          /* the most the band's name and range may take right of the plot */
+const NAME_GAP = 8;             /* between the plot's right edge and the band's name */
+const LABEL_W = 90;
 const MAX_ROWS = 199;
-const SPACING = 3.1;            /* the river's blue-noise spacing */
-const RAMP = 40;
+const HEAD = 3.2;
+const UNIT_MAX = 12;
 const GROW = 0.45, GROW_BOUNCE = 0.1;
 const TAU = Math.PI * 2;
 const WORD = 'Your usual';
@@ -55,29 +63,16 @@ export function box(width) {
 
 /* ---------- values: a number or a duration, as spread.js reads them ---------- */
 
-const INTERVAL = /^(-?\d+) months? (-?\d+) days? (-?\d+(?:\.\d+)?) seconds?$/;
-const NUMERIC = /^-?\d+(?:\.\d+)?$/;
-function valueKind(values) {
-  const present = values.filter((v) => v !== null && v !== undefined && v !== '');
-  if (!present.length) return null;
-  if (present.every((v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && NUMERIC.test(v.trim())))) return 'number';
-  if (present.every((v) => typeof v === 'string' && INTERVAL.test(v.trim()))) return 'duration';
-  return null;
-}
-function readValue(v, kind) {
+/* A value as a number: a duration in seconds, so hours, minutes and intervals all draw on one axis. */
+function readValue(v, kind, scale) {
   if (v === null || v === undefined || v === '') return null;
-  if (kind === 'number') { const n = typeof v === 'number' ? v : Number(String(v).trim()); return Number.isFinite(n) ? n : null; }
-  const m = String(v).trim().match(INTERVAL);
+  if (kind === 'number') { const n = typeof v === 'number' ? v : Number(String(v).trim()); return Number.isFinite(n) ? n * scale : null; }
+  const m = String(v).trim().match(kit.INTERVAL);
   return m ? Number(m[1]) * 30 * 86400 + Number(m[2]) * 86400 + Number(m[3]) : null;
 }
-function fmtDuration(sec, tick) {
-  const total = Math.round(sec / 60), h = Math.floor(Math.abs(total) / 60), m = Math.abs(total) % 60, sign = total < 0 ? '-' : '';
-  if (!h) return `${sign}${m} min`;
-  if (tick && !m) return `${sign}${h} h`;
-  return m ? `${sign}${h} h ${m} m` : `${sign}${h} h`;
-}
-const format = (kind, n, tick) => (kind === 'duration' ? fmtDuration(n, tick) : kit.formatNumber(n));
-const DURATION_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
+/* Seconds as the one length format; rounded to a millionth of a minute first, so 26,370 s (7 h 19.5 min) reads
+   7 h 20 min and not what 439.4999... would round to. */
+const durationOf = (sec) => kit.formatDuration(Math.round((sec / 60) * 1e6) / 1e6);
 function ticksFor(kind, lo, hi) {
   if (kind !== 'duration') {
     const t = kit.niceTicks(lo, hi);
@@ -85,10 +80,15 @@ function ticksFor(kind, lo, hi) {
   }
   if (!(hi > lo)) { lo -= 1800; hi += 1800; }
   /* whole hours once the span passes two hours, so a label stays short enough for the margin */
-  const step = DURATION_STEPS.find((s) => (hi - lo < 7200 || s >= 3600) && (hi - lo) / s <= 4) || 86400;
+  const step = kit.DURATION_STEPS.find((s) => (hi - lo < 7200 || s >= 3600) && (hi - lo) / s <= 4) || 86400;
   const out = [];
   for (let t = Math.floor(lo / step) * step; t <= Math.ceil(hi / step) * step + 1e-9; t += step) out.push(t);
   return out;
+}
+/* The word written once above the y axis: bpm, steps or the call's own unit. */
+function unitWord(kind, unit) {
+  if (kind !== 'number' || !unit || unit === 'dollars') return '';
+  return String(unit).slice(0, UNIT_MAX);
 }
 
 /* What one point is, from the first column's name: "Day" gives day and days. */
@@ -110,7 +110,12 @@ function model(out) {
   const xKey = columns[0];
   const lowKey = named('usual_low', 'low') || columns[2], highKey = named('usual_high', 'high') || columns[3];
   const vKey = columns.find((c, i) => i > 0 && c !== lowKey && c !== highKey);
-  const kind = vKey ? valueKind(rows.flatMap((r) => [r[vKey], r[lowKey], r[highKey]])) : null;
+  const unit = kit.unitOf(out, [xKey, vKey]);
+  let kind = vKey ? kit.valueKind(rows.flatMap((r) => [r[vKey], r[lowKey], r[highKey]])) : null;
+  /* numbers in hours or minutes draw as durations, in seconds */
+  const scale = kind === 'number' && unit === 'hours' ? 3600 : kind === 'number' && unit === 'minutes' ? 60 : 1;
+  if (scale !== 1) kind = 'duration';
+  const raw = kind === 'duration' && scale !== 1 ? 'number' : kind;
   const xs = rows.map((r) => r[xKey]);
   const dates = kit.isDateColumn(xs) || kit.isTimeColumn(xs);
   let times = null;
@@ -120,22 +125,58 @@ function model(out) {
   }
   const order = times ? rows.map((_, i) => i).sort((a, b) => times[a] - times[b]) : rows.map((_, i) => i);
   const pts = rows.map((r, i) => {
-    let lo = kind ? readValue(r[lowKey], kind) : null, hi = kind ? readValue(r[highKey], kind) : null;
+    let lo = raw ? readValue(r[lowKey], raw, scale) : null, hi = raw ? readValue(r[highKey], raw, scale) : null;
     if (lo !== null && hi !== null && lo > hi) [lo, hi] = [hi, lo];
     if (lo === null || hi === null) lo = hi = null;
-    return { i, x: xs[i], v: kind ? readValue(r[vKey], kind) : null, lo, hi };
+    return { i, x: xs[i], v: raw ? readValue(r[vKey], raw, scale) : null, lo, hi };
   });
   const values = pts.flatMap((p) => [p.v, p.lo, p.hi]).filter((v) => v !== null);
   const ticks = values.length ? ticksFor(kind, Math.min(...values), Math.max(...values)) : [0, 1];
   const [one, many] = nouns(kit.columnLabel(xKey || ''));
-  return {
-    columns, rows, xKey, vKey, lowKey, highKey, kind, xs, dates, times, order, pts, ticks, one, many,
+  /* a value in the readout, and as the axis and the chart's labels write it (the unit word is above the axis) */
+  const format = (n) => (kind === 'duration' ? durationOf(n) : kit.formatValue(n, unit));
+  const short = (n) => (kind === 'duration' ? durationOf(n) : unit === 'dollars' ? kit.formatMoney(n) : unit === 'steps' ? kit.formatValue(n, unit).replace(/ steps$/, '') : kit.formatNumber(n));
+  const M = {
+    columns, rows, xKey, vKey, lowKey, highKey, kind, unit, format, short, word: unitWord(kind, unit),
+    xs, dates, times, order, pts, ticks, one, many,
     tLo: times ? Math.min(...times) : 0, tHi: times ? Math.max(...times) : 0,
     yMin: ticks[0], yMax: ticks[ticks.length - 1],
   };
+  M.last = order.map((i) => pts[i]).filter((p) => p.lo !== null).pop() || null;
+  M.stretch = stretchOf(M);
+  return M;
 }
 
 const sideOf = (p) => (p.v === null || p.lo === null ? null : p.v < p.lo ? 'below' : p.v > p.hi ? 'above' : 'within');
+const outside = (p) => { const s = sideOf(p); return s === 'above' || s === 'below'; };
+const range = (M, p) => `${M.short(p.lo)} to ${M.format(p.hi)}`;
+
+/* The stretch outside your usual that matters most: the run of consecutive points outside the band, all on one
+   side, that strays furthest from it in total. { side, from, to, far }: its first and last points and the one
+   furthest out. */
+function stretchOf(M) {
+  let best = null, run = null;
+  const close = () => { if (run && (!best || run.sum > best.sum)) best = run; run = null; };
+  for (const i of M.order) {
+    const p = M.pts[i], side = sideOf(p);
+    if (side !== 'above' && side !== 'below') { close(); continue; }
+    if (run && run.side !== side) close();
+    const by = side === 'above' ? p.v - p.hi : p.lo - p.v;
+    if (!run) run = { side, from: p, to: p, far: p, farBy: by, sum: 0 };
+    run.to = p; run.sum += by;
+    if (by > run.farBy) { run.far = p; run.farBy = by; }
+  }
+  close();
+  return best;
+}
+/* When a stretch happened, in words: "Oct 19 to 22", "Oct 29 to Nov 2", or one day. */
+function whenWords(M, S) {
+  const a = kit.formatX(S.from.x, M.dates), b = kit.formatX(S.to.x, M.dates);
+  if (S.from === S.to || a === b) return a;
+  const ma = a.split(' '), mb = b.split(' ');
+  if (M.dates && ma.length === 2 && mb.length === 2 && ma[0] === mb[0]) return `${a} to ${mb[1]}`;
+  return `${a} to ${b}`;
+}
 
 function ariaLabel(M) {
   const what = kit.columnLabel(M.vKey || 'value');
@@ -144,56 +185,18 @@ function ariaLabel(M) {
   if (M.order.length > 1) s += `, from ${kit.formatX(M.xs[M.order[0]], M.dates)} to ${kit.formatX(M.xs[M.order[M.order.length - 1]], M.dates)}`;
   const banded = M.order.map((i) => M.pts[i]).filter((p) => sideOf(p));
   if (!banded.length) return `${s}.`;
-  s += ', over a band for your usual range.';
+  s += `, over a band for your usual range${M.last ? `, lately ${range(M, M.last)}` : ''}.`;
   const inside = banded.filter((p) => sideOf(p) === 'within').length, share = inside / banded.length;
   s += share === 1 ? ` Every ${M.one} sits within it.`
     : share >= 2 / 3 ? ` Most ${M.many} sit within it.`
       : share >= 0.4 ? ` About half of the ${M.many} sit within it.`
         : ` Most ${M.many} sit outside it.`;
-  if (share < 0.4) return s;
-  const sides = ['above', 'below'].map((side) => {
-    const out = banded.filter((p) => sideOf(p) === side).map((p) => kit.formatX(p.x, M.dates));
-    if (!out.length) return null;
-    const list = out.length <= 4 ? (out.length === 1 ? out[0] : `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}`) : `several ${M.many}, from ${out[0]} to ${out[out.length - 1]}`;
-    return `${side} it on ${list}`;
-  }).filter(Boolean);
-  if (sides.length) s += ` It runs ${sides.join(', and ')}.`;
+  if (M.stretch) s += ` It is ${M.stretch.side} it ${M.stretch.from === M.stretch.to ? 'on' : 'from'} ${whenWords(M, M.stretch)}, ${M.stretch.side === 'above' ? 'up' : 'down'} to ${M.format(M.stretch.far.v)}.`;
   return s;
 }
 
-/* ---------- blue noise for the river: Bridson's Poisson disc, seeded, so the river is the same on every draw ---------- */
-
-function poisson(w, h, r, seed) {
-  let st = seed >>> 0;
-  const rnd = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; };
-  const cell = r / Math.SQRT2, gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
-  const grid = new Int32Array(gw * gh).fill(-1), xs = [], ys = [], act = [];
-  const add = (x, y) => { const id = xs.length; xs.push(x); ys.push(y); act.push(id); grid[Math.floor(y / cell) * gw + Math.floor(x / cell)] = id; };
-  add(w / 2, h / 2);
-  while (act.length) {
-    const ai = Math.floor(rnd() * act.length), px = xs[act[ai]], py = ys[act[ai]];
-    let found = false;
-    for (let t = 0; t < 20; t++) {
-      const a = rnd() * TAU, d = r * (1 + rnd()), x = px + Math.cos(a) * d, y = py + Math.sin(a) * d;
-      if (x < 0 || y < 0 || x >= w || y >= h) continue;
-      const gx = Math.floor(x / cell), gy = Math.floor(y / cell);
-      let ok = true;
-      for (let yy = Math.max(0, gy - 2); yy <= Math.min(gh - 1, gy + 2) && ok; yy++) {
-        for (let xx = Math.max(0, gx - 2); xx <= Math.min(gw - 1, gx + 2); xx++) {
-          const q = grid[yy * gw + xx];
-          if (q >= 0 && (xs[q] - x) ** 2 + (ys[q] - y) ** 2 < r * r) { ok = false; break; }
-        }
-      }
-      if (ok) { add(x, y); found = true; break; }
-    }
-    if (!found) { act[ai] = act[act.length - 1]; act.pop(); }
-  }
-  const thr = new Float32Array(xs.length);
-  for (let i = 0; i < xs.length; i++) thr[i] = rnd();
-  return { xs, ys, thr };
-}
-
-const smooth = (a, b, x) => { const t = kit.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const bandSwatch = '<svg class="vk-sw" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true"><rect x="0" y="1" width="14" height="8" rx="1" style="fill:var(--vk-s0);opacity:.14"/></svg>';
+const dotSwatch = '<svg class="vk-sw" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="2.6" style="fill:var(--vk-s0)"/></svg>';
 
 /* ---------- the component ---------- */
 
@@ -210,20 +213,37 @@ export function mount(el, output, options = {}) {
   let M = model(out);
   let width = 0;
   let tokens = kit.readTokens(root);
-  let riverCv = null, cacheKey = '', noise = null, noiseKey = '';
   let hover = null, hoverFrom = null;
   const ring = { x: 1, v: 0 }, dim = { x: 0, v: 0 };
   let mode = Number.isFinite(opts.reveal) ? 'live' : 'none';
   let reveal = Number.isFinite(opts.reveal) ? opts.reveal : Infinity;
-  let revealDraw = reveal;
   let born = [];
-  let clock = 0, revealAt = 0, riverAt = 0;
+  let clock = 0, revealAt = 0;
   const reduced = () => (typeof opts.reduced === 'boolean' ? opts.reduced : kit.prefersReducedMotion());
   const loop = kit.loop(step);
-  const measure = document.createElement('canvas').getContext('2d');
 
   /* ---------- geometry, as series.js spaces a line ---------- */
-  const B = () => box(width);
+  /* The left pad fits the widest tick label, the right pad the band's name and range, and the top a unit word.
+     Before the rows arrive they are the kit's. `nameLines` is what fits right of the plot. */
+  let pad = { ...PAD };
+  let nameLines = [];
+  const measure = kit.h('canvas').getContext('2d');
+  function fitPad() {
+    pad = { ...PAD };
+    nameLines = [];
+    if (!measure || !M.rows.length || !M.kind) return;
+    measure.font = kit.labelFont(tokens);
+    const widest = Math.max(0, ...M.ticks.map((t) => measure.measureText(M.short(t)).width));
+    pad.left = kit.clamp(Math.ceil(widest) + 10, PAD.left, LEFT_MAX);
+    if (M.word) pad.top = WORD_TOP;
+    if (M.last) {
+      const lines = [WORD, `${M.short(M.last.lo)} to ${M.short(M.last.hi)}`];
+      const w = lines.map((t) => measure.measureText(t).width);
+      nameLines = w[1] + NAME_GAP + 4 <= RIGHT_MAX ? lines : [WORD];
+      pad.right = Math.ceil(Math.max(...nameLines.map((t) => measure.measureText(t).width)) + NAME_GAP + 4);
+    }
+  }
+  const B = () => kit.plotBox(width, HEIGHT, pad);
   const Y = (v) => { const b = B(), h = b.bottom - b.top; return b.top + h - ((v - M.yMin) / (M.yMax - M.yMin || 1)) * h; };
   function xAt(i) {
     const b = B(), w = b.right - b.left, n = M.rows.length;
@@ -231,97 +251,35 @@ export function mount(el, output, options = {}) {
     return b.left + (n === 1 ? w / 2 : (i / (n - 1)) * w);
   }
 
-  /* The band's top and bottom in px at each whole px of x, NaN where there is no band: straight between two points
-     that both have one, and half a step past a point at either end of a run. */
-  function bandRows() {
-    const top = new Float32Array(width + 1).fill(NaN), bot = new Float32Array(width + 1).fill(NaN);
+  /* The band: one closed shape for each run of points that have a usual range, along its top and back along its
+     bottom. A run of one point is drawn a few px wide so it still shows. */
+  function bandPath(ctx) {
     const seq = M.order.map((i) => M.pts[i]);
-    const b = B();
-    const put = (x, yt, yb) => { const k = Math.round(x); if (k >= b.left && k <= b.right) { top[k] = yt; bot[k] = yb; } };
-    for (let k = 0; k < seq.length; k++) {
-      const p = seq[k];
-      if (p.lo === null) continue;
-      const x = xAt(p.i), yt = Y(p.hi), yb = Y(p.lo);
-      const q = seq[k + 1];
-      if (q && q.lo !== null) {
-        const x2 = xAt(q.i), yt2 = Y(q.hi), yb2 = Y(q.lo);
-        for (let xx = Math.ceil(x); xx <= Math.floor(x2); xx++) { const t = (xx - x) / (x2 - x || 1); put(xx, kit.lerp(yt, yt2, t), kit.lerp(yb, yb2, t)); }
-      } else put(x, yt, yb);
-      const prev = seq[k - 1];
-      const half = Math.max(3, Math.min(10, ((q ? xAt(q.i) : x) - (prev ? xAt(prev.i) : x)) / 4));
-      if (!prev || prev.lo === null) for (let xx = Math.ceil(x - half); xx < x; xx++) put(xx, yt, yb);
-      if (!q || q.lo === null) for (let xx = Math.floor(x) + 1; xx <= x + half; xx++) put(xx, yt, yb);
-    }
-    return { top, bot };
-  }
-
-  /* ---------- the river ---------- */
-  function renderRiver(k) {
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(width * k)); c.height = Math.max(1, Math.round(HEIGHT * k));
-    const ctx = c.getContext('2d');
-    ctx.setTransform(k, 0, 0, k, 0, 0);
-    if (!M.pts.some((p) => p.lo !== null)) return c;
-    const { top, bot } = bandRows();
-    const I = tokens.rgb.ink;
-    /* a faint wash with soft ends, then the dots */
-    for (let x = 0; x <= width; x++) {
-      if (!Number.isFinite(top[x])) continue;
-      const edge = Math.min(Number.isFinite(top[x - 6]) ? 1 : 0.5, Number.isFinite(top[x + 6]) ? 1 : 0.5);
-      ctx.fillStyle = kit.rgba(I, I[3] * 0.03 * edge);
-      ctx.fillRect(x - 0.5, top[x], 1, Math.max(1, bot[x] - top[x]));
-    }
-    const key = `${width}`;
-    if (noiseKey !== key) { noise = poisson(width, HEIGHT, SPACING, 0x51a7e); noiseKey = key; }
-    const tiers = [new Path2D(), new Path2D(), new Path2D()];
-    for (let n = 0; n < noise.xs.length; n++) {
-      const x = noise.xs[n], y = noise.ys[n], col = Math.round(x);
-      const yt = top[col], yb = bot[col];
-      if (!Number.isFinite(yt)) continue;
-      const mid = (yt + yb) / 2, half = Math.max(2.5, (yb - yt) / 2);
-      const u = Math.abs(y - mid) / half;
-      const p = (1 - smooth(0.82, 1.45, u)) * (0.8 + 0.2 * (1 - Math.min(1, u) ** 2));
-      if (noise.thr[n] >= p) continue;
-      const t = p > 0.85 ? 2 : p > 0.5 ? 1 : 0;
-      const r = 0.7 + 0.15 * t;
-      tiers[t].moveTo(x + r, y); tiers[t].arc(x, y, r, 0, TAU);
-    }
-    [0.2, 0.28, 0.36].forEach((a, t) => { ctx.fillStyle = kit.rgba(I, I[3] * a); ctx.fill(tiers[t]); });
-    return c;
-  }
-  function river() {
-    const k = kit.dpr();
-    const key = `${width}|${k}|${tokens.signature}`;
-    if (key !== cacheKey || !riverCv) { riverCv = renderRiver(k); cacheKey = key; }
-    return riverCv;
-  }
-
-  /* Where the words "Your usual" go: inside the band at the end of it the line leaves clear, else just above it. */
-  function labelSpot(ctx) {
-    const seq = M.order.map((i) => M.pts[i]).filter((p) => p.lo !== null);
-    if (!seq.length) return null;
-    ctx.font = `9.5px ${tokens.mono}`;
-    const w = ctx.measureText(WORD).width, b = B();
-    const line = M.order.map((i) => M.pts[i]).filter((p) => p.v !== null).map((p) => [xAt(p.i), Y(p.v)]);
-    const clear = (x0, yb) => line.every(([x, y]) => x < x0 - 5 || x > x0 + w + 5 || y < yb - 12 || y > yb + 5);
-    const spots = [];
-    for (const [p, align] of [[seq[0], 'left'], [seq[seq.length - 1], 'right']]) {
-      const x = xAt(p.i), yt = Y(p.hi), yb = Y(p.lo);
-      const x0 = align === 'left' ? kit.clamp(x + 4, b.left + 4, b.right - w - 2) : kit.clamp(x - 4 - w, b.left + 4, b.right - w - 2);
-      if (yb - yt >= 16) spots.push([x0, yt + 11], [x0, yb - 4]);
-      spots.push([x0, yt - 4]);
-    }
-    return spots.find(([x0, y]) => clear(x0, y) && y > b.top + 8) || spots[0];
+    ctx.beginPath();
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const ends = run.length === 1 ? [xAt(run[0].i) - 3, xAt(run[0].i) + 3] : null;
+      const xs = ends ? ends : run.map((p) => xAt(p.i));
+      const ps = ends ? [run[0], run[0]] : run;
+      ps.forEach((p, j) => (j ? ctx.lineTo(xs[j], Y(p.hi)) : ctx.moveTo(xs[j], Y(p.hi))));
+      for (let j = ps.length - 1; j >= 0; j--) ctx.lineTo(xs[j], Y(ps[j].lo));
+      ctx.closePath();
+      run = [];
+    };
+    for (const p of seq) { if (p.lo === null) flush(); else run.push(p); }
+    flush();
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
+  const disc = (p, x, y, r) => { p.moveTo(x + r, y); p.arc(x, y, r, 0, TAU); };
+  function halo(ctx, text, x, y, color) {
     ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = tokens.page;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color; ctx.fillText(text, x, y);
     ctx.restore();
   }
-  const disc = (p, x, y, r) => { p.moveTo(x + r, y); p.arc(x, y, r, 0, TAU); };
 
   function growth(i) {
     if (mode === 'none') return 1;
@@ -338,38 +296,22 @@ export function mount(el, output, options = {}) {
     const live = mode === 'live';
     const clipX = live && reveal < Infinity ? reveal + 3 : Infinity;
     const labelA = live && !reduced() ? kit.seg(clock - revealAt, 0, 0.3) : 1;
+    const passed = (x) => (clipX < Infinity ? kit.seg(clipX - x, 0, 24) : 1);
     const hv = hover;
 
-    /* the grid and the floor arrive behind the sweep */
+    /* the band, the grid and the floor arrive behind the sweep */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    for (const t of M.ticks) {
-      const y = Math.round(Y(t));
-      if (Math.abs(y - floor) < 1) continue;
-      dotted(ctx, L, y + 0.5, R, y + 0.5, 5, 1.1, T.borderStrong);
-    }
+    ctx.fillStyle = kit.rgba(T.rgb.s0, T.rgb.s0[3] * 0.12);
+    bandPath(ctx); ctx.fill();
+    kit.dotGrid(ctx, T, L, R, M.ticks.map(Y).filter((y) => Math.abs(Math.round(y) - floor) >= 1));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(L, floor, R - L, 1);
     ctx.restore();
 
-    /* the river, arriving behind the sweep with a soft edge */
-    const rc = river(), k = rc.width / width;
-    if (revealDraw >= width + RAMP) ctx.drawImage(rc, 0, 0, width, HEIGHT);
-    else {
-      const slice = (xa, xb, a) => {
-        xa = Math.max(0, xa); xb = Math.min(width, xb);
-        if (xb - xa < 0.01 || a <= 0) return;
-        ctx.globalAlpha = a;
-        ctx.drawImage(rc, xa * k, 0, (xb - xa) * k, rc.height, xa, 0, xb - xa, HEIGHT);
-      };
-      slice(0, revealDraw - RAMP, 1);
-      for (let i = 0; i < 10; i++) slice(revealDraw - RAMP + (i * RAMP) / 10, revealDraw - RAMP + ((i + 1) * RAMP) / 10, 1 - (i + 0.5) / 10);
-      ctx.globalAlpha = 1;
-    }
-
     /* x labels, as series.js places them on a line over times */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textBaseline = 'alphabetic';
     const n = M.rows.length;
@@ -387,47 +329,45 @@ export function mount(el, output, options = {}) {
       if (!kept.length || p.x0 >= kept[kept.length - 1].x1 + 6) kept.push(p);
     });
     for (const p of kept) {
-      const a = labelA * (clipX < Infinity ? kit.seg(clipX - p.x, 0, 24) : 1);
+      const a = labelA * passed(p.x);
       if (a <= 0) continue;
       ctx.globalAlpha = a; ctx.textAlign = p.align;
       ctx.fillText(p.text, p.x, HEIGHT - 6);
     }
     ctx.restore();
 
-    /* the y axis: fine dots from the foot to the top with an ink dot at each end */
-    dotted(ctx, L, floor, L, top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    const ends = new Path2D();
-    disc(ends, L, top, END_R); disc(ends, L, floor, END_R);
-    ctx.fill(ends);
+    /* the y axis: fine dots from the foot to the top with an ink dot at each end, and its unit word above it */
+    kit.dotAxis(ctx, T, L, top, floor);
     ctx.save();
     ctx.globalAlpha = labelA;
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    for (const t of M.ticks) ctx.fillText(format(M.kind, t, true), L - 6, Y(t));
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const t of M.ticks) ctx.fillText(M.short(t), L - 6, Y(t));
+    if (M.word) ctx.fillText(M.word, L - 6, top - 14);
     ctx.restore();
 
-    /* the band's words, once the river has arrived */
-    const wordA = revealDraw >= width + RAMP ? (live && !reduced() ? kit.seg(clock - riverAt - 0.1, 0, 0.3) : 1) : 0;
-    const spot = wordA > 0 ? labelSpot(ctx) : null;
-    if (spot) {
-      ctx.save();
-      ctx.globalAlpha = wordA;
-      ctx.font = `9.5px ${T.mono}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = T.page;
-      ctx.strokeText(WORD, spot[0], spot[1]);
-      ctx.fillStyle = T.muted; ctx.fillText(WORD, spot[0], spot[1]);
-      ctx.restore();
+    /* the band's name and latest range, right of the plot at the band's end */
+    if (M.last && nameLines.length) {
+      const a = labelA * passed(R);
+      if (a > 0) {
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        const mid = (Y(M.last.hi) + Y(M.last.lo)) / 2;
+        const y = kit.clamp(mid - (nameLines.length - 1) * 7, 7, HEIGHT - 30);
+        nameLines.forEach((t, k) => ctx.fillText(t, R + NAME_GAP, y + k * 14));
+        ctx.restore();
+      }
     }
 
     /* the guide at the point you rest on */
-    if (hv !== null && M.pts[hv].v !== null) dotted(ctx, xAt(hv), top, xAt(hv), floor, 4, 1, T.borderStrong);
+    if (hv !== null && M.pts[hv].v !== null) kit.dotted(ctx, xAt(hv), top, xAt(hv), floor, { gap: 4, width: 1, color: T.borderStrong });
 
-    /* the line and its dots, the first series as series.js draws it */
-    const st = kit.SERIES_STYLE[0], col = T.rgb.s0;
+    /* the line, and a dot on each point outside the band */
+    const col = T.rgb.s0;
     const dimA = hv !== null ? kit.lerp(1, 0.45, dim.x) : 1;
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    ctx.strokeStyle = kit.rgba(col); ctx.lineWidth = st.line; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = kit.rgba(col); ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.beginPath();
     let pen = false;
     const pts = [];
@@ -440,12 +380,11 @@ export function mount(el, output, options = {}) {
       pts.push([i, x, y, g]);
     }
     ctx.stroke();
-    const dense = (R - L) / Math.max(1, n) < 6;
-    const r0 = st.head * 0.75;
+    const r0 = kit.clamp(((R - L) / Math.max(1, n)) * 0.6, 1.4, HEAD);
     const heads = [new Path2D(), new Path2D()];
     let ringAt = null;
     for (const [i, x, y, g] of pts) {
-      if (dense && i !== hv) continue;
+      if (!outside(M.pts[i]) && i !== hv) continue;
       const r = r0 * kit.clamp(g * 3, 0, 1) + (i === hv ? 0.6 : 0);
       disc(heads[hv !== null && i !== hv ? 1 : 0], x, y, r);
       if (i === hv) ringAt = [x, y];
@@ -460,48 +399,60 @@ export function mount(el, output, options = {}) {
       ctx.beginPath(); ctx.arc(ringAt[0], ringAt[1], r0 + 1.5 + 3.5 * ring.x, 0, TAU); ctx.stroke();
       ctx.restore();
     }
+
+    /* the point furthest out in the named stretch, with its value and day */
+    const S = M.stretch;
+    if (S) {
+      const p = S.far, x = xAt(p.i), y = Y(p.v);
+      const a = labelA * passed(x);
+      if (a > 0) {
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.font = kit.labelFont(T); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        const when = kit.formatX(p.x, M.dates);
+        const text = M.dates ? `${M.short(p.v)} on ${when}` : `${M.short(p.v)}, ${when}`;
+        const w = ctx.measureText(text).width;
+        let x0 = x + 6;
+        if (x0 + w > R + pad.right) x0 = x - 6 - w;
+        x0 = kit.clamp(x0, L + 4, width - w - 2);
+        const ty = S.side === 'above' ? Math.max(top + 2, y - 10) : Math.min(floor - 4, y + 18);
+        halo(ctx, text, x0, ty, T.ink);
+        ctx.restore();
+      }
+    }
   }
 
   /* ---------- the readout ---------- */
-  const bandSwatch = '<svg class="vk-sw" width="12" height="10" viewBox="0 0 12 10" aria-hidden="true">'
-    + [[2, 2], [6, 1.5], [10, 2.2], [4, 5], [8, 5.2], [2, 8], [6, 8.4], [10, 7.8]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r=".95" style="fill:var(--vk-ink);opacity:.38"/>`).join('')
-    + '</svg>';
-  function fits(form) {
-    let w = 0;
-    form.forEach((p, k) => {
-      if (k) w += 16;
-      measure.font = `13px ${tokens.sans}`;
-      if (p.when !== undefined) { w += measure.measureText(p.when).width; return; }
-      if (p.swatch) w += 18;
-      if (p.label) w += measure.measureText(p.label).width + 6;
-      measure.font = `500 13px ${tokens.sans}`;
-      if (p.value !== undefined) w += measure.measureText(p.value).width;
-    });
-    return w <= Math.max(0, width - 4);
-  }
-  const range = (p) => `${format(M.kind, p.lo)} to ${format(M.kind, p.hi)}`;
   function readout() {
     if (!parts.readout) return;
     const label = kit.columnLabel(M.vKey || 'value');
-    if (!M.kind) { kit.setReadout(parts.readout, M.vKey ? [{ label }] : []); return; }
+    if (!M.kind) { kit.fitReadout(parts.readout, [M.vKey ? [{ label }] : []]); return; }
     if (hover === null) {
-      const last = M.order.map((i) => M.pts[i]).filter((p) => p.lo !== null).pop();
-      const forms = last
-        ? [[{ label }, { swatch: bandSwatch, label: WORD, value: range(last) }], [{ label }, { swatch: bandSwatch, label: WORD }]]
-        : [[{ label }]];
-      kit.setReadout(parts.readout, forms.find(fits) || forms[forms.length - 1]);
+      if (!M.last) { kit.fitReadout(parts.readout, [[{ label }]]); return; }
+      const usual = { label: WORD, value: range(M, M.last) };
+      const S = M.stretch;
+      if (!S) {
+        kit.fitReadout(parts.readout, [[usual, { label: 'within it throughout' }], [usual], [{ swatch: bandSwatch, label: 'Usual', value: range(M, M.last) }]]);
+        return;
+      }
+      const when = whenWords(M, S);
+      const far = { label: S.side === 'above' ? 'up to' : 'down to', value: M.format(S.far.v) };
+      kit.fitReadout(parts.readout, [
+        [usual, { label: `${S.side} it`, value: when }, far],
+        [usual, { label: `${S.side} it`, value: when }],
+        [{ label: 'Usual', value: range(M, M.last) }, { label: S.side, value: when }],
+      ]);
       return;
     }
     const p = M.pts[hover], side = sideOf(p);
     const when = { when: kit.formatX(p.x, M.dates) };
-    const value = { label, value: p.v === null ? 'No value' : format(M.kind, p.v) };
+    const value = { swatch: outside(p) ? dotSwatch : '', label, value: p.v === null ? 'No value' : M.format(p.v) };
     const words = { within: 'Within your usual', above: 'Above your usual', below: 'Below your usual' }[side];
-    const forms = side ? [
-      [when, value, { label: `${words}, ${range(p)}` }],
+    kit.fitReadout(parts.readout, side ? [
+      [when, value, { label: `${words}, ${range(M, p)}` }],
       [when, value, { label: words }],
-      [when, { label: '', value: value.value }, { label: words }],
-    ] : [[when, value], [when, { label: '', value: value.value }]];
-    kit.setReadout(parts.readout, forms.find(fits) || forms[forms.length - 1]);
+      [when, { ...value, label: '' }, { label: words }],
+    ] : [[when, value], [when, { ...value, label: '' }]]);
   }
 
   function setHover(i, from) {
@@ -523,16 +474,9 @@ export function mount(el, output, options = {}) {
       kit.springTo(dim, want, dt, 0.2, 0);
       moving = ring.x !== 1 || dim.x !== want;
     }
-    if (mode === 'live') {
-      if (revealDraw < width + RAMP) {
-        revealDraw = reveal < Infinity ? reveal : reduced() ? Infinity : revealDraw + 1400 * dt;
-        if (revealDraw >= width + RAMP) riverAt = clock;
-        moving = true;
-      }
-      if (!reduced()) {
-        if (clock - revealAt < 0.45 || clock - riverAt < 0.45) moving = true;
-        for (let i = 0; i < born.length; i++) if (born[i] !== undefined && clock - born[i] < 1.2) { moving = true; break; }
-      }
+    if (mode === 'live' && !reduced()) {
+      if (clock - revealAt < 0.35 || reveal < Infinity) moving = true;
+      for (let i = 0; i < born.length; i++) if (born[i] !== undefined && clock - born[i] < 1.2) { moving = true; break; }
     }
     draw();
     return moving;
@@ -551,10 +495,8 @@ export function mount(el, output, options = {}) {
   }
   function setReveal(x) {
     if (mode === 'none' && x === Infinity) return;
-    if (mode === 'none') { mode = 'live'; revealDraw = x; revealAt = clock; }
+    if (mode === 'none') { mode = 'live'; revealAt = clock; }
     reveal = x;
-    if (x < Infinity) revealDraw = x;
-    else if (reduced()) revealDraw = Infinity;
     if (width) markBorn();
     rowsWait(reveal < Infinity);
     loop.wake();
@@ -595,8 +537,8 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
+    fitPad();
     born = [];
-    cacheKey = '';
     hover = null; hoverFrom = null;
     kit.setLabel(parts.plot, ariaLabel(M));
     readout();
@@ -613,7 +555,7 @@ export function mount(el, output, options = {}) {
   });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; fitPad(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });

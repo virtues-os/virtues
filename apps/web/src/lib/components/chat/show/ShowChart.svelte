@@ -1,9 +1,10 @@
 <!--
-	A chart drawn from a query's rows: the first column is the x axis, the
-	rest are one to three series. Bars start at zero; a line takes the range
-	its values span. One accent: the first series is the primary and the
-	others are ink, told apart by weight and dash, because a second hue would
-	claim a kinship the record does not have (design.md, "Color").
+	The bar chart, drawn from a query's rows: the first column is the x axis,
+	the rest are one to three series. Bars start at zero. One accent: the
+	first series is the primary and the others are ink, told apart by
+	strength, because a second hue would claim a kinship the record does not
+	have (design.md, "Color"). Every other chart mark, the line included, is
+	drawn by a chart-kit module through ShowMark.svelte.
 -->
 <script lang="ts">
 	import {
@@ -14,16 +15,14 @@
 		isTimeColumn,
 		labelIndices,
 		niceTicks,
-		parseTime,
 		type Row,
 	} from "./show";
 
 	interface Props {
 		columns: string[];
 		rows: Row[];
-		mark: "bar" | "line";
 	}
-	let { columns, rows, mark }: Props = $props();
+	let { columns, rows }: Props = $props();
 
 	const HEIGHT = 200;
 	const PAD = { top: 8, right: 8, bottom: 22, left: 40 };
@@ -35,21 +34,6 @@
 	const series = $derived(columns.slice(1));
 	const xs = $derived(rows.map((r) => r[xKey]));
 	const dates = $derived(isDateColumn(xs) || isTimeColumn(xs));
-	// A line over real times is spaced by time, so a missing week reads as a
-	// gap; anything else is spaced evenly.
-	// Only when every x is a time: a null x has no place on a time axis.
-	const times = $derived.by(() => {
-		if (mark !== "line" || !dates) return null;
-		const ts = xs.map((v) => parseTime(v)?.getTime());
-		return ts.every((t) => t !== undefined) ? (ts as number[]) : null;
-	});
-	const tLo = $derived(times ? Math.min(...times) : 0);
-	const tHi = $derived(times ? Math.max(...times) : 0);
-	/** Row indices in drawing order: by time on a time axis, whatever order
-	 *  the query returned them in. */
-	const order = $derived(
-		times ? rows.map((_, i) => i).sort((a, b) => times[a] - times[b]) : rows.map((_, i) => i),
-	);
 
 	const values = $derived(
 		series.flatMap((s) => rows.map((r) => r[s])).filter((v): v is number => typeof v === "number"),
@@ -58,7 +42,7 @@
 		if (!values.length) return [0, 1];
 		const lo = Math.min(...values);
 		const hi = Math.max(...values);
-		return mark === "bar" ? niceTicks(Math.min(0, lo), Math.max(0, hi)) : niceTicks(lo, hi);
+		return niceTicks(Math.min(0, lo), Math.max(0, hi));
 	});
 	const yMin = $derived(ticks[0]);
 	const yMax = $derived(ticks[ticks.length - 1]);
@@ -68,13 +52,7 @@
 	const y = (v: number) => PAD.top + plotH - ((v - yMin) / (yMax - yMin || 1)) * plotH;
 
 	const band = $derived(plotW / Math.max(1, rows.length));
-	const xAt = (i: number): number => {
-		if (mark === "bar") return PAD.left + band * (i + 0.5);
-		if (times) {
-			return PAD.left + (tHi === tLo ? plotW / 2 : ((times[i] - tLo) / (tHi - tLo)) * plotW);
-		}
-		return PAD.left + (rows.length === 1 ? plotW / 2 : (i / (rows.length - 1)) * plotW);
-	};
+	const xAt = (i: number): number => PAD.left + band * (i + 0.5);
 
 	/** Bars side by side within a band, 2px apart, never wider than 40px. */
 	const GAP = 2;
@@ -96,27 +74,9 @@
 		return `M${x},${y0}V${bottom - r}Q${x},${bottom} ${x + r},${bottom}H${x + barW - r}Q${x + barW},${bottom} ${x + barW},${bottom - r}V${y0}Z`;
 	}
 
-	/** One path per series; a null breaks the line rather than bridging it. */
-	function linePath(s: string): string {
-		let d = "";
-		let pen = false;
-		order.forEach((i) => {
-			const v = rows[i][s];
-			if (typeof v !== "number") {
-				pen = false;
-				return;
-			}
-			d += `${pen ? "L" : "M"}${xAt(i).toFixed(1)},${y(v).toFixed(1)}`;
-			pen = true;
-		});
-		return d;
-	}
-
 	// A short date label is about 44px of 9.5px mono; give each one 52.
 	const LABEL_W = 52;
-	const labelled = $derived(
-		labelIndices(rows.length, Math.max(2, Math.floor(plotW / LABEL_W))).map((n) => order[n]),
-	);
+	const labelled = $derived(labelIndices(rows.length, Math.max(2, Math.floor(plotW / LABEL_W))));
 	/** A category name cut to the room a label has (about 6px a character). */
 	const fit = (text: string) => {
 		const room = Math.max(4, Math.floor(Math.max(LABEL_W, band) / 6) - 1);
@@ -153,11 +113,11 @@
 		{#if readout}
 			<span class="when">{readout.x}</span>
 			{#each readout.values as v, s}
-				<span class="figure"><i class="swatch s{s} {mark}"></i>{series.length > 1 ? `${columnLabel(v.name)} ` : ""}<b>{v.value}</b></span>
+				<span class="figure"><i class="swatch s{s}"></i>{series.length > 1 ? `${columnLabel(v.name)} ` : ""}<b>{v.value}</b></span>
 			{/each}
 		{:else if series.length > 1}
 			{#each series as name, s}
-				<span class="figure"><i class="swatch s{s} {mark}"></i>{columnLabel(name)}</span>
+				<span class="figure"><i class="swatch s{s}"></i>{columnLabel(name)}</span>
 			{/each}
 		{:else}
 			<span class="figure">{columnLabel(series[0])}</span>
@@ -168,7 +128,7 @@
 			{width}
 			height={HEIGHT}
 			role="img"
-			aria-label="{mark === 'bar' ? 'Bar' : 'Line'} chart of {series.join(', ')} by {xKey}"
+			aria-label="Bar chart of {series.join(', ')} by {xKey}"
 			onpointermove={onMove}
 			onpointerleave={() => (hover = null)}
 		>
@@ -181,7 +141,7 @@
 					class="tick"
 					x={xAt(i)}
 					y={HEIGHT - 6}
-					text-anchor={mark !== "line" ? "middle" : i === labelled[labelled.length - 1] && labelled.length > 1 ? "end" : i === labelled[0] ? "start" : "middle"}
+					text-anchor="middle"
 					>{dates ? formatX(xs[i], dates) : fit(formatX(xs[i], dates))}</text
 				>
 			{/each}
@@ -190,26 +150,13 @@
 				<line class="cross" x1={xAt(hover)} x2={xAt(hover)} y1={PAD.top} y2={PAD.top + plotH} />
 			{/if}
 
-			{#if mark === "bar"}
-				{#each rows as r, i}
-					{#each series as s, si}
-						{#if typeof r[s] === "number"}
-							<path class="bar s{si}" class:dim={hover !== null && hover !== i} d={barPath(barX(i, si), r[s] as number)} />
-						{/if}
-					{/each}
-				{/each}
-			{:else}
+			{#each rows as r, i}
 				{#each series as s, si}
-					<path class="line s{si}" d={linePath(s)} />
+					{#if typeof r[s] === "number"}
+						<path class="bar s{si}" class:dim={hover !== null && hover !== i} d={barPath(barX(i, si), r[s] as number)} />
+					{/if}
 				{/each}
-				{#if hover !== null}
-					{#each series as s, si}
-						{#if typeof rows[hover][s] === "number"}
-							<circle class="dot s{si}" cx={xAt(hover)} cy={y(rows[hover][s] as number)} r="4" />
-						{/if}
-					{/each}
-				{/if}
-			{/if}
+			{/each}
 		</svg>
 	{/if}
 </div>
@@ -244,14 +191,10 @@
 	}
 	.swatch {
 		display: inline-block;
-		width: 12px;
-		height: 2px;
-		background: var(--color-primary);
-	}
-	.swatch.bar {
-		height: 8px;
 		width: 8px;
+		height: 8px;
 		border-radius: var(--radius-xs);
+		background: var(--color-primary);
 	}
 	.swatch.s1 {
 		background: color-mix(in srgb, var(--color-foreground) 60%, transparent);
@@ -292,30 +235,5 @@
 	}
 	.bar.dim {
 		opacity: 0.45;
-	}
-	.line {
-		fill: none;
-		stroke: var(--color-primary);
-		stroke-width: 2;
-		stroke-linejoin: round;
-		stroke-linecap: round;
-	}
-	.line.s1 {
-		stroke: color-mix(in srgb, var(--color-foreground) 60%, transparent);
-	}
-	.line.s2 {
-		stroke: var(--color-foreground-subtle);
-		stroke-dasharray: 4 3;
-	}
-	.dot {
-		fill: var(--color-primary);
-		stroke: var(--color-background);
-		stroke-width: 2;
-	}
-	.dot.s1 {
-		fill: color-mix(in srgb, var(--color-foreground) 60%, transparent);
-	}
-	.dot.s2 {
-		fill: var(--color-foreground-subtle);
 	}
 </style>

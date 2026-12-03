@@ -18,7 +18,6 @@
 	import ShowNumbers from "./ShowNumbers.svelte";
 	import ShowTable from "./ShowTable.svelte";
 	import ShowMap from "./ShowMap.svelte";
-	import ShowTimeline from "./ShowTimeline.svelte";
 	import ShowSeries from "./ShowSeries.svelte";
 
 	interface Props {
@@ -31,8 +30,10 @@
 		onChoose?: (text: string) => Promise<boolean>;
 		/** Open the rows a figure was drawn from, where the chat can. */
 		onOpenRows?: (ref: string) => void;
+		/** Draw the line under the figure. A page's chart block draws its own. */
+		foot?: boolean;
 	}
-	let { part, active, working, onChoose, onOpenRows }: Props = $props();
+	let { part, active, working, onChoose, onOpenRows, foot = true }: Props = $props();
 
 	const out = $derived(part.state === "output-available" && isShowOutput(part.output) ? (part.output as ShowOutput) : null);
 	// A call the turn ended without answering (stopped, cut off) draws
@@ -74,7 +75,7 @@
 		{:else if isKitMark(out.mark)}
 			<ShowMark out={{ ...out, mark: out.mark }} {onOpenRows} />
 		{:else if out.kind === "chart"}
-			<ShowChart {columns} {rows} mark={out.mark === "line" ? "line" : "bar"} />
+			<ShowChart {columns} {rows} />
 		{:else if out.kind === "numbers" && rows[0]}
 			<ShowNumbers {columns} row={rows[0]} />
 		{:else if out.kind === "table"}
@@ -82,7 +83,7 @@
 		{:else if out.kind === "map"}
 			<ShowMap {rows} />
 		{:else if out.kind === "timeline"}
-			<ShowTimeline {rows} />
+			<ShowMark out={{ ...out, mark: "timeline" }} {onOpenRows} />
 		{:else if out.kind === "choices"}
 			<!-- Loaded when a reply ends with one, so the chat home doesn't carry it before its first paint. -->
 			{#await import("./ShowChoices.svelte") then { default: ShowChoices }}
@@ -90,7 +91,7 @@
 			{/await}
 		{/if}
 
-		{#if out && out.kind !== "choices"}
+		{#if foot && out && out.kind !== "choices"}
 			<div class="source">
 				<span>{out.kind === "numbers" ? "From your records" : `From ${rows.length === 1 ? "1 row" : `${rows.length} rows`} of your records`}</span>
 				{#if out.ref && onOpenRows && out.kind !== "table"}

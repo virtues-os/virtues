@@ -1,23 +1,31 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/list.js in the design folder).
+// Ported from the dot labs chart kit (charts/list.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* list.js: the sorted bar list. Named categories as a short list, largest first, each with a bar and its value.
+/* list.js: the sorted bar list. Named categories as a short list, largest first, each with its value, its share of
+   the total and a bar.
 
-   A new chart mark, `mark: "list"`, in the dot grammar of series.js:
+   mark "list".
    - Two columns: the first is the label, the second the value, a number or null. 2 to 20 rows, drawn in the order
      the query returns them, which is largest first; the client never re-sorts what the box sent.
-   - Each row is the label in the reply's type with its value at the right, in tabular figures, and the bar under
-     them. The label has the column's whole width less the value, so a long label stays readable; one that still
-     does not fit ends in an ellipsis and is read whole in the readout and the figure's label.
-   - The bar is a run of dots in the primary over a track of pinpricks, ending in a larger dot at the value, so the
-     track is the scale and the bar fills it. The longest bar reaches the end of the track. Bars start at zero, on a
-     spine of fine dots with an ink dot at its top and its foot.
-   - Rest on a row, or tab to the list and use the arrow keys: a ring grows on its bar's end, the other rows dim, and
-     the readout names the row and its value. Home and End jump to the ends and Escape clears it.
-   - The list is never a ranking of people: the tool's sentence says so, and the show.rs check in the entry's notes
-     refuses the usual shape of one.
+   - Values are written in their unit (kit.unitOf and kit.formatValue): $1,450 when the call's unit is USD or the
+     value column or title is about money, 6 h 55 min for hours, 8,210 steps, or a plain number.
+   - Each row is the label with its value at the right, in tabular figures, then its share of the total in a column
+     of its own, then the bar under them. The label has the row's width less the value, so a long label stays
+     readable; one that still does not fit ends in an ellipsis and is read whole in the readout and the figure's
+     label.
+   - The bar is a solid 6px bar in the primary on a gray track, with round ends. The track is the scale: the
+     longest bar fills it, and bars start at zero.
+   - A total and the shares are written only when the values add up: none is below zero, and neither the unit nor
+     the value column or title says the values are averages, rates or shares (bpm, average, mean, per, percent).
+     Otherwise the share column is left out and the bars run to the right edge.
+   - At rest the readout says the total and, when the largest row is about a third of it or more, names that row:
+     "$2,892 in all, Rent is half". Rest on a row, or tab to the list and use the arrow keys: the other rows dim,
+     and the readout names the row, its value and its share of the total. Home and End jump to the ends and Escape
+     clears it.
+   - The list is never a ranking of people: no rank numbers, no "top", no medals. The tool's sentence says so, and
+     the show.rs check refuses the usual shape of one.
    Height: the rows set it. Before the result arrives the block is drawn for seven rows; a result with another
    count settles it once, as the rows land. Rows are 34px apart up to 8 rows, 31px up to 12 and 28px up to 20.
    Block: readout 26 + plot (248 for seven rows) + foot 26 = 300px.
@@ -31,19 +39,20 @@ export const meta = Object.freeze({ name: 'list', kinds: ['chart'], marks: ['lis
 const MAX_ROWS = 20;
 const NOMINAL = 7;             /* the rows a list is drawn for before its result says how many */
 const TOP = 6, BOTTOM = 12;
-const SPINE_X = 2;             /* the spine: every bar starts here */
-const INDENT = 12;             /* the labels start here, clear of the spine */
-const RIGHT = 8;               /* room right of the longest bar for the ring */
-const DOT = 4.5;               /* the track's pitch */
-const PIN_R = 0.7, BAR_R = 1.45, HEAD_R = 2.6, END_R = 1.75;
-const TAU = Math.PI * 2;
+const SHARE_W = 48;            /* the share column, right of the track, its gap included */
+const BAR_H = 6;
 /* Row pitch by count: the label's line, then the bar's center under it. */
 const TIERS = Object.freeze([
   Object.freeze({ upTo: 8, pitch: 34, line: 20, bar: 26 }),
   Object.freeze({ upTo: 12, pitch: 31, line: 20, bar: 25 }),
   Object.freeze({ upTo: MAX_ROWS, pitch: 28, line: 18, bar: 22 }),
 ]);
-const READOUT_FONT = 13;
+/* Values that do not add up into a total: averages, rates and shares. */
+const NOT_ADDITIVE = /\b(avg|average|averages|mean|median|typical|usual|rate|per|percent|percentage|share)\b|%/i;
+/* The fractions the readout names in words, and how near a share has to be to one of them. */
+const FRACTIONS = Object.freeze([[1 / 3, 'a third'], [1 / 2, 'half'], [2 / 3, 'two thirds'], [3 / 4, 'three quarters']]);
+const NEAR = 0.015, ABOUT = 0.04;
+const NAME_SHARE = 0.3;        /* the largest row is named at rest when its share is at least this */
 
 const tierFor = (n) => TIERS.find((t) => n <= t.upTo) || TIERS[TIERS.length - 1];
 const rowsIn = (input) => (input && Array.isArray(input.rows) && input.rows.length ? kit.clamp(input.rows.length, 1, MAX_ROWS) : NOMINAL);
@@ -55,18 +64,20 @@ export function blockHeight(input, options = {}) {
 
 export function box(width, input) {
   const n = rowsIn(input), t = tierFor(n);
-  return { left: SPINE_X, right: Math.max(SPINE_X + 1, width - RIGHT), top: TOP + t.bar, bottom: TOP + (n - 1) * t.pitch + t.bar, width, height: plotHeight(n) };
+  return { left: 0, right: Math.max(1, width - SHARE_W), top: TOP + t.bar, bottom: TOP + (n - 1) * t.pitch + t.bar, width, height: plotHeight(n) };
 }
 
 const CSS = `
 .vk-list .vk-list-rows { position: absolute; inset: 0; pointer-events: none; }
 .vk-list .vk-list-row {
-  position: absolute; left: ${INDENT}px; right: ${RIGHT}px;
-  display: flex; align-items: baseline; gap: 12px;
-  font-family: var(--vk-sans); font-size: 15px; color: var(--vk-ink); white-space: nowrap;
+  position: absolute; left: 0; right: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline;
+  font-family: var(--vk-sans); font-size: 13px; color: var(--vk-ink); white-space: nowrap;
 }
-.vk-list .vk-list-lab { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.vk-list .vk-list-val { flex: none; font-variant-numeric: lining-nums tabular-nums; }
+.vk-list .vk-list-row.vk-shares { grid-template-columns: minmax(0, 1fr) auto ${SHARE_W - 12}px; }
+.vk-list .vk-list-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vk-list .vk-list-val, .vk-list .vk-list-share { font-variant-numeric: lining-nums tabular-nums; }
+.vk-list .vk-list-share { text-align: right; font-size: 12px; color: var(--vk-subtle); }
 `;
 
 /* ---------- the model ---------- */
@@ -74,30 +85,54 @@ function model(out) {
   const columns = Array.isArray(out && out.columns) ? out.columns : [];
   const all = Array.isArray(out && out.rows) ? out.rows : [];
   const labelCol = columns[0], valueCol = columns[1];
+  const unit = kit.unitOf(out, columns.slice(0, 2));
   const rows = all.slice(0, MAX_ROWS).map((r) => {
     const raw = r ? r[valueCol] : null;
     const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
     const name = r ? kit.formatCell(r[labelCol]) : '';
-    return { label: name || '-', value: v };
+    return { label: name || '-', value: v, text: kit.formatValue(v, unit), share: null, shareText: '' };
   });
-  const max = Math.max(0, ...rows.map((r) => (r.value === null ? 0 : r.value)));
-  return { columns, rows, labelCol, valueCol, max, tier: tierFor(Math.max(1, rows.length)) };
+  const values = rows.map((r) => r.value).filter((v) => v !== null);
+  const max = Math.max(0, ...values);
+  const total = values.reduce((s, v) => s + v, 0);
+  const words = `${valueCol || ''} ${out && typeof out.title === 'string' ? out.title : ''}`;
+  const additive = values.length > 1 && total > 0 && values.every((v) => v >= 0) && unit !== 'bpm' && !NOT_ADDITIVE.test(words);
+  let largest = -1;
+  if (additive) {
+    rows.forEach((r, i) => {
+      if (r.value === null) return;
+      r.share = r.value / total;
+      r.shareText = r.share > 0 && r.share < 0.005 ? '<1%' : `${Math.round(r.share * 100)}%`;
+      if (largest < 0 || r.value > rows[largest].value) largest = i;
+    });
+  }
+  return { columns, rows, labelCol, valueCol, unit, max, total: additive ? total : null, largest, tier: tierFor(Math.max(1, rows.length)) };
 }
 
-const valueText = (v) => (v === null ? '-' : kit.formatNumber(v));
+/* A share in words: "half", "about a third", or "41%". */
+function shareWords(s) {
+  for (const [f, word] of FRACTIONS) {
+    if (Math.abs(s - f) <= NEAR) return word;
+    if (Math.abs(s - f) <= ABOUT) return `about ${word}`;
+  }
+  return `${Math.round(s * 100)}%`;
+}
+
+/* The sentence at rest, shortest first: the total, then the total with the largest row when it is a third or more. */
+function insight(M) {
+  if (M.total === null) return [];
+  const lead = [{ b: kit.formatValue(M.total, M.unit) }, ' in all'];
+  const top = M.largest >= 0 ? M.rows[M.largest] : null;
+  if (!top || top.share < NAME_SHARE) return [lead];
+  return [lead, [...lead, `, ${top.label} is ${shareWords(top.share)}`]];
+}
 
 function ariaLabel(M) {
   if (!M.rows.length) return 'Sorted bar list with no rows';
   const what = kit.columnLabel(M.valueCol || 'value'), by = kit.columnLabel(M.labelCol || 'label').toLowerCase();
-  return `Sorted bar list of ${what} by ${by}, largest first: ${M.rows.map((r) => `${r.label}, ${valueText(r.value)}`).join('; ')}.`;
-}
-
-/* The width of the readout's text, so a long label falls back to a form that keeps the value in view. */
-let measureCtx = null;
-function textWidth(text, font) {
-  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-  measureCtx.font = font;
-  return measureCtx.measureText(text).width;
+  const rows = M.rows.map((r) => `${r.label}, ${r.text}${r.shareText ? `, ${r.shareText}` : ''}`).join('; ');
+  const total = M.total !== null ? ` ${kit.formatValue(M.total, M.unit)} in all.` : '';
+  return `Sorted bar list of ${what} by ${by}, largest first: ${rows}.${total}`;
 }
 
 export function mount(el, output, options = {}) {
@@ -120,10 +155,9 @@ export function mount(el, output, options = {}) {
   let tokens = kit.readTokens(root);
   let rowEls = [];
   let hover = null, hoverFrom = null;
-  const ring = { x: 1, v: 0 }, dim = { x: 0, v: 0 };
+  const dim = { x: 0, v: 0 };
   let mode = Number.isFinite(opts.reveal) ? 'live' : 'none';
   let reveal = Number.isFinite(opts.reveal) ? opts.reveal : Infinity;
-  let born = [];
   let clock = 0, revealAt = 0;
   const reduced = () => (typeof opts.reduced === 'boolean' ? opts.reduced : kit.prefersReducedMotion());
   const loop = kit.loop(step);
@@ -132,32 +166,37 @@ export function mount(el, output, options = {}) {
   const H = () => plotHeight(Math.max(1, M.rows.length));
   const rowTop = (i) => TOP + i * M.tier.pitch;
   const barY = (i) => rowTop(i) + M.tier.bar;
-  const trackEnd = () => Math.max(SPINE_X + 1, width - RIGHT);
-  const xOf = (v) => SPINE_X + (M.max > 0 ? kit.clamp(v, 0, M.max) / M.max : 0) * (trackEnd() - SPINE_X);
+  const trackEnd = () => Math.max(BAR_H, width - (M.total !== null ? SHARE_W : 0));
+  const xOf = (v) => (M.max > 0 ? kit.clamp(v, 0, M.max) / M.max : 0) * trackEnd();
 
   function buildRows() {
     layer.textContent = '';
     rowEls = M.rows.map((r, i) => {
-      const row = kit.h('div', 'vk-list-row');
+      const row = kit.h('div', M.total !== null ? 'vk-list-row vk-shares' : 'vk-list-row');
       row.style.top = `${rowTop(i)}px`;
       row.style.height = row.style.lineHeight = `${M.tier.line}px`;
       const lab = kit.h('span', 'vk-list-lab');
       lab.textContent = r.label;
       const val = kit.h('span', 'vk-list-val');
-      val.textContent = valueText(r.value);
+      val.textContent = r.text;
       row.append(lab, val);
+      if (M.total !== null) {
+        const share = kit.h('span', 'vk-list-share');
+        share.textContent = r.shareText;
+        row.appendChild(share);
+      }
       layer.appendChild(row);
-      return { row, lab, val, a: -1, va: -1 };
+      return { row, a: -1 };
     });
   }
 
-  function growth(i) {
-    if (mode === 'none' || reduced()) return 1;
-    if (born[i] === undefined) return 0;
-    return Math.max(0, kit.stepSpring(clock - born[i], 0.45, 0.1));
+  /* ---------- drawing ---------- */
+  /* A 6px bar with round ends from x0 to x1; a bar shorter than its own height is a round dot. */
+  function bar(ctx, x0, x1, y) {
+    const r = BAR_H / 2;
+    ctx.beginPath(); ctx.moveTo(x0 + r, y); ctx.lineTo(Math.max(x0 + r, x1 - r), y); ctx.stroke();
   }
 
-  /* ---------- drawing ---------- */
   function draw() {
     if (!width) return;
     const height = H();
@@ -170,107 +209,66 @@ export function mount(el, output, options = {}) {
     const R = trackEnd();
     const hv = hover;
     const dimA = hv !== null ? kit.lerp(1, 0.45, dim.x) : 1;
-    const P = T.rgb.s0, pin = T.rgb.borderStrong;
-    /* a dot near the sweep grows in as the frame's sweep passes it */
-    const grown = (x) => (rx === Infinity ? 1 : kit.ease.out(kit.seg(rx - x, 0, 18)));
-
-    /* the spine: fine dots from the first bar to the last, an ink dot at each end */
-    const top = barY(0), foot = barY(n - 1);
-    if (foot - top > 1) {
-      ctx.save();
-      ctx.strokeStyle = T.muted; ctx.lineWidth = 1.3; ctx.lineCap = 'round'; ctx.setLineDash([0, 5.5]);
-      ctx.beginPath(); ctx.moveTo(SPINE_X, foot); ctx.lineTo(SPINE_X, top); ctx.stroke();
-      ctx.restore();
-    }
-    ctx.fillStyle = T.ink;
-    ctx.beginPath();
-    ctx.moveTo(SPINE_X + END_R, top); ctx.arc(SPINE_X, top, END_R, 0, TAU);
-    if (foot !== top) { ctx.moveTo(SPINE_X + END_R, foot); ctx.arc(SPINE_X, foot, END_R, 0, TAU); }
-    ctx.fill();
-
-    const rings = [];
+    const P = T.rgb.s0, track = T.rgb.borderSubtle;
+    ctx.lineWidth = BAR_H; ctx.lineCap = 'round';
     for (let i = 0; i < n; i++) {
       const r = M.rows[i], y = barY(i);
       const a = hv !== null && hv !== i ? dimA : 1;
-      const hx = r.value === null ? null : xOf(r.value);
-      const pins = new Path2D(), bar = new Path2D();
-      for (let x = SPINE_X + DOT; x <= R + 0.01; x += DOT) {
-        if (x > rx + 3) break;
-        const g = grown(x);
-        if (g <= 0) continue;
-        if (hx !== null && x < hx - DOT * 0.6) { const rr = BAR_R * g; bar.moveTo(x + rr, y); bar.arc(x, y, rr, 0, TAU); }
-        else if (hx === null || x > hx + DOT * 0.6) { const rr = PIN_R * g; pins.moveTo(x + rr, y); pins.arc(x, y, rr, 0, TAU); }
+      /* the track arrives behind the sweep, and the bar fills it as the sweep passes */
+      const end = Math.min(R, rx + 3);
+      if (end > 0) { ctx.strokeStyle = kit.rgba(track, track[3] * a); bar(ctx, 0, end, y); }
+      if (r.value !== null && r.value > 0) {
+        const hx = Math.min(xOf(r.value), rx + 3);
+        if (hx > 0) { ctx.strokeStyle = kit.rgba(P, P[3] * a); bar(ctx, 0, hx, y); }
       }
-      ctx.fillStyle = kit.rgba(pin, pin[3] * a);
-      ctx.fill(pins);
-      ctx.fillStyle = kit.rgba(P, P[3] * 0.92 * a);
-      ctx.fill(bar);
-      if (hx !== null) {
-        if (live && born[i] === undefined && rx >= hx) born[i] = clock;
-        const g = growth(i);
-        if (g > 0) {
-          const rr = HEAD_R * kit.clamp(g * 3, 0, 1.2) + (hv === i ? 0.4 : 0);
-          ctx.fillStyle = kit.rgba(P, P[3] * a);
-          ctx.beginPath(); ctx.arc(hx, y, Math.max(0, rr), 0, TAU); ctx.fill();
-          if (hv === i) rings.push([hx, y]);
-        }
-      }
-      /* the label arrives with the chart, the value as its bar reaches it */
+      /* the row's words arrive with the chart, and dim with its bar */
       const e = rowEls[i];
       if (e) {
         const la = labelA * a;
-        const va = (hx === null ? labelA : (rx === Infinity ? 1 : kit.seg(rx - hx, 0, 30))) * a;
-        if (Math.abs(la - e.a) > 0.004) { e.a = la; e.lab.style.opacity = la >= 0.999 ? '' : la.toFixed(3); }
-        if (Math.abs(va - e.va) > 0.004) { e.va = va; e.val.style.opacity = va >= 0.999 ? '' : va.toFixed(3); }
+        if (Math.abs(la - e.a) > 0.004) { e.a = la; e.row.style.opacity = la >= 0.999 ? '' : la.toFixed(3); }
       }
-    }
-    if (rings.length) {
-      ctx.save();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = kit.rgba(P, Math.min(1, P[3] * 1.1) * 0.9);
-      ctx.beginPath();
-      for (const [x, y] of rings) { const rr = HEAD_R + 1.5 + 3.5 * ring.x; ctx.moveTo(x + rr, y); ctx.arc(x, y, rr, 0, TAU); }
-      ctx.stroke();
-      ctx.restore();
     }
   }
 
   /* ---------- the readout ---------- */
   function readout() {
-    if (!parts.readout) return;
-    if (!M.rows.length) { kit.setReadout(parts.readout, []); return; }
-    if (hover === null) { kit.setReadout(parts.readout, [{ label: kit.columnLabel(M.valueCol || 'value') }]); return; }
-    const r = M.rows[hover], v = valueText(r.value);
-    /* The label in ink, then the value; a label too long for the line goes muted and is cut, so the value stays. */
-    const room = parts.readout.clientWidth || width;
-    const font = `500 ${READOUT_FONT}px ${tokens.sans}`;
-    const fits = textWidth(r.label, `${READOUT_FONT}px ${tokens.sans}`) + 16 + textWidth(v, font) <= room - 2;
-    kit.setReadout(parts.readout, fits ? [{ when: r.label }, { value: v }] : [{ label: r.label, value: v }]);
+    const node = parts.readout;
+    if (!node) return;
+    if (!M.rows.length) { kit.setReadout(node, []); return; }
+    if (hover === null) {
+      const sentences = insight(M);
+      if (!sentences.length) { kit.fitReadout(node, [[{ label: kit.columnLabel(M.valueCol || 'value') }]]); return; }
+      kit.fitReadout(node, sentences.slice().reverse().map((bits) => [kit.sentence(bits)]));
+      return;
+    }
+    /* the row, its value, then its share of the total; a label too long for the line goes muted and is cut */
+    const r = M.rows[hover];
+    const share = r.shareText ? [{ label: `${r.shareText} of ${kit.formatValue(M.total, M.unit)}` }] : [];
+    kit.fitReadout(node, [
+      [{ when: r.label }, { value: r.text }, ...share],
+      [{ when: r.label }, { value: r.text }],
+      [{ label: r.label, value: r.text }],
+    ]);
   }
 
   function setHover(i, from) {
     if (i === hover) { hoverFrom = from; return; }
     hover = i; hoverFrom = from;
-    if (i !== null) { ring.x = reduced() ? 1 : 0; ring.v = 0; }
     readout();
     loop.wake();
   }
 
-  /* ---------- the loop: runs while a ring grows, rows dim, or bars arrive ---------- */
+  /* ---------- the loop: runs while rows dim or bars arrive ---------- */
   function step(dt) {
     clock += dt;
     let moving = false;
     const target = hover !== null ? 1 : 0;
-    if (reduced()) { ring.x = 1; ring.v = 0; dim.x = target; dim.v = 0; }
+    if (reduced()) { dim.x = target; dim.v = 0; }
     else {
-      kit.springTo(ring, 1, dt, 0.28, 0.15);
       kit.springTo(dim, target, dt, 0.2, 0);
-      moving = ring.x !== 1 || dim.x !== target;
+      moving = dim.x !== target;
     }
-    if (mode === 'live' && !reduced()) {
-      if (clock - revealAt < 0.35 || reveal < Infinity) moving = true;
-      for (let i = 0; i < born.length; i++) if (born[i] !== undefined && clock - born[i] < 1.2) { moving = true; break; }
-    }
+    if (mode === 'live' && !reduced() && (clock - revealAt < 0.35 || reveal < Infinity)) moving = true;
     draw();
     return moving;
   }
@@ -340,7 +338,6 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
-    born = [];
     hover = null; hoverFrom = null;
     parts.plot.style.height = `${H()}px`;
     buildRows();

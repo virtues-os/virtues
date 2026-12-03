@@ -52,9 +52,11 @@ struct ShowArgs {
     split_at: Option<String>,
     #[serde(default)]
     split_label: Option<String>,
-    /// cumulative: what a step is (day, weekday or hour), and the unit.
+    /// cumulative: what a step is (day, weekday or hour).
     #[serde(default)]
     step_kind: Option<String>,
+    /// Any chart mark: what its values are in, USD for money or a short
+    /// word such as steps.
     #[serde(default)]
     unit: Option<String>,
     /// scatter: one sentence on what lines up, from rows already read.
@@ -653,6 +655,13 @@ fn mark_columns(mark: &str, mut columns: Vec<String>, mut rows: Vec<Value>) -> (
 /// The checks a chart mark makes beyond the bar and line ones `shape` already
 /// ran, and the call fields it carries to the client. Pure.
 fn check_mark(mark: &str, fields: &ChartFields, columns: &[String], out: &mut Map<String, Value>) -> Result<(), ToolError> {
+    // Every mark carries the unit, so money reads $1,450 on any chart.
+    if let Some(u) = &fields.unit {
+        if u.chars().count() > MAX_UNIT_CHARS {
+            return Err(invalid(format!("unit is a word of at most {MAX_UNIT_CHARS} characters, such as USD or steps")));
+        }
+        out.insert("unit".into(), json!(u));
+    }
     match mark {
         "cumulative" => {
             let step_kind = fields.step_kind.as_deref().unwrap_or("day");
@@ -670,11 +679,6 @@ fn check_mark(mark: &str, fields: &ChartFields, columns: &[String], out: &mut Ma
                      this query has {} columns",
                     columns.len()
                 )));
-            }
-            if let Some(u) = &fields.unit {
-                if u.chars().count() > MAX_UNIT_CHARS {
-                    return Err(invalid(format!("unit is a word of at most {MAX_UNIT_CHARS} characters, such as USD or steps")));
-                }
             }
             let rows = out["rows"].as_array().cloned().unwrap_or_default();
             let mut seen = Vec::new();
@@ -699,9 +703,6 @@ fn check_mark(mark: &str, fields: &ChartFields, columns: &[String], out: &mut Ma
                 }
             }
             out.insert("step_kind".into(), json!(step_kind));
-            if let Some(u) = &fields.unit {
-                out.insert("unit".into(), json!(u));
-            }
         }
         "interrupted" => {
             let (Some(at), Some(label)) = (&fields.split_at, &fields.split_label) else {
@@ -2012,6 +2013,18 @@ mod tests {
         assert!(err(checked("cumulative", &bad, &["day", "This", "Last"], rows(json!(1), json!(2)))).contains("day, weekday or hour"));
         let long = fields(|f| f.unit = Some("kilowatt-hours".into()));
         assert!(err(checked("cumulative", &long, &["day", "This", "Last"], rows(json!(1), json!(2)))).contains("unit"));
+    }
+
+    #[test]
+    fn any_chart_mark_carries_its_unit() {
+        let rows = vec![json!({ "Category": "Rent", "Spent": 1450 }), json!({ "Category": "Food", "Spent": 412.5 })];
+        let usd = fields(|f| f.unit = Some("USD".into()));
+        let out = checked("list", &usd, &["Category", "Spent"], rows.clone()).unwrap();
+        assert_eq!(out["unit"].as_str(), Some("USD"), "a list in dollars says so, so the client writes $1,450");
+        let out = checked("list", &ChartFields::default(), &["Category", "Spent"], rows.clone()).unwrap();
+        assert!(out.get("unit").is_none(), "no unit is carried when the call gives none");
+        let long = fields(|f| f.unit = Some("kilowatt-hours".into()));
+        assert!(err(checked("list", &long, &["Category", "Spent"], rows)).contains("unit"));
     }
 
     #[test]

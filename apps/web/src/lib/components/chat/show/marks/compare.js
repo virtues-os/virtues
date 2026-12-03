@@ -1,35 +1,40 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/compare.js in the design folder).
+// Ported from the dot labs chart kit (charts/compare.js in the design folder), then redrawn as the owner's v2 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* compare.js: a dumbbell plot. Each category drawn as two dots joined by a line, one for each of two moments, so the
-   change in every category shows at a glance: before and after, this year and last, two periods side by side.
+/* compare.js: a dumbbell plot. Each category drawn as two dots joined by a line, one for each of two moments, with
+   the change written at the end of its row, so the change in every category shows at a glance: before and after,
+   this month and last, two periods side by side.
 
-   A new chart mark, `mark: "dumbbell"`, drawn as a dumbbell rather than a slope. A slope chart puts every category's
-   two values on two shared verticals with its label at each end, so categories whose values sit close together
-   (seven categories all between six and eight) pile their labels into one another, and past five or six lines
-   the crossings are hard to follow. A dumbbell gives each category its own row with its label at the start, holds
-   the 20 rows the mark allows, and reads its change as a length along one shared axis.
+   mark "dumbbell". A dumbbell gives each category its own row with its label at the start, holds the 20 rows the
+   mark allows, and reads its change as a length along one shared axis. A slope chart would pile the labels of
+   categories whose values sit close together into one another.
    - Three columns: the category, then exactly two numeric columns named for the two moments, the earlier first.
      2 to 20 rows, in the order the query returns them. A null leaves that moment's dot out.
-   - The earlier moment is drawn in pencil, a hollow dot in the muted ink; the later one in ink, a solid dot. A line
-     of ink at 45% joins them. Nothing is colored for a rise or a fall, and nothing is called better or worse.
-   - The axis takes the range the values span, as a line chart's does, rounded out to whole ticks: dotted rules up
-     from the floor at each tick, and the first one is the spine, with an ink dot at its top and its foot. The labels sit in a column at the left, 24% of the width and between 82px and 136px
-     wide, so "Wednesday" fits on a phone; a longer label ends in an ellipsis and is read whole in the readout and
-     the figure's label. The column does not follow the labels, because the frame holds the plot's place
-     before any label has arrived.
-   - Rest on a row, or tab to the chart and use the arrow keys: a ring grows on the later dot, the other rows dim,
-     and the readout names both values and the change in words, such as "about 25 minutes shorter". The unit comes
-     from the title or the column names (hours, minutes, dollars, steps); without one the change is a plain number.
-     A long readout gives up the moments' names first, then the earlier value.
+   - The earlier moment is a hollow dot, the later one a solid dot, joined by a line. The row that moved most is
+     drawn in the primary, its label and its change in a heavier weight, so the eye lands on it; the other rows are
+     gray. When no row moved more than a trace, every row is gray. Nothing is colored for a rise or a fall, and
+     nothing is called better or worse.
+   - The change is written at the end of each row in the unit, signed: "+7 min", "−26 min", "+$40". The unit comes
+     from the call's unit, then the column names, then the title (kit.unitOf); without one it is a plain number.
+   - The axis takes the range the values span, rounded out to whole ticks: dotted rules up from the floor at each
+     tick, and the first one is the spine, a rule of fine dots with an ink dot at its top and its foot. A length
+     reads as "6 h 30 min" (kit.formatDuration), with ticks on whole minutes, quarter hours, half hours or hours.
+     The labels sit in a column at the left, 24% of the width and between 96px and 150px wide, so "Wednesday" fits
+     on a phone; a longer label ends in an ellipsis and is read whole in the readout and the figure's label. The
+     changes sit in a column at the right, as wide as the widest one.
+   - At rest the readout names the two moments and says which row moved most and how close the others are:
+     "Thursday 26 min less, the others within 11 min". Rest on a row, or tab to the chart and use the arrow keys:
+     a ring grows on the later dot, the other rows dim, and the readout names both values and the change in words,
+     such as "26 min less", "$40 more" or "about the same". A long readout gives up the moments' names first, then
+     the earlier value.
    Height: the rows set it. Before the result arrives the block is drawn for seven rows; a result with another
-   count settles it once, as the rows land. Rows are 30px apart up to 8 rows, 26px up to 14 and 22px up to 20.
-   Block: readout 26 + plot (244 for seven rows) + foot 26 = 296px.
+   count settles it once, as the rows land. Rows are 28px apart up to 8 rows, 26px up to 14 and 22px up to 20.
+   Block: readout 26 + plot (230 for seven rows) + foot 26 = 282px.
 
-   Contract: see the top of kit.js. While a query runs past 300 ms the frame's dot runs along the floor (box.bottom). When the
-   rows arrive they appear as the frame's sweep passes, through setReveal. */
+   Contract: see the top of kit.js. While a query runs past 300 ms the frame's dot runs along the floor (box.bottom).
+   When the rows arrive they appear as the frame's sweep passes, through setReveal. */
 import * as kit from './kit.js';
 
 export const meta = Object.freeze({ name: 'compare', kinds: ['chart'], marks: ['dumbbell'] });
@@ -40,15 +45,19 @@ const TOP = 6;
 const FLOOR_GAP = 6;           /* between the last row and the floor */
 const TICK_ROOM = 22;          /* under the floor, for the tick labels */
 const LABEL_GAP = 14;          /* from the label column to the spine */
-const RIGHT = 10;
-const DOT_R = 3.4, END_R = 1.75;
+/* The change column at the right: a guess before the rows arrive, then the widest change plus CHANGE_GAP. */
+const RIGHT_GUESS = 64, RIGHT_MIN = 36, RIGHT_MAX = 110, CHANGE_GAP = 16;
+const THEN_R = 4, NOW_R = 4.5, MOST_R = 5, LINE_W = 2;
 const TAU = Math.PI * 2;
 const TIERS = Object.freeze([
-  Object.freeze({ upTo: 8, pitch: 30, line: 20 }),
+  Object.freeze({ upTo: 8, pitch: 28, line: 20 }),
   Object.freeze({ upTo: 14, pitch: 26, line: 20 }),
   Object.freeze({ upTo: MAX_ROWS, pitch: 22, line: 18 }),
 ]);
-const LABEL_FONT = 15, READOUT_FONT = 13;
+const LABEL_FONT = 13;
+/* Tick steps for a length, in minutes. */
+const DURATION_STEPS = Object.freeze([1, 2, 5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 720, 1440]);
+const MINUS = '−';
 
 const tierFor = (n) => TIERS.find((t) => n <= t.upTo) || TIERS[TIERS.length - 1];
 const rowsIn = (input) => (input && Array.isArray(input.rows) && input.rows.length ? kit.clamp(input.rows.length, 1, MAX_ROWS) : NOMINAL);
@@ -64,7 +73,7 @@ const spineX = (width) => kit.clamp(Math.round(width * 0.24), 96, 150);
 
 export function box(width, input) {
   const n = rowsIn(input), left = spineX(width);
-  return { left, right: Math.max(left + 1, width - RIGHT), top: TOP, bottom: floorY(n), width, height: plotHeight(n) };
+  return { left, right: Math.max(left + 1, width - RIGHT_GUESS), top: TOP, bottom: floorY(n), width, height: plotHeight(n) };
 }
 
 const CSS = `
@@ -74,78 +83,62 @@ const CSS = `
   font-family: var(--vk-sans); font-size: ${LABEL_FONT}px; color: var(--vk-ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.vk-compare .vk-compare-lab.vk-most { font-weight: 500; }
 `;
 
-/* ---------- labels, units and words ---------- */
+/* ---------- units and words ---------- */
 
-/* The width of the readout's text, so a long readout gives up its least needed parts first. */
-let measureCtx = null;
-function textWidth(text, font) {
-  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-  measureCtx.font = font;
-  return measureCtx.measureText(text).width;
-}
+const isLength = (unit) => unit === 'hours' || unit === 'minutes';
+const minutesOf = (v, unit) => (unit === 'hours' ? v * 60 : v);
 
-/* The unit, from the value columns' names first, then the title. */
-const UNITS = Object.freeze([
-  ['hours', /\bhours?\b|\bhrs?\b/],
-  ['minutes', /\bminutes?\b|\bmins?\b/],
-  ['dollars', /\$|\bdollars?\b|\bspent\b|\bspending\b/],
-  ['steps', /\bsteps?\b/],
-]);
-function unitOf(out, columns) {
-  for (const text of [columns.slice(1, 3).join(' '), out && typeof out.title === 'string' ? out.title : '', columns[0] || '']) {
-    const s = String(text).toLowerCase();
-    for (const [u, re] of UNITS) if (re.test(s)) return u;
+/* The ticks for a length: whole steps of minutes covering [lo, hi], in the values' own unit. */
+function durationTicks(lo, hi, unit) {
+  const a = minutesOf(lo, unit), b = minutesOf(hi, unit);
+  const raw = (b - a) / 4;
+  const step = DURATION_STEPS.find((s) => s >= raw) || DURATION_STEPS[DURATION_STEPS.length - 1];
+  const ticks = [];
+  for (let t = Math.floor(a / step) * step; t < b + step; t += step) {
+    ticks.push(unit === 'hours' ? t / 60 : t);
+    if (t >= b) break;
   }
-  return null;
+  return ticks.length >= 2 ? ticks : [ticks[0], ticks[0] + (unit === 'hours' ? step / 60 : step)];
 }
 
-/* Two significant figures at most, for a change said in words. */
-function roughly(x) {
-  if (x === 0) return 0;
-  const mag = 10 ** (Math.floor(Math.log10(Math.abs(x))) - 1);
-  return Math.round(x / mag) * mag;
-}
-
-function formatValue(v, unit) {
-  if (v === null) return '-';
-  if (unit === 'hours') {
-    const total = Math.round(v * 60), h = Math.floor(Math.abs(total) / 60), m = Math.abs(total) % 60;
-    const sign = total < 0 ? '-' : '';
-    if (!h) return `${sign}${m} m`;
-    return m ? `${sign}${h} h ${m} m` : `${sign}${h} h`;
-  }
-  if (unit === 'minutes') return `${kit.formatNumber(Math.round(v))} min`;
-  if (unit === 'dollars') return `$${kit.formatNumber(v)}`;
-  return kit.formatNumber(v);
-}
-function formatTick(t, unit) {
-  if (unit === 'hours') return `${kit.formatNumber(t)} h`;
-  if (unit === 'dollars') return `$${kit.formatNumber(t)}`;
+function tickText(t, unit) {
+  if (isLength(unit)) return kit.formatDuration(minutesOf(t, unit));
+  if (unit === 'dollars') return kit.formatMoney(t);
   return kit.formatNumber(t);
+}
+
+/* Whether a change is too small to say: under half a minute for a length, else under 0.5% of the larger value. */
+function tiny(a, b, unit) {
+  const d = b - a;
+  if (isLength(unit)) return Math.abs(minutesOf(d, unit)) < 0.5;
+  return Math.abs(d) / Math.max(Math.abs(a), Math.abs(b), 1e-9) < 0.005;
+}
+
+/* A size of change in the unit, with no sign: 26 min, $40, 1,200 steps, 12. */
+function amount(d, unit) {
+  const a = Math.abs(d);
+  if (isLength(unit)) return kit.formatDuration(minutesOf(a, unit));
+  return kit.formatValue(a, unit);
 }
 
 /* The change from then to now in plain words, by how much and which way, never whether that is good. */
 function changeWords(a, b, unit) {
   if (a === null || b === null) return '';
+  if (tiny(a, b, unit)) return 'about the same';
   const d = b - a;
-  const minutes = unit === 'hours' ? d * 60 : unit === 'minutes' ? d : null;
-  if (minutes !== null) {
-    const m = Math.abs(minutes);
-    if (m < 0.5) return 'about the same';
-    const way = minutes > 0 ? 'longer' : 'shorter';
-    if (m < 10) { const k = Math.max(1, Math.round(m)); return `about ${k} ${k === 1 ? 'minute' : 'minutes'} ${way}`; }
-    if (m < 90) return `about ${Math.round(m / 5) * 5} minutes ${way}`;
-    const h = Math.round(m / 30) / 2;
-    return `about ${kit.formatNumber(h)} ${h === 1 ? 'hour' : 'hours'} ${way}`;
-  }
-  const scale = Math.max(Math.abs(a), Math.abs(b), 1e-9);
-  if (Math.abs(d) / scale < 0.005) return 'about the same';
-  const r = roughly(Math.abs(d));
-  if (unit === 'dollars') return `about $${kit.formatNumber(r)} ${d > 0 ? 'more' : 'less'}`;
-  if (unit === 'steps') return `about ${kit.formatNumber(r)} ${d > 0 ? 'more' : 'fewer'} steps`;
-  return `about ${kit.formatNumber(r)} ${d > 0 ? 'more' : 'less'}`;
+  return `${amount(d, unit)} ${d > 0 ? 'more' : unit === 'steps' ? 'fewer' : 'less'}`;
+}
+
+/* The change as the end of its row writes it, signed: +7 min, −26 min, +$40, −1,200 steps. */
+function changeMark(a, b, unit) {
+  if (a === null || b === null) return '';
+  const d = b - a;
+  if (isLength(unit)) return kit.formatDuration(minutesOf(d, unit), { signed: true });
+  const sign = tiny(a, b, unit) ? '' : d > 0 ? '+' : MINUS;
+  return `${sign}${amount(d, unit)}`;
 }
 
 /* ---------- the model ---------- */
@@ -155,29 +148,52 @@ function model(out) {
   const [catCol, thenCol, nowCol] = columns;
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const rows = all.slice(0, MAX_ROWS).map((r) => ({ label: (r ? kit.formatCell(r[catCol]) : '') || '-', a: r ? num(r[thenCol]) : null, b: r ? num(r[nowCol]) : null }));
-  const unit = unitOf(out, columns);
+  const unit = kit.unitOf(out, columns.slice(0, 3));
   const values = rows.flatMap((r) => [r.a, r.b]).filter((v) => v !== null);
   let ticks = [0, 1];
   if (values.length) {
     const lo = Math.min(...values), hi = Math.max(...values);
-    ticks = kit.niceTicks(lo, hi, 4);
+    ticks = isLength(unit) ? durationTicks(lo, hi === lo ? lo + (unit === 'hours' ? 0.5 : 30) : hi, unit) : kit.niceTicks(lo, hi, 4);
     if (ticks.length < 2) ticks = [lo, hi === lo ? lo + 1 : hi];
   }
-  rows.forEach((r) => { r.change = changeWords(r.a, r.b, unit); });
-  return { columns, rows, catCol, thenCol, nowCol, unit, ticks, lo: ticks[0], hi: ticks[ticks.length - 1], tier: tierFor(Math.max(1, rows.length)) };
+  rows.forEach((r) => { r.change = changeWords(r.a, r.b, unit); r.mark = changeMark(r.a, r.b, unit); });
+  /* the row that moved most, when it moved more than a trace */
+  let most = -1;
+  rows.forEach((r, i) => {
+    if (r.a === null || r.b === null || tiny(r.a, r.b, unit)) return;
+    if (most < 0 || Math.abs(r.b - r.a) > Math.abs(rows[most].b - rows[most].a)) most = i;
+  });
+  return { columns, rows, catCol, thenCol, nowCol, unit, ticks, most, lo: ticks[0], hi: ticks[ticks.length - 1], tier: tierFor(Math.max(1, rows.length)) };
+}
+
+/* The sentence at rest: the row that moved most, then how close the others came. */
+function insight(M) {
+  if (M.most < 0) {
+    const both = M.rows.filter((r) => r.a !== null && r.b !== null);
+    return both.length ? [[both.length > 1 ? 'Every row about the same' : `${both[0].label} about the same`]] : [];
+  }
+  const top = M.rows[M.most];
+  const lead = [`${top.label} `, { b: top.change }];
+  const others = M.rows.filter((r, i) => i !== M.most && r.a !== null && r.b !== null);
+  if (!others.length) return [lead];
+  if (others.length === 1) return [lead, [...lead, `, ${others[0].label} ${others[0].change}`]];
+  const far = Math.max(...others.map((r) => (tiny(r.a, r.b, M.unit) ? 0 : Math.abs(r.b - r.a))));
+  const rest = far === 0 ? ', the others about the same' : `, the others within ${amount(far, M.unit)}`;
+  return [lead, [...lead, rest]];
 }
 
 function ariaLabel(M) {
   if (!M.rows.length) return 'Dumbbell plot, with no rows';
   const a = kit.columnLabel(M.thenCol || 'then'), b = kit.columnLabel(M.nowCol || 'now');
   const by = kit.columnLabel(M.catCol || 'category').toLowerCase();
-  const rows = M.rows.map((r) => `${r.label}: ${a} ${formatValue(r.a, M.unit)}, ${b} ${formatValue(r.b, M.unit)}${r.change ? `, ${r.change}` : ''}`);
-  return `Dumbbell plot of ${a} against ${b} for each ${by}. ${rows.join('; ')}.`;
+  const rows = M.rows.map((r) => `${r.label}: ${a} ${kit.formatValue(r.a, M.unit)}, ${b} ${kit.formatValue(r.b, M.unit)}${r.change ? `, ${r.change}` : ''}`);
+  const most = M.most >= 0 ? ` ${M.rows[M.most].label} moved most.` : '';
+  return `Dumbbell plot of ${a} against ${b} for each ${by}, with the change at the end of each row. ${rows.join('; ')}.${most}`;
 }
 
-/* The readout's marks: the earlier moment's pencil ring and the later one's ink dot. */
-const SW_THEN = '<svg class="vk-sw" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4" style="fill:var(--vk-page);stroke:var(--vk-muted);stroke-width:1.25"/></svg>';
-const SW_NOW = '<svg class="vk-sw" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4" style="fill:var(--vk-ink)"/></svg>';
+/* The readout's marks: the earlier moment's hollow dot and the later one's solid dot in the primary. */
+const SW_THEN = '<svg class="vk-sw" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.6" style="fill:var(--vk-page);stroke:var(--vk-subtle);stroke-width:1.5"/></svg>';
+const SW_NOW = '<svg class="vk-sw" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" style="fill:var(--vk-s0)"/></svg>';
 
 export function mount(el, output, options = {}) {
   kit.ensureStyles();
@@ -197,6 +213,7 @@ export function mount(el, output, options = {}) {
   parts.plot.append(canvas, layer);
 
   let width = 0;
+  let right = RIGHT_GUESS;
   let rowEls = [];
   let hover = null, hoverFrom = null;
   const ring = { x: 1, v: 0 }, dim = { x: 0, v: 0 };
@@ -206,19 +223,29 @@ export function mount(el, output, options = {}) {
   let clock = 0, revealAt = 0;
   const reduced = () => (typeof opts.reduced === 'boolean' ? opts.reduced : kit.prefersReducedMotion());
   const loop = kit.loop(step);
+  const measure = kit.h('canvas').getContext('2d');
 
   /* ---------- geometry ---------- */
   const n = () => Math.max(1, M.rows.length);
   const H = () => plotHeight(n());
   const rowY = (i) => TOP + M.tier.pitch * (i + 0.5);
   const L = () => spineX(width);
-  const R = () => Math.max(L() + 1, width - RIGHT);
+  const R = () => Math.max(L() + 1, width - right);
   const X = (v) => { const l = L(), r = R(); return l + ((v - M.lo) / (M.hi - M.lo || 1)) * (r - l); };
+  const markFont = (T, i) => (i === M.most ? `500 ${kit.labelFont(T)}` : kit.labelFont(T));
+
+  /* The change column fits the widest change, from RIGHT_MIN to RIGHT_MAX. */
+  function fitRight() {
+    if (!measure || !M.rows.length) { right = RIGHT_GUESS; return; }
+    let w = 0;
+    M.rows.forEach((r, i) => { if (r.mark) { measure.font = markFont(tokens, i); w = Math.max(w, measure.measureText(r.mark).width); } });
+    right = kit.clamp(Math.ceil(w) + CHANGE_GAP + 2, RIGHT_MIN, RIGHT_MAX);
+  }
 
   function buildRows() {
     layer.textContent = '';
     rowEls = M.rows.map((r, i) => {
-      const lab = kit.h('span', 'vk-compare-lab');
+      const lab = kit.h('span', i === M.most ? 'vk-compare-lab vk-most' : 'vk-compare-lab');
       lab.textContent = r.label;
       lab.style.top = `${rowY(i) - M.tier.line / 2}px`;
       lab.style.height = lab.style.lineHeight = `${M.tier.line}px`;
@@ -239,13 +266,6 @@ export function mount(el, output, options = {}) {
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
-
   function draw() {
     if (!width) return;
     const ctx = kit.fitCanvas(canvas, width, H());
@@ -258,85 +278,85 @@ export function mount(el, output, options = {}) {
     const hv = hover;
     const dimA = hv !== null ? kit.lerp(1, 0.4, dim.x) : 1;
 
-    /* the rules at each tick and the floor, arriving behind the frame's sweep */
+    /* the dotted rules at each tick and the floor, arriving behind the frame's sweep */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, H()); ctx.clip(); }
     for (const t of M.ticks) {
       const x = Math.round(X(t)) + 0.5;
       if (Math.abs(x - l) < 2) continue;
-      dotted(ctx, x, floor, x, top, 5, 1.1, T.borderStrong);
+      kit.dotted(ctx, x, floor, x, top, { gap: 5, width: 1.1, color: T.borderStrong });
     }
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(l, floor, r - l, 1);
     ctx.restore();
 
-    /* the tick labels, each fading in once the dot has passed it */
+    /* the tick labels, centered under their ticks, each fading in once the dot has passed it */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textBaseline = 'alphabetic';
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     let lastEnd = -Infinity;
-    M.ticks.forEach((t, k) => {
-      const x = X(t), text = formatTick(t, M.unit), w = ctx.measureText(text).width;
-      const align = k === 0 ? 'left' : k === M.ticks.length - 1 ? 'right' : 'center';
-      const x0 = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
-      if (x0 < lastEnd + 8) return;
+    for (const t of M.ticks) {
+      const x = X(t), text = tickText(t, M.unit), w = ctx.measureText(text).width;
+      const x0 = kit.clamp(x - w / 2, 0, width - w);
+      if (x0 < lastEnd + 8) continue;
       lastEnd = x0 + w;
       const a = labelA * (clipX < Infinity ? kit.seg(clipX - x, 0, 24) : 1);
-      if (a <= 0) return;
-      ctx.globalAlpha = a; ctx.textAlign = align;
-      ctx.fillText(text, x, H() - 6);
-    });
+      if (a <= 0) continue;
+      ctx.globalAlpha = a;
+      ctx.fillText(text, x0, H() - 6);
+    }
     ctx.restore();
 
     /* the spine: fine dots from the floor to the top with an ink dot at each end */
-    dotted(ctx, l, floor, l, top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath();
-    ctx.moveTo(l + END_R, top); ctx.arc(l, top, END_R, 0, TAU);
-    ctx.moveTo(l + END_R, floor); ctx.arc(l, floor, END_R, 0, TAU);
-    ctx.fill();
+    kit.dotAxis(ctx, T, l, top, floor);
 
-    /* each row: the line, then the earlier dot in pencil and the later dot in ink */
-    const ink = T.rgb.ink, muted = T.rgb.muted, page = T.rgb.page;
+    /* each row: the line, the earlier dot hollow and the later dot solid, then its change at the right edge */
+    const page = T.rgb.page, s0 = T.rgb.s0, subtle = T.rgb.subtle, muted = T.rgb.muted;
     for (let i = 0; i < M.rows.length; i++) {
-      const row = M.rows[i], y = rowY(i);
+      const row = M.rows[i], y = rowY(i), most = i === M.most;
       const a = hv !== null && hv !== i ? dimA : 1;
       const xa = row.a === null ? null : X(row.a), xb = row.b === null ? null : X(row.b);
       const first = Math.min(xa ?? Infinity, xb ?? Infinity);
       if (live && born[i] === undefined && first !== Infinity && (reveal === Infinity || reveal >= first)) born[i] = clock;
       const g = growth(i);
-      /* a leader of pinpricks from the spine to the row's first dot, so a label finds its dots */
-      if (first !== Infinity && first - l > 14) {
-        const pins = new Path2D(), end = Math.min(first - DOT_R - 5, clipX);
-        for (let x = l + 4.5; x <= end; x += 4.5) { pins.moveTo(x + 0.6, y); pins.arc(x, y, 0.6, 0, TAU); }
-        const pc = T.rgb.borderStrong;
-        ctx.fillStyle = kit.rgba(pc, pc[3] * a * labelA);
-        ctx.fill(pins);
-      }
-      if (xa !== null && xb !== null && Math.abs(xb - xa) > DOT_R * 2 + 2) {
-        /* the line runs between the two dots' edges, and grows with the sweep */
-        const x0 = Math.min(xa, xb) + DOT_R + 1, x1 = Math.min(Math.max(xa, xb) - DOT_R - 1, clipX);
+      const lineC = most ? s0 : [...subtle.slice(0, 3), subtle[3] * 0.75];
+      const thenC = most ? s0 : subtle, nowC = most ? s0 : muted;
+      if (xa !== null && xb !== null && g > 0) {
+        /* the line grows with the sweep, under the dots */
+        const x0 = Math.min(xa, xb), x1 = Math.min(Math.max(xa, xb), clipX);
         if (x1 > x0) {
-          ctx.strokeStyle = kit.rgba(ink, ink[3] * 0.45 * a); ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
+          ctx.strokeStyle = kit.rgba(lineC, lineC[3] * a); ctx.lineWidth = LINE_W; ctx.lineCap = 'butt';
           ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
         }
       }
       const shown = (x) => x !== null && x <= clipX;
-      const rr = DOT_R * kit.clamp(g * 3, 0, 1.15);
-      if (shown(xa) && rr > 0.1) {
+      const k = kit.clamp(g * 3, 0, 1);
+      if (shown(xa) && k > 0.03) {
         ctx.fillStyle = kit.rgba(page);
-        ctx.strokeStyle = kit.rgba(muted, muted[3] * a); ctx.lineWidth = 1.25;
-        ctx.beginPath(); ctx.arc(xa, y, Math.max(0.1, rr), 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = kit.rgba(thenC, thenC[3] * a); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(xa, y, THEN_R * k, 0, TAU); ctx.fill(); ctx.stroke();
       }
-      if (shown(xb) && rr > 0.1) {
-        ctx.fillStyle = kit.rgba(ink, ink[3] * a);
-        ctx.beginPath(); ctx.arc(xb, y, Math.max(0.1, rr) + (hv === i ? 0.3 : 0), 0, TAU); ctx.fill();
+      if (shown(xb) && k > 0.03) {
+        ctx.fillStyle = kit.rgba(nowC, nowC[3] * a);
+        ctx.beginPath(); ctx.arc(xb, y, (most ? MOST_R : NOW_R) * k + (hv === i ? 0.3 : 0), 0, TAU); ctx.fill();
       }
       if (hv === i) {
         const at = xb !== null ? xb : xa;
         if (at !== null) {
-          const rad = DOT_R + 1.5 + 3.5 * ring.x;
-          ctx.strokeStyle = kit.rgba(ink, ink[3] * 0.85); ctx.lineWidth = 1;
+          const ringC = most ? s0 : T.rgb.ink;
+          const rad = MOST_R + 1.5 + 3.5 * ring.x;
+          ctx.strokeStyle = kit.rgba(ringC, ringC[3] * 0.85); ctx.lineWidth = 1;
           ctx.beginPath(); ctx.arc(at, y, rad, 0, TAU); ctx.stroke();
+        }
+      }
+      if (row.mark) {
+        const ma = labelA * a * (clipX < Infinity ? 0 : 1);
+        if (ma > 0) {
+          ctx.save();
+          ctx.globalAlpha = ma;
+          ctx.font = markFont(T, i); ctx.fillStyle = most ? T.s0 : T.muted;
+          ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+          ctx.fillText(row.mark, width - 2, y + 0.5);
+          ctx.restore();
         }
       }
       const e = rowEls[i];
@@ -349,26 +369,28 @@ export function mount(el, output, options = {}) {
 
   /* ---------- the readout ---------- */
   function readout() {
-    if (!parts.readout) return;
-    if (!M.rows.length) { kit.setReadout(parts.readout, []); return; }
+    const node = parts.readout;
+    if (!node) return;
+    if (!M.rows.length) { kit.setReadout(node, []); return; }
     const a = kit.columnLabel(M.thenCol || 'then'), b = kit.columnLabel(M.nowCol || 'now');
-    if (hover === null) { kit.setReadout(parts.readout, [{ swatch: SW_THEN, label: a }, { swatch: SW_NOW, label: b }]); return; }
+    if (hover === null) {
+      const legend = [{ swatch: SW_THEN, label: a }, { swatch: SW_NOW, label: b }];
+      const sentences = insight(M);
+      if (!sentences.length) { kit.fitReadout(node, [legend]); return; }
+      /* the longest sentence first, then shorter ones, then the sentence without the moments' names */
+      const levels = sentences.slice().reverse().map((bits) => [...legend, kit.sentence(bits)]);
+      kit.fitReadout(node, [...levels, [kit.sentence(sentences[0])]]);
+      return;
+    }
     const r = M.rows[hover];
-    const va = formatValue(r.a, M.unit), vb = formatValue(r.b, M.unit);
-    const f = `${READOUT_FONT}px ${tokens.sans}`, fb = `500 ${READOUT_FONT}px ${tokens.sans}`;
-    const w = (xs) => xs.reduce((s, [t, font]) => s + textWidth(t, font), 0);
+    const va = kit.formatValue(r.a, M.unit), vb = kit.formatValue(r.b, M.unit);
     const change = r.change ? [{ label: r.change }] : [];
-    const cw = r.change ? 16 + textWidth(r.change, f) : 0;
-    const forms = [
-      { parts: [{ when: r.label }, { swatch: SW_THEN, label: a, value: va }, { swatch: SW_NOW, label: b, value: vb }, ...change],
-        w: w([[r.label, f], [a, f], [va, fb], [b, f], [vb, fb]]) + 16 * 2 + (10 + 6 + 6) * 2 + cw },
-      { parts: [{ when: r.label }, { value: `${va} to ${vb}` }, ...change], w: w([[r.label, f], [`${va} to ${vb}`, fb]]) + 16 + cw },
-      { parts: [{ when: r.label }, { swatch: SW_NOW, value: vb }, ...change], w: w([[r.label, f], [vb, fb]]) + 16 + 16 + cw },
-      { parts: [{ when: r.label }, ...change], w: w([[r.label, f]]) + cw },
-    ];
-    const room = (parts.readout.clientWidth || width) - 2;
-    const pick = forms.find((x) => x.w <= room) || { parts: [{ label: r.label, value: r.change || vb }] };
-    kit.setReadout(parts.readout, pick.parts);
+    kit.fitReadout(node, [
+      [{ when: r.label }, { swatch: SW_THEN, label: a, value: va }, { swatch: SW_NOW, label: b, value: vb }, ...change],
+      [{ when: r.label }, { value: `${va} to ${vb}` }, ...change],
+      [{ when: r.label }, { swatch: SW_NOW, value: vb }, ...change],
+      [{ when: r.label }, ...change],
+    ]);
   }
 
   function setHover(i, from) {
@@ -458,6 +480,7 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
+    fitRight();
     born = [];
     hover = null; hoverFrom = null;
     parts.plot.style.height = `${H()}px`;
@@ -471,7 +494,7 @@ export function mount(el, output, options = {}) {
   const stopWidth = kit.observeWidth(parts.plot, (w) => { width = w; sizeLabels(); readout(); draw(); });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; fitRight(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { if (reduced() && reveal < Infinity) setReveal(Infinity); else loop.wake(); });

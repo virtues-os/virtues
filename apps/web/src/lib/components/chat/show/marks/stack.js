@@ -1,10 +1,10 @@
 // @ts-nocheck
-// Ported unchanged from the dot labs chart kit (charts/stack.js in the design folder).
+// Ported from the dot labs chart kit (charts/stack.js in the design folder), then redrawn as the owner's v4 pick.
 // Plain JavaScript drawn on a canvas; Show.svelte mounts it through ShowMark.svelte.
 // Type checking is off because the module is untyped JS, not because of an error.
 
-/* stack.js: the stacked bar chart. One bar per period split into its parts, drawn in the dot grammar of the kept
-   tiles.
+/* stack.js: the stacked bar chart. One bar per period split into its parts, each part named at the right edge in
+   its own row, and the readout saying what a usual bar is made of.
 
    mark "stack". It keeps ShowChart's bar rules (apps/web/src/lib/components/chat/show/) and adds the parts:
    - The first column is the x axis and the next two to five columns are the parts, stacked in column order from the
@@ -12,15 +12,27 @@
    - Bars start at zero and keep the order the query returned, one band each, as ShowChart lays out its bars.
    - A part is drawn where it and every part under it have a value, because its place in the bar depends on them.
      A part below zero is drawn as zero; show.rs refuses one before it gets here.
-   - One accent, and ink told apart by weight and halftone: the first part is the primary, solid. The second is ink
-     at 34%, solid. The third is a halftone of ink at 60%, the fourth a finer halftone of subtle ink, and the fifth a
-     hairline outline. A 1px gap of the page separates two parts, and the grid never shows through a part.
-   - The readout names the parts, or the bar you rest on: its period, its total and each part. In a narrow column
-     the part names leave the line and stay for screen readers, and each value keeps its swatch.
-   - Rest on a bar, or tab to the chart and use the arrow keys: the other bars dim and a hairline ring grows around
-     the bar. A total of zero is a dot on the floor, so a quiet period still has its place.
-   The rest of the grammar is series.js's: the y axis is a rule of fine dots with an ink dot at its top and its foot,
-   and the grid is dotted. In the frame each bar grows from the floor as the frame's sweep passes.
+   - The unit comes from kit.unitOf: the call's unit, then the part columns' names, then the title. Minutes become
+     hours on the axis once the tallest bar passes 120 minutes, so a night reads 9 h and not 540; the ticks fall on
+     whole hours (3 h, 6 h, 9 h). Hours are read the same way. Dollars write money. Every length is written by
+     kit.formatDuration, as 1 h 16 min.
+   - The parts are solid strengths of the primary, mixed toward the page, from the bottom: the primary, then light
+     and darker strengths in turn, so two neighbors are never close. The top part, when its name says it is a
+     leftover (Awake, Other, Unknown, the rest), is a dot screen of subtle ink (kit.dotScreen) instead.
+   - Each part is named at the right edge, level with its middle in the last full bar, in ink for the first part,
+     muted for the others and subtle for a leftover. The names are spread to stay apart and replace a legend.
+   - At rest the readout says the usual bar: the median of each part, and their sum, as "Usually 7 h 20 min
+     asleep: 1 h 16 min deep, 4 h 26 min core, 1 h 38 min REM". The sum of the medians is written, so the sentence
+     adds up. "Asleep" is written, and the top part left out, only when the top part's name says awake; otherwise
+     the total reads "in all" and every part is listed. With fewer than three full bars it reads the latest bar.
+   - Rest on a bar, or tab to the chart and use the arrow keys: the other bars dim, a hairline ring grows around
+     the bar, and the readout says its period, its total and each part, as "Oct 17  7 h 37 min asleep: 1 h 20 min
+     deep, 4 h 42 min core, 1 h 35 min REM, 23 min awake". A total of zero is a dot on the floor, so a quiet period
+     still has its place.
+   - Daily dates are labelled once a week (Oct 17, Oct 24), or every day or every other day when the bars are
+     wide; other x values are thinned to one label per 52px.
+   The y axis is a rule of fine dots with an ink dot at its top and its foot, and the grid is dotted (kit.dotAxis,
+   kit.dotGrid). In the frame each bar grows from the floor as the frame's sweep passes.
 
    Contract: see the top of kit.js. Block: readout 26 + plot 200 + foot 26 = 252px. */
 import * as kit from './kit.js';
@@ -28,25 +40,27 @@ import * as kit from './kit.js';
 export const meta = Object.freeze({ name: 'stack', kinds: ['chart'], marks: ['stack'] });
 
 const HEIGHT = kit.PLOT.height;
-const PAD = kit.PLOT.pad;
-const LABEL_W = 52;          /* a short date label is about 44px of 9.5px mono; each one gets 52 */
-const END_R = 1.75;          /* the ink dots at the top and the foot of the y axis */
+/* The left pad holds the tick labels and the right pad the part names. Before the rows arrive they are a guess;
+   once they have, each fits its longest label, between its least and its most. */
+const PAD = Object.freeze({ top: 8, right: 56, bottom: 22, left: 40 });
+const LEFT_MIN = 28, LEFT_MAX = 72, RIGHT_MIN = 10, RIGHT_MAX = 96;
+const NAME_GAP = 8;          /* between the last bar and the names */
+const NAME_SPACE = 13;       /* the least distance between two names' middles */
+const LABEL_W = 52;          /* each x label gets at least this much room */
+const DAY_STEPS = Object.freeze([1, 2, 7, 14, 28]);
+const HOUR_STEPS = Object.freeze([0.5, 1, 2, 3, 4, 6, 8, 12, 24]);
 const MAX_PARTS = 5;
-const GAP = 1;               /* the page between two parts, in CSS px */
+const BAR = 0.7;             /* a bar's share of its band */
+/* each part's strength toward the page, from the bottom: dark and light in turn */
+const TINTS = Object.freeze([0, 0.75, 0.45, 0.88, 0.2]);
+/* the leftover's screen: subtle ink at 70% on a ground three quarters of the way from the page to the subtle border */
+const DOT_INK = 0.7, GROUND = 0.75;
 const GROW = 0.45, GROW_BOUNCE = 0.1;
 const TAU = Math.PI * 2;
-
-/* How each part is filled, from the bottom. `color` is a kit token and `alpha` scales it; a screen is a square dot
-   grid. The second part is the lightest solid ink, because it is often the largest. */
-const PARTS = Object.freeze([
-  Object.freeze({ fill: 'solid', color: 's0' }),
-  Object.freeze({ fill: 'solid', color: 'ink', alpha: 0.34 }),
-  Object.freeze({ fill: 'screen', color: 's1', r: 0.85, pitch: 2.5 }),
-  Object.freeze({ fill: 'screen', color: 's2', r: 0.7, pitch: 3 }),
-  Object.freeze({ fill: 'outline', color: 's2' }),
-]);
-
-const CSS = '.vk-stack .vk-readout.vk-tight{gap:0 12px}';
+const DAY_MS = 86400000;
+/* the names a leftover top part goes by */
+const LEFTOVER = /^(awake|time awake|awake time|other|others|everything else|the rest|rest|unknown|uncategori[sz]ed|unassigned|unaccounted( for)?|elsewhere|misc|miscellaneous)$/;
+const AWAKE = /\bawake\b/;
 
 export function blockHeight(input, options = {}) {
   return kit.ROWS.readout + HEIGHT + (options.foot === false ? 0 : kit.ROWS.foot);
@@ -57,78 +71,128 @@ export function box(width) {
 }
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const median = (xs) => {
+  const s = xs.slice().sort((a, b) => a - b), n = s.length;
+  return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null;
+};
+
+/* Whether the x values are dates one day apart, so the axis can label them by the week. */
+function daily(xs) {
+  if (xs.length < 2) return false;
+  const ts = xs.map((v) => kit.parseTime(v));
+  if (ts.some((t) => !t)) return false;
+  for (let i = 1; i < ts.length; i++) if (Math.round((ts[i] - ts[i - 1]) / DAY_MS) !== 1) return false;
+  return true;
+}
 
 function model(out) {
   const columns = Array.isArray(out && out.columns) ? out.columns : [];
   const rows = Array.isArray(out && out.rows) ? out.rows : [];
   const xKey = columns[0];
   const parts = columns.slice(1, 1 + MAX_PARTS);
+  const names = parts.map(kit.columnLabel);
   const xs = rows.map((r) => r[xKey]);
   const dates = kit.isDateColumn(xs) || kit.isTimeColumn(xs);
+  const unit = kit.unitOf(out, columns);
+  /* a length is held in minutes, whichever unit the rows are in */
+  const time = unit === 'minutes' || unit === 'hours';
+  const k = unit === 'hours' ? 60 : 1;
+  const topName = names.length > 1 ? names[names.length - 1].trim().toLowerCase() : '';
+  const leftover = LEFTOVER.test(topName) ? parts.length - 1 : -1;
+  const awake = leftover >= 0 && AWAKE.test(topName);
   /* each bar's running tops, part by part, up to the first part with no value */
-  const stacks = rows.map((r) => {
+  const values = rows.map((r) => parts.map((p) => (isNum(r[p]) ? Math.max(0, r[p]) * k : null)));
+  const stacks = values.map((vs) => {
     const tops = [];
     let acc = 0;
-    for (const p of parts) {
-      const v = r[p];
-      if (!isNum(v)) break;
-      acc += Math.max(0, v);
+    for (const v of vs) {
+      if (v === null) break;
+      acc += v;
       tops.push(acc);
     }
     return tops;
   });
-  const totals = stacks.map((t) => (t.length === parts.length && t.length ? t[t.length - 1] : null));
   let hi = 0;
   for (const t of stacks) if (t.length) hi = Math.max(hi, t[t.length - 1]);
-  let ticks = kit.niceTicks(0, hi);
-  if (ticks.length < 2) ticks = [0, hi || 1];
-  return { columns, rows, xKey, parts, xs, dates, stacks, totals, ticks, yMin: ticks[0], yMax: ticks[ticks.length - 1] };
+  const hours = time && hi > 120;
+  let ticks;
+  if (hours) {
+    const step = HOUR_STEPS.find((s) => Math.ceil(hi / 60 / s) <= 4) || 24;
+    const n = Math.max(1, Math.ceil(hi / 60 / step));
+    ticks = Array.from({ length: n + 1 }, (_, i) => i * step * 60);
+  } else {
+    ticks = kit.niceTicks(0, hi);
+    if (ticks.length < 2) ticks = [0, hi || 1];
+  }
+  const fills = parts.map((p, i) => (i === leftover ? null : TINTS[Math.min(i, TINTS.length - 1)]));
+  return {
+    columns, rows, xKey, parts, names, xs, dates, daily: daily(xs), unit, time, values, stacks, ticks,
+    yMin: ticks[0], yMax: ticks[ticks.length - 1], hours, leftover, awake, fills,
+  };
 }
 
+/* A value as the readout and the axis write it. */
+function valueText(M, v) {
+  if (v === null || v === undefined) return '-';
+  if (M.time) return kit.formatDuration(v);
+  return kit.formatValue(v, M.unit);
+}
+/* An axis in hours reads 3 h, 6 h; an axis under two hours reads in minutes, 20 min, 40 min, 60 min. */
+function tickText(M, t) {
+  if (t === 0) return M.unit === 'dollars' ? '$0' : '0';
+  if (M.time) return M.hours ? kit.formatDuration(t) : `${kit.formatNumber(t)} min`;
+  if (M.unit === 'dollars') return kit.formatMoney(t);
+  return kit.formatNumber(t);
+}
+
+/* A part's name mid-sentence: "Deep" becomes "deep"; a name with capitals inside, such as REM, stays. */
+const lower = (s) => (/^[A-Z][a-z' ]*$/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 const listText = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '');
 
+/* The parts a total adds up: all of them, or all but the top part when it is time awake. */
+const counted = (M) => M.parts.map((p, i) => i).filter((i) => !(M.awake && i === M.leftover));
+const totalWord = (M) => (M.awake ? 'asleep' : 'in all');
+
+/* A value rounded the way it is written, so a sum of written values matches the written sum. */
+function shown(M, v) {
+  if (M.time) return Math.round(v);
+  if (M.unit === 'dollars') return Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100;
+  return v;
+}
+
+/* The usual bar: each counted part's median over the full bars, and their sum. Null with fewer than three. */
+function usual(M) {
+  const idx = counted(M);
+  const full = M.values.filter((vs) => idx.every((i) => vs[i] !== null));
+  if (full.length < 3 || !idx.length) return null;
+  const parts = idx.map((i) => ({ i, v: shown(M, median(full.map((vs) => vs[i]))) }));
+  return { total: parts.reduce((a, p) => a + p.v, 0), parts };
+}
+
+/* A bar's sentence: its total, if every counted part has a value, then each part that has one. */
+function barBits(M, r, withParts) {
+  const vs = M.values[r], idx = counted(M);
+  const total = idx.every((i) => vs[i] !== null) ? idx.reduce((a, i) => a + shown(M, vs[i]), 0) : null;
+  const list = M.parts.map((p, i) => i).filter((i) => vs[i] !== null).map((i) => `${valueText(M, vs[i])} ${lower(M.names[i])}`);
+  if (total === null) return [list.join(', ')];
+  return withParts && list.length ? [{ b: valueText(M, total) }, ` ${totalWord(M)}: ${list.join(', ')}`] : [{ b: valueText(M, total) }, ` ${totalWord(M)}`];
+}
+
 function ariaLabel(M) {
-  let label = `Stacked bar chart of ${listText(M.parts.map(kit.columnLabel))} by ${kit.columnLabel(M.xKey || 'row')}`;
+  let label = `Stacked bar chart of ${listText(M.names)} by ${kit.columnLabel(M.xKey || 'row').toLowerCase()}`;
   if (M.rows.length > 1) {
     const first = kit.formatX(M.xs[0], M.dates), last = kit.formatX(M.xs[M.xs.length - 1], M.dates);
     if (first && last) label += `, from ${first} to ${last}`;
   }
-  return `${label}. Each bar stacks its parts from the bottom in that order.`;
-}
-
-/* The readout's mark for part p, drawn the way the bar draws it. `sr` adds the part's name for screen readers when
-   the line has no room to show it. */
-function partSwatch(p, sr) {
-  const st = PARTS[p] || PARTS[PARTS.length - 1];
-  const c = st.alpha ? `color-mix(in srgb, var(--vk-${st.color}) ${Math.round(st.alpha * 100)}%, transparent)` : `var(--vk-${st.color})`;
-  let body;
-  if (st.fill === 'solid') body = `<rect x="0" y="0" width="8" height="10" rx="1" style="fill:${c}"/>`;
-  else if (st.fill === 'outline') body = `<rect x=".5" y=".5" width="7" height="9" rx="1" style="fill:none;stroke:${c};stroke-width:1"/>`;
-  else {
-    const step = st.pitch === 3 ? 3 : 2.5, off = st.pitch === 3 ? 1 : 1.25;
-    const dots = [];
-    for (let y = off; y < 10; y += step) for (let x = off; x < 8; x += step) dots.push(`<circle cx="${x}" cy="${y}" r="${st.r}"/>`);
-    body = `<g style="fill:${c}">${dots.join('')}</g>`;
-  }
-  return `<svg class="vk-sw" width="8" height="10" viewBox="0 0 8 10" aria-hidden="true">${body}</svg>${sr ? `<span class="vk-sr">${kit.esc(sr)}</span>` : ''}`;
-}
-
-/* Writes the first of `levels` that fits the readout's line; the last one is written whatever its width. The line's
-   figures shrink before it overflows, so a level that does not fit shows as a name cut short. */
-const fits = (node) => node.scrollWidth <= node.clientWidth + 1
-  && [...node.querySelectorAll('.vk-lab')].every((e) => e.scrollWidth <= e.clientWidth + 1);
-function fitReadout(node, levels) {
-  if (!node) return;
-  for (let l = 0; l < levels.length; l++) {
-    node.classList.toggle('vk-tight', l > 0);
-    kit.setReadout(node, levels[l]);
-    if (!node.clientWidth || l === levels.length - 1 || fits(node)) return;
-  }
+  label += '. Each bar stacks its parts from the bottom in that order';
+  if (M.leftover >= 0) label += `, with ${M.names[M.leftover]} on top as a screen of dots`;
+  const u = usual(M);
+  if (u) label += `. Usually ${valueText(M, u.total)} ${totalWord(M)}: ${u.parts.map((p) => `${valueText(M, p.v)} ${lower(M.names[p.i])}`).join(', ')}`;
+  return `${label}.`;
 }
 
 export function mount(el, output, options = {}) {
   kit.ensureStyles();
-  kit.ensureCss('stack', CSS);
   let opts = { ...options };
   const root = kit.h('div', 'vk vk-stack');
   el.appendChild(root);
@@ -150,19 +214,29 @@ export function mount(el, output, options = {}) {
   let reveal = Number.isFinite(opts.reveal) ? opts.reveal : Infinity;
   let born = [];
   let clock = 0, revealAt = 0;
-  let screens = new Map(), screensKey = '';
+  let screen = null, screenKey = '';
   const reduced = () => (typeof opts.reduced === 'boolean' ? opts.reduced : kit.prefersReducedMotion());
   const loop = kit.loop(step);
 
   /* ---------- geometry, as ShowChart lays out bars ---------- */
-  const B = () => box(width);
+  let left = PAD.left, right = PAD.right;
+  const measure = kit.h('canvas').getContext('2d');
+  /* The room the tick labels take left of the plot and the part names right of it. */
+  function fitPads() {
+    if (!measure) return;
+    measure.font = kit.labelFont(tokens);
+    const widest = (texts) => Math.max(0, ...texts.map((t) => measure.measureText(t).width));
+    left = kit.clamp(Math.ceil(widest(M.ticks.map((t) => tickText(M, t)))) + 10, LEFT_MIN, LEFT_MAX);
+    right = M.names.length ? kit.clamp(Math.ceil(widest(M.names)) + NAME_GAP + 2, RIGHT_MIN, RIGHT_MAX) : RIGHT_MIN;
+  }
+  const B = () => kit.plotBox(width, HEIGHT, { ...PAD, left, right });
   const Y = (v) => {
     const b = B(), plotH = b.bottom - b.top;
     return b.top + plotH - ((v - M.yMin) / (M.yMax - M.yMin || 1)) * plotH;
   };
   const band = () => (B().right - B().left) / Math.max(1, M.rows.length);
   const xAt = (i) => B().left + band() * (i + 0.5);
-  const barWidth = () => kit.clamp(band() * 0.62, 2, 28);
+  const barWidth = () => kit.clamp(band() * BAR, 2, 28);
 
   function growth(i) {
     if (mode === 'none') return 1;
@@ -171,32 +245,28 @@ export function mount(el, output, options = {}) {
     return Math.max(0, kit.stepSpring(clock - born[i], GROW, GROW_BOUNCE));
   }
 
-  /* A halftone as a canvas pattern, one dot per tile in device pixels, so it stays crisp at any density. */
-  function screen(ctx, st, k) {
-    const key = `${k}|${tokens.signature}`;
-    if (key !== screensKey) { screens = new Map(); screensKey = key; }
-    const id = `${st.color}|${st.r}|${st.pitch}`;
-    let s = screens.get(id);
-    if (!s) {
-      const pd = Math.max(2, Math.round(st.pitch * k));
-      const c = document.createElement('canvas');
-      c.width = pd; c.height = pd;
-      const g = c.getContext('2d');
-      g.fillStyle = kit.rgba(tokens.rgb[st.color]);
-      g.beginPath(); g.arc(pd / 2, pd / 2, Math.max(0.5, st.r * k), 0, TAU); g.fill();
-      s = { pattern: ctx.createPattern(c, 'repeat'), pd };
-      screens.set(id, s);
+  const fillOf = (p) => kit.rgba(kit.mix(tokens.rgb.s0, tokens.rgb.page, M.fills[p]));
+  function dots(ctx) {
+    const key = `${tokens.signature}|${kit.dpr()}`;
+    if (!screen || screenKey !== key) {
+      screen = kit.dotScreen(ctx, kit.rgba(tokens.rgb.subtle, tokens.rgb.subtle[3] * DOT_INK), { pitch: 3, r: 0.95, ground: kit.rgba(kit.mix(tokens.rgb.page, tokens.rgb.borderSubtle, GROUND)) });
+      screenKey = key;
     }
-    return s;
+    return screen;
+  }
+
+  /* The x labels: daily dates once a week, or more often when the bars are wide; anything else thinned evenly. */
+  function labelled(n, L, R) {
+    if (M.daily) {
+      const every = DAY_STEPS.find((s) => s * band() >= LABEL_W) || DAY_STEPS[DAY_STEPS.length - 1];
+      const list = [];
+      for (let i = 0; i < n; i += every) list.push(i);
+      return list;
+    }
+    return kit.labelIndices(n, Math.max(2, Math.floor((R - L) / LABEL_W)));
   }
 
   /* ---------- drawing ---------- */
-  function dotted(ctx, x1, y1, x2, y2, gap, lw, color) {
-    ctx.save();
-    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.setLineDash([0, gap]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.restore();
-  }
   const disc = (ctx, x, y, r) => { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); };
 
   function draw() {
@@ -214,44 +284,37 @@ export function mount(el, output, options = {}) {
     /* the grid and the floor arrive behind the sweep */
     ctx.save();
     if (clipX < Infinity) { ctx.beginPath(); ctx.rect(0, 0, clipX, HEIGHT); ctx.clip(); }
-    for (const t of M.ticks) {
-      const y = Math.round(Y(t));
-      if (Math.abs(y - floor) < 1) continue;
-      dotted(ctx, L, y + 0.5, R, y + 0.5, 5, 1.1, T.borderStrong);
-    }
+    kit.dotGrid(ctx, T, L, R, M.ticks.map(Y).filter((y) => Math.abs(Math.round(y) - floor) >= 1));
     ctx.fillStyle = T.borderStrong;
     ctx.fillRect(L, floor, R - L, 1);
     ctx.restore();
 
-    /* x labels, thinned to one per 52px and centered under their bars, each fading in once the dot has passed */
+    /* x labels, centered under their bars, each fading in once the dot has passed */
     ctx.save();
-    ctx.font = `9.5px ${T.mono}`;
+    ctx.font = kit.labelFont(T);
     ctx.fillStyle = T.muted;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'center';
-    const labelled = kit.labelIndices(n, Math.max(2, Math.floor((R - L) / LABEL_W)));
     const room = Math.max(4, Math.floor(Math.max(LABEL_W, band()) / 6) - 1);
     const fit = (text) => (text.length > room ? `${text.slice(0, room - 1)}…` : text);
-    for (const i of labelled) {
+    for (const i of labelled(n, L, R)) {
       const x = xAt(i);
       const a = labelA * (clipX < Infinity ? kit.seg(clipX - x, 0, 24) : 1);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
       const text = M.dates ? kit.formatX(M.xs[i], true) : fit(kit.formatX(M.xs[i], false));
-      /* the last label is held inside the canvas when its bar sits close to the right edge */
+      /* a label is held inside the canvas when its bar sits close to an edge */
       const half = ctx.measureText(text).width / 2;
-      ctx.fillText(text, Math.min(x, width - half - 1), HEIGHT - 6);
+      ctx.fillText(text, kit.clamp(x, half + 1, width - half - 1), HEIGHT - 6);
     }
     ctx.restore();
 
     /* the y axis: fine dots from the foot to the top with an ink dot at each end */
-    dotted(ctx, L, floor, L, top, 5.5, 1.3, T.muted);
-    ctx.fillStyle = T.ink;
-    ctx.beginPath(); disc(ctx, L, top, END_R); disc(ctx, L, floor, END_R); ctx.fill();
+    kit.dotAxis(ctx, T, L, top, floor);
     ctx.save();
     ctx.globalAlpha = labelA;
-    ctx.font = `9.5px ${T.mono}`; ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    for (const t of M.ticks) ctx.fillText(kit.formatNumber(t), L - 6, Y(t));
+    ctx.font = kit.labelFont(T); ctx.fillStyle = T.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const t of M.ticks) ctx.fillText(tickText(M, t), L - 6, Y(t));
     ctx.restore();
 
     /* the bars */
@@ -273,46 +336,22 @@ export function mount(el, output, options = {}) {
         if (hv === i) ringAt = { x0: cx - 1.2, x1: cx + 1.2, y: floor - 1.2 };
         continue;
       }
-      let below = 0, drawnBelow = false, barTop = floor;
+      let below = 0, barTop = floor;
       for (let p = 0; p < tops.length; p++) {
         const v0 = below, v1 = tops[p];
         below = v1;
         if (v1 <= v0) continue;
-        const yt = snap(Y(v1 * g));
-        const yb = snap(Y(v0 * g)) - (drawnBelow ? GAP : 0);
+        const yt = snap(Y(v1 * g)), yb = snap(Y(v0 * g));
         if (yb - yt < 0.5) continue;
-        drawnBelow = true;
         barTop = yt;
-        const st = PARTS[p], base = T.rgb[st.color];
-        const col = st.alpha ? [base[0], base[1], base[2], base[3] * st.alpha] : base;
-        const last = p === tops.length - 1;
-        const r = last ? Math.min(1.5, (x1 - x0) / 2, yb - yt) : 0;
-        const path = new Path2D();
-        if (r > 0.2 && typeof path.roundRect === 'function') path.roundRect(x0, yt, x1 - x0, yb - yt, [r, r, 0, 0]);
-        else path.rect(x0, yt, x1 - x0, yb - yt);
-        if (st.fill === 'solid') {
-          ctx.fillStyle = kit.rgba(col);
-          ctx.fill(path);
-        } else if (st.fill === 'screen') {
-          ctx.fillStyle = T.page;
-          ctx.fill(path);
-          const s = screen(ctx, st, k);
-          /* a dot column on the bar's center and a dot row on the floor, so every bar carries the same screen */
-          const tx = Math.round(cx * k - s.pd / 2), ty = Math.round(floor * k);
-          s.pattern.setTransform(new DOMMatrix([1 / k, 0, 0, 1 / k, tx / k, ty / k]));
-          ctx.fillStyle = s.pattern;
-          ctx.fill(path);
-        } else {
-          ctx.fillStyle = T.page;
-          ctx.fill(path);
-          ctx.strokeStyle = kit.rgba(col);
-          ctx.lineWidth = 1;
-          ctx.strokeRect(x0 + 0.5, yt + 0.5, Math.max(0, x1 - x0 - 1), Math.max(0, yb - yt - 1));
-        }
+        ctx.fillStyle = M.fills[p] === null ? dots(ctx) || T.borderSubtle : fillOf(p);
+        ctx.fillRect(x0, yt, x1 - x0, yb - yt);
       }
       if (hv === i) ringAt = { x0, x1, y: barTop };
     }
     ctx.globalAlpha = 1;
+
+    names(ctx, T, labelA * (clipX < Infinity ? 0 : 1));
 
     /* the ring: the bar's outline lifted off it, open at the floor, growing as you rest */
     if (ringAt) {
@@ -333,25 +372,51 @@ export function mount(el, output, options = {}) {
     }
   }
 
+  /* Each part's name at the right edge, level with its middle in the last full bar, spread so no two touch. */
+  function names(ctx, T, alpha) {
+    if (alpha <= 0 || !M.parts.length) return;
+    let r = -1;
+    for (let i = M.stacks.length - 1; i >= 0; i--) if (M.stacks[i].length === M.parts.length) { r = i; break; }
+    if (r < 0) return;
+    const b = B(), tops = M.stacks[r];
+    const items = tops.map((t, p) => ({ p, y: Y(((p ? tops[p - 1] : 0) + t) / 2) }));
+    /* from the bottom up each name keeps its distance from the one below, then from the top down inside the plot */
+    for (let j = 1; j < items.length; j++) items[j].y = Math.min(items[j].y, items[j - 1].y - NAME_SPACE);
+    items[items.length - 1].y = Math.max(items[items.length - 1].y, b.top + 4);
+    for (let j = items.length - 2; j >= 0; j--) items[j].y = Math.max(items[j].y, items[j + 1].y + NAME_SPACE);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = kit.labelFont(T); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const x = Math.min(b.right + NAME_GAP, width - 2);
+    for (const it of items) {
+      ctx.fillStyle = it.p === 0 ? T.ink : it.p === M.leftover ? T.subtle : T.muted;
+      ctx.fillText(M.names[it.p], x, it.y);
+    }
+    ctx.restore();
+  }
+
   /* ---------- the readout ---------- */
   function readout() {
     const node = blk.readout;
     if (!node || !M.parts.length) return;
-    const names = M.parts.map(kit.columnLabel);
     if (hover === null) {
-      fitReadout(node, [names.map((nm, p) => ({ swatch: partSwatch(p), label: nm }))]);
+      const u = usual(M);
+      if (u) {
+        const list = u.parts.map((p) => `${valueText(M, p.v)} ${lower(M.names[p.i])}`).join(', ');
+        kit.fitReadout(node, [
+          [kit.sentence(['Usually ', { b: valueText(M, u.total) }, ` ${totalWord(M)}: ${list}`])],
+          [kit.sentence(['Usually ', { b: valueText(M, u.total) }, ` ${totalWord(M)}`])],
+        ]);
+        return;
+      }
+      const last = M.rows.length - 1;
+      if (last < 0) { kit.setReadout(node, []); return; }
+      const when = { when: kit.formatX(M.xs[last], M.dates) };
+      kit.fitReadout(node, [[when, kit.sentence(barBits(M, last, true))], [when, kit.sentence(barBits(M, last, false))]]);
       return;
     }
-    const row = M.rows[hover];
     const when = { when: kit.formatX(M.xs[hover], M.dates) };
-    const total = M.totals[hover];
-    const tv = total === null ? '-' : kit.formatNumber(total);
-    const vals = M.parts.map((p) => (isNum(row[p]) ? kit.formatNumber(row[p]) : '-'));
-    fitReadout(node, [
-      [when, { label: 'Total', value: tv }, ...vals.map((v, p) => ({ swatch: partSwatch(p), label: names[p], value: v }))],
-      [when, { label: 'Total', value: tv }, ...vals.map((v, p) => ({ swatch: partSwatch(p, names[p]), value: v }))],
-      [when, { swatch: '<span class="vk-sr">Total</span>', value: tv }, ...vals.map((v, p) => ({ swatch: partSwatch(p, names[p]), value: v }))],
-    ]);
+    kit.fitReadout(node, [[when, kit.sentence(barBits(M, hover, true))], [when, kit.sentence(barBits(M, hover, false))]]);
   }
 
   function setHover(i, from) {
@@ -438,6 +503,7 @@ export function mount(el, output, options = {}) {
   /* ---------- setup and the handle ---------- */
   function apply() {
     M = model(out);
+    fitPads();
     born = [];
     hover = null; hoverFrom = null;
     kit.setLabel(blk.plot, ariaLabel(M));
@@ -454,7 +520,7 @@ export function mount(el, output, options = {}) {
   });
   const stopTheme = kit.watchTheme(root, () => {
     const t = kit.readTokens(root);
-    if (t.signature !== tokens.signature) { tokens = t; draw(); }
+    if (t.signature !== tokens.signature) { tokens = t; fitPads(); draw(); }
   });
   const stopDpr = kit.watchDpr(() => draw());
   const stopMotion = kit.watchReducedMotion(() => { rowsWait(mode === 'live' && reveal < Infinity); loop.wake(); });
