@@ -130,12 +130,15 @@
 		position: fixed;
 		left: 0;
 		right: 0;
-		bottom: 0;
+		/* The page under a sheet does not shrink for the keyboard
+		   (stores/keyboard.svelte.ts), so a sheet with a field rides
+		   above the keys itself, and the home-indicator gap goes with them. */
+		bottom: var(--keyboard-inset, 0px);
 		z-index: var(--z-context-menu);
 		display: flex;
 		flex-direction: column;
-		max-height: calc(100dvh - max(48px, env(safe-area-inset-top)));
-		padding: 8px 12px calc(16px + env(safe-area-inset-bottom));
+		max-height: calc(100dvh - max(48px, env(safe-area-inset-top)) - var(--keyboard-inset, 0px));
+		padding: 8px 12px calc(16px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px));
 		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
 		background: var(--color-page);
 		/* design-ok: the sheet is lifted over the dimmed screen */

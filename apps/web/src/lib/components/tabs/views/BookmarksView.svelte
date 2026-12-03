@@ -16,6 +16,13 @@
 
 	The filters are the doors a save came through, with no counts on them:
 	design.md bans counts, because someone in recovery sees every page.
+
+	On the phone the header is the title and a Save a link button, which
+	opens a sheet with the address field. Search and the Wall/List toggle
+	share one row, the toggle as two icons. The filters stay on one row that
+	scrolls sideways, the time headers stick to the top while you scroll,
+	and List rows are Storage's Recently added rows: a picture, two lines
+	and the day on the right.
 -->
 
 <script lang="ts">
@@ -25,6 +32,9 @@
 	import PageHeading from '$lib/components/PageHeading.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import BookmarkCard from '$lib/components/bookmarks/BookmarkCard.svelte';
+	import BottomSheet from '$lib/components/mobile/BottomSheet.svelte';
+	import Icon from '$lib/components/Icon.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import {
@@ -35,10 +45,12 @@
 	} from '$lib/bookmarks/api';
 	import {
 		DOOR_FILTERS,
+		dayLabel,
 		estimateHeight,
 		footerOf,
 		groupBySave,
 		intoColumns,
+		rowOf,
 		shapeOf,
 	} from '$lib/bookmarks/shape';
 
@@ -48,10 +60,18 @@
 	const GAP = 16;
 
 	type View = 'wall' | 'list';
-	const VIEWS: readonly { value: View; label: string }[] = [
+	const VIEWS: readonly { value: View; label: string; icon?: string }[] = [
 		{ value: 'wall', label: 'Wall' },
 		{ value: 'list', label: 'List' },
 	];
+	const ICON_VIEWS: readonly { value: View; label: string; icon?: string }[] = [
+		{ value: 'wall', label: 'Wall', icon: 'mynaui:grid' },
+		{ value: 'list', label: 'List', icon: 'mynaui:list' },
+	];
+
+	const phone = $derived(mobileLayout.isMobile);
+	/** The phone's Save a link sheet. */
+	let saveOpen = $state(false);
 
 	let view = $state<View>('wall');
 	let door = $state<BookmarkDoor | null>(null);
@@ -164,6 +184,7 @@
 			const withScheme = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
 			await saveBookmark({ url: withScheme });
 			url = '';
+			saveOpen = false;
 			load(true);
 		} catch (err) {
 			saveError = err instanceof Error ? err.message : "Your server couldn't save that link. Try again.";
@@ -180,6 +201,17 @@
 		e.preventDefault();
 		windowShellStore.openTabFromRoute(routeOf(b));
 	}
+
+	/** A List row's picture on the phone: the saved picture, the author's, or the site's icon. */
+	function thumbOf(b: BookmarkApi): string | null {
+		const s = shapeOf(b);
+		return s.picture ?? s.authorPicture ?? s.icon;
+	}
+
+	let failedThumbs = $state(new Set<string>());
+	function thumbFailed(id: string) {
+		failedThumbs = new Set(failedThumbs).add(id);
+	}
 </script>
 
 {#snippet saveRow()}
@@ -195,28 +227,38 @@
 		<Button variant="secondary" type="submit" loading={saving} disabled={!url.trim()}>Save</Button>
 	</form>
 {/snippet}
+{#snippet saveButton()}
+	<Button variant="secondary" onclick={() => (saveOpen = true)}>
+		<Icon icon="mynaui:plus" width={16} />
+		Save a link
+	</Button>
+{/snippet}
 {#snippet heading()}
 	<!-- The page keeps its own title on the desktop too, as Projects does. -->
-	<PageHeading
-		title="Bookmarks"
-		description="Everything you saved, from every app you connected."
-		actions={saveRow}
-	/>
+	{#if phone}
+		<PageHeading title="Bookmarks" actions={saveButton} />
+	{:else}
+		<PageHeading
+			title="Bookmarks"
+			description="Everything you saved, from every app you connected."
+			actions={saveRow}
+		/>
+	{/if}
 {/snippet}
 
 <Page title="Bookmarks" maxWidth="full" {heading}>
 
-	{#if saveError}
+	{#if saveError && !phone}
 		<p class="save-error" role="alert">{saveError}</p>
 	{/if}
 
-	<div class="controls">
+	<div class="controls" class:phone>
 		<div class="search">
-			<SearchField bind:value={search} placeholder="Search by what you remember" />
+			<SearchField bind:value={search} placeholder={phone ? 'What do you remember?' : 'Search by what you remember'} />
 		</div>
-		<Segmented label="View" value={view} options={VIEWS} onchange={pickView} />
+		<Segmented label="View" value={view} options={phone ? ICON_VIEWS : VIEWS} onchange={pickView} />
 	</div>
-	<div class="doors" role="group" aria-label="Where it came from">
+	<div class="doors" class:phone role="group" aria-label="Where it came from">
 		{#each DOOR_FILTERS as f (f.label)}
 			<Chip selected={door === f.door} onclick={() => (door = f.door)}>{f.label}</Chip>
 		{/each}
@@ -241,7 +283,7 @@
 		{:else}
 			{#each groups as group, gi (group.label + gi)}
 				<section class="group">
-					<h2 class="group-title">{group.label}</h2>
+					<h2 class="group-title" class:phone>{group.label}</h2>
 					{#if view === 'wall'}
 						<div class="wall" style:--columns={columns}>
 							{#each intoColumns(group.items, columns, (b) => estimateHeight(b, columnWidth)) as column, ci (ci)}
@@ -252,6 +294,29 @@
 								</div>
 							{/each}
 						</div>
+					{:else if phone}
+						<ul class="list">
+							{#each group.items as b (b.id)}
+								{@const r = rowOf(b)}
+								{@const thumb = failedThumbs.has(b.id) ? null : thumbOf(b)}
+								<li>
+									<a class="item" href={routeOf(b)} onclick={(e) => open(b, e)}>
+										<span class="thumb" class:picture={!!thumb}>
+											{#if thumb}
+												<img src={thumb} alt="" loading="lazy" onerror={() => thumbFailed(b.id)} />
+											{:else}
+												<Icon icon="mynaui:bookmark" width={18} />
+											{/if}
+										</span>
+										<span class="item-text">
+											<span class="item-name">{r.title}</span>
+											{#if r.meta}<span class="item-where">{r.meta}</span>{/if}
+										</span>
+										<span class="item-when">{dayLabel(b.saved_at)}</span>
+									</a>
+								</li>
+							{/each}
+						</ul>
 					{:else}
 						<ul class="list">
 							{#each group.items as b (b.id)}
@@ -278,6 +343,32 @@
 		{/if}
 	</div>
 </Page>
+
+{#if saveOpen}
+	<BottomSheet label="Save a link" onClose={() => (saveOpen = false)}>
+		<form class="save-sheet" onsubmit={save}>
+			<h2 class="save-sheet-title">Save a link</h2>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input
+				class="save-input"
+				type="url"
+				inputmode="url"
+				autocapitalize="off"
+				autocomplete="off"
+				bind:value={url}
+				placeholder="Paste or type an address"
+				aria-label="Link to save"
+				disabled={saving}
+				autofocus
+			/>
+			{#if saveError}<p class="save-error" role="alert">{saveError}</p>{/if}
+			<div class="save-sheet-actions">
+				<Button variant="ghost" type="button" onclick={() => (saveOpen = false)} disabled={saving}>Cancel</Button>
+				<Button type="submit" loading={saving} disabled={!url.trim()}>Save</Button>
+			</div>
+		</form>
+	</BottomSheet>
+{/if}
 
 <style>
 	.save-row {
@@ -405,5 +496,146 @@
 
 	.more {
 		min-height: 48px;
+	}
+
+	/* ── The phone ── */
+	.controls.phone {
+		gap: 8px;
+	}
+
+	.controls.phone .search {
+		max-width: none;
+	}
+
+	/* One row that scrolls sideways, out to the screen's edges, so the
+	   filters never push the bookmarks down. 20px is Page's phone gutter. */
+	.doors.phone {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		margin: 12px -20px 0;
+		padding: 0 20px;
+		scrollbar-width: none;
+	}
+
+	.doors.phone::-webkit-scrollbar {
+		display: none;
+	}
+
+	.doors.phone > :global(*) {
+		flex: none;
+	}
+
+	/* The week or month stays in view while you scroll, at the foot of the
+	   shell's floating bar. The view starts 20px above that foot
+	   (MobileShell, `.view.under-bar`). */
+	.group-title.phone {
+		position: sticky;
+		top: 20px;
+		z-index: 1;
+		margin: 24px -20px 8px;
+		padding: 8px 20px;
+		background: var(--color-page);
+	}
+
+	/* Storage's Recently added row (StorageFront.svelte), on the 8pt grid. */
+	.item {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 12px 0;
+		border-bottom: 1px solid var(--color-border-subtle);
+		color: var(--color-foreground);
+		text-decoration: none;
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	.item:active .item-name {
+		color: var(--color-foreground-muted);
+	}
+
+	.thumb {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		flex: none;
+		border-radius: var(--radius-md);
+		overflow: hidden;
+		background: var(--color-background-hover);
+		color: var(--color-foreground-muted);
+	}
+
+	.thumb.picture {
+		border: 1px solid var(--color-border);
+		background: var(--color-surface);
+	}
+
+	.thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.item-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.item-name {
+		font-size: 0.9375rem;
+		line-height: 1.3;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.item-where,
+	.item-when {
+		font-size: 0.8125rem;
+		color: var(--color-foreground-subtle);
+	}
+
+	.item-where {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.item-when {
+		flex: none;
+	}
+
+	.save-sheet {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		padding: 4px 4px 0;
+	}
+
+	.save-sheet-title {
+		margin: 0;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: 22px;
+		color: var(--color-foreground);
+	}
+
+	.save-sheet .save-input {
+		width: 100%;
+		height: 44px;
+		font-size: 1rem;
+	}
+
+	.save-sheet .save-error {
+		margin: 0;
+	}
+
+	.save-sheet-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
 	}
 </style>

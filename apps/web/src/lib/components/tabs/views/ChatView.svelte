@@ -3338,10 +3338,14 @@
 		.home-nav {
 			display: none;
 		}
+		/* The painting stays put on the screen when the keyboard opens. The
+		   keyboard shrinks main from the bottom (--keyboard-inset) and the
+		   door bar leaves, so both terms are added back: the keys cover the
+		   painting's foot instead of pushing it up. */
 		.home-scene {
 			top: auto;
-			bottom: calc(var(--shell-dock-inset, 0px) + 40px);
-			height: 48%;
+			bottom: calc(var(--shell-dock-height, 0px) + 40px - var(--keyboard-inset, 0px));
+			height: calc((100% + var(--keyboard-inset, 0px)) * 0.48);
 			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 		}
