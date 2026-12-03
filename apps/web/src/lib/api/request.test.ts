@@ -1,7 +1,7 @@
 // request(): identical GETs in flight share one fetch, each caller gets its own
 // object, writes never share, and a GET without a signal gets a deadline.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, prefetchGet, request } from './client';
+import { ApiError, listSkills, prefetchGet, request } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -123,5 +123,19 @@ describe('prefetchGet', () => {
 		await request('/wiki/person/person_a', { method: 'PUT', body: '{}' });
 		await request('/wiki/person/person_a');
 		expect(calls).toHaveLength(3);
+	});
+});
+
+describe('listSkills', () => {
+	it('returns the list a current server sends', async () => {
+		stubFetch(200, [{ id: 'tea-log', name: 'Tea log' }]);
+		await expect(listSkills()).resolves.toEqual([{ id: 'tea-log', name: 'Tea log' }]);
+	});
+
+	// A server from before this path listed skills answers it with the
+	// composer menu, an object, and a 200.
+	it('fails when the server answers with something that is not a list', async () => {
+		stubFetch(200, { skills: [], create: null });
+		await expect(listSkills()).rejects.toThrow(/older than this app/);
 	});
 });
