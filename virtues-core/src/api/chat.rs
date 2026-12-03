@@ -956,7 +956,7 @@ async fn build_system_prompt(
     let assistant_name = get_assistant_name(pool)
         .await
         .unwrap_or_else(|_| crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME.to_string());
-    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "there".to_string());
+    let user_name = get_display_name(pool).await.unwrap_or_else(|_| "the user".to_string());
 
     // The narrative interview is a different room entirely: no tools, no
     // persona, no data context, no narrative-identity injection (the document
@@ -1244,9 +1244,8 @@ fn preview_text(message: &serde_json::Value) -> String {
 }
 
 /// The registry: every prompt section as a named block, rendered in list
-/// order by `prompt_blocks::assemble`. This is the current order verbatim —
-/// the formula's reorder (rules last, quantized clock, cache breakpoint) is
-/// a deliberate later slice, and it happens by editing THIS list.
+/// order by `prompt_blocks::assemble`. The order is the prompt's order, so a
+/// section moves by moving it in this list.
 #[allow(clippy::too_many_arguments)]
 async fn build_system_prompt_blocks(
     pool: &PgPool,
@@ -1262,10 +1261,10 @@ async fn build_system_prompt_blocks(
     use crate::agent::prompt_blocks::{assemble, Author, Block, BlockMeta, Cadence, Mood};
 
     let blocks: Vec<Block<'_>> = vec![
-        // The fused head: base identity + persona + narrative identity + tool
-        // guidance + mode, still one string from build_personalized_prompt.
-        // Splits into <character>/<narrative_identity>/<tools> in the reorder
-        // slice.
+        // The fused head: identity, character, style notes, narrative
+        // identity, tool guidance and chat's own guidance, one string from
+        // build_personalized_prompt. Splitting it into separate blocks is
+        // still to do (see `agent::prompt_blocks`).
         Block {
             meta: BlockMeta { tag: "base", author: Author::System, mood: Mood::Declarative, rung: 40, cadence: Cadence::Slow },
             body: Box::pin(async move {
@@ -1373,9 +1372,7 @@ async fn build_system_prompt_blocks(
             meta: BlockMeta { tag: "active_context", author: Author::Ui, mood: Mood::Declarative, rung: 45, cadence: Cadence::PerTurn },
             body: Box::pin(async move { build_active_page_block(active_page) }),
         },
-        // The enforceable half — LAST, nearest the conversation (moved
-        // 2026-08-28; RULES_PROMPT's own placement note predicted exactly
-        // this lever). Constraint adherence tracks recency, and rules are
+        // The enforceable half, LAST, nearest the conversation. Constraint adherence tracks recency, and rules are
         // the one block that must hold at 1-in-1000. Sitting after the
         // volatile tail also means they are never cached and never bust
         // anything — a few hundred deliberately re-sent tokens. Absent
@@ -2786,15 +2783,11 @@ mod tests {
         // The <precedence> block legitimately NAMES <rules>; what must be
         // absent is the rules block's own body.
         assert!(
-            !prompt.contains("has marked some things as rules"),
+            !prompt.contains("has written these rules"),
             "empty rules block was rendered"
         );
     }
 
-    /// The registry IS the render order. This pins the current order so a
-    /// future edit to the block list is a deliberate, test-visible act — the
-    /// reorder slice (rules last, per the formula doc) flips this assertion
-    /// on purpose, and nothing reorders by accident.
     /// A chat's system prompt holds still while the record moves under it.
     /// A page edited between turns reorders "Live projects", and grok serves
     /// nothing from cache past a changed byte, so the present is held for the
@@ -2906,7 +2899,7 @@ mod tests {
         .await;
         assert!(!rendered.iter().any(|r| r.tag == "skill"));
         assert!(!format!("{stable}{volatile}").contains("<skill"));
-        assert!(stable.contains("<mode>chat</mode>"));
+        assert!(stable.contains("<tool_guidance>"));
     }
 
     #[sqlx::test]
@@ -2928,7 +2921,7 @@ mod tests {
         assert_eq!(tags.last(), Some(&"rules"), "rules must render last — nearest the conversation");
         assert!(tags.contains(&"rules"), "seeded rule missing from the assembly");
         assert!(tags.contains(&"circumstances"));
-        let expected = ["base", "precedence", "new_user", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
+        let expected = ["base", "precedence", "circumstances", "coverage", "active_project", "skill", "active_context", "rules"];
         let mut last = 0usize;
         for t in &tags {
             let pos = expected.iter().position(|e| e == t).expect("unknown block tag");
@@ -2953,7 +2946,7 @@ mod tests {
         // and <precedence> is stable. What must not be in the cached half is
         // the rules block's own BODY.
         assert!(
-            !stable.contains("has marked some things as rules"),
+            !stable.contains("has written these rules"),
             "nothing behind the per-turn boundary may land in the cached prefix"
         );
     }
