@@ -37,6 +37,7 @@
 	import ProjectTracking from '$lib/components/projects/ProjectTracking.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
@@ -134,6 +135,13 @@
 		setup = false;
 	});
 	const canSetUp = $derived(boxApi >= 19 && !embedded && !archived);
+	// A project made in the dialog with Smart folder on and only a name opens
+	// its setup here, once. Written after the reset above, so it runs after it.
+	$effect(() => {
+		if (!projectId || !canSetUp || newProjectDialog.setUpSmartFolderFor !== projectId) return;
+		newProjectDialog.setUpSmartFolderFor = null;
+		setup = true;
+	});
 	/** A goal turned Smart folder on and nobody has said how far back to look, so the page offers it once. */
 	const offersLookBack = $derived(canSetUp && !!detail?.is_adding_automatic && detail.look_back == null);
 	/** A look back is running: its records arrive as your server finds them. */

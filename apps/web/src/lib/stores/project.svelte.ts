@@ -212,9 +212,12 @@ export class ProjectStore {
 			accent_color: opts?.accent_color,
 			main_subject_url: opts?.main_subject_url,
 			goal: opts?.goal,
+			// A server from API 19 keeps the description as it makes the project,
+			// so it does not draft one of its own. An older one ignores it here.
+			description: opts?.instructions,
 		});
 		const rest = {
-			...(opts?.instructions ? { instructions: opts.instructions } : {}),
+			...(opts?.instructions && project.instructions !== opts.instructions ? { instructions: opts.instructions } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The project exists once the first call succeeds. If the rest fails it

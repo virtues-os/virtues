@@ -582,10 +582,13 @@
 
 <div class="list" bind:this={listEl}>
 	<div class="bar">
+		<!-- All alone chooses nothing, so the pills wait for a second kind. Their place is kept, so search stays at the end. -->
 		<div class="pills" role="tablist" aria-label="Kind">
-			{#each pills as p (p.id)}
-				<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
-			{/each}
+			{#if pills.length > 1}
+				{#each pills as p (p.id)}
+					<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
+				{/each}
+			{/if}
 		</div>
 		<div class="search">
 			<SearchField
