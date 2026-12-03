@@ -77,7 +77,7 @@ setup, a pregnancy's due date or the Cycle Tracking settings.
 
 1. **Box, raw streams.** Built: migration 0053, the `cycle`, `symptom` and
    `wrist_temperature` arms in `skills/ios-ingest/src/healthkit.rs`, and the
-   registry entries in `crates/virtues-registry/src/ontologies.rs`.
+   registry entries in `crates/virtues-registry/src/record_types.rs`.
 2. **Health deletions, all types.** Built: migration 0054. `ios_ingest`
    tombstones the `source_stream_id` on every HealthKit table
    (`deleted_at_source`), and every health reader skips tombstones.

@@ -197,7 +197,7 @@ pub async fn update_annotation(
 }
 
 pub async fn delete_annotation(pool: &PgPool, id: &str) -> Result<()> {
-    // Annotations are retrievable (document_marginalia ontology); drop the
+    // Annotations are retrievable (document_marginalia record type); drop the
     // embedding along with the row so search doesn't cite a deleted highlight.
     let mut tx = pool
         .begin()
@@ -209,7 +209,7 @@ pub async fn delete_annotation(pool: &PgPool, id: &str) -> Result<()> {
         .await
         .map_err(|e| Error::Database(format!("Failed to delete annotation: {e}")))?;
     sqlx::query(
-        "DELETE FROM search_embeddings WHERE ontology = 'document_marginalia' AND record_id = $1",
+        "DELETE FROM search_embeddings WHERE record_type = 'document_marginalia' AND record_id = $1",
     )
     .bind(id)
     .execute(&mut *tx)

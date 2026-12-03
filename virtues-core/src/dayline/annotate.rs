@@ -24,7 +24,7 @@
 //! from HR data in event window"). It was never implemented.
 //!
 //! Same class of gap for `entities` (only the chat-agent tool ever wrote it, so
-//! `topic_entity_novelty` scored empty arrays) and `source_ontologies` (passed
+//! `topic_entity_novelty` scored empty arrays) and `source_record_types` (passed
 //! as `None` at `day_summary.rs`, a dead column since 0006).
 //!
 //! # Ordering
@@ -43,7 +43,7 @@ use serde_json::json;
 use sqlx::{PgPool, Row};
 
 use crate::error::Result;
-use virtues_registry::ontologies::registered_ontologies;
+use virtues_registry::record_types::registered_record_types;
 
 /// Annotate every event on `date`. Returns the number of events updated.
 pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u32> {
@@ -77,7 +77,7 @@ pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u
 
         let avg_hr = window_avg_hr(pool, start, end).await;
         let entities = window_entities(pool, start, end, self_id.as_deref()).await?;
-        let ontologies = window_ontologies(pool, start, end).await;
+        let record_types = window_record_types(pool, start, end).await;
 
         // Confidence — how sure we are of the block. Deterministic, per the model in
         // agents/build/event-timeline.md: `unknown` is low by definition (no signal); `sleep`
@@ -88,7 +88,7 @@ pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u
             "unknown" => "low",
             "sleep" => "high",
             "transit" => "medium",
-            _ => match ontologies.len() {
+            _ => match record_types.len() {
                 n if n >= 3 => "high",
                 2 => "medium",
                 _ => "low",
@@ -103,7 +103,7 @@ pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u
             UPDATE wiki_events
             SET avg_hr            = COALESCE($2, avg_hr),
                 entities          = $3,
-                source_ontologies = $4,
+                source_record_types = $4,
                 confidence        = $5
             WHERE id = $1
             "#,
@@ -111,7 +111,7 @@ pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u
         .bind(&id)
         .bind(avg_hr)
         .bind(json!(entities))
-        .bind(json!(ontologies))
+        .bind(json!(record_types))
         .bind(confidence)
         .execute(pool)
         .await?;
@@ -123,7 +123,7 @@ pub async fn annotate_events_for_day(pool: &PgPool, date: NaiveDate) -> Result<u
         tracing::info!(
             date = %date,
             events = annotated,
-            "annotated events (avg_hr, entities, source_ontologies)"
+            "annotated events (avg_hr, entities, source_record_types)"
         );
     }
 
@@ -193,18 +193,18 @@ async fn window_entities(
     Ok(rows.into_iter().map(|r| r.get("entity_id")).collect())
 }
 
-/// Which ontologies actually had records in this window.
+/// Which record types actually had records in this window.
 ///
-/// Registry-driven — no per-source branch, so a new ontology is covered the day
-/// it lands. Mirrors `day_summary::detect_ontology_presence`, but scoped to an
+/// Registry-driven — no per-source branch, so a new record type is covered the day
+/// it lands. Mirrors `day_summary::detect_record_type_presence`, but scoped to an
 /// event rather than a whole day.
-async fn window_ontologies(
+async fn window_record_types(
     pool: &PgPool,
     start: chrono::DateTime<chrono::Utc>,
     end: chrono::DateTime<chrono::Utc>,
 ) -> Vec<String> {
     let mut present = Vec::new();
-    for ont in registered_ontologies() {
+    for ont in registered_record_types() {
         // Interpolated identifiers are compile-time constants from the
         // registry, never user input. The window is bound.
         let sql = format!(

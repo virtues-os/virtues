@@ -74,7 +74,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
     }
     let links: Vec<(String, String)> = sqlx::query_as(
         "SELECT from_id, to_id FROM wiki_session_links \
-         WHERE kind = 'continues' AND from_ontology = 'message_session' AND to_ontology = 'message_session'",
+         WHERE kind = 'continues' AND from_record_type = 'message_session' AND to_record_type = 'message_session'",
     )
     .fetch_all(pool)
     .await?;
@@ -175,7 +175,7 @@ mod tests {
         session(&pool, "m3", 9, "Signing the Elm lease").await;
         for (i, (a, b)) in [("m2", "m1"), ("m3", "m2")].iter().enumerate() {
             sqlx::query(
-                "INSERT INTO wiki_session_links (id, from_ontology, from_id, to_ontology, to_id, kind, reason, made_by) \
+                "INSERT INTO wiki_session_links (id, from_record_type, from_id, to_record_type, to_id, kind, reason, made_by) \
                  VALUES ($1, 'message_session', $2, 'message_session', $3, 'continues', 'Invented.', 'model')",
             )
             .bind(format!("l{i}"))
@@ -207,7 +207,7 @@ mod tests {
         session(&pool, "m3", 9, "Three").await;
         for (i, (a, b)) in [("m2", "m1"), ("m3", "m2")].iter().enumerate() {
             sqlx::query(
-                "INSERT INTO wiki_session_links (id, from_ontology, from_id, to_ontology, to_id, kind, made_by) \
+                "INSERT INTO wiki_session_links (id, from_record_type, from_id, to_record_type, to_id, kind, made_by) \
                  VALUES ($1, 'message_session', $2, 'message_session', $3, 'continues', 'model')",
             )
             .bind(format!("l{i}"))

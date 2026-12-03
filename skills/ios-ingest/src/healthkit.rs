@@ -1,7 +1,7 @@
-//! HealthKit → ontology table transforms.
+//! HealthKit → record type table transforms.
 //!
 //! Each `write_*` function takes a slice of raw HealthKit records and writes
-//! them to the corresponding ontology table via batched `INSERT ON CONFLICT DO NOTHING`.
+//! them to the corresponding record type table via batched `INSERT ON CONFLICT DO NOTHING`.
 //! Dedup is enforced by the `source_stream_id UNIQUE` constraint.
 //!
 //! Ported from `core/src/sources/ios/healthkit/transform.rs` — logic is preserved,

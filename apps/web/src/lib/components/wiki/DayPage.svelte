@@ -63,7 +63,7 @@
 		type WikiDayApi,
 	} from "$lib/wiki/api";
 	import { apiToDayEvent } from "$lib/wiki/converters";
-	import { getOntologyName } from "$lib/wiki/ontology";
+	import { getRecordTypeName } from "$lib/wiki/recordTypes";
 	import { getLocalDateSlug, parseDateSlug } from "$lib/utils/dateUtils";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -283,7 +283,7 @@
 	});
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// Data Sources (ontology records for the day)
+	// Data Sources (records for the day)
 	// ─────────────────────────────────────────────────────────────────────────
 	let dataSources = $state<DaySourceApi[]>([]);
 	let sourcesLoading = $state(false);
@@ -332,10 +332,10 @@
 		},
 		{
 			key: "source_type",
-			label: "Ontology",
+			label: "Record type",
 			width: "10rem",
 			minWidth: "7rem",
-			getValue: (item) => getOntologyName(item.source_type),
+			getValue: (item) => getRecordTypeName(item.source_type),
 		},
 		{
 			key: "label",
@@ -349,9 +349,9 @@
 		},
 	];
 
-	// Filter chips: one per ontology present that day. Continuous streams
+	// Filter chips: one per record type present that day. Continuous streams
 	// (heart rate, steps, HRV) are high-frequency, so they default OFF — the
-	// person toggles them on, or filters discrete ontologies off, per chip.
+	// person toggles them on, or filters discrete record types off, per chip.
 	type SourceTypeChip = {
 		type: string;
 		/** Every raw source_type this chip covers (they share one label). */
@@ -361,7 +361,7 @@
 		continuous: boolean;
 	};
 
-	// Keyed by DISPLAY name, not raw source_type: some ontologies carry a
+	// Keyed by DISPLAY name, not raw source_type: some record types carry a
 	// sub-discriminator in source_type ("message:imessage" + "message:sms",
 	// "email" + "email_sent") that collapses to one label — keying on the raw
 	// type rendered two identical "Messages" chips. Each chip carries the set
@@ -369,7 +369,7 @@
 	const sourceTypeChips = $derived.by<SourceTypeChip[]>(() => {
 		const map = new Map<string, SourceTypeChip>();
 		for (const s of dataSources) {
-			const name = getOntologyName(s.source_type);
+			const name = getRecordTypeName(s.source_type);
 			const existing = map.get(name);
 			if (existing) {
 				existing.count++;
@@ -388,7 +388,7 @@
 		return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 	});
 
-	// Which ontology types are currently shown. Re-defaults whenever the day's
+	// Which record types are currently shown. Re-defaults whenever the day's
 	// sources change: discrete on, continuous off.
 	let activeSourceTypes = $state<Set<string>>(new Set());
 	$effect(() => {
@@ -818,7 +818,7 @@
 	const completeness = $derived.by(() => {
 		const kinds = facts?.sources;
 		if (!kinds?.length) return null;
-		const names = (present: boolean) => [...new Set(kinds.filter((k) => k.present === present).map((k) => getOntologyName(k.source_type)))];
+		const names = (present: boolean) => [...new Set(kinds.filter((k) => k.present === present).map((k) => getRecordTypeName(k.source_type)))];
 		const [here, missing] = [names(true), names(false).filter((n) => !names(true).includes(n))];
 		const total = here.length + missing.length;
 		if (!total) return null;
@@ -1743,7 +1743,7 @@
 							{#if citedRow}
 								<p class="cited-row">
 									<span class="cited-time">{new Date(citedRow.timestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: rowTz })}</span>
-									<span>{getOntologyName(citedRow.source_type)}</span>
+									<span>{getRecordTypeName(citedRow.source_type)}</span>
 									<span class="cited-label">{citedRow.label}</span>
 								</p>
 								{#if citedRow.preview}<p class="cited-preview">{citedRow.preview}</p>{/if}
@@ -1784,10 +1784,10 @@
 						{/if}
 
 						<!-- Every record of the day, in one chronological table -->
-						<section class="section" id="ontologies">
-							<h2 class="section-title">Data ontologies</h2>
+						<section class="section" id="record-types">
+							<h2 class="section-title">Record types</h2>
 							{#if sourceTypeChips.length > 0}
-								<div class="source-filters" role="group" aria-label="Filter data points by ontology">
+								<div class="source-filters" role="group" aria-label="Filter data points by record type">
 									{#each sourceTypeChips as chip (chip.name)}
 										<button
 											type="button"
@@ -2384,7 +2384,7 @@
 		}
 	}
 
-	/* Ontology filter chips */
+	/* Record type filter chips */
 	.source-filters {
 		display: flex;
 		flex-wrap: wrap;

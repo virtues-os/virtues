@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// Source provider string written to all iOS ontology rows.
+/// Source provider string written to all iOS records.
 pub const IOS_PROVIDER: &str = "ios";
 
 /// Parse an iOS timestamp from a record field. Falls back to `Utc::now()` if missing/invalid.
@@ -25,7 +25,7 @@ pub fn parse_timestamp(record: &Value, field: &str) -> DateTime<Utc> {
 /// them from any other UUIDv5 used in the system.
 const IOS_STREAM_NS: Uuid = Uuid::from_u128(0x1f9a3c7e_4b2d_5e8f_a1c6_9d0b2e4f6a8c);
 
-/// The ontology row's primary key, derived deterministically from its dedup key.
+/// The record type row's primary key, derived deterministically from its dedup key.
 ///
 /// A random `Uuid::new_v4()` here means the same logical record gets a different
 /// primary key every time it is written. `ON CONFLICT (source_stream_id) DO

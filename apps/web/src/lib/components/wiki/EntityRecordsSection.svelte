@@ -24,7 +24,7 @@
 		getEntityRecordFacets,
 		type EntityRecordApi,
 	} from '$lib/wiki/api';
-	import { getOntologyName } from '$lib/wiki/ontology';
+	import { getRecordTypeName } from '$lib/wiki/recordTypes';
 
 	interface Props {
 		entityId: string;
@@ -54,7 +54,7 @@
 			.then((facets) => {
 				const byName = new Map<string, Chip>();
 				for (const f of facets) {
-					const name = getOntologyName(f.source_type);
+					const name = getRecordTypeName(f.source_type);
 					let chip = byName.get(name);
 					if (!chip) {
 						chip = { name, types: [], count: 0, continuous: f.continuous };
@@ -111,7 +111,7 @@
 			dir: q.sort?.key === 'timestamp' && q.sort.dir === 'asc' ? 'asc' : 'desc',
 		});
 		return {
-			// Grid rows need a unique id; a record id can repeat across ontologies.
+			// Grid rows need a unique id; a record id can repeat across record types.
 			items: page.items.map((r) => ({ ...r, id: `${r.source_type}:${r.id}` })),
 			total: page.total,
 		};
@@ -136,10 +136,10 @@
 		},
 		{
 			key: 'source_type',
-			label: 'Ontology',
+			label: 'Record type',
 			icon: 'mynaui:database',
 			width: '10rem',
-			getValue: (item) => getOntologyName(item.source_type),
+			getValue: (item) => getRecordTypeName(item.source_type),
 			sortable: false,
 		},
 		{
@@ -169,7 +169,7 @@
 
 <div class="records">
 	{#if chips.length > 0}
-		<div class="chip-row" role="group" aria-label="Filter by ontology" in:fade>
+		<div class="chip-row" role="group" aria-label="Filter by record type" in:fade>
 			{#each chips as chip (chip.name)}
 				<button
 					class="chip"

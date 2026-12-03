@@ -20,8 +20,8 @@ use sqlx::{PgPool, Row};
 use super::carry::{carry, mint, overlaps};
 use crate::error::Result;
 
-/// The ontology name of a run of browsing.
-pub const ONTOLOGY: &str = "browsing_session";
+/// The record type name of a run of browsing.
+pub const RECORD_TYPE: &str = "browsing_session";
 
 /// The browsing gap while nothing has measured a better one.
 pub const DEFAULT_GAP: Duration = Duration::minutes(30);
@@ -203,7 +203,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
     // One re-cut at a time, and a rename or an opened mark lands before the
     // old runs are read or after the new ones are written.
     let mut tx = pool.begin().await?;
-    super::carry::lock(&mut tx, ONTOLOGY, "all").await?;
+    super::carry::lock(&mut tx, RECORD_TYPE, "all").await?;
     let range_start: Option<DateTime<Utc>> = match from {
         None => None,
         Some(f) => {
@@ -333,7 +333,7 @@ pub async fn rebuild(pool: &PgPool, from: Option<DateTime<Utc>>) -> Result<usize
         new_ids.push(id);
         written += 1;
     }
-    super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
+    super::carry::settle(&mut tx, RECORD_TYPE, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     Ok(written)
 }
@@ -401,7 +401,7 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
                 .bind(to)
                 .fetch_all(pool)
                 .await?;
-        super::carry::cut_again_later(pool, "data_browsing_session", ONTOLOGY, &ids).await?;
+        super::carry::cut_again_later(pool, "data_browsing_session", RECORD_TYPE, &ids).await?;
         return Err(e);
     }
     Ok(())

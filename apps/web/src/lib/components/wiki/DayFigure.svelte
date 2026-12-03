@@ -24,7 +24,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from "svelte";
-	import { getRecord, type OntologyRecord } from "$lib/api/client";
+	import { getRecord, type TypedRecord } from "$lib/api/client";
 	import Show from "$lib/components/chat/show/Show.svelte";
 	import { keptShowOutput } from "$lib/components/chat/show/show";
 	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
@@ -104,7 +104,7 @@
 		return name.split(/\s+/)[0];
 	}
 
-	function toLine(ref: string, r: OntologyRecord): Line {
+	function toLine(ref: string, r: TypedRecord): Line {
 		const at = Date.parse(String(r.row.occurred_at ?? ""));
 		return {
 			ref,

@@ -92,8 +92,8 @@ struct Table {
     time_column: Option<&'static str>,
     /// What a person calls its rows: "Messages".
     label: String,
-    /// The `search_embeddings.ontology` names its rows are indexed under.
-    ontologies: Vec<&'static str>,
+    /// The `search_embeddings.record_type` names its rows are indexed under.
+    record_types: Vec<&'static str>,
     /// SQL for a sample row's label and preview, over the alias `t`.
     sample_sql: Option<(&'static str, &'static str)>,
 }
@@ -161,7 +161,7 @@ async fn table(pool: &PgPool, name: &str) -> Result<Table> {
     }
     let time_column = ["occurred_at", "started_at"].into_iter().find(|c| has(c));
 
-    let described: Vec<_> = virtues_registry::ontologies::registered_ontologies()
+    let described: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name == name)
         .collect();
@@ -176,7 +176,7 @@ async fn table(pool: &PgPool, name: &str) -> Result<Table> {
         name: name.to_string(),
         time_column,
         label,
-        ontologies: described.iter().map(|o| o.name).collect(),
+        record_types: described.iter().map(|o| o.name).collect(),
         sample_sql,
     })
 }
@@ -958,7 +958,7 @@ async fn delete_batch(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    let search_entries = crate::search::evict::evict_records(&mut tx, &table.ontologies, ids).await?;
+    let search_entries = crate::search::evict::evict_records(&mut tx, &table.record_types, ids).await?;
     let links = sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2)")
         .bind(&table.name)
         .bind(ids)
@@ -1004,11 +1004,11 @@ async fn delete_batch(
     Ok(())
 }
 
-/// The `/record/<ontology>/<id>` routes a suggestion's evidence names these
-/// rows by. The ontology is the one the table's rows are indexed under; the
-/// table's own name without `data_` covers a table no ontology names.
+/// The `/record/<record_type>/<id>` routes a suggestion's evidence names these
+/// rows by. The record type is the one the table's rows are indexed under; the
+/// table's own name without `data_` covers a table no record type names.
 fn record_routes(table: &Table, ids: &[String]) -> Vec<String> {
-    let mut kinds: Vec<String> = table.ontologies.iter().map(|o| o.to_string()).collect();
+    let mut kinds: Vec<String> = table.record_types.iter().map(|o| o.to_string()).collect();
     let plain = table.name.trim_start_matches("data_").to_string();
     if !kinds.contains(&plain) {
         kinds.push(plain);
@@ -1248,7 +1248,7 @@ async fn rebuild_thread_sessions(pool: &PgPool, removed: &Removed) {
     for (kind, span) in [(Kind::Email, removed.email_span), (Kind::AiChat, removed.ai_chat_span)] {
         let Some((earliest, latest)) = span else { continue };
         if let Err(e) = threads::rebuild_span(pool, kind, earliest, latest).await {
-            tracing::warn!(kind = kind.ontology(), error = %e, "deletion: conversations not rebuilt");
+            tracing::warn!(kind = kind.record_type(), error = %e, "deletion: conversations not rebuilt");
         }
     }
     if let Some((earliest, latest)) = removed.browsing_span {
@@ -1397,7 +1397,7 @@ mod tests {
     async fn a_deletion_clears_the_search_index_and_the_links(pool: PgPool) {
         heart_rate(&pool, "hr_a", "ios:hr:a", "2026-03-03T10:00:00Z").await;
         sqlx::query(
-            "INSERT INTO search_embeddings (id, ontology, record_id, model, bm25_len) \
+            "INSERT INTO search_embeddings (id, record_type, record_id, model, bm25_len) \
              VALUES ('e1', 'health_heart_rate', 'hr_a', 'm', 7), ('e2', 'health_heart_rate', 'hr_other', 'm', 5)",
         )
         .execute(&pool)

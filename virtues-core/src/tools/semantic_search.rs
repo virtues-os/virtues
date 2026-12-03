@@ -60,8 +60,8 @@ impl SemanticSearchTool {
         queries.truncate(4);
 
         // The tool advertises friendly domain names (email, calendar, document…)
-        // that do NOT equal the real ontology names (calendar_event,
-        // uploaded_document…). Normalize aliases to real ontology names and
+        // that do NOT equal the real record type names (calendar_event,
+        // uploaded_document…). Normalize aliases to real record type names and
         // DROP anything that resolves to nothing — a hallucinated or unknown
         // domain must degrade to "search everything", never zero the results.
         let domains: Option<Vec<String>> = arguments
@@ -90,7 +90,7 @@ impl SemanticSearchTool {
         let want = num_results.unwrap_or(10).clamp(1, 50) as usize;
 
         let opts = crate::search::query::SearchOptions {
-            ontologies: domains.unwrap_or_default(),
+            record_types: domains.unwrap_or_default(),
             date_after: date_after.map(str::to_string),
             date_before: date_before.map(str::to_string),
             entities: entities.unwrap_or_default(),
@@ -107,7 +107,7 @@ impl SemanticSearchTool {
         // What the wiki says about anything the search names, ahead of the
         // results. Not when the agent asked for particular sources, nor in a
         // chat scoped to a project's materials alone.
-        let scoped = !opts.ontologies.is_empty()
+        let scoped = !opts.record_types.is_empty()
             || (project_id.is_some() && scope_mode == crate::search::ScopeMode::Exclusive);
         let mut from_wiki = Vec::new();
         if !scoped {
@@ -123,7 +123,7 @@ impl SemanticSearchTool {
                 Ok(lead) => {
                     // An article already above is not repeated below.
                     results.retain(|r| {
-                        !(r.ontology == "wiki_article" && lead.page_ids.contains(&r.record_id))
+                        !(r.record_type == "wiki_article" && lead.page_ids.contains(&r.record_id))
                     });
                     from_wiki = lead.entries;
                 }
@@ -138,7 +138,7 @@ impl SemanticSearchTool {
         // for all doc hits.
         let doc_chunk_ids: Vec<String> = results
             .iter()
-            .filter(|r| r.ontology == "uploaded_document")
+            .filter(|r| r.record_type == "uploaded_document")
             .map(|r| r.record_id.clone())
             .collect();
         let doc_refs = self
@@ -150,7 +150,7 @@ impl SemanticSearchTool {
         // Annotation hits cite the viewer at the highlight itself.
         let anno_ids: Vec<String> = results
             .iter()
-            .filter(|r| r.ontology == "document_marginalia")
+            .filter(|r| r.record_type == "document_marginalia")
             .map(|r| r.record_id.clone())
             .collect();
         let anno_refs = self
@@ -164,13 +164,13 @@ impl SemanticSearchTool {
         // stray line. One conversation holds at most two of the results.
         let message_ids: Vec<String> = results
             .iter()
-            .filter(|r| r.ontology == "communication_message")
+            .filter(|r| r.record_type == "communication_message")
             .map(|r| r.record_id.clone())
             .collect();
         let contexts = crate::api::conversations::around_messages(&self.pool, &message_ids)
             .await
             .map_err(|e| ToolError::ExecutionFailed(format!("Semantic search failed: {}", e)))?;
-        let conversation_of = |r: &crate::search::query::SearchResult| match r.ontology.as_str() {
+        let conversation_of = |r: &crate::search::query::SearchResult| match r.record_type.as_str() {
             "communication_message" => contexts.get(&r.record_id).map(|c| c.id.clone()),
             "message_session" | "email_session" | "ai_chat_session" | "audio_session" => Some(r.record_id.clone()),
             _ => None,
@@ -178,14 +178,14 @@ impl SemanticSearchTool {
         // No model reads your browsing (the project owner, 2026-11-30: "No
         // model"), so runs of browsing stay out of what this tool hands the
         // model. They are still found by your own search on the server.
-        results.retain(|r| !MODEL_NEVER_SEES.contains(&r.ontology.as_str()));
+        results.retain(|r| !MODEL_NEVER_SEES.contains(&r.record_type.as_str()));
         results = collapse(results, conversation_of, CONVERSATION_SLOTS);
         results.truncate(want);
         // An untitled conversation hit is named by its day, as its page is.
         let is_conversation = |o: &str| matches!(o, "message_session" | "email_session" | "ai_chat_session");
         let session_ids: Vec<String> = results
             .iter()
-            .filter(|r| is_conversation(&r.ontology))
+            .filter(|r| is_conversation(&r.record_type))
             .map(|r| r.record_id.clone())
             .collect();
         let session_labels: std::collections::HashMap<String, String> =
@@ -234,18 +234,18 @@ impl SemanticSearchTool {
                     }
                     route.push_str(&format!("{sep}hl={}", r.record_id));
                     route
-                } else if is_conversation(&r.ontology) {
+                } else if is_conversation(&r.record_type) {
                     format!("/conversation/{}", r.record_id)
 
                 } else {
-                    format!("/record/{}/{}", r.ontology, r.record_id)
+                    format!("/record/{}/{}", r.record_type, r.record_id)
                 };
-                let title = match r.ontology.as_str() {
+                let title = match r.record_type.as_str() {
                     o if is_conversation(o) => session_labels.get(&r.record_id).cloned().or_else(|| r.title.clone()),
                     _ => r.title.clone(),
                 };
                 let mut hit = serde_json::json!({
-                    "ontology": r.ontology,
+                    "record_type": r.record_type,
                     "record_id": r.record_id,
                     // Rank, not "score": the engine min-max normalizes within
                     // the result set, so the old 0–1 number made the top hit of
@@ -266,7 +266,7 @@ impl SemanticSearchTool {
                     // the tool-usage prompt).
                     "ref": ref_route,
                 });
-                if let Some(c) = contexts.get(&r.record_id).filter(|_| r.ontology == "communication_message") {
+                if let Some(c) = contexts.get(&r.record_id).filter(|_| r.record_type == "communication_message") {
                     hit["conversation"] = serde_json::json!({
                         "ref": format!("/conversation/{}", c.id),
                         "title": c.label,
@@ -293,7 +293,7 @@ impl SemanticSearchTool {
     }
 }
 
-/// Ontologies this tool never returns to the model.
+/// Record types this tool never returns to the model.
 const MODEL_NEVER_SEES: &[&str] = &["browsing_session"];
 
 /// The most results one message conversation may hold.
@@ -316,8 +316,8 @@ fn collapse<T>(results: Vec<T>, key: impl Fn(&T) -> Option<String>, slots: usize
         .collect()
 }
 
-/// Map a friendly domain alias to the real ontology name(s) the search filters
-/// on (`se.ontology`). Unknown tokens that aren't already a real ontology name
+/// Map a friendly domain alias to the real record type name(s) the search filters
+/// on (`se.record_type`). Unknown tokens that aren't already a real record type name
 /// map to nothing, so the caller drops them rather than zeroing the search.
 fn normalize_domain(raw: &str) -> Vec<String> {
     let d = raw.trim().to_lowercase();
@@ -342,9 +342,9 @@ fn normalize_domain(raw: &str) -> Vec<String> {
             &["app_chat", "app_chat_message"]
         }
         "page" | "pages" | "note" | "notes" => &["app_page"],
-        // Already a real ontology name → pass through; else it maps to nothing.
+        // Already a real record type name → pass through; else it maps to nothing.
         other => {
-            if virtues_registry::ontologies::get_ontology(other).is_some() {
+            if virtues_registry::record_types::get_record_type(other).is_some() {
                 return vec![other.to_string()];
             }
             &[]
@@ -358,7 +358,7 @@ mod tests {
     use super::normalize_domain;
 
     #[test]
-    fn friendly_aliases_map_to_real_ontologies() {
+    fn friendly_aliases_map_to_real_record_types() {
         assert_eq!(normalize_domain("document"), vec!["uploaded_document"]);
         assert_eq!(normalize_domain("PDF"), vec!["uploaded_document"]);
         assert_eq!(normalize_domain("highlights"), vec!["document_marginalia"]);
@@ -383,13 +383,13 @@ mod tests {
     }
 
     #[test]
-    fn real_ontology_names_pass_through() {
+    fn real_record_type_names_pass_through() {
         assert_eq!(normalize_domain("uploaded_document"), vec!["uploaded_document"]);
     }
 
     #[test]
     fn hallucinated_domains_drop_to_nothing() {
-        // The exact failure seen on the box: a made-up ontology name must
+        // The exact failure seen on the box: a made-up record type name must
         // resolve to nothing (→ caller searches everything, not zero).
         assert!(normalize_domain("data_content_document").is_empty());
         assert!(normalize_domain("nonsense").is_empty());

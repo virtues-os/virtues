@@ -1,8 +1,8 @@
-//! iOS FinanceKit → financial ontology transforms.
+//! iOS FinanceKit → financial record type transforms.
 //!
 //! Ported from `core/src/sources/ios/financekit/transform.rs`. The iOS app sends
 //! wrapper records containing `accounts[]` and `transactions[]` arrays. Each array
-//! is flattened and inserted into the respective ontology table.
+//! is flattened and inserted into the respective record type table.
 //!
 //! Uses deterministic UUIDv5 IDs keyed on Apple's finance account/transaction IDs
 //! so upserts are idempotent. Amounts are stored as cents (integer) to avoid

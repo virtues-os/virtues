@@ -257,8 +257,8 @@ pub(crate) async fn offer_task(
 /// model. What the phone heard says when; a conversation in messages or
 /// email says where, and its evidence line names the conversation.
 fn sentence(source: &str, said_at: Option<chrono::DateTime<chrono_tz::Tz>>, title: &str) -> String {
-    let ontology = crate::api::record_refs::record_table(source).map(|(table, _)| table).unwrap_or_default();
-    match (ontology.as_str(), said_at) {
+    let record_type = crate::api::record_refs::record_table(source).map(|(table, _)| table).unwrap_or_default();
+    match (record_type.as_str(), said_at) {
         ("data_message_session", _) => format!("A possible task from your messages: {title}"),
         ("data_email_session", _) => format!("A possible task from your email: {title}"),
         (_, Some(at)) => format!("Heard something like a request at {}: {title}", at.format("%-I:%M %P")),

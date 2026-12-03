@@ -1,5 +1,0 @@
--- 0155_rename_ontology_to_record_type
--- Number claimed; SQL to follow.
---
--- Rename to .sql once written — sqlx ignores this file until you do,
--- which is what stops a boot from applying it as an empty migration.

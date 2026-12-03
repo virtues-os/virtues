@@ -10,7 +10,7 @@
 //!  "expect": ["communication_message/msg_1", "communication_message/msg_2"]}
 //! ```
 //!
-//! `expect` lists the records a good answer needs, as `<ontology>/<id>` (a
+//! `expect` lists the records a good answer needs, as `<record_type>/<id>` (a
 //! record link with or without its `/record/` prefix). Optional fields:
 //! `queries` (the phrasings to search, in place of the question), `date_after`
 //! and `date_before`.
@@ -105,7 +105,7 @@ pub async fn run(pool: &PgPool, set: Option<PathBuf>, k: u32) -> CliResult {
             ..Default::default()
         };
         let results = engine.search_multi(&queries, &opts).await?;
-        let returned: Vec<String> = results.iter().map(|r| format!("{}/{}", r.ontology, r.record_id)).collect();
+        let returned: Vec<String> = results.iter().map(|r| format!("{}/{}", r.record_type, r.record_id)).collect();
         let s = score(&q.question, &q.expect, &returned);
         let line = format!(
             "{}: {} of {}{}",
@@ -190,7 +190,7 @@ fn last_run(dir: &Path, k: usize) -> Result<Option<Run>, Box<dyn std::error::Err
     Ok(None)
 }
 
-/// A record link as `<ontology>/<id>`, from either form `expect` accepts.
+/// A record link as `<record_type>/<id>`, from either form `expect` accepts.
 fn normalize(link: &str) -> String {
     link.trim().trim_start_matches("/record/").to_string()
 }

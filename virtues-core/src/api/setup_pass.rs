@@ -759,7 +759,7 @@ async fn settle(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>, waited: &
 /// the last [`QUIET`]. The tables and their date columns come from the
 /// registry, which is compile-time data, so they are safe to interpolate.
 async fn still_arriving(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<bool> {
-    let mut tables: Vec<(&str, &str)> = virtues_registry::ontologies::registered_ontologies()
+    let mut tables: Vec<(&str, &str)> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .map(|o| (o.table_name, o.timestamp_column))

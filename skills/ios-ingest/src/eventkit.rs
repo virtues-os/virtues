@@ -34,7 +34,7 @@ pub async fn write_events(db: &PgPool, records: &[Value]) -> Result<usize> {
     let mut written = 0;
 
     // iOS sends ONE wrapper record per push: `{ "events": [...], "reminders": [...] }`.
-    // Flatten the events out of each wrapper (reminders belong to a different ontology
+    // Flatten the events out of each wrapper (reminders belong to a different record type
     // and are left untouched). Fall back to treating a bare record as an event for any
     // flat-shaped producer. Previously this iterated the wrappers directly, so every
     // `title` was empty and every event was skipped → 0 rows written.

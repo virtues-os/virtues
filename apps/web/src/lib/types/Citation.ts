@@ -41,7 +41,7 @@ export interface QueryResult {
 
 /** One record a tool returned in this turn, as the answer's citation card reads it. */
 export interface RecordSource {
-	/** `/record/<ontology>/<id>`, exactly as the tool returned it. */
+	/** `/record/<record_type>/<id>`, exactly as the tool returned it. */
 	route: string;
 	ontology: string;
 	recordId: string;

@@ -1,5 +1,5 @@
-//! What a record route (`/record/<ontology>/<id>`) points at: its table, its
-//! title, and when it happened. The ontology is the `data_*` table's name
+//! What a record route (`/record/<record_type>/<id>`) points at: its table, its
+//! title, and when it happened. The record type is the `data_*` table's name
 //! without the prefix. Tables differ in which columns they have, so each one
 //! is asked (`information_schema`) before it is read.
 
@@ -15,15 +15,15 @@ const TITLE_COLUMNS: [&str; 4] = ["title", "name", "subject", "summary"];
 /// The columns a record's time is read from, first match wins.
 const TIME_COLUMNS: [&str; 2] = ["started_at", "occurred_at"];
 
-/// `(table, id)` from `/record/<ontology>/<id>` or from the `<ontology>/<id>`
-/// part alone, when the ontology is a plain `[a-z0-9_]` name.
+/// `(table, id)` from `/record/<record_type>/<id>` or from the `<record_type>/<id>`
+/// part alone, when the record type is a plain `[a-z0-9_]` name.
 pub fn record_table(route: &str) -> Option<(String, String)> {
     let rest = route.strip_prefix("/record/").unwrap_or(route);
-    let (ontology, id) = rest.split_once('/')?;
+    let (record_type, id) = rest.split_once('/')?;
     let id = id.split(['?', '#']).next().unwrap_or(id);
-    let plain = !ontology.is_empty()
-        && ontology.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    (plain && !id.is_empty()).then(|| (format!("data_{ontology}"), id.to_string()))
+    let plain = !record_type.is_empty()
+        && record_type.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    (plain && !id.is_empty()).then(|| (format!("data_{record_type}"), id.to_string()))
 }
 
 /// The columns `table` has, empty when there is no such table.

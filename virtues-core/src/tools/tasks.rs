@@ -240,12 +240,12 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
 }
 
 /// `source`: the record a task or a note was made from,
-/// `/record/<ontology>/<id>`, such as the transcript a skill run heard the
+/// `/record/<record_type>/<id>`, such as the transcript a skill run heard the
 /// request in. The record must exist, so a model cannot cite one it made up.
 /// A task's page shows it under "Where it came from".
 pub(super) async fn record_source(pool: &PgPool, route: &str) -> Result<String, String> {
     let route = route.trim();
-    let bad = || format!("`{route}` is not a record. Pass `source` as /record/<ontology>/<id>, from the rows you were given.");
+    let bad = || format!("`{route}` is not a record. Pass `source` as /record/<record_type>/<id>, from the rows you were given.");
     let Some((table, id)) = route.starts_with("/record/").then(|| crate::api::record_refs::record_table(route)).flatten()
     else {
         return Err(bad());

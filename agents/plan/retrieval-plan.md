@@ -30,7 +30,7 @@ labeled query set (item 2).
 ## 1. Drop transactions from the semantic index
 
 `financial_transaction` embeds the merchant name and the category labels
-(`crates/virtues-registry/src/ontologies.rs`). Amount, date and account never
+(`crates/virtues-registry/src/record_types.rs`). Amount, date and account never
 reach the vector, so semantic search over transactions matches merchant tokens
 and dilutes the pool. Set its `embedding` to `None`, reindex, and compare a few
 real queries for a cleaner pool. Transactions stay answerable through

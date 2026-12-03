@@ -90,7 +90,7 @@ function storeIdentity(url: string): Identity | null {
 
 /**
  * Kinds whose name the box holds as a record's own field, including any
- * `/record/<ontology>/<id>` row with a title column. A day or a year is
+ * `/record/<record_type>/<id>` row with a title column. A day or a year is
  * named by its date, and a view titles it better ("Wednesday, 30 September")
  * than its id would; an app screen has no record at all.
  */

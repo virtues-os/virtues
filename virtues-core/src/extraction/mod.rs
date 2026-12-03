@@ -1,7 +1,7 @@
 //! Document text extraction (agents/record/researcher.md D1).
 //!
 //! Universal, native-text-only extraction over drive files: every text-bearing
-//! upload is extracted, chunked, and (via the `uploaded_document` ontology)
+//! upload is extracted, chunked, and (via the `uploaded_document` record type)
 //! embedded — the whole drive is corpus. No OCR here; scanned PDFs are marked
 //! `no_text` and become the D5 OCR queue.
 //!
@@ -322,7 +322,7 @@ async fn sweep_orphaned_embeddings(pool: &PgPool) -> Result<()> {
     let dropped: Vec<Option<i64>> = sqlx::query_scalar(
         r#"
         DELETE FROM search_embeddings se
-        WHERE se.ontology = 'uploaded_document'
+        WHERE se.record_type = 'uploaded_document'
           AND NOT EXISTS (
               SELECT 1 FROM extracted_document_chunks c WHERE c.id = se.record_id
           )

@@ -2,7 +2,7 @@
 	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
 	import type { Tab } from "$lib/tabs/types";
 	import Icon from "$lib/components/Icon.svelte";
-	import { getRecord, type OntologyRecord } from "$lib/api/client";
+	import { getRecord, type TypedRecord } from "$lib/api/client";
 	import { formatRecordDate, recordFields, recordTitle, renderValue } from "$lib/utils/recordFields";
 	import { CONVERSATION_MEMBERS, conversationRoute, getConversationOf } from "$lib/conversations/api";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -11,14 +11,14 @@
 
 	const width = usePageWidth(() => "reading");
 
-	// Route: /record/<ontology>/<record_id>. The id may itself contain slashes in
-	// theory; ontology is the first segment, the rest is the id.
+	// Route: /record/<record_type>/<record_id>. The id may itself contain slashes in
+	// theory; record type is the first segment, the rest is the id.
 	const parsed = $derived.by(() => {
 		const m = tab.route.match(/^\/record\/([a-z0-9_]+)\/(.+)$/);
 		return { ontology: m?.[1] ?? "", recordId: m?.[2] ?? "" };
 	});
 
-	let record = $state<OntologyRecord | null>(null);
+	let record = $state<TypedRecord | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 
@@ -48,7 +48,7 @@
 
 	const title = $derived(recordTitle(row, record?.display_name ?? "Record"));
 
-	// The lead timestamp (from the ontology's declared timestamp column).
+	// The lead timestamp (from the record type's declared timestamp column).
 	const timestamp = $derived.by(() => {
 		const v = record ? row[record.timestamp_column] : undefined;
 		return typeof v === "string" || typeof v === "number" ? formatRecordDate(v) : null;
@@ -57,7 +57,7 @@
 	const fields = $derived(record ? recordFields(record, title) : []);
 
 	// A message, an email or an AI chat turn names the conversation it is part
-	// of. The records API takes a table name in place of an ontology name, so
+	// of. The records API takes a table name in place of a record type name, so
 	// either may be in the route.
 	let partOf = $state<{ id: string; label: string } | null>(null);
 	$effect(() => {

@@ -278,7 +278,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         description: "Exchanges: stretches of back and forth inside a message conversation, in order",
         category: "communication",
         key_columns: &["session_id", "started_at", "heading"],
-        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_ontology = 'message_session'"),
+        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_record_type = 'message_session'"),
         note: None,
     });
 
@@ -600,7 +600,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // WIKI TABLES - References
     // ============================================================================
     m.insert("wiki_refs", TableMetadata {
-        description: "Junction table linking entities (people, places, orgs, objects) to ontology records. Use for 'everything about entity X' queries.",
+        description: "Junction table linking entities (people, places, orgs, objects) to records. Use for 'everything about entity X' queries.",
         category: "wiki_reference",
         key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,

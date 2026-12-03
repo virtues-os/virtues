@@ -1,6 +1,6 @@
 //! Transcription resolution cron action.
 //!
-//! **Device-agnostic ontology→ontology resolver.** Drains `data_audio_recording`
+//! **Device-agnostic record type→record type resolver.** Drains `data_audio_recording`
 //! rows that don't yet have a corresponding `data_communication_transcription`
 //! row, calls Gemini via virtues-api, and writes the transcript. Runs regardless
 //! of which device produced the recording (iOS today, Mac/web/imports later).

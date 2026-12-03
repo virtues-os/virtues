@@ -178,7 +178,7 @@ async fn move_skill_folder_in(db: &sqlx::PgPool, root: &std::path::Path) -> crat
 ///
 /// Under pressure we therefore degrade instead of dying: skip the archive, say so
 /// loudly, and let the transform run. Those batches lose replayability — genuinely
-/// bad, and precisely what the retention sweeper exists to prevent — but the ontology
+/// bad, and precisely what the retention sweeper exists to prevent — but the record type
 /// data still lands, which is far less bad than collecting nothing at all.
 ///
 /// 2 GiB, not zero, because the floor has to be crossed *before* the disk is actually

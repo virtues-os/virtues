@@ -400,7 +400,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
 
         Commands::AnnotateEvents => {
             virtues.database.connect().await?;
-            println!("Annotating events (avg_hr, entities, source_ontologies)...");
+            println!("Annotating events (avg_hr, entities, source_record_types)...");
 
             let pool = virtues.database.pool();
             let dates: Vec<chrono::NaiveDate> = sqlx::query_scalar(
@@ -473,7 +473,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                 let o = crate::sessionize::summaries::run_pass(virtues.database.pool(), kind, since, limit, false).await?;
                 println!(
                     "{}: asked about {} conversations, {} titled, {} links to what they are about, {} tasks offered, {} changed while asked and left for later, {} failed.",
-                    kind.ontology(),
+                    kind.record_type(),
                     o.asked,
                     o.written,
                     o.linked,

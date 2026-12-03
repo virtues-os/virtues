@@ -823,7 +823,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	record: {
-		// /record/<ontology>/<id> — a single raw life-graph record. The ontology
+		// /record/<record_type>/<id> — a single raw life-graph record. The record type
 		// is a lowercase_underscore name; the id is everything after it.
 		match: (path) => /^\/record\/[a-z0-9_]+\/.+$/.test(path),
 		parse: (path) => {
@@ -1125,7 +1125,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'source', // Source list and detail views
 		'skills', // The Sites door
 		'skill', // A site's, a skill's or a server task's page
-		'record', // /record/<ontology>/<id> — single raw record
+		'record', // /record/<record_type>/<id> — single raw record
 		'query', // /chat/<chat>/tool/<call> — must precede 'chat'
 		'virtues', // Has /virtues/* pattern
 		'storage', // /storage — Drive surface (unified bytes view)

@@ -37,7 +37,7 @@ export type TabType =
 	| 'source' // Data sources: /source, /source/source_{id}
 	| 'skills' // The Sites door: /sites
 	| 'skill' // A site's, a skill's or a server task's page: /site/{name}, /skill/{name}, /server-task/{name}
-	| 'record' // Single raw record viewer: /record/{ontology}/{id}
+	| 'record' // Single raw record viewer: /record/{record_type}/{id}
 	| 'query' // The rows a chat answer's figure cites: /chat/{chat}/tool/{call}
 	// Storage namespaces
 	| 'storage' // Drive | Streams | App Media | Trash: /storage, /storage/{tab}, /storage/drive/{path}

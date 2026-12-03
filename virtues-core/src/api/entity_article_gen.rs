@@ -148,7 +148,7 @@ pub async fn write_entity_article_now(
 /// Named `entity_*` and taking `entity_*` because that is what it means: the
 /// three ENTITY-shaped subjects and no others. A subject is the wider word —
 /// a day and a year are subjects too — and this function has nothing to say
-/// about them. See `agents/build/ontology.md`.
+/// about them. See `agents/build/record_type.md`.
 async fn entity_title(pool: &PgPool, entity_type: &str, entity_id: &str) -> Result<String> {
     if !matches!(entity_type, "person" | "place" | "organization") {
         return Err(Error::InvalidInput(format!(

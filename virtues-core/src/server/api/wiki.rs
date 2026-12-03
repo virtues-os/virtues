@@ -208,7 +208,7 @@ pub fn routes() -> Router<AppState> {
             "/api/wiki/day/:day_id/auto-events",
             delete(wiki_delete_auto_events_handler),
         )
-        // Wiki - Day Sources (ontology data)
+        // Wiki - Day Sources (records)
         .route(
             "/api/wiki/day/:date/sources",
             get(wiki_get_day_sources_handler),
@@ -233,7 +233,7 @@ pub fn routes() -> Router<AppState> {
             "/api/wiki/day/:date/measures",
             get(wiki_get_day_measures_handler),
         )
-        // Wiki - Day Streams (dynamic ontology queries)
+        // Wiki - Day Streams (dynamic record type queries)
         .route(
             "/api/wiki/day/:date/streams",
             get(wiki_get_day_streams_handler),
@@ -1349,7 +1349,7 @@ pub async fn unnamed_places_handler(
     api_response(crate::api::home::get_unnamed_places(state.db.pool(), q.limit.unwrap_or(3)).await)
 }
 
-/// Get data sources (ontology records) for a day
+/// Get data sources (records) for a day
 pub async fn wiki_get_day_sources_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,
@@ -1428,7 +1428,7 @@ pub async fn wiki_get_similar_days_handler(
     }
 }
 
-/// Get all ontology data streams for a day (dynamic query across all ontologies)
+/// Get all data streams for a day (dynamic query across all record types)
 pub async fn wiki_get_day_streams_handler(
     State(state): State<AppState>,
     Path(date): Path<String>,

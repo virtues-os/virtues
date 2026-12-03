@@ -416,7 +416,7 @@ async fn event_people(pool: &PgPool, event_ids: &[String]) -> Result<HashMap<Str
 /// counts as spending. A row whose time is exactly midnight UTC carries only
 /// a date, which says nothing about where you were, so it is left out.
 async fn purchases_between(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<PurchaseIn>> {
-    let spend = virtues_registry::ontologies::lane_measures()
+    let spend = virtues_registry::record_types::lane_measures()
         .iter()
         .find(|m| m.id == "spend")
         .and_then(|m| m.filter)

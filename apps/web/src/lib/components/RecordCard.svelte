@@ -20,7 +20,7 @@
 	(DayGloss): a kicker line, the body, one row of actions.
 -->
 <script lang="ts" module>
-	import { getRecord, type OntologyRecord } from "$lib/api/client";
+	import { getRecord, type TypedRecord } from "$lib/api/client";
 	import type { QueryResult, WebSource } from "$lib/types/Citation";
 	import { CONVERSATION_MEMBERS, conversationRoute, getConversationOf } from "$lib/conversations/api";
 
@@ -29,7 +29,7 @@
 	/** One thing the card shows. */
 	export interface CardSource {
 		/**
-		 * `/record/<ontology>/<id>`, `table:id`, a query's
+		 * `/record/<record_type>/<id>`, `table:id`, a query's
 		 * `/chat/<chat>/tool/<call>`, or a web page's address. Null for a
 		 * citation with no record: on a day page, a question asked in chat
 		 * that day.
@@ -51,9 +51,9 @@
 		return matchMedia("(max-width: 40rem)").matches ? "sheet" : "popover";
 	}
 
-	/** Records fetched this session, by ontology (or table) and id. */
-	const records = new Map<string, OntologyRecord>();
-	const loading = new Map<string, Promise<OntologyRecord>>();
+	/** Records fetched this session, by record type (or table) and id. */
+	const records = new Map<string, TypedRecord>();
+	const loading = new Map<string, Promise<TypedRecord>>();
 
 	/** The conversation each member is part of, asked once per member. */
 	const conversations = new Map<string, Promise<{ id: string; label: string } | null>>();
@@ -67,7 +67,7 @@
 		return p;
 	}
 
-	function fetchRecord(ontology: string, id: string): Promise<OntologyRecord> {
+	function fetchRecord(ontology: string, id: string): Promise<TypedRecord> {
 		const key = `${ontology}/${id}`;
 		let p = loading.get(key);
 		if (!p) {
@@ -179,7 +179,7 @@
 		lastAnchor = a;
 	});
 
-	type Loaded = { source: CardSource; kind: RecordKind; record: OntologyRecord | null; failed: boolean };
+	type Loaded = { source: CardSource; kind: RecordKind; record: TypedRecord | null; failed: boolean };
 	let loaded = $state<Loaded[]>([]);
 
 	// The conversation of a message, an email or an AI chat turn, for its

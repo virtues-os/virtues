@@ -29,7 +29,8 @@ pub struct TemporalEvent {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    pub source_ontologies: Option<serde_json::Value>,
+    #[serde(rename = "source_record_types")]
+    pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
     pub is_user_added: Option<bool>,
@@ -78,7 +79,8 @@ pub struct CreateTemporalEventRequest {
     pub user_label: Option<String>,
     pub user_location: Option<String>,
     pub user_notes: Option<String>,
-    pub source_ontologies: Option<serde_json::Value>,
+    #[serde(rename = "source_record_types")]
+    pub source_record_types: Option<serde_json::Value>,
     pub is_unknown: Option<bool>,
     pub is_transit: Option<bool>,
     pub is_user_added: Option<bool>,
@@ -106,7 +108,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
         SELECT
             id, day_id, started_at, ended_at,
             auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, is_unknown, is_transit, is_user_added, is_user_edited,
+            source_record_types, is_unknown, is_transit, is_user_added, is_user_edited,
             novelty_z, local_novelty_z, avg_hr, autonomic_z, hr_z,
             topics, event_summary, agent_action,
             is_sleep, user_hidden,
@@ -274,7 +276,7 @@ pub async fn get_day_events(pool: &PgPool, day_id: String) -> Result<Vec<Tempora
                 user_label: row.try_get::<Option<String>, _>("user_label").ok().flatten(),
                 user_location: row.try_get::<Option<String>, _>("user_location").ok().flatten(),
                 user_notes: row.try_get::<Option<String>, _>("user_notes").ok().flatten(),
-                source_ontologies: row.try_get::<Option<serde_json::Value>, _>("source_ontologies").ok().flatten(),
+                source_record_types: row.try_get::<Option<serde_json::Value>, _>("source_record_types").ok().flatten(),
                 is_unknown: row.try_get::<Option<bool>, _>("is_unknown").ok().flatten(),
                 is_transit: row.try_get::<Option<bool>, _>("is_transit").ok().flatten(),
                 is_user_added: row.try_get::<Option<bool>, _>("is_user_added").ok().flatten(),
@@ -332,14 +334,14 @@ pub async fn create_temporal_event<'e>(
     let day_id_str = req.day_id.to_string();
     let start_time_str = req.start_time.to_rfc3339();
     let end_time_str = req.end_time.to_rfc3339();
-    // `source_ontologies` is NOT NULL with a `'[]'` default, and the segmentation
+    // `source_record_types` is NOT NULL with a `'[]'` default, and the segmentation
     // path deliberately passes None — it is stamped afterwards by `annotate`. But
     // naming the column in the INSERT and binding None sends SQL NULL, which
     // OVERRIDES the default and violates the constraint, so EVERY event insert on
     // that path failed and no day could be segmented. Default None to an empty
     // array, which is what the column would have used had we omitted it.
-    let source_ontologies_str = Some(
-        req.source_ontologies
+    let source_record_types_str = Some(
+        req.source_record_types
             .as_ref()
             .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
             .unwrap_or_else(|| "[]".to_string()),
@@ -365,7 +367,7 @@ pub async fn create_temporal_event<'e>(
         INSERT INTO wiki_events (
             id, day_id, started_at, ended_at,
             auto_label, auto_location, user_label, user_location, user_notes,
-            source_ontologies, kind, is_user_added, event_summary,
+            source_record_types, kind, is_user_added, event_summary,
             topics
         ) VALUES ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14::jsonb)
         ON CONFLICT (id) DO NOTHING
@@ -382,7 +384,7 @@ pub async fn create_temporal_event<'e>(
     .bind(&req.user_label)
     .bind(&req.user_location)
     .bind(&req.user_notes)
-    .bind(&source_ontologies_str)
+    .bind(&source_record_types_str)
     .bind(kind)
     .bind(req.is_user_added)
     .bind(&req.event_summary)
@@ -417,7 +419,7 @@ pub async fn create_temporal_event<'e>(
         user_label: req.user_label,
         user_location: req.user_location,
         user_notes: req.user_notes,
-        source_ontologies: req.source_ontologies,
+        source_record_types: req.source_record_types,
         is_unknown: req.is_unknown,
         is_transit: req.is_transit,
         is_user_added: req.is_user_added,

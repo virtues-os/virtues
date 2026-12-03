@@ -15,7 +15,7 @@
 /**
  * A single event in the day timeline.
  *
- * Timeline events are semi-structured: auto-generated from ontology data,
+ * Timeline events are semi-structured: auto-generated from records,
  * but users can edit labels, add notes, or create manual events.
  * User edits are preserved when new data triggers regeneration.
  */
@@ -25,10 +25,10 @@ export interface DayEvent {
 	endTime: Date;
 	durationMinutes: number;
 
-	// Auto-generated from ontology data
+	// Auto-generated from records
 	autoLabel: string; // "Work", "Transit", "Sleep", "Unknown"
 	autoLocation?: string; // From location_visit
-	sourceIds: string[]; // Which ontology rows generated this
+	sourceIds: string[]; // Which records generated this
 
 	// User overrides (preserved on regeneration)
 	userLabel?: string; // "Architecture review with team"

@@ -129,10 +129,10 @@ pub async fn get_article_prose(
 /// a `wiki_articles` row" encode the same fact twice and could drift, and the
 /// only thing preventing drift is that exactly one function writes both.
 ///
-/// `date` is left NULL on purpose even for day articles. The page ontology's
+/// `date` is left NULL on purpose even for day articles. The page record type's
 /// day source filters on `t.date`, so setting it would make a day's article
 /// appear inside that day as "you wrote a page today" — the exact provenance
-/// failure the ontology split exists to prevent, arriving through a different
+/// failure the record type split exists to prevent, arriving through a different
 /// door. The day linkage lives on `subject_id`.
 pub async fn create_article(
     pool: &PgPool,
@@ -226,17 +226,17 @@ pub async fn create_article_in(
 /// Delete a subject's article, index rows included.
 ///
 /// The `wiki_articles` row cascades from the page, but `search_embeddings` does
-/// not: it has no FK, is keyed `(ontology, record_id)`, and nothing in the
+/// not: it has no FK, is keyed `(record type, record_id)`, and nothing in the
 /// search layer ever reaps records that vanished. Without this a deleted
 /// person's prose stays searchable and citable forever. `annotations.rs` already
-/// does exactly this for its own ontology; this is the same duty for ours.
+/// does exactly this for its own record type; this is the same duty for ours.
 pub async fn delete_article(pool: &PgPool, subject_type: &str, subject_id: &str) -> Result<()> {
     let Some(article) = get_article(pool, subject_type, subject_id).await? else {
         return Ok(());
     };
 
     sqlx::query!(
-        "DELETE FROM search_embeddings WHERE ontology = 'wiki_article' AND record_id = $1",
+        "DELETE FROM search_embeddings WHERE record_type = 'wiki_article' AND record_id = $1",
         &article.page_id
     )
     .execute(pool)
@@ -1455,7 +1455,7 @@ mod tests {
             .unwrap();
 
         sqlx::query(
-            "INSERT INTO search_embeddings (id, ontology, record_id, model, \
+            "INSERT INTO search_embeddings (id, record_type, record_id, model, \
              chunk_index, content, doc_hash) \
              VALUES ('se_1', 'wiki_article', $1, 'test-model', 0, 'Prose.', 'h')",
         )

@@ -124,7 +124,7 @@ fn create_task_tool() -> ToolConfig {
                             "also_about": { "type": "array", "items": { "type": "string" } },
                             "recur_every": { "type": "integer" },
                             "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
-                            "source": { "type": "string", "description": "The record it was asked for in, /record/<ontology>/<id>, when a run started on that record" }
+                            "source": { "type": "string", "description": "The record it was asked for in, /record/<record_type>/<id>, when a run started on that record" }
                         }
                     }
                 },
@@ -185,7 +185,7 @@ fn add_note_tool() -> ToolConfig {
             "required": ["body"],
             "properties": {
                 "body": { "type": "string" },
-                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" },
+                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" },
                 "thread": { "type": "string", "description": "/project/<id>, when they named a project" }
             }
         }),
@@ -211,7 +211,7 @@ fn answer_in_chat_tool() -> ToolConfig {
             "required": ["question"],
             "properties": {
                 "question": { "type": "string" },
-                "source": { "type": "string", "description": "The record it was asked in, /record/<ontology>/<id>, from the rows you were given" }
+                "source": { "type": "string", "description": "The record it was asked in, /record/<record_type>/<id>, from the rows you were given" }
             }
         }),
         tool_type: ToolType::Builtin,
@@ -237,7 +237,7 @@ fn suggest_task_tool() -> ToolConfig {
             "properties": {
                 "title": { "type": "string" },
                 "due": { "type": "string", "description": "Only if said: 2026-10-23, owner's time" },
-                "source": { "type": "string", "description": "The record it was said in, /record/<ontology>/<id>, from the rows you were given" }
+                "source": { "type": "string", "description": "The record it was said in, /record/<record_type>/<id>, from the rows you were given" }
             }
         }),
         tool_type: ToolType::Builtin,
@@ -262,7 +262,7 @@ fn tell_skill_tool() -> ToolConfig {
             "properties": {
                 "skill": { "type": "string", "description": "One of the listed skills. Leave out to list them" },
                 "request": { "type": "string", "description": "What they asked for, in their words, without your name" },
-                "source": { "type": "string", "description": "The record it was heard in, /record/<ontology>/<id>" }
+                "source": { "type": "string", "description": "The record it was heard in, /record/<record_type>/<id>" }
             }
         }),
         tool_type: ToolType::Builtin,

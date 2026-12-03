@@ -138,7 +138,7 @@ export function getConversationOf(memberId: string): Promise<{ id: string; label
 	return apiGet(`/conversations/of/${encodeURIComponent(memberId)}`);
 }
 
-/** The record ontologies whose rows belong to a conversation. */
+/** The record types whose rows belong to a conversation. */
 export const CONVERSATION_MEMBERS = new Set([
 	'communication_message',
 	'communication_email',

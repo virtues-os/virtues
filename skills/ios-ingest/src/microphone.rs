@@ -10,7 +10,7 @@
 //! 3. Return success in well under 1s per chunk
 //!
 //! Why the split: this stream's payload *is* the audio, and audio is by far the
-//! box's largest data class (763 MB against 65 MB for every ontology table put
+//! box's largest data class (763 MB against 65 MB for every record type table put
 //! together). Archiving the raw payload verbatim would store all of it a second
 //! time, at 1.33× for the base64 — so the blob goes to the lake once and the
 //! archived record references it. That keeps the archived object replayable

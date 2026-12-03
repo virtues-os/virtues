@@ -1,11 +1,11 @@
 <script lang="ts" module>
-	import type { OntologyRecord } from "$lib/api/client";
+	import type { TypedRecord } from "$lib/api/client";
 	import { contentWords, markRanges, messageBody, nearTurns, sharedRanges } from "$lib/wiki/recordWords";
 
 	/** `web` is a page a web search returned, which has no row: its title and the search's text stand in. */
 	export type RecordKind = "message" | "recording" | "purchase" | "event" | "email" | "bookmark" | "page" | "web" | "other";
 
-	/** The kind of record an ontology or table name holds. A table name drops its `data_`. */
+	/** The kind of record a record type or table name holds. A table name drops its `data_`. */
 	export function recordKind(name: string): RecordKind {
 		switch (name.replace(/^data_/, "")) {
 			case "communication_message":
@@ -29,7 +29,7 @@
 		}
 	}
 
-	/** What the card's kicker calls each kind. Any other kind goes by its ontology's display name. */
+	/** What the card's kicker calls each kind. Any other kind goes by its record type's display name. */
 	export const KIND_LABEL: Record<RecordKind, string | null> = {
 		message: "Message",
 		recording: "Recording",
@@ -106,7 +106,7 @@
 	} = $props<{
 		kind: RecordKind;
 		/** The row, once it has loaded. Until then the passage stands in. */
-		record: OntologyRecord | null;
+		record: TypedRecord | null;
 		/** The sentence that cites the record, as markdown or text. */
 		sentence?: string;
 		/** The passage a search matched, from the turn's tool output. */

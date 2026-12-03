@@ -2,7 +2,7 @@
 //!
 //! Drains `app_drive_files.extraction_status = 'pending'`: native-text extract
 //! (pdfium / docx / text / html — no OCR), paragraph-aware chunking, upsert
-//! into `extracted_document_chunks`. The `uploaded_document` ontology then
+//! into `extracted_document_chunks`. The `uploaded_document` record type then
 //! embeds new chunks via the embedding_index cron.
 //!
 //! All real work lives in [`virtues::extraction::run_extraction_job`]; this

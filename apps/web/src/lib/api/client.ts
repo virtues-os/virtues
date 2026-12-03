@@ -1060,7 +1060,7 @@ export interface SourceCatalogItem {
 	 *  them. Null when the code is entirely the box's. */
 	repo?: string | null;
 	repo_ref?: string | null;
-	/** Ontologies this source can produce, by display name — what connecting it
+	/** Record types this source can produce, by display name — what connecting it
 	 *  would actually give you. */
 	provides?: string[];
 	/** The life-domains those fall in (`health`, `financial`, …). */
@@ -1837,7 +1837,7 @@ export function getDriveFile(fileId: string): Promise<DriveFile> {
 }
 
 /** One raw life-graph record (the data viewer / citation target). */
-export interface OntologyRecord {
+export interface TypedRecord {
 	ontology: string;
 	record_id: string;
 	display_name: string;
@@ -1847,9 +1847,9 @@ export interface OntologyRecord {
 	row: Record<string, unknown>;
 }
 
-/** Fetch a single raw record by ontology + id — backs the data viewer. */
-export function getRecord(ontology: string, recordId: string): Promise<OntologyRecord> {
-	return apiGet<OntologyRecord>(
+/** Fetch a single raw record by record type + id — backs the data viewer. */
+export function getRecord(ontology: string, recordId: string): Promise<TypedRecord> {
+	return apiGet<TypedRecord>(
 		`/records/${encodeURIComponent(ontology)}/${encodeURIComponent(recordId)}`
 	);
 }

@@ -9,11 +9,11 @@ and objects, projects and tasks. The sections on time began as the
 vocabulary of the timeline drawing ("The Lifeline"). Its reasoning is in that
 artifact, and this page lists only the decisions.
 
-In code, `ontology` means something narrower and older than this page's name:
-one record type in the registry (`crates/virtues-registry/src/ontologies.rs`,
-`OntologyDescriptor`, the stored column `search_embeddings.ontology`). Its
+In code, one kind of record is a record type, declared in the registry
+(`crates/virtues-registry/src/record_types.rs`, `RecordType`). The registry's
 grouping of record types into domains, such as health or communication, is a
-taxonomy. The code's word is not renamed yet, because the column is stored.
+taxonomy. The code said `ontology` for a record type until 2026-12-02 (migration
+0155), and wire names that apps and stored chats read still do.
 
 ## The primitives in one screen
 

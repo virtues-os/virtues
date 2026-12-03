@@ -1,4 +1,4 @@
-//! Chat import: one-time ingest of past AI chats into the AI-chat ontology,
+//! Chat import: one-time ingest of past AI chats into the AI-chat record type,
 //! from a Claude or ChatGPT export, or from the chats Hermes Agent or
 //! OpenClaw keep on the person's computer.
 //!

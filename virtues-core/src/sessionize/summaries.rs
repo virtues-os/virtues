@@ -190,7 +190,7 @@ async fn stamp_failure(pool: &PgPool, kind: Kind, id: &str) -> Result<()> {
             .await?;
     // absent-ok: a re-cut removed the conversation, so there is nothing to mark.
     let Some(conversation_id) = conversation_id else { return Ok(()) };
-    super::carry::lock(&mut tx, kind.ontology(), &conversation_id).await?;
+    super::carry::lock(&mut tx, kind.record_type(), &conversation_id).await?;
     sqlx::query(&format!("UPDATE {} SET summary_tried_at = now() WHERE id = $1", kind.table()))
         .bind(id)
         .execute(&mut *tx)
@@ -496,7 +496,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     let mut tx = pool.begin().await?;
     // Under the re-cut's lock, a re-cut cannot read the row before this write
     // and write the old row back after it.
-    super::carry::lock(&mut tx, kind.ontology(), &session.conversation_id).await?;
+    super::carry::lock(&mut tx, kind.record_type(), &session.conversation_id).await?;
     // `updated_at` is left alone: it is when the cut last wrote the row, and
     // the pass resumes from it. `summarized_at` says when this was written,
     // and a later turn makes the conversation due again. A re-cut since the
@@ -525,10 +525,10 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
         }
         sqlx::query(
             "UPDATE data_session_exchange SET heading = $3 \
-             WHERE id = $1 AND session_ontology = $2 AND session_id = $4 AND heading IS NULL",
+             WHERE id = $1 AND session_record_type = $2 AND session_id = $4 AND heading IS NULL",
         )
         .bind(&exchange.id)
-        .bind(kind.ontology())
+        .bind(kind.record_type())
         .bind(heading)
         .bind(&session.id)
         .execute(&mut *tx)
@@ -540,10 +540,10 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     let to = previous.as_ref().filter(|_| answer.continues.is_some()).map(|p| p.id.as_str());
     sqlx::query(
         "DELETE FROM wiki_session_links \
-         WHERE from_ontology = $1 AND from_id = $2 AND kind = 'continues' AND made_by = 'model' \
+         WHERE from_record_type = $1 AND from_id = $2 AND kind = 'continues' AND made_by = 'model' \
            AND ($3::text IS NULL OR to_id <> $3)",
     )
-    .bind(kind.ontology())
+    .bind(kind.record_type())
     .bind(&session.id)
     .bind(to)
     .execute(&mut *tx)
@@ -551,14 +551,14 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     if let (Some(to), Some(reason)) = (to, answer.continues.as_deref()) {
         sqlx::query(
             "INSERT INTO wiki_session_links \
-               (id, from_ontology, from_id, to_ontology, to_id, kind, reason, made_by) \
+               (id, from_record_type, from_id, to_record_type, to_id, kind, reason, made_by) \
              VALUES ($1, $2, $3, $2, $4, 'continues', $5, 'model') \
-             ON CONFLICT (from_ontology, from_id, to_ontology, to_id, kind) DO UPDATE \
+             ON CONFLICT (from_record_type, from_id, to_record_type, to_id, kind) DO UPDATE \
                SET reason = EXCLUDED.reason, updated_at = now() \
                WHERE wiki_session_links.made_by = 'model' OR wiki_session_links.reason IS NULL",
         )
         .bind(crate::ids::generate_id("slink", &[&session.id, to]))
-        .bind(kind.ontology())
+        .bind(kind.record_type())
         .bind(&session.id)
         .bind(to)
         .bind(reason)
@@ -628,7 +628,7 @@ async fn ask_who(pool: &PgPool, kind: Kind, session_id: &str, ended_at: DateTime
             return 0;
         }
     }
-    let source = format!("/record/{}/{session_id}", kind.ontology());
+    let source = format!("/record/{}/{session_id}", kind.record_type());
     let mut asked = 0;
     for u in unsure {
         let with: Option<String> = match sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1")
@@ -678,7 +678,7 @@ async fn offer_tasks(pool: &PgPool, kind: Kind, session_id: &str, ended_at: Date
     if kind == Kind::AiChat {
         return 0;
     }
-    let source = format!("/record/{}/{session_id}", kind.ontology());
+    let source = format!("/record/{}/{session_id}", kind.record_type());
     let mut offered = 0;
     for t in tasks {
         match crate::tools::heard::offer_task(pool, &t.title, t.due, &source, Some(ended_at), None).await {
@@ -697,9 +697,9 @@ async fn load_exchanges(pool: &PgPool, kind: Kind, session_id: &str) -> Result<V
     let mut out = Vec::new();
     for r in sqlx::query(
         "SELECT id, started_at, ended_at FROM data_session_exchange \
-         WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+         WHERE session_record_type = $1 AND session_id = $2 ORDER BY ordinal",
     )
-    .bind(kind.ontology())
+    .bind(kind.record_type())
     .bind(session_id)
     .fetch_all(pool)
     .await?
@@ -1277,7 +1277,7 @@ mod db_tests {
             .unwrap();
         if let Some(to) = link_to {
             sqlx::query(
-                "INSERT INTO wiki_session_links (id, from_ontology, from_id, to_ontology, to_id, kind, reason, made_by) \
+                "INSERT INTO wiki_session_links (id, from_record_type, from_id, to_record_type, to_id, kind, reason, made_by) \
                  VALUES ('l1', 'message_session', $1, 'message_session', $2, 'continues', 'Invented reason.', 'model')",
             )
             .bind(id)

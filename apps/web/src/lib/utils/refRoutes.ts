@@ -168,10 +168,10 @@ const RECORD_ROUTE = /^\/record\/([a-z0-9_]+)\/([^?#]+)$/;
 const TABLE_REF = /^([a-z][a-z0-9]*_[a-z0-9_]+):(?!\/\/)(.+)$/;
 
 /**
- * A record's ontology and id, from either way the app writes one: a route
- * (`/record/<ontology>/<id>`, what chat answers and pages link to) or
+ * A record's record type and id, from either way the app writes one: a route
+ * (`/record/<record_type>/<id>`, what chat answers and pages link to) or
  * `table:id` (what a day article cites). The records API takes a table name
- * in place of an ontology name, so either goes to `getRecord` as is. Null
+ * in place of a record type name, so either goes to `getRecord` as is. Null
  * for anything else.
  */
 export function parseRecordRef(ref: string): { ontology: string; id: string } | null {

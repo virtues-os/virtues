@@ -3,7 +3,7 @@ name = "virtues-registry"
 version = "0.1.0"
 edition = "2021"
 authors = ["Virtues Team <team@virtues.com>"]
-description = "Shared registry of models, agents, tools, sources, streams, and ontologies"
+description = "Shared registry of models, agents, tools, sources, streams, and record types"
 license = "MIT"
 repository = "https://github.com/virtues-os/virtues"
 

@@ -257,7 +257,7 @@ async fn flush(db: &PgPool, records: &[TxRow]) -> Result<usize> {
 /// A tombstone, not a DELETE. "The bank took this back" is itself a fact worth keeping:
 /// deleting the row would leave a hole where a transaction used to be, and no way to
 /// tell that hole apart from one we never saw. `deleted_at_source` already exists on
-/// every ontology table for exactly this.
+/// every record type table for exactly this.
 ///
 /// Plaid sends only `{"transaction_id": "..."}` here, so the join is on that.
 pub async fn tombstone_removed(db: &PgPool, removed: &[Value]) -> Result<usize> {
