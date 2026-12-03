@@ -239,6 +239,6 @@ Settled on 2026-12-02, in the owner's answers:
 ## Not drawn
 
 Dark, the phone, a project with hundreds of records, the full rail opened
-from the narrow strip, an insight's own page, archiving a project, and the
-first sync's two choices and size line, which the Smart folder board and
-the dialog do not show yet.
+from the narrow strip, an insight's own page, and archiving a project.
+The first sync's two choices and size line are drawn on the Smart folder
+board and in the dialog.
