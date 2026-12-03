@@ -221,12 +221,13 @@ impl ChatMode {
     /// Whether the turn may honor the person's pin, or must ride the slot
     /// default.
     ///
-    /// The interview may not. Its prompt promises "a no-retention agreement"
-    /// in as many words, and the Virtues-curated slot map is what keeps that
-    /// true: a pinned grok (`zdr: none`) or a BYO endpoint would silently void
-    /// it. Same doctrine as the drafter in `narrative_draft.rs` — a pin
-    /// governs the chats a person watches, not a room built on a retention
-    /// promise.
+    /// The interview may not. On Virtues' AI service its prompt promises a
+    /// zero-retention agreement in as many words, and the Virtues-curated slot
+    /// map is what keeps that true: a pinned grok (`zdr: none`) would silently
+    /// void it. A BYO endpoint or a ChatGPT plan changes the promise itself,
+    /// which `agent::prompt::where_data_goes` says per route. The drafter in
+    /// `narrative_draft.rs` follows the same rule: a pin governs the chats a
+    /// person watches, not a room built on a retention promise.
     pub fn honors_pin(&self) -> bool {
         !matches!(self, Self::Interview)
     }

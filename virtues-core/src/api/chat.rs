@@ -970,10 +970,11 @@ async fn build_system_prompt(
                 tracing::warn!(error = %e, "interview reply count unavailable; prompt says 0");
                 0
             });
+        let route = prompt_route(pool, mode).await;
         // Whole-prompt stable: it changes only when the reply count does.
         return SystemPrompt::whole(
             "interview",
-            crate::agent::prompt::build_interview_prompt(&assistant_name, &user_name, their_replies),
+            crate::agent::prompt::build_interview_prompt(&assistant_name, &user_name, their_replies, route),
         );
     }
 
@@ -1243,6 +1244,18 @@ fn preview_text(message: &serde_json::Value) -> String {
     out.trim().to_string()
 }
 
+/// Where this turn's model calls go, for the prompt's privacy line. A failed
+/// read is logged and the prompt names every route instead of guessing one.
+async fn prompt_route(pool: &PgPool, mode: &ChatMode) -> Option<crate::api::ai_calls::Route> {
+    match crate::api::chatgpt_plan::route_for_checked(pool, Some(mode.slot())).await {
+        Ok(route) => Some(route),
+        Err(e) => {
+            tracing::warn!(error = %e, "AI route unavailable; the prompt names every route");
+            None
+        }
+    }
+}
+
 /// The registry: every prompt section as a named block, rendered in list
 /// order by `prompt_blocks::assemble`. This is the current order verbatim —
 /// the formula's reorder (rules last, quantized clock, cache breakpoint) is
@@ -1290,12 +1303,14 @@ async fn build_system_prompt_blocks(
                         String::new()
                     }
                 };
+                let route = prompt_route(pool, mode).await;
                 let head = build_personalized_prompt(
                     assistant_name,
                     user_name,
                     style_notes.as_deref(),
                     mode,
                     &narrative_identity,
+                    route,
                 );
                 Some(format!("{head}{units}"))
             }),
