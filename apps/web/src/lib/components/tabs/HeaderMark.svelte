@@ -21,7 +21,7 @@
 	 * The window header places it and gives it its width. The app's opening
 	 * scales the dots (`.header-mark .mark-dot`, routes/(app)/+layout.svelte).
 	 */
-	import { sidebarState } from '$lib/stores/sidebarState.svelte';
+	import { sidebarState, SIDEBAR_INSET } from '$lib/stores/sidebarState.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { onMount } from 'svelte';
 	import PanelGlyph from './PanelGlyph.svelte';
@@ -52,9 +52,18 @@
 	const name = $derived(assistantName.name);
 	onMount(() => void assistantName.load());
 
+	/** How far a sidebar row stands in from the glass's edge (UnifiedSidebar). */
+	const GLASS_INSET = 4;
+
 	let menuOpen = $state(false);
 	$effect(() => {
 		if (!contextMenu.visible) menuOpen = false;
+	});
+	// The sidebar's list steps back while the menu is up, as it does behind
+	// the New menu (HomePanel).
+	$effect(() => {
+		sidebarState.headMenuOpen = menuOpen;
+		return () => (sidebarState.headMenuOpen = false);
 	});
 
 	async function openMenu(el: HTMLElement) {
@@ -64,9 +73,13 @@
 		}
 		const items = await serverMenuItems();
 		const r = el.getBoundingClientRect();
-		contextMenu.show({ x: r.left, y: r.bottom }, items, {
-			anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
+		// As wide as the sidebar's rows and standing where they stand, like
+		// the New menu, wherever in the row the ∴ is.
+		const left = SIDEBAR_INSET + GLASS_INSET;
+		contextMenu.show({ x: left, y: r.bottom }, items, {
+			anchor: { x: left, y: r.top, width: sidebarState.width - 2 * GLASS_INSET, height: r.height },
 			placement: 'bottom-start',
+			fitAnchor: true,
 		});
 		menuOpen = true;
 	}

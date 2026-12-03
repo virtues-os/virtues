@@ -40,9 +40,11 @@ Sidebar
   opens the search palette the app has today. This replaced the Search row
   decided earlier the same day.
 - The top row is the ∴ and your assistant's name, with no chevron, and
-  opens a menu: Settings, Sources, Devices, Help, then the server's version
-  (first chosen from canvas option "A with B inside it", then changed by
-  the owner on 2026-12-03). Settings has no row in the sidebar, open or
+  opens a menu: your server's name and version first, then Settings,
+  Sources, Devices and Help (canvas option "A with B inside it"; the row's
+  name changed to the assistant's on 2026-12-03). The menu is as wide as
+  the sidebar's rows and the list steps back behind it, like the New menu
+  (owner, 2026-12-03). Settings has no row in the sidebar, open or
   closed: the owner removed the rail's Settings glyph on 2026-12-03 ("it
   just lives in the menu dropdown"). The closed rail's top is the sidebar
   glyph, which only shows the sidebar.

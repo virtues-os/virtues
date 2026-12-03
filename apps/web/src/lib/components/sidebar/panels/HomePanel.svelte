@@ -1028,6 +1028,7 @@
 <div
 	class="panel-doors"
 	class:making={createOpen}
+	class:behind-menu={sidebarState.headMenuOpen}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -1923,7 +1924,8 @@
 	/* While the New menu is open the rest of the sidebar steps back, so the
 	   four kinds are the only sharp thing in the column. The fade does the
 	   work; the blur is slight, since this is a menu and not the search
-	   palette. */
+	   palette. The top row's menu (HeaderMark) steps the whole list back
+	   the same way, New included. */
 	.panel-doors .door-slot,
 	.projects-zone,
 	.recent-zone {
@@ -1934,8 +1936,9 @@
 
 	/* Recents is hidden in the rail, so the fade leaves it alone there. */
 	.panel-doors.making .door-slot:not(.create-slot),
-	.panel-doors.making ~ .projects-zone,
-	:global(.sidebar-column:not(.railed)) .panel-doors.making ~ .recent-zone {
+	.panel-doors.behind-menu .door-slot,
+	.panel-doors:is(.making, .behind-menu) ~ .projects-zone,
+	:global(.sidebar-column:not(.railed)) .panel-doors:is(.making, .behind-menu) ~ .recent-zone {
 		opacity: 0.42;
 		filter: blur(1px);
 		transition-duration: var(--motion-enter);
@@ -1947,8 +1950,8 @@
 		.recent-zone {
 			transition: none;
 		}
-		.panel-doors.making .door-slot:not(.create-slot),
-		.panel-doors.making ~ :is(.projects-zone, .recent-zone) {
+		.panel-doors:is(.making, .behind-menu) .door-slot,
+		.panel-doors:is(.making, .behind-menu) ~ :is(.projects-zone, .recent-zone) {
 			filter: none;
 		}
 	}

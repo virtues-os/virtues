@@ -563,8 +563,11 @@ From left to right:
   the ∴ on the column of the rows' icons, your assistant's name (the one
   set in Settings, Virtues by default) in the sans where their labels
   start, with no chevron. That row
-  opens the server menu (`serverMenu.ts`): Settings, Sources, Devices, Help,
-  then the server's version, which opens Updates. At the row's end stand two
+  opens the server menu (`serverMenu.ts`): your server's name ("Nick's
+  server") with its version under it, which opens Updates, then Settings,
+  Sources, Devices and Help. The menu is as wide as the sidebar's rows, and
+  the list steps back behind it (42% and a 1px blur), as it does behind the
+  New menu. At the row's end stand two
   icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
   is the sidebar glyph, and it only shows the sidebar (⌘B). The rail ends
   under its last project and has no Settings row: Settings is in the top
