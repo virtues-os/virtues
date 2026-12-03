@@ -2,7 +2,9 @@
 
 **Status:** designed on 2026-12-02. Step 1 of the build order, part of the
 server model, is built (221cdf73c). Step 2, the project page, is built on
-2026-12-03 (ac035e11f) except the Smart folder panel. Step 4, the Inbox, is
+2026-12-03 (ac035e11f), with Smart folder's setup panel added the same
+day; the panel has not run against a server whose search is ready. Step 4,
+the Inbox, is
 built on 2026-12-03 except "Checked off by Virtues". Step 3, the New
 project dialog, is built on 2026-12-03 except Smart folder's first sync.
 The design is the Claude
@@ -202,12 +204,19 @@ Delete this page when the work ships.
   - Search is the app's shared search field. "Answers from" is one check
     in More, "Answer only from this project", and no longer a slider
     (owner, 2026-12-03).
+- **Smart folder's setup panel is built** (`ProjectSmartFolder.svelte`,
+  from API 19). Turning the switch on for a project with only a name
+  opens it under the properties. It shows the description your server
+  judges against, the records it would add with why, the ones it is not
+  sure of, a field to type a correction, how far back to look with
+  roughly how many records that adds, then Cancel and Start adding. A
+  project whose goal turned Smart folder on gets one line offering the
+  look back, and the page says so while a look back runs. On a server
+  below API 19 the switch still needs a goal.
 - **Not built yet:**
-  - The Smart folder panel. Your server does not yet draft a description
-    or run the first sync, so the Smart folder switch still needs a goal.
-    An empty description keeps "What is this project for?" and does not say
-    your server will write it.
+  - The same setup in the New project dialog.
   - "Checked off by Virtues" with Undo: no task records who closed it.
+  - A line saying what a look back added once it finishes.
 - **The New project dialog is built** (`NewProjectDialog.svelte`), in two
   panes on a 960px modal. The left has the glyph and name, a line offering
   to link a subject that has the name (Link to it, Not now), then Goal,
@@ -269,8 +278,7 @@ Delete this page when the work ships.
    below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on
-   2026-12-03 except the Smart folder panel, which waits on step 1's
-   description draft and first sync.
+   2026-12-03.
 3. **The New project dialog,** which reuses the page's fields and the
    rail's two sections. Built on 2026-12-03 except Smart folder's setup.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and

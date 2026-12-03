@@ -62,6 +62,9 @@
 		onNewPage,
 		onUpload,
 		onPick,
+		onSetUpSmartFolder,
+		settingUp = false,
+		onCancelSetUp,
 	}: {
 		project: ProjectDetail;
 		/** The people, places, organizations and things its items link. */
@@ -80,6 +83,12 @@
 		onUpload: () => void;
 		/** Opens the picker for something you already have, or a link. */
 		onPick: (e: MouseEvent) => void;
+		/** Opens Smart folder's setup, for a project that turns it on with only a name. */
+		onSetUpSmartFolder?: () => void;
+		/** The setup is open, so the switch shows on: you turned it on, and the setup is finishing it. */
+		settingUp?: boolean;
+		/** Turning the switch off while the setup is open closes the setup. */
+		onCancelSetUp?: () => void;
 	} = $props();
 
 	/**
@@ -201,10 +210,13 @@
 	});
 
 	// ── the properties ───────────────────────────────────────────────────
-	// Smart folder turns off at any time. Turning it on is offered for a
-	// project with a goal: for one with only a name, your server is meant to
-	// show its drafted description and a sample first, which is not built.
-	const canSmartFolder = $derived(!!project.is_adding_automatic || !!project.goal);
+	// Smart folder turns off at any time. A project with a goal turns it on
+	// with the plain switch. One with only a name is set up by example first
+	// (`ProjectSmartFolder`, from API 19); an older server cannot do that, so
+	// there the switch needs a goal.
+	const SETUP_MIN_API = 19;
+	const needsSetup = $derived(boxApi >= SETUP_MIN_API && !project.is_adding_automatic && !project.goal && project.look_back == null);
+	const canSmartFolder = $derived(!!project.is_adding_automatic || !!project.goal || boxApi >= SETUP_MIN_API);
 
 	// The end date: a date you set, shown as written. The picker starts on
 	// the date's day, or today, and offers the four spans that day sits in.
@@ -293,10 +305,14 @@
 				<span>Smart folder</span>
 				<Switch
 					small
-					checked={!!project.is_adding_automatic}
+					checked={!!project.is_adding_automatic || settingUp}
 					label="Smart folder"
 					disabled={!canSmartFolder}
-					onchange={(next) => save({ is_adding_automatic: next })}
+					onchange={(next) => {
+						if (next && needsSetup && onSetUpSmartFolder) onSetUpSmartFolder();
+						else if (!next && settingUp && !project.is_adding_automatic) onCancelSetUp?.();
+						else void save({ is_adding_automatic: next });
+					}}
 				/>
 			</label>
 		{/if}
@@ -754,10 +770,12 @@
 		text-overflow: ellipsis;
 		cursor: text;
 	}
+	/* The date drops under the goal when both do not fit on one line, so the goal keeps its words together. */
 	.goal-cell {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-start;
-		gap: 12px;
+		gap: 0 12px;
 	}
 	/* The goal is as wide as its words, so the end date follows them. Where
 	   the browser cannot size a field by its text, the goal fills the row

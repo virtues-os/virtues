@@ -47,7 +47,9 @@
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
-	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph } from '$lib/api/client';
+	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph, startSmartFolder } from '$lib/api/client';
+	import { boxApiVersion } from '$lib/boxApi';
+	import ProjectSmartFolder from '$lib/components/projects/ProjectSmartFolder.svelte';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
@@ -118,6 +120,42 @@
 	const archived = $derived(!!detail?.archived_at);
 	/** The Virtues Tracking rail is for a project with a goal. */
 	const hasRail = $derived(!!detail?.goal);
+
+	// ── Smart folder's setup ─────────────────────────────────────────────
+	// Setting it up by example came with API 19.
+	let boxApi = $state(0);
+	$effect(() => {
+		void boxApiVersion().then((v) => (boxApi = v ?? 0));
+	});
+	/** The setup panel is open. It closes when you move to another project. */
+	let setup = $state(false);
+	$effect(() => {
+		void projectId;
+		setup = false;
+	});
+	const canSetUp = $derived(boxApi >= 19 && !embedded && !archived);
+	/** A goal turned Smart folder on and nobody has said how far back to look, so the page offers it once. */
+	const offersLookBack = $derived(canSetUp && !!detail?.is_adding_automatic && detail.look_back == null);
+	/** A look back is running: its records arrive as your server finds them. */
+	const lookingBack = $derived(!!detail?.is_adding_automatic && !!detail.look_back && detail.look_back !== 'today' && !detail.looked_back_at);
+	$effect(() => {
+		if (!lookingBack || !projectId) return;
+		const id = projectId;
+		// A look back takes about five seconds on a real server, so the page asks often while one runs.
+		const timer = setInterval(() => void projectStore.get(id, { force: true }).catch(() => {}), 2000);
+		return () => clearInterval(timer);
+	});
+	/** "Not now" to the offer: nothing from before today, said once, so the offer does not come back. */
+	async function declineLookBack() {
+		if (!detail) return;
+		try {
+			await startSmartFolder(detail.id, { back: 'today' });
+			await projectStore.get(detail.id, { force: true });
+		} catch (e) {
+			console.error('[ProjectPage] declining the look back failed:', e);
+			toast.error("Your server couldn't save that", { description: 'Nothing changed. Try again' });
+		}
+	}
 
 	// Notes about the project. The task list loads and refreshes its own tasks.
 	onMount(() => {
@@ -351,7 +389,23 @@
 			onNewPage={() => newPage()}
 			onUpload={() => fileInput?.click()}
 			onPick={(e) => openPicker(e)}
+			onSetUpSmartFolder={canSetUp ? () => (setup = true) : undefined}
+			settingUp={setup && canSetUp}
+			onCancelSetUp={() => (setup = false)}
 		/>
+		{#if setup && canSetUp}
+			<ProjectSmartFolder project={detail} already={!!detail.is_adding_automatic} onOpen={openUrl} onClose={() => (setup = false)} />
+		{:else if offersLookBack}
+			<p class="sf-line">
+				Smart folder adds what fits as it arrives. It can also look back for what you already have.
+				<span class="sf-acts">
+					<TextAction inline onclick={() => (setup = true)}>Look back</TextAction>
+					<TextAction inline quiet onclick={() => void declineLookBack()}>Not now</TextAction>
+				</span>
+			</p>
+		{:else if lookingBack}
+			<p class="sf-line"><Icon icon="mynaui:spinner" width="14" class="spin" />Smart folder is looking back. Records show up here as it finds them.</p>
+		{/if}
 		{#if hasRail}
 			<div class="rail-fold" class:always={embedded}><ProjectTracking project={detail} {notes} {pastNotes} folded /></div>
 		{/if}
@@ -463,14 +517,35 @@
 	/* The rail beside the list, and its folded row for a narrow column.
 	   The frame is the container: it stacks its columns at 900px, and there
 	   the rail folds instead of going under the list. */
+	/* One line under the properties about Smart folder: its offer to look
+	   back, or that a look back is running. */
+	.sf-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 12px;
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	/* The two answers stay together when the line wraps. */
+	.sf-acts {
+		display: inline-flex;
+		gap: 12px;
+		white-space: nowrap;
+	}
 	.rail-fold {
 		display: none;
 	}
 	.rail-fold.always {
 		display: block;
 	}
+	/* The frame's gutter is 64px; the rail's rule sits 48px from the list,
+	   with 32px inside it, so the rule reads as the rail's own edge. */
 	.rail-side {
 		min-width: 0;
+		margin-left: -16px;
 	}
 	@container (max-width: 900px) {
 		.rail-fold {
