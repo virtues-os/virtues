@@ -87,7 +87,8 @@ describe('StepWelcome', () => {
 		expect(target.querySelector('.opts')?.hasAttribute('inert')).toBe(true);
 		expect(target.querySelector('.go')?.hasAttribute('inert')).toBe(true);
 
-		vi.advanceTimersByTime(3500);
+		// Just past the opening's end (StepWelcome's `T`, 3.55s).
+		vi.advanceTimersByTime(3600);
 		flushSync();
 		expect(target.querySelector('.sheet-area')?.hasAttribute('inert')).toBe(false);
 		expect(target.querySelector('.opts')?.hasAttribute('inert')).toBe(false);
