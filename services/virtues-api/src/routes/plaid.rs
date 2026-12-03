@@ -377,6 +377,8 @@ mod route_tests {
                 ai_gateway_url: String::new(),
                 google_api_key: None,
                 unsplash_access_key: None,
+                intranet_url: String::new(),
+                feedback_token: None,
                 plaid_client_id: Some("cid".into()),
                 plaid_secret: Some("sec".into()),
                 truto_api_token: None,

@@ -64,7 +64,7 @@ pub async fn run() -> Result<(), crate::Error> {
 /// Record a crash on this machine, then send the beacon if diagnostics are
 /// on. `version` is the release that died.
 async fn report(service_result: &str, exit_code: &str, exit_status: &str, version: &str) {
-    let tail = tail_journal(50);
+    let tail = error_log_excerpt(50);
 
     // The local record. Unconditional, and before the beacon: a box always
     // knows it crashed, whether or not it is allowed to tell anyone.
@@ -94,7 +94,7 @@ async fn report(service_result: &str, exit_code: &str, exit_status: &str, versio
         "service_result": service_result,
         "exit_code": exit_code,
         "exit_status": exit_status,
-        // Filtered, not raw — see `tail_journal`. Named for what it is so the
+        // Filtered, not raw — see `error_log_excerpt`. Named for what it is so the
         // receiving end does not read absence as silence.
         "journal_tail_filtered": tail,
         "ts": chrono::Utc::now().to_rfc3339(),
@@ -210,7 +210,7 @@ pub fn note_clean_exit() {
 /// reading it fails — we never block on log capture. On a Mac the log is the
 /// server's file (`service::recent_log`), written in the same JSON, since
 /// stderr is not a terminal there either.
-fn tail_journal(lines: usize) -> String {
+pub fn error_log_excerpt(lines: usize) -> String {
     // Read well past what we intend to send: the filter is the point, and
     // after it a 50-line read might yield two lines.
     let scan = lines * 8;

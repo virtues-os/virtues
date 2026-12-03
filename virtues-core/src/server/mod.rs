@@ -750,6 +750,7 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .merge(api::wiki::routes())
         .merge(api::chat::routes())
         .merge(api::drive::routes())
+        .merge(api::feedback::routes())
         .merge(api::pages::routes())
         .merge(api::tasks::routes())
         .merge(api::suggestions::routes())

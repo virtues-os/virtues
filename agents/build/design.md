@@ -588,7 +588,8 @@ From left to right:
   New menu. At the row's end stand two
   icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
   is the sidebar glyph, and it only shows the sidebar (⌘B). The rail ends
-  under its last project and has no Settings row: Settings is in the top
+  under the Feedback icon, which stands below its last project, and has no
+  Settings row: Settings is in the top
   row's menu and on ⌘,. In the Mac app,
   where the window's buttons take the start of the row, the open row is the
   ∴ alone as a square before those icons, and the closed glyph stands
@@ -639,6 +640,11 @@ The sidebar is one list (`HomePanel`):
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
+
+Under the list, at the sidebar's bottom, stands **Feedback**
+(`SidebarFooter`): a row with the word Beta at its end, which opens the
+Feedback dialog. In the rail it is one icon under the last project, inside
+the rail's glass. It is not a door: it cannot be hidden or reordered.
 
 **The sidebar is quieter than the pane.** No borders, no fills of its own, no
 badges, no rules. Type and spacing make the structure. Nothing in the sidebar

@@ -33,6 +33,7 @@ pub mod vendor;
 pub mod health;
 pub mod internal;
 pub mod maps;
+pub mod feedback;
 pub mod oauth;
 pub mod places;
 pub mod plaid;

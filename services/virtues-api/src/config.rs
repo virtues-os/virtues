@@ -103,6 +103,11 @@ pub struct Config {
     /// Unsplash API key (for cover image search)
     pub unsplash_access_key: Option<String>,
 
+    /// Where notes from the app's Feedback dialog are forwarded (routes/feedback.rs).
+    pub intranet_url: String,
+    /// The intranet's FEEDBACK_TOKEN. Unset, `/v1/feedback` answers 503.
+    pub feedback_token: Option<String>,
+
     // =========================================================================
     // Plaid (bank data). The MASTER Plaid app credentials live ONLY here so the
     // home box never holds them — the box sends per-user `access_token`s and the
@@ -173,6 +178,8 @@ impl Config {
             // External service API keys
             google_api_key: std::env::var("GOOGLE_API_KEY").ok(),
             unsplash_access_key: std::env::var("UNSPLASH_ACCESS_KEY").ok(),
+            intranet_url: std::env::var("INTRANET_URL").unwrap_or_else(|_| "https://intranet.virtues.com".to_owned()),
+            feedback_token: std::env::var("FEEDBACK_TOKEN").ok().filter(|t| !t.is_empty()),
 
             // Plaid master credentials + environment-selected base URL.
             plaid_client_id: std::env::var("PLAID_CLIENT_ID").ok(),

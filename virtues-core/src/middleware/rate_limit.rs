@@ -49,6 +49,11 @@ const EVENT_WINDOW: Duration = Duration::from_secs(60);
 /// report a dozen) and far below a volume that could crowd the journal.
 const EVENT_MAX: usize = 120;
 
+/// Feedback notes: per device, per hour. A person writes one or two; ten is
+/// far above that and keeps a stuck client from flooding the team.
+const FEEDBACK_WINDOW: Duration = Duration::from_secs(3600);
+const FEEDBACK_MAX: usize = 10;
+
 pub struct SlidingWindowLimiter(Mutex<HashMap<String, Vec<Instant>>>, Duration, usize);
 
 impl SlidingWindowLimiter {
@@ -113,6 +118,13 @@ static EVENT_LIMITER: OnceLock<SlidingWindowLimiter> = OnceLock::new();
 /// The client-report limiter, keyed by device id. See the module header.
 pub fn event_limiter() -> &'static SlidingWindowLimiter {
     EVENT_LIMITER.get_or_init(|| SlidingWindowLimiter::new(EVENT_WINDOW, EVENT_MAX))
+}
+
+static FEEDBACK_LIMITER: OnceLock<SlidingWindowLimiter> = OnceLock::new();
+
+/// The feedback limiter, keyed by device id (`server/api/feedback.rs`).
+pub fn feedback_limiter() -> &'static SlidingWindowLimiter {
+    FEEDBACK_LIMITER.get_or_init(|| SlidingWindowLimiter::new(FEEDBACK_WINDOW, FEEDBACK_MAX))
 }
 
 #[cfg(test)]

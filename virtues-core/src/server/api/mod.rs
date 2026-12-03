@@ -18,6 +18,7 @@ pub mod conversations;
 pub mod console;
 pub mod deletions;
 pub mod drive;
+pub mod feedback;
 pub mod imports;
 pub mod library;
 pub mod mcp;
