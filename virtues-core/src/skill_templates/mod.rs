@@ -364,7 +364,7 @@ pub fn shipped_root() -> std::path::PathBuf {
         return std::path::PathBuf::from(dir);
     }
     let installed = std::path::PathBuf::from(WELL_KNOWN_SKILLS_DIR);
-    if !cfg!(test) && installed.is_dir() {
+    if crate::paths::uses_installed(&installed) {
         return installed;
     }
     crate::paths::dev_checkout(ACTIONS_DIR_FROM_CORE).unwrap_or(installed)

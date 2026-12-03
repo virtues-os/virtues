@@ -834,9 +834,12 @@ fn stream_archive_inner(
 /// directory of their own. On Linux it is the shared `/tmp`, so the name
 /// carries the uid, and [`Stage::create_in`] refuses a folder there that
 /// another user made.
+///
+/// A test build skips the data dir even when one exists
+/// (`paths::uses_installed`), and so takes the temporary directory.
 pub(crate) fn staging_root() -> PathBuf {
     let data_dir = crate::paths::data_dir();
-    if data_dir.is_dir() {
+    if crate::paths::uses_installed(&data_dir) {
         return data_dir.join("staging");
     }
     #[cfg(target_os = "linux")]

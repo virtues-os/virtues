@@ -90,6 +90,10 @@ const MAX_IMAGES: usize = 8;
 /// enough to leave the ML sidecars their share of the box.
 const MEMORY_MAX: &str = "1G";
 
+/// What a Python command gets on a server with no Python
+/// (`code_env::base_python`).
+const NO_PYTHON: &str = "This server has no Python yet, so python3 cannot run here. Commands without Python still run.";
+
 /// Run a `shell` command.
 ///
 /// Appliance (Linux): isolated in a transient `systemd-run` unit. Dev/CI (any
@@ -113,13 +117,7 @@ pub async fn run_shell(request: ShellRequest, ws: &Workspace) -> ShellResponse {
     }
 
     if code_env::base_python().is_none() && request.command.contains("python") {
-        return ShellResponse {
-            error: Some(
-                "This server has no Python yet, so python3 cannot run here. Commands without Python still run."
-                    .to_string(),
-            ),
-            ..ShellResponse::failed(packages_ready, 0)
-        };
+        return ShellResponse { error: Some(NO_PYTHON.to_string()), ..ShellResponse::failed(packages_ready, 0) };
     }
 
     let out_before = snapshot_out(ws);
@@ -480,6 +478,20 @@ mod tests {
         super::run_shell(request, &ws).await
     }
 
+    /// Whether `r`, the result of a Python command, is the refusal of a
+    /// server with no Python. A Linux build always answers false, so there
+    /// the test goes on to check the run, and a refusal fails it. A Mac that
+    /// runs a server has Python only when its release ships one. The tests
+    /// also run on such a Mac, and there they check the refusal.
+    fn refused_for_no_python(r: &ShellResponse) -> bool {
+        if cfg!(target_os = "linux") || code_env::base_python().is_some() {
+            return false;
+        }
+        assert!(!r.success, "{r:?}");
+        assert_eq!(r.error.as_deref(), Some(NO_PYTHON));
+        true
+    }
+
     /// The boundary itself is pinned in `sandbox`; this pins what a shell
     /// run adds to it.
     #[test]
@@ -529,6 +541,9 @@ mod tests {
         assert!(r.success, "{r:?}");
         assert_eq!(r.stdout, "Result: 4\n");
         let r = run_shell(request("python3 - <<'EOF'\nx = 2 + 2\nprint(f'Result: {x}')\nEOF", 10)).await;
+        if refused_for_no_python(&r) {
+            return;
+        }
         assert!(r.success, "{r:?}");
         assert_eq!(r.stdout, "Result: 4\n");
         assert_eq!(r.exit_code, Some(0));
@@ -537,10 +552,12 @@ mod tests {
     #[tokio::test]
     async fn an_exception_is_the_error_and_the_traceback_is_kept() {
         let r = run_shell(request("python3 -c '1/0'", 10)).await;
-        assert!(!r.success);
-        assert_eq!(r.error.as_deref(), Some("The command failed: ZeroDivisionError: division by zero"));
-        assert!(r.stderr.contains("Traceback"));
-        assert!(!r.timed_out);
+        if !refused_for_no_python(&r) {
+            assert!(!r.success);
+            assert_eq!(r.error.as_deref(), Some("The command failed: ZeroDivisionError: division by zero"));
+            assert!(r.stderr.contains("Traceback"));
+            assert!(!r.timed_out);
+        }
         let r = run_shell(request("exit 3", 10)).await;
         assert_eq!(r.error.as_deref(), Some("The command exited with status 3"));
     }

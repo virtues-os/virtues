@@ -100,14 +100,21 @@ pub fn socket_dir() -> std::path::PathBuf {
 /// these logins on the socket; the `db-logins` repair adds that line.
 pub fn socket_url(login: Login) -> Option<String> {
     let secret = secret()?;
-    let url = url::Url::parse(&std::env::var("DATABASE_URL").ok()?).ok()?;
+    socket_url_on(&std::env::var("DATABASE_URL").ok()?, &secret, &socket_dir(), login)
+}
+
+/// [`socket_url`] with its inputs passed in: the server's own URL, which
+/// names the database, the secret the password is derived from, and the
+/// folder the socket is in.
+pub(crate) fn socket_url_on(server_url: &str, secret: &str, socket_dir: &std::path::Path, login: Login) -> Option<String> {
+    let url = url::Url::parse(server_url).ok()?;
     let database = url.path().trim_start_matches('/');
     let database = if database.is_empty() { "virtues" } else { database };
     Some(format!(
         "postgres://{}:{}@localhost/{database}?host={}",
         login.role(),
-        password(&secret, login),
-        socket_dir().display()
+        password(secret, login),
+        socket_dir.display()
     ))
 }
 
@@ -354,6 +361,29 @@ async fn begin_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sandboxed run's URL logs in as the role, with the role's derived
+    /// password, to the server's database through the socket folder. Every
+    /// input is invented, so a failure prints nothing of this machine's.
+    #[test]
+    fn a_socket_url_is_the_roles_login_on_the_socket_folder() {
+        let socket = std::path::Path::new("/run/postgresql");
+        let server = "postgres://virtues:server-password@db.example.com:5433/virtues_check";
+        let url = socket_url_on(server, "box-secret", socket, Login::Writer);
+        // The password is the one derived from the secret, which is neither
+        // the secret nor the password in the server's own URL.
+        let derived = password("box-secret", Login::Writer);
+        assert_eq!(
+            url.as_deref(),
+            Some(format!("postgres://virtues_skill_writer:{derived}@localhost/virtues_check?host=/run/postgresql").as_str())
+        );
+
+        // A URL that names no database means the default one.
+        let url = socket_url_on("postgres://localhost", "box-secret", socket, Login::Reader).unwrap();
+        assert!(url.starts_with("postgres://virtues_view_reader:"));
+        assert!(url.ends_with("@localhost/virtues?host=/run/postgresql"));
+        assert!(socket_url_on("not a url", "box-secret", socket, Login::Reader).is_none());
+    }
 
     /// Each transaction is logged in as its role, not dropped into it, so
     /// there is no higher role for the SQL to return to.

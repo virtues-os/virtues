@@ -44,9 +44,17 @@ pub use virtues_helpers::paths::*;
 /// working directory.
 pub fn state_path(var: &str, name: &str) -> PathBuf {
     let root = data_dir();
-    let on_a_server = !cfg!(test) && root.is_dir();
+    let on_a_server = uses_installed(&root);
     let dev = dev_checkout(DEV_STATE_ROOT).map(|d| d.join(name));
     pick(std::env::var_os(var), &root, on_a_server, name, dev)
+}
+
+/// Whether this process uses `dir`, a folder an installed server has: the
+/// folder exists and this is not a test build. The tests also run on a Mac
+/// that runs a server, whose folders the test process cannot write and must
+/// not change, so a test build takes the path a machine with no server takes.
+pub fn uses_installed(dir: &Path) -> bool {
+    !cfg!(test) && dir.is_dir()
 }
 
 /// A dev checkout's state root, relative to virtues-core: `data/` at the

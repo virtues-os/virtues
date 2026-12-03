@@ -175,7 +175,7 @@ async fn stage_next(target: &Path) -> Result<(), String> {
                     bin.display()
                 ));
             }
-            embed_unit(&bin, target, 18183)
+            embed_unit(&bin, target, 18183, crate::install_manifest::service_user())
         }
     };
     std::fs::write(unit_path(NEXT), body).map_err(|e| format!("write {NEXT}.service: {e}"))?;
@@ -339,14 +339,15 @@ async fn wait_serving(base_url: &str, model: &Path) -> bool {
 }
 
 fn embed_unit_for(model: &Path) -> String {
-    embed_unit(&llama_server(), model, 18181)
+    embed_unit(&llama_server(), model, 18181, crate::install_manifest::service_user())
 }
 
 /// The embedding sidecar's unit, for a box that never had one (installed on
 /// its own server). Must match the installer's `EMBED_UNIT_TEMPLATE`
 /// (tools/virtues-installer/src/install.rs), which documents the flags. A box
 /// that has the unit keeps its own, and only the model and port change.
-fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
+/// `user` is the account the server runs as, which runs the sidecar too.
+fn embed_unit(llama_server: &Path, model: &Path, port: u16, user: &str) -> String {
     format!(
         "[Unit]\n\
          Description=Virtues embedding sidecar (llama-server, {stem})\n\
@@ -379,7 +380,6 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16) -> String {
         stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         bin = llama_server.display(),
         model = model.display(),
-        user = crate::install_manifest::service_user(),
     )
 }
 
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn a_fresh_unit_serves_the_model_on_the_port_asked_for() {
         let model = Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf");
-        let unit = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18183);
+        let unit = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18183, "virtues");
         assert_eq!(unit_model(&unit).as_deref(), Some(model));
         assert!(unit.contains("ExecStart=/usr/local/bin/llama-server --embedding --pooling mean -m "));
         assert!(unit.contains("--port 18183 "));
