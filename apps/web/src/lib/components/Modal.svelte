@@ -9,7 +9,7 @@
 		open?: boolean;
 		onClose: () => void;
 		title?: string;
-		width?: "sm" | "md" | "lg" | "xl";
+		width?: "sm" | "md" | "lg" | "xl" | "2xl";
 		/** The contents draw their own frame: no header, footer or padding. */
 		bare?: boolean;
 		/** The dialog's name for a screen reader, when there is no `title`. */
@@ -76,6 +76,7 @@
 		md: "max-w-md",
 		lg: "max-w-lg",
 		xl: "max-w-xl",
+		"2xl": "max-w-2xl",
 	}[width]);
 </script>
 
@@ -177,6 +178,8 @@
 	.max-w-md { max-width: 480px; }
 	.max-w-lg { max-width: 600px; }
 	.max-w-xl { max-width: 640px; }
+	/* Two panes side by side: New project. */
+	.max-w-2xl { max-width: 960px; }
 	.bare .modal-body { padding: 0; }
 
 	@keyframes modal-slide-in {

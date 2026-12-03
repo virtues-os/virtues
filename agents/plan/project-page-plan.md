@@ -3,7 +3,8 @@
 **Status:** designed on 2026-12-02. Step 1 of the build order, part of the
 server model, is built (221cdf73c). Step 2, the project page, is built on
 2026-12-03 (ac035e11f) except the Smart folder panel. Step 4, the Inbox, is
-built on 2026-12-03 except "Checked off by Virtues". The dialog is not.
+built on 2026-12-03 except "Checked off by Virtues". Step 3, the New
+project dialog, is built on 2026-12-03 except Smart folder's first sync.
 The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
@@ -207,9 +208,27 @@ Delete this page when the work ships.
     An empty description keeps "What is this project for?" and does not say
     your server will write it.
   - "Checked off by Virtues" with Undo: no task records who closed it.
-- `NewProjectDialog.svelte` asks for a glyph and color, a name and an
-  optional goal, has a chip for the linked subject, and offers a second
-  chip when the name matches a subject. It shares its frame with New task.
+- **The New project dialog is built** (`NewProjectDialog.svelte`), in two
+  panes on a 960px modal. The left has the glyph and name, a line offering
+  to link a subject that has the name (Link to it, Not now), then Goal,
+  Description and Links in boxes, with Cancel and Create project. The
+  right has Virtues Tracking and Smart folder, each with its switch and one
+  line. A goal turns both on, and either can be turned off before the
+  project is made. The owner had the Projects crumb, the ⌘Return hint and
+  the link chip removed (2026-12-03); ⌘Return still creates.
+- **The dialog, built differently from the board until the owner says
+  otherwise:**
+  - With tracking on, the right pane says your server counts the tasks you
+    finish and shows "Example of your chart" with made-up bars. It does not
+    read the goal back as a sentence, which waits on
+    [project-shaping-plan.md](project-shaping-plan.md).
+  - With Smart folder on, it says each conversation that fits is added as
+    it finishes and nothing from before today is. The two choices, the
+    size line and the first records are not drawn: the owner is rethinking
+    how Smart folder is set up.
+  - With no goal the Smart folder switch is off and cannot be turned on,
+    for the same reason as on the page.
+  - The description is yours to type. Your server does not draft it yet.
 - **The Inbox is built** (`InboxView.svelte`, `InboxList.svelte`,
   `ChangeDetail.svelte`, `lib/inbox/items.ts`). Its List has the filter
   (Waiting, Later, All tasks, Done) at its top, kept in the route
@@ -248,7 +267,7 @@ Delete this page when the work ships.
    2026-12-03 except the Smart folder panel, which waits on step 1's
    description draft and first sync.
 3. **The New project dialog,** which reuses the page's fields and the
-   rail's two sections.
+   rail's two sections. Built on 2026-12-03 except Smart folder's setup.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and
    question pages, then removing `TasksView`. Built on 2026-12-03 except
    the "Checked off by Virtues" mark.
