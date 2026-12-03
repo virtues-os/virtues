@@ -1612,7 +1612,8 @@
 		place-items: center;
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius-sm);
+		/* A circle, like the fold chevrons beside Projects and Recents. */
+		border-radius: 50%;
 		background: transparent;
 		color: var(--color-foreground-muted);
 		opacity: 0;
