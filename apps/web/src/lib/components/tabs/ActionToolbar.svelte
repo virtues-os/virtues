@@ -378,26 +378,32 @@
 		/* A rule under the bar, edge to edge across the pane, divides the
 		   bar from the page below it. */
 		border-bottom: 1px solid var(--color-border);
+		/* How strongly the bar's contents show. Every child takes it, the
+		   page's name included, so they fade as one. */
+		--bar-ink: 1;
+		transition: border-bottom-color var(--motion-layout) var(--ease-premium);
 	}
 
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
-	   the page's name drops to muted ink and the rest fades, the way a Mac
-	   window behind another greys its title. Pointing at it brings the ink
-	   back, since a click there still works. */
-	.action-toolbar > * {
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	   its rule clears, so the bar sinks into the page, and everything on it
+	   fades together, the way a Mac window behind another greys its title.
+	   Pointing at it brings the ink back, since a click there still works;
+	   the rule stays clear, so hovering does not look like focusing. */
+	.action-toolbar > :not(.page-name) {
+		opacity: var(--bar-ink);
+		transition: opacity var(--motion-layout) var(--ease-premium);
 	}
 
-	.action-toolbar.idle > * {
-		opacity: 0.55;
+	.action-toolbar.idle {
+		--bar-ink: 0.4;
+		border-bottom-color: transparent;
 	}
 
-	.action-toolbar.idle .name {
-		color: var(--color-foreground-muted);
+	.action-toolbar.idle:hover {
+		--bar-ink: 1;
 	}
 
 	.action-toolbar.idle:hover > * {
-		opacity: 1;
 		transition-duration: var(--motion-hover-in);
 	}
 
@@ -424,7 +430,7 @@
 	}
 
 	.page-name.shown {
-		opacity: 1;
+		opacity: var(--bar-ink);
 		pointer-events: auto;
 		transition-duration: var(--motion-hover-in);
 	}
