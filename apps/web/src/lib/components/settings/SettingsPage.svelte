@@ -5,7 +5,8 @@
 	 * sentence. Section pages (SettingsSection) and the pages a row opens
 	 * (Keys, Devices, What AI has cost…) all use this, so the room reads as
 	 * one place, at one width (`--page-settings`, this room's Reading).
-	 * `width` is `medium` for a page that holds a table. You can change a
+	 * `width` is `medium` for a page that holds a table and `full` for
+	 * Appearance, which draws a preview beside its settings. You can change a
 	 * page's width from the page bar (stores/pageWidth.svelte.ts).
 	 */
 	import type { Snippet } from 'svelte';
@@ -27,7 +28,7 @@
 		back?: { route: string; label: string };
 		/** For the tab label of the page the back link opens. */
 		assistantName?: string;
-		width?: 'reading' | 'medium';
+		width?: 'reading' | 'medium' | 'full';
 		/** A control beside the title, such as Add a key. */
 		actions?: Snippet;
 		children?: Snippet;

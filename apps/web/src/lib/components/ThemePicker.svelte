@@ -1,18 +1,13 @@
 <script lang="ts">
 	/**
-	 * Light, Dark, Match system or Follow the day (design.md, "Themes").
-	 * Each card is a small window in its theme's colors; Match system shows
-	 * Light on its left half and Dark on its right, and Follow the day shows
-	 * Light above Dark, like a horizon.
+	 * Light, Dark, Match system or Follow the day (design.md, "Themes"), as
+	 * one row of four swatches. Each is a flat fill in its theme's page
+	 * color: Match system is split corner to corner, and Follow the day
+	 * runs from Light at the top to Dark at the bottom. The two long names
+	 * are shortened under the swatch and kept whole in its tooltip and
+	 * accessible name.
 	 */
-	import {
-		getAvailableThemes,
-		getThemeDisplayName,
-		setTheme,
-		themePreviewColors,
-		type Theme,
-		type ThemeChoice
-	} from '$lib/utils/theme';
+	import { getAvailableThemes, getThemeDisplayName, setTheme, themePreviewColors, type ThemeChoice } from '$lib/utils/theme';
 
 	interface Props {
 		value: ThemeChoice;
@@ -22,6 +17,18 @@
 	let { value, onchange }: Props = $props();
 
 	const choices = getAvailableThemes();
+	const light = themePreviewColors.oxford.surface;
+	const dark = themePreviewColors.asgard.surface;
+
+	const FILL: Record<ThemeChoice, string> = {
+		oxford: light,
+		asgard: dark,
+		system: `linear-gradient(135deg, ${light} 50%, ${dark} 50%)`,
+		day: `linear-gradient(180deg, ${light}, ${dark})`,
+	};
+
+	/** The name under a swatch, where the full one does not fit. */
+	const SHORT: Partial<Record<ThemeChoice, string>> = { system: 'System', day: 'Daylight' };
 
 	async function select(choice: ThemeChoice) {
 		await setTheme(choice);
@@ -29,44 +36,21 @@
 	}
 </script>
 
-{#snippet preview(theme: Theme)}
-	{@const c = themePreviewColors[theme]}
-	<div class="window" style="background: {c.background}">
-		<div class="sheet" style="background: {c.surface}; border-color: {c.surfaceElevated}">
-			<div class="side" style="background: {c.surfaceElevated}">
-				<span class="dot" style="background: {c.primary}"></span>
-				<span class="dot faint" style="background: {c.foregroundMuted}"></span>
-			</div>
-			<div class="lines">
-				<span class="line" style="background: {c.foreground}; width: 75%"></span>
-				<span class="line faint" style="background: {c.foregroundMuted}"></span>
-				<span class="line" style="background: {c.primary}; width: 66%"></span>
-			</div>
-		</div>
-	</div>
-{/snippet}
-
 <div class="choices" role="radiogroup" aria-label="Theme">
 	{#each choices as choice (choice)}
+		{@const name = getThemeDisplayName(choice)}
 		<button
 			type="button"
 			class="choice"
 			role="radio"
 			aria-checked={value === choice}
+			aria-label={name}
+			data-tip={SHORT[choice] ? name : undefined}
 			class:selected={value === choice}
 			onclick={() => select(choice)}
 		>
-			<span class="frame">
-				{#if choice === 'system' || choice === 'day'}
-					<span class="split">
-						{@render preview('oxford')}
-						<span class={choice === 'day' ? 'lower' : 'right'}>{@render preview('asgard')}</span>
-					</span>
-				{:else}
-					{@render preview(choice)}
-				{/if}
-			</span>
-			<span class="name">{getThemeDisplayName(choice)}</span>
+			<span class="swatch" style:background={FILL[choice]}></span>
+			<span class="name">{SHORT[choice] ?? name}</span>
 		</button>
 	{/each}
 </div>
@@ -75,109 +59,48 @@
 	.choices {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: 16px;
-		max-width: 40rem;
+		gap: 12px;
 	}
 
 	.choice {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
 		gap: 8px;
+		min-width: 0;
 		padding: 0;
 		background: none;
 		border: none;
 		cursor: pointer;
-		color: var(--color-foreground);
+		text-align: left;
 	}
 
-	.frame {
+	.swatch {
 		display: block;
-		width: 100%;
-		border-radius: var(--radius-xl);
-		overflow: hidden;
+		height: 44px;
+		border-radius: var(--radius-lg);
 		/* The selection is the accent edge: the one color a pressable thing
-		   carries. Rest and hover are hairlines, drawn inside the frame. */
+		   carries. Rest and hover are hairlines, drawn inside the swatch. */
 		outline: 1px solid var(--color-border);
 		outline-offset: -1px;
 		transition: outline-color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.choice:hover .frame {
+	.choice:hover .swatch {
 		outline-color: var(--color-foreground-subtle);
 		transition-duration: var(--motion-hover-in);
 	}
 
-	.choice.selected .frame {
+	.choice.selected .swatch {
 		outline: 2px solid var(--color-primary);
 		outline-offset: -2px;
 	}
 
-	.window {
-		display: block;
-		aspect-ratio: 16 / 10;
-		padding: 8px;
-	}
-
-	.sheet {
-		display: flex;
-		height: 100%;
-		border: 1px solid;
-		border-radius: var(--radius-md);
-		overflow: hidden;
-	}
-
-	.side {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		width: 20%;
-		padding: 4px;
-	}
-
-	.dot {
-		display: block;
-		aspect-ratio: 1;
-		border-radius: var(--radius-sm);
-	}
-
-	.lines {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: 4px;
-		padding: 8px;
-	}
-
-	.line {
-		display: block;
-		height: 4px;
-		border-radius: var(--radius-full);
-	}
-
-	.faint {
-		opacity: 0.5;
-	}
-
-	.split {
-		position: relative;
-		display: block;
-	}
-
-	.right,
-	.lower {
-		position: absolute;
-		inset: 0;
-		clip-path: inset(0 0 0 50%);
-	}
-
-	.lower {
-		clip-path: inset(50% 0 0 0);
-	}
-
 	.name {
+		overflow: hidden;
 		font-size: var(--text-label);
 		color: var(--color-foreground-muted);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.choice.selected .name {
@@ -185,7 +108,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.frame {
+		.swatch {
 			transition: none;
 		}
 	}

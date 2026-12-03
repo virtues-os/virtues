@@ -326,8 +326,9 @@ swapped text reads as large as what it replaced. 'EB Garamond Text' answers
 every weight with its one cut.
 
 Text size (small, medium, large) is for reading text: pages, chat replies
-and wiki articles. Labels and menus keep their size. A sample under the
-three settings shows the choice on the Settings page.
+and wiki articles. Labels and menus keep their size. The preview on the
+Appearance page (`LabPreview`) shows the fonts and the size on a chat reply,
+a page and a day's article.
 
 #### The Avenir license is unresolved
 

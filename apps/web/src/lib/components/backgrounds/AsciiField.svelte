@@ -10,7 +10,7 @@
 	let { params, appearance }: { params: AsciiParams; appearance: Appearance } = $props();
 
 	const draw = $derived((ctx: CanvasRenderingContext2D, w: number, h: number, t: number, ink: string, dark: boolean) =>
-		drawAscii(ctx, w, h, params, t, ink, asciiOpacity(dark)),
+		drawAscii(ctx, w, h, params, t, ink, asciiOpacity(dark), dark),
 	);
 </script>
 

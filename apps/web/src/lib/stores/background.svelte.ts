@@ -35,6 +35,7 @@ import {
 	inkOver,
 	pool,
 	srcset,
+	widen,
 	widest,
 	type Address,
 	type Appearance,
@@ -189,7 +190,10 @@ class BackgroundStore {
 		if (s.kind === 'plain' || s.kind === 'site') return this.setting;
 		if (s.kind === 'default' || !isOffered(s.style)) return DEFAULT_STYLE;
 		const loading = this.styles === null && !this.stylesUnavailable;
-		return loading || pool(this.allStyles, s).length > 0 ? this.setting : DEFAULT_STYLE;
+		if (loading) return this.setting;
+		// A picture or a collection the style no longer has: the nearest
+		// part of the setting that still names pictures.
+		return widen(this.allStyles, s) ?? DEFAULT_STYLE;
 	});
 
 	/** Today's picture for the setting, or null when the setting has none. */

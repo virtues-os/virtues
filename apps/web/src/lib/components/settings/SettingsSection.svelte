@@ -10,9 +10,6 @@
 	 * scrolls to that setting's row once (`settings/focus`).
 	 */
 	import { onMount } from 'svelte';
-	import ThemePicker from '$lib/components/ThemePicker.svelte';
-	import AccentPicker from '$lib/components/AccentPicker.svelte';
-	import BackgroundPicker from '$lib/components/backgrounds/BackgroundPicker.svelte';
 	import AssistantNameSettings from '$lib/components/AssistantNameSettings.svelte';
 	import StyleNotesSettings from '$lib/components/StyleNotesSettings.svelte';
 	import RulesSettings from '$lib/components/RulesSettings.svelte';
@@ -20,18 +17,16 @@
 	import SuggestionsSettings from '$lib/components/SuggestionsSettings.svelte';
 	import InboxRulesSettings from '$lib/components/InboxRulesSettings.svelte';
 	import IntroductionSection from './IntroductionSection.svelte';
-	import SettingRow from './SettingRow.svelte';
 	import ModelRows from './ModelRows.svelte';
 	import SettingsPage from './SettingsPage.svelte';
 	import LoadError from './LoadError.svelte';
 	import LinkRow from './LinkRow.svelte';
 	import YouSettings from './YouSettings.svelte';
 	import BillingSettings from './BillingSettings.svelte';
-	import AppearanceSettings from './AppearanceSettings.svelte';
+	import AppearanceLab from './AppearanceLab.svelte';
 	import CapabilitiesSettings from './CapabilitiesSettings.svelte';
 	import DataSettings from './DataSettings.svelte';
 	import { getAssistantProfile, getByoKey } from '$lib/api/client';
-	import { getAccent, getThemeChoice, setTheme, type Accent, type ThemeChoice } from '$lib/utils/theme';
 	import { SECTIONS, findSetting, titleOf, type SectionId } from '$lib/settings';
 	import { openSettingsPage } from '$lib/settings/focus';
 	import { scrollToPendingSetting } from '$lib/settings/scroll';
@@ -83,24 +78,13 @@
 	const spoken = $derived(name.charAt(0).toUpperCase() + name.slice(1));
 	const title = (settingId: string) => titleOf(findSetting(settingId)?.title ?? settingId, spoken);
 
-	let theme = $state<ThemeChoice>(getThemeChoice());
-	let accent = $state<Accent>(getAccent());
-
-	// `setTheme` applies it and saves it in the assistant profile's
-	// `ui_preferences`, which is where the app reads it and where Changed
-	// lately records it.
-	function chooseTheme(next: ThemeChoice) {
-		theme = next;
-		void setTheme(next);
-	}
-
 	onMount(() => {
 		void loadAssistant();
 		return scrollToPendingSetting();
 	});
 </script>
 
-<SettingsPage title={titleOf(section.title, spoken)} lede={titleOf(section.lede, spoken)} assistantName={spoken}>
+<SettingsPage title={titleOf(section.title, spoken)} lede={titleOf(section.lede, spoken)} assistantName={spoken} width={id === 'appearance' ? 'full' : 'reading'}>
 	<div class="rows">
 		{#if id === 'you'}
 			<YouSettings assistantName={spoken} />
@@ -140,16 +124,7 @@
 				<button type="button" class="settings-link" onclick={() => openSettingsPage('/virtues/billing', spoken)}>Billing</button>.
 			</p>
 		{:else if id === 'appearance'}
-			<SettingRow id="theme" label={title('theme')} help="Light, dark, the same as your device, or light from sunrise to sunset. It follows you to every device." block>
-				<ThemePicker value={theme} onchange={chooseTheme} />
-			</SettingRow>
-			<SettingRow id="background" label={title('background')} help="The picture behind home. A style or a collection shows a different picture each day." block>
-				<BackgroundPicker />
-			</SettingRow>
-			<SettingRow id="accent" label={title('accent')} help="The color of links, selections and the main button on each page." block>
-				<AccentPicker value={accent} onchange={(next) => (accent = next)} />
-			</SettingRow>
-			<AppearanceSettings assistantName={spoken} />
+			<AppearanceLab assistantName={spoken} />
 		{:else if id === 'billing'}
 			<BillingSettings />
 			<p class="settings-aside">

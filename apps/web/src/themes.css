@@ -203,7 +203,9 @@
 	/* The picture behind the window. The mask is for the ones that stand
 	   along the bottom and fade up into the desk (Background.svelte). */
 	--window-scene-filter: none;
-	--window-scene-mask: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.14) 22%, rgb(0 0 0 / 0.5) 50%, rgb(0 0 0 / 0.86) 78%, #000 100%);
+	/* The fade is the top third of the strip and the rest is the picture
+	   in full, so most of a painting shows. */
+	--window-scene-mask: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.4) 10%, rgb(0 0 0 / 0.8) 22%, #000 34%);
 
 	/* Drag and drop (agents/build/design.md, "Drag and drop"). One look
 	   everywhere: a line where a dragged thing will land between others, a
@@ -520,6 +522,15 @@
 	/* White sheets on a near-white gray desk. The step is only about 4%,
 	   too little to draw an edge on its own, so a light hairline does. */
 	--desk: #F4F4F4;
+	/* The washes (lib/backgrounds/builtin.ts): a tint that rises from the
+	   bottom of the window. Pale in Light, deep in Dark, and never strong
+	   enough to color the words over it. They are set here and not in the
+	   `@theme` block, which emits only the variables it finds used by
+	   name; these are named at runtime (`--wash-<tint>`). */
+	--wash-dawn: #F2D7C3;
+	--wash-sage: #D3E0D0;
+	--wash-slate: #D0D9E6;
+	--wash-dusk: #DDD2E8;
 	--surface-overlay: #FFFFFF;
 	/* The page is the same white as the sidebar's card, so the two panes read
 	   as one paper on the gray ground; a card on it lifts by its border. */
@@ -712,6 +723,10 @@
 	--sidebar-ink-strong: var(--color-foreground);
 	--sidebar-rule: rgb(255 255 255 / 0.12);
 	--window-scene-filter: brightness(0.55) saturate(0.8);
+	--wash-dawn: #3B2A22;
+	--wash-sage: #1E2B23;
+	--wash-slate: #1B2433;
+	--wash-dusk: #2A2236;
 	/* The one floating shadow, deep enough to show on near-black. At
 	   Light's 15% a menu had no edge but its fill. */
 	--shadow-float: 0 4px 16px rgba(0, 0, 0, 0.5);

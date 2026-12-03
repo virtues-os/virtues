@@ -1,26 +1,22 @@
 /**
- * Drawing the dots style: one frame of the field at a moment, so the moving
- * background (components/backgrounds/DotsField.svelte) and the pickers'
- * thumbnails draw the same thing. Pure: the caller owns the canvas, the
- * clock and the color.
+ * Drawing the dots style: a scene from lib/backgrounds/scenes.ts as
+ * halftone, one frame at a moment, so the moving background
+ * (components/backgrounds/DotsField.svelte) and the pickers' thumbnails
+ * draw the same thing. Pure: the caller owns the canvas, the clock and the
+ * color.
  *
- * Dots sit on a grid and move around their place, never across the screen,
- * so a frame is cheap to draw and the field reads as one surface. The
- * field is even from top to bottom: the window's mask over the background
- * strip (`--window-scene-mask`) already fades it toward the top, and a
- * second fade here left most of the dots too faint to see.
+ * Dots sit on a staggered grid and never move. A dot's size is how dark
+ * the scene is at its place, so the picture is carried by size alone, and
+ * what moves is the scene under the grid. Far layers are drawn fainter
+ * than near ones.
  */
 import type { DotsParams } from './resolve';
+import { SCENES, SCENE_STILL_AT, clamp, groundShade, skylines } from './scenes';
 
-/** How many opacity steps a frame is drawn in: one path per step. */
-const STEPS = 6;
-
-/** A stable number in [0, 1) for a grid cell, so each dot keeps its own phase. */
-function cellPhase(i: number, j: number): number {
-	let h = Math.imul(i, 374761393) + Math.imul(j, 668265263);
-	h = Math.imul(h ^ (h >>> 13), 1274126177);
-	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
+/** Rows are this share of the gap apart, which packs the dots as a honeycomb. */
+const ROW = 0.866;
+/** A dot smaller than this, in CSS pixels, is left out. */
+const SMALLEST = 0.35;
 
 /**
  * Draw one frame into a `width` × `height` area (CSS pixels; the caller has
@@ -35,66 +31,74 @@ export function drawDots(
 	t: number,
 	ink: string,
 	opacity: number,
+	dark: boolean,
 ): void {
+	const scene = SCENES[p.scene];
 	ctx.clearRect(0, 0, width, height);
-	const cols = Math.ceil(width / p.gap) + 2;
-	const rows = Math.ceil(height / p.gap) + 2;
-	const turn = (2 * Math.PI * t) / p.period;
-	const paths = Array.from({ length: STEPS }, () => new Path2D());
+	const rowHeight = p.gap * ROW;
+	const rows = Math.ceil(height / rowHeight) + 1;
+	// Columns at half the gap, so odd rows can sit between even ones.
+	const half = p.gap / 2;
+	const count = Math.ceil(width / half) + 3;
+	const time = t * p.speed;
+	const s = { dark, aspect: width / height };
+	const us = Array.from({ length: count }, (_, i) => (i * half - p.gap) / height);
+	const lines = skylines(scene, us, time);
+	const paths = scene.layers.map(() => new Path2D());
+	const skyPath = new Path2D();
+	const largest = p.gap * 0.5;
 
-	for (let j = 0; j < rows; j++) {
-		for (let i = 0; i < cols; i++) {
-			const ph = cellPhase(i, j);
-			const x0 = (i - 1) * p.gap;
-			const y0 = (j - 1) * p.gap;
-			let x = x0;
-			let y = y0;
-			let r = p.radius;
-			let a = 1;
-			if (p.motion === 'drift') {
-				x += p.reach * Math.sin(turn + ph * 6.283 + y0 * 0.011);
-				y += p.reach * Math.cos(turn * 0.7 + ph * 6.283 + x0 * 0.007);
-			} else if (p.motion === 'swell') {
-				// A slow wave crosses the field: dots grow and brighten as it passes.
-				const s = 0.5 + 0.5 * Math.sin(turn - x0 * 0.006 - y0 * 0.004);
-				r *= 0.55 + 0.75 * s;
-				a = 0.35 + 0.65 * s;
-				x += p.reach * Math.sin(turn + ph * 6.283);
-			} else {
-				// Each column falls at its own pace and wraps, swaying a little.
-				const span = height + 2 * p.gap;
-				const fall = (t / p.period) * span * (0.6 + 0.4 * ph);
-				y = ((((y0 + fall) % span) + span) % span) - p.gap;
-				x += p.reach * Math.sin(turn * 0.5 + ph * 6.283);
+	for (let r = 0; r < rows; r++) {
+		const y = height - r * rowHeight - rowHeight * 0.3;
+		const hb = (height - y) / height;
+		for (let i = r % 2; i < count; i += 2) {
+			const u = us[i];
+			const x = i * half - p.gap;
+			let tone = 0;
+			let path = skyPath;
+			let found = false;
+			for (let k = scene.layers.length - 1; k >= 0 && !found; k--) {
+				const top = lines[k].H[i];
+				if (top <= hb) continue;
+				found = true;
+				const layer = scene.layers[k];
+				const info = { h: top, slope: lines[k].S[i], c: i >> 1, r };
+				tone = (layer.shade ? layer.shade(u, hb, time, s, info) : groundShade(layer, u, hb, info)).tone;
+				path = paths[k];
 			}
-			const step = Math.min(STEPS - 1, Math.floor(a * STEPS));
-			if (step <= 0) continue;
-			paths[step].moveTo(x + r, y);
-			paths[step].arc(x, y, r, 0, 2 * Math.PI);
+			if (!found) tone = scene.sky(u, hb, time, s)?.tone ?? 0;
+			const radius = largest * Math.sqrt(clamp(tone));
+			if (radius < SMALLEST) continue;
+			path.moveTo(x + radius, y);
+			path.arc(x, y, radius, 0, 2 * Math.PI);
 		}
 	}
 
 	ctx.fillStyle = ink;
-	for (let step = 1; step < STEPS; step++) {
-		ctx.globalAlpha = (opacity * (step + 0.5)) / STEPS;
-		ctx.fill(paths[step]);
-	}
+	ctx.globalAlpha = opacity * 0.55;
+	ctx.fill(skyPath);
+	scene.layers.forEach((layer, k) => {
+		ctx.globalAlpha = opacity * (0.45 + 0.55 * layer.tone);
+		ctx.fill(paths[k]);
+	});
 	ctx.globalAlpha = 1;
 }
 
 /** How dark the darkest dot gets in each appearance. */
 export function dotsOpacity(dark: boolean): number {
-	return dark ? 0.55 : 0.48;
+	return dark ? 0.75 : 0.62;
 }
+
+/** The moment a still frame shows. */
+export const DOTS_STILL_AT = SCENE_STILL_AT;
 
 const previews = new Map<string, string>();
 
 /**
  * A still of a dots picture as a `data:` URL, for a picker card: drawn on
- * the desk color, in the current theme. Cached per picture
- * and theme.
+ * the desk color, in the current theme. Cached per picture and theme.
  */
-export function dotsPreview(id: string, p: DotsParams, dark: boolean, width = 320, height = 180): string {
+export function dotsPreview(id: string, p: DotsParams, dark: boolean, width = 320, height = 160): string {
 	const key = `${id}:${dark ? 'dark' : 'light'}`;
 	const cached = previews.get(key);
 	if (cached) return cached;
@@ -107,9 +111,8 @@ export function dotsPreview(id: string, p: DotsParams, dark: boolean, width = 32
 	const styles = getComputedStyle(document.documentElement);
 	const desk = styles.getPropertyValue('--desk').trim() || (dark ? '#141416' : '#f4f4f4');
 	const ink = styles.getPropertyValue('--color-foreground').trim() || (dark ? '#ededef' : '#1a2030');
-	// A card is small, so its dots are larger and darker than the field's to read at all.
-	const card = { ...p, gap: p.gap * 0.8, radius: p.radius * 1.5, reach: p.reach * 0.75 };
-	drawDots(ctx, width, height, card, p.period * 0.3, ink, Math.min(0.95, dotsOpacity(dark) * 2.4));
+	// A card is small, so its grid is finer and darker than the field's to read at all.
+	drawDots(ctx, width, height, { ...p, gap: 5 }, DOTS_STILL_AT / p.speed, ink, Math.min(0.95, dotsOpacity(dark) * 1.4), dark);
 	ctx.globalCompositeOperation = 'destination-over';
 	ctx.fillStyle = desk;
 	ctx.fillRect(0, 0, width, height);

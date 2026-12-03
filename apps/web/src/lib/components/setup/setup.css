@@ -73,7 +73,7 @@
 /* The background picked on You, behind the sheet as the app's window shows
    it: a strip style stands along the bottom, a picture fills the window. */
 .setup-window-scene {
-	--strip-height: 34%;
+	--strip-height: 44%;
 	--strip-mask: var(--window-scene-mask);
 	position: absolute;
 	inset: 0;

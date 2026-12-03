@@ -1,0 +1,645 @@
+<script lang="ts">
+	/**
+	 * Settings, Appearance as one page (agents/plan/appearance-lab-plan.md):
+	 * a row of looks, a preview of the app with your settings on it, and
+	 * every appearance choice beside it. A change applies at once.
+	 *
+	 * A look sets the theme, accent, both fonts, text size, background and
+	 * glass together (lib/appearance/looks.ts). When your settings match no
+	 * named look they are "Yours", which is kept in this browser so trying
+	 * another look does not lose them.
+	 *
+	 * The theme, accent, background and saved looks are stored on the
+	 * profile and follow you to every device. The fonts, text size, glass
+	 * and motion are kept in this browser (stores/pageDisplay, stores/glass,
+	 * stores/motion).
+	 *
+	 * Each choice keeps its id from `lib/settings`, so search and links
+	 * still land on it (`data-setting`).
+	 */
+	import { onMount, untrack } from 'svelte';
+	import Button from '$lib/components/Button.svelte';
+	import Input from '$lib/components/Input.svelte';
+	import Segmented from '$lib/components/Segmented.svelte';
+	import ThemePicker from '$lib/components/ThemePicker.svelte';
+	import AccentPicker from '$lib/components/AccentPicker.svelte';
+	import BackgroundPicker from '$lib/components/backgrounds/BackgroundPicker.svelte';
+	import LabPreview from './LabPreview.svelte';
+	import Slider from './Slider.svelte';
+	import Switch from './Switch.svelte';
+	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
+	import {
+		getAccent,
+		getThemeChoice,
+		isCustomAccent,
+		isThemeDark,
+		setAccent,
+		setTheme,
+		themeFor,
+		themePreviewColors,
+		type Accent,
+		type ThemeChoice,
+	} from '$lib/utils/theme';
+	import { pageDisplay, type FontMode, type HeadingFont, type TextSize } from '$lib/stores/pageDisplay.svelte';
+	import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
+	import { pageBackground } from '$lib/stores/pageBackground.svelte';
+	import { motion } from '$lib/stores/motion.svelte';
+	import { background, fileUrl } from '$lib/stores/background.svelte';
+	import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
+	import { filesOf, isDrawn, parseSetting } from '$lib/backgrounds/resolve';
+	import { thumbnail } from '$lib/backgrounds/controls';
+	import { titleOf, findSetting } from '$lib/settings';
+	import {
+		BUILTIN_LOOKS,
+		YOURS_ID,
+		activeLookId,
+		exportLook,
+		importLook,
+		nameLook,
+		parseLooks,
+		parseValues,
+		sameLook,
+		type Look,
+		type LookValues,
+	} from '$lib/appearance/looks';
+
+	let { assistantName }: { assistantName: string } = $props();
+
+	const title = (id: string) => titleOf(findSetting(id)?.title ?? id, assistantName);
+
+	// Each font option is set in the face it picks, whatever is chosen now:
+	// the fitted faces (app.css) read as large as the sans at one size.
+	const FACE: Record<FontMode, string> = {
+		sans: "font-family: 'Avenir', sans-serif",
+		serif: 'font-family: var(--font-fit-serif-text)',
+		mono: 'font-family: var(--font-fit-mono-text)',
+	};
+
+	const FONTS = [
+		{ value: 'serif', label: 'Serif', style: FACE.serif },
+		{ value: 'sans', label: 'Sans', style: FACE.sans },
+		{ value: 'mono', label: 'Mono', style: FACE.mono },
+	] as const satisfies readonly { value: FontMode & HeadingFont; label: string; style: string }[];
+
+	const SIZES = [
+		{ value: 's', label: 'Small' },
+		{ value: 'm', label: 'Medium' },
+		{ value: 'l', label: 'Large' },
+	] as const satisfies readonly { value: TextSize; label: string }[];
+
+	const GLASS = [
+		{ value: 'none', label: 'None' },
+		{ value: 'low', label: 'Low' },
+		{ value: 'medium', label: 'Medium' },
+		{ value: 'high', label: 'High' },
+	] as const satisfies readonly { value: GlassLevel; label: string }[];
+
+	const YOURS_KEY = 'virtues-look-yours';
+
+	let theme = $state<ThemeChoice>(getThemeChoice());
+	let accent = $state<Accent>(getAccent());
+	let saved = $state<Look[]>([]);
+	let yours = $state<LookValues | null>(readYours());
+
+	/** Your settings now, as a look's choices. The default background and the style it draws are one choice. */
+	const now = $derived<LookValues>({
+		theme,
+		accent,
+		headingFont: pageDisplay.headingFont,
+		bodyFont: pageDisplay.fontMode,
+		textSize: pageDisplay.textSize,
+		background: background.setting === DEFAULT_STYLE ? '' : background.setting,
+		glass: glass.level,
+	});
+
+	const looks = $derived<Look[]>([...BUILTIN_LOOKS, ...saved]);
+	const active = $derived(activeLookId(now, looks));
+	const activeSaved = $derived(saved.find((l) => l.id === active) ?? null);
+	/** The Yours card: your settings now when they match no look, else the ones kept from before. */
+	const yoursCard = $derived(active === YOURS_ID ? now : yours && !looks.some((l) => sameLook(l, yours!)) ? yours : null);
+
+	// "Yours" is recorded only once the stored settings have arrived or you
+	// have touched the page, so a setting still loading is never kept as
+	// a look you made, and never while a look is being put on.
+	let armed = $state(false);
+	let applying = false;
+
+	$effect(() => {
+		const values = now;
+		const named = active !== YOURS_ID;
+		if (!armed || applying || named) return;
+		untrack(() => {
+			yours = values;
+			try {
+				localStorage.setItem(YOURS_KEY, JSON.stringify(values));
+			} catch {
+				// No storage: Yours lasts until the page reloads.
+			}
+		});
+	});
+
+	function readYours(): LookValues | null {
+		try {
+			return parseValues(JSON.parse(localStorage.getItem(YOURS_KEY) ?? 'null'));
+		} catch {
+			return null;
+		}
+	}
+
+	onMount(() => {
+		background.start();
+		void (async () => {
+			try {
+				const profile = await getAssistantProfile<{ ui_preferences?: { looks?: unknown; background?: unknown } }>();
+				saved = parseLooks(profile.ui_preferences?.looks);
+				const stored = profile.ui_preferences?.background;
+				if (background.setting === (typeof stored === 'string' ? stored : '')) armed = true;
+			} catch {
+				// No server yet, or unreachable: the built-in looks still work.
+			}
+		})();
+	});
+
+	/** Put a look on. Everything changes in one step, then the saves follow. */
+	async function apply(values: LookValues) {
+		armed = true;
+		applying = true;
+		try {
+			theme = values.theme;
+			accent = values.accent;
+			pageDisplay.setHeadingFont(values.headingFont);
+			pageDisplay.setFontMode(values.bodyFont);
+			pageDisplay.setTextSize(values.textSize);
+			glass.set(values.glass);
+			const backgroundSaved = background.set(values.background);
+			await setTheme(values.theme);
+			await setAccent(values.accent);
+			await backgroundSaved;
+			notice = '';
+		} catch {
+			// The look is on in this window; the server did not take the background.
+			notice = "Your server couldn't save that look. Check that it is running, then pick it again.";
+		} finally {
+			applying = false;
+		}
+	}
+
+	// ── Saving, importing and exporting ──────────────────────────────────────
+
+	let naming = $state(false);
+	let name = $state('');
+	let notice = $state('');
+	let fileInput: HTMLInputElement | undefined = $state();
+
+	async function store(next: Look[]) {
+		const before = saved;
+		saved = next;
+		try {
+			await updateUiPreferences({ looks: next });
+			notice = '';
+		} catch {
+			saved = before;
+			notice = "Your server couldn't save that. Check that it is running, then try again.";
+		}
+	}
+
+	async function saveLook() {
+		const look = nameLook(name, now, saved);
+		if (!look) return;
+		naming = false;
+		name = '';
+		await store([...saved, look]);
+	}
+
+	async function removeLook(look: Look) {
+		await store(saved.filter((l) => l.id !== look.id));
+	}
+
+	async function onImport(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		const look = importLook(await file.text(), saved);
+		if (!look) {
+			notice = "That file isn't a look. Choose a file you exported from this page.";
+			return;
+		}
+		await store([...saved, look]);
+		await apply(look);
+	}
+
+	function exportNow() {
+		const current = looks.find((l) => l.id === active);
+		const look: Look = current ?? { id: YOURS_ID, name: 'My look', ...now };
+		const url = URL.createObjectURL(new Blob([exportLook(look)], { type: 'application/json' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = `${look.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.look.json`;
+		link.click();
+		URL.revokeObjectURL(url);
+	}
+
+	// ── A look's card ────────────────────────────────────────────────────────
+
+	const FAMILY: Record<FontMode, string> = {
+		serif: 'var(--face-serif)',
+		sans: "'Avenir', sans-serif",
+		mono: 'var(--font-mono)', // design-ok: a specimen of the mono face on a look's card
+	};
+
+	/**
+	 * The strip of background a card shows: the first picture of the look's
+	 * style in the look's own theme, or none under Plain. A drawn style is
+	 * drawn in the theme on screen, so its strip shows only on a card of
+	 * that theme.
+	 */
+	function band(values: LookValues): string | null {
+		const setting = parseSetting(values.background);
+		if (setting.kind !== 'path' && setting.kind !== 'default') return null;
+		const id = setting.kind === 'path' ? setting.style : DEFAULT_STYLE;
+		const style = background.allStyles.find((s) => s.style === id);
+		const picture = style?.collections[0]?.pictures[0];
+		if (!style || !picture) return null;
+		const dark = isThemeDark(themeFor(values.theme));
+		if (isDrawn(picture)) return dark === (background.appearance === 'dark') ? thumbnail(style.style, picture) : null;
+		const file = filesOf(picture[dark ? 'dark' : 'light'])[0];
+		return file ? fileUrl(style.style)(file.rel) : null;
+	}
+
+	const motionHelp = $derived(motion.device ? 'Your device already asks for less motion, so the app keeps still either way.' : '');
+</script>
+
+{#snippet card(id: string, label: string, values: LookValues)}
+	{@const colors = themePreviewColors[themeFor(values.theme)]}
+	{@const dark = isThemeDark(themeFor(values.theme))}
+	{@const strip = band(values)}
+	<button type="button" class="look" class:picked={active === id} role="radio" aria-checked={active === id} onclick={() => apply(values)}>
+		<span class="face" class:dark style:background={colors.background} style:color={colors.foreground}>
+			<span class="heading" style:font-family={FAMILY[values.headingFont]}>Aa</span>
+			<span class="body" style:font-family={FAMILY[values.bodyFont]} style:color={colors.foregroundMuted}>Aa</span>
+			{#if isCustomAccent(values.accent)}
+				<span class="dot" style:background={values.accent}></span>
+			{:else}
+				<span class="dot" data-accent={values.accent}></span>
+			{/if}
+			{#if strip}<img class="band" src={strip} alt="" loading="lazy" decoding="async" />{/if}
+		</span>
+		<span class="name">{label}</span>
+	</button>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="lab" onpointerdown={() => (armed = true)} onkeydown={() => (armed = true)}>
+	<section class="looks" id="setting-looks" data-setting="looks">
+		<div class="looks-head">
+			<h2 class="label">Looks</h2>
+			<div class="actions">
+				{#if naming}
+					<form
+						class="naming"
+						onsubmit={(e) => {
+							e.preventDefault();
+							void saveLook();
+						}}
+					>
+						<Input
+							bind:value={name}
+							placeholder="Name this look"
+							delight={false}
+							onkeydown={(e: KeyboardEvent) => {
+								if (e.key === 'Escape') naming = false;
+							}}
+						/>
+						<Button variant="secondary" type="submit" disabled={!name.trim()}>Save</Button>
+						<Button variant="ghost" onclick={() => (naming = false)}>Cancel</Button>
+					</form>
+				{:else}
+					{#if activeSaved}
+						<Button variant="ghost" onclick={() => removeLook(activeSaved)}>Remove</Button>
+					{/if}
+					<Button variant="ghost" onclick={exportNow}>Export</Button>
+					<Button variant="secondary" onclick={() => fileInput?.click()}>Import a look</Button>
+					<Button variant="secondary" onclick={() => (naming = true)}>Save this look</Button>
+				{/if}
+				<input bind:this={fileInput} class="file" type="file" accept="application/json,.json" aria-label="Import a look" onchange={onImport} />
+			</div>
+		</div>
+		{#if notice}<p class="notice" role="alert">{notice}</p>{/if}
+		<div class="cards" role="radiogroup" aria-label="Looks">
+			{#if yoursCard}{@render card(YOURS_ID, 'Yours', yoursCard)}{/if}
+			{#each looks as look (look.id)}
+				{@render card(look.id, look.name, look)}
+			{/each}
+		</div>
+	</section>
+
+	<div class="columns">
+		<div class="left"><LabPreview /></div>
+
+		<div class="choices">
+			<section>
+				<h2 class="label">Color</h2>
+				<div class="block" id="setting-theme" data-setting="theme">
+					<ThemePicker value={theme} onchange={(next) => (theme = next)} />
+				</div>
+				<div class="block" id="setting-accent" data-setting="accent">
+					<AccentPicker value={accent} onchange={(next) => (accent = next)} />
+				</div>
+			</section>
+
+			<section>
+				<h2 class="label">Type</h2>
+				<div class="row" id="setting-heading-font" data-setting="heading-font">
+					<span>Headings</span>
+					<div class="ctl">
+						<Segmented label={title('heading-font')} value={pageDisplay.headingFont} options={FONTS} onchange={(v) => pageDisplay.setHeadingFont(v)} />
+					</div>
+				</div>
+				<div class="row" id="setting-reading-font" data-setting="reading-font">
+					<span>Body</span>
+					<div class="ctl">
+						<Segmented label={title('reading-font')} value={pageDisplay.fontMode} options={FONTS} onchange={(v) => pageDisplay.setFontMode(v)} />
+					</div>
+				</div>
+				<div class="row" id="setting-text-size" data-setting="text-size">
+					<span>Size</span>
+					<div class="ctl">
+						<Segmented label={title('text-size')} value={pageDisplay.textSize} options={SIZES} onchange={(v) => pageDisplay.setTextSize(v)} />
+					</div>
+				</div>
+			</section>
+
+			<section>
+				<h2 class="label">Background</h2>
+				<div class="block" id="setting-background" data-setting="background">
+					<BackgroundPicker />
+				</div>
+				<div class="row" id="setting-page-background" data-setting="page-background">
+					<span>On pages</span>
+					<div class="ctl">
+						<Slider value={pageBackground.percent} label={title('page-background')} onchange={(v) => pageBackground.set(v)} />
+					</div>
+				</div>
+				<div class="row" id="setting-glass" data-setting="glass">
+					<span>Glass</span>
+					<div class="ctl">
+						<Segmented label={title('glass')} value={glass.level} options={GLASS} onchange={(v) => glass.set(v)} />
+					</div>
+				</div>
+			</section>
+
+			<section>
+				<h2 class="label">Accessibility</h2>
+				<div class="row" id="setting-reduce-motion" data-setting="reduce-motion">
+					<span>{title('reduce-motion')}</span>
+					<div class="ctl">
+						<Switch
+							checked={motion.reduced}
+							label={title('reduce-motion')}
+							disabled={motion.device}
+							onchange={(on) => motion.set(on ? 'reduce' : 'device')}
+						/>
+					</div>
+				</div>
+				{#if motionHelp}<p class="help">{motionHelp}</p>{/if}
+			</section>
+
+			<p class="help where">Your theme, accent, background and looks follow you to every device. Type, glass and motion stay on this one.</p>
+		</div>
+	</div>
+</div>
+
+<style>
+	.lab {
+		container-type: inline-size;
+		margin-top: 24px;
+	}
+
+	/* A section heading in the lab: the serif, a step under a Settings
+	   page's own section heading, since the column is narrow. */
+	.label {
+		margin: 0;
+		font-family: var(--font-serif);
+		font-size: var(--text-lead);
+		font-weight: 400;
+		line-height: 1.3;
+	}
+
+	/* ── Looks ── */
+
+	.looks-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 16px;
+		min-height: var(--control-h);
+	}
+
+	.actions,
+	.naming {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.file {
+		display: none;
+	}
+
+	.notice {
+		margin: 8px 0 0;
+		font-size: var(--text-small);
+		color: var(--color-error);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+		gap: 16px 12px;
+		margin-top: 12px;
+	}
+
+	.look {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		min-width: 0;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--color-foreground-muted);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.look.picked {
+		color: var(--color-foreground);
+	}
+
+	/* A look in small: its heading and body faces, its accent, and a strip
+	   of its background along the bottom, on its theme's ground. */
+	.face {
+		position: relative;
+		display: block;
+		height: 88px;
+		overflow: hidden;
+		border-radius: var(--radius-lg);
+		outline: 1px solid var(--color-border);
+		outline-offset: -1px;
+		transition: outline-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.look:hover .face {
+		outline-color: var(--color-foreground-subtle);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.look.picked .face {
+		outline: 2px solid var(--color-primary);
+		outline-offset: -2px;
+	}
+
+	.heading {
+		position: absolute;
+		top: 8px;
+		left: 12px;
+		font-size: 28px; /* design-ok: a specimen of the look's heading face, not text to read */
+		line-height: 1.1;
+	}
+
+	.body {
+		position: absolute;
+		top: 20px;
+		left: 52px;
+		font-size: var(--text-label);
+	}
+
+	.dot {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		background: var(--accent-light);
+	}
+
+	.face.dark .dot {
+		background: var(--accent-dark);
+	}
+
+	.band {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		display: block;
+		width: 100%;
+		height: 40px;
+		object-fit: cover;
+		object-position: 50% 100%;
+		-webkit-mask-image: linear-gradient(180deg, transparent, #000 60%);
+		mask-image: linear-gradient(180deg, transparent, #000 60%);
+	}
+
+	.name {
+		overflow: hidden;
+		font-size: var(--text-label);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* ── The preview and the choices ── */
+
+	.columns {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 40px;
+		margin-top: 40px;
+	}
+
+	.left {
+		min-width: 0;
+	}
+
+	.choices {
+		display: flex;
+		flex-direction: column;
+		gap: 36px;
+		min-width: 0;
+	}
+
+	@container (min-width: 820px) {
+		.columns {
+			grid-template-columns: minmax(0, 1fr) 340px;
+			gap: 48px;
+			align-items: start;
+		}
+
+		/* The preview stays in view while the choices scroll. */
+		.left {
+			position: sticky;
+			top: 16px;
+		}
+	}
+
+	.block {
+		margin-top: 12px;
+	}
+
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		min-height: 44px;
+		font-size: var(--text-label);
+	}
+
+	.label + .row {
+		margin-top: 4px;
+	}
+
+	.block + .row {
+		margin-top: 8px;
+	}
+
+	/* Every control on a row is one width, so the column's right edge is
+	   one line. */
+	.ctl {
+		display: flex;
+		flex: none;
+		justify-content: flex-end;
+		width: 216px;
+	}
+
+	.ctl :global(.segmented) {
+		display: flex;
+		width: 100%;
+	}
+
+	.ctl :global(.segmented button) {
+		flex: 1;
+		padding: 0;
+	}
+
+	.help {
+		margin: 4px 0 0;
+		font-size: var(--text-small);
+		line-height: 1.45;
+		color: var(--color-foreground-muted);
+	}
+
+	.help.where {
+		margin: 0;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.face {
+			transition: none;
+		}
+	}
+</style>

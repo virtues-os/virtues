@@ -818,7 +818,7 @@
 	}
 
 	.window-scene {
-		--strip-height: 34%;
+		--strip-height: 44%;
 		--strip-mask: var(--window-scene-mask);
 		position: absolute;
 		inset: 0;

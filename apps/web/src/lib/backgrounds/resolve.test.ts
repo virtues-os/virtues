@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, siteSetting, srcset, widest, type StyleManifest, type Variant } from './resolve';
+import { dayNumber, filesOf, find, isDrawn, parseSetting, pickForDay, pool, widen, siteSetting, srcset, widest, type StyleManifest, type Variant } from './resolve';
 import { narrowest, stepFrom } from './browse';
 
 function variant(name: string): Variant {
@@ -157,8 +157,8 @@ describe('the built-in dots style', () => {
 		const { DOTS } = await import('./builtin');
 		const all: StyleManifest[] = [DOTS, ...styles];
 		expect(pool(all, parseSetting('dots')).length).toBe(DOTS.collections.reduce((n, c) => n + c.pictures.length, 0));
-		const tide = find(all, { style: 'dots', collection: 'swell', picture: 'tide' });
-		expect(tide && isDrawn(tide) ? (tide.params as { motion: string }).motion : undefined).toBe('swell');
+		const sea = find(all, { style: 'dots', collection: 'sea', picture: 'sea' });
+		expect(sea && isDrawn(sea) ? (sea.params as { scene: string }).scene : undefined).toBe('sea');
 		expect(pool(all, parseSetting('paintings/forest')).length).toBe(3);
 	});
 });
@@ -166,12 +166,41 @@ describe('the built-in dots style', () => {
 describe('the built-in ASCII style', () => {
 	it('resolves each scene by its address', async () => {
 		const { ASCII, BUILTIN_STYLES } = await import('./builtin');
-		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'watercolors']);
+		expect(BUILTIN_STYLES.map((s) => s.style)).toEqual(['dots', 'ascii', 'wash', 'watercolors']);
 		const all: StyleManifest[] = [...BUILTIN_STYLES, ...styles];
-		expect(pool(all, parseSetting('ascii')).length).toBe(3);
-		const whale = find(all, { style: 'ascii', collection: 'sea', picture: 'whale' });
-		expect(whale && isDrawn(whale) ? (whale.params as { scene: string }).scene : undefined).toBe('whale');
-		expect(ASCII.collections.flatMap((c) => c.pictures.map((p) => p.id))).toEqual(['sharks', 'whale', 'moon']);
+		expect(pool(all, parseSetting('ascii')).length).toBe(5);
+		const city = find(all, { style: 'ascii', collection: 'city', picture: 'city' });
+		expect(city && isDrawn(city) ? (city.params as { scene: string }).scene : undefined).toBe('city');
+		expect(ASCII.collections.map((c) => c.id)).toEqual(['mountains', 'sea', 'fields', 'dunes', 'city']);
+	});
+
+	it('draws the same scenes as Dots, so the two styles are one family', async () => {
+		const { ASCII, DOTS } = await import('./builtin');
+		expect(DOTS.collections.map((c) => c.id)).toEqual(ASCII.collections.map((c) => c.id));
+	});
+});
+
+describe('a setting saved before a style was redrawn', () => {
+	it('keeps its collection when only the picture is gone', async () => {
+		const { BUILTIN_STYLES } = await import('./builtin');
+		expect(widen(BUILTIN_STYLES, parseSetting('ascii/sea/sharks'))).toBe('ascii/sea');
+	});
+
+	it('keeps its style when the collection is gone', async () => {
+		const { BUILTIN_STYLES } = await import('./builtin');
+		expect(widen(BUILTIN_STYLES, parseSetting('ascii/night/moon'))).toBe('ascii');
+		expect(widen(BUILTIN_STYLES, parseSetting('dots/swell'))).toBe('dots');
+	});
+
+	it('is left as it is while it still names pictures', async () => {
+		const { BUILTIN_STYLES } = await import('./builtin');
+		expect(widen(BUILTIN_STYLES, parseSetting('dots/dunes'))).toBe('dots/dunes');
+		expect(widen(BUILTIN_STYLES, parseSetting('wash/dawn/dawn'))).toBe('wash/dawn/dawn');
+	});
+
+	it('has nothing to fall back to when the style is gone', async () => {
+		const { BUILTIN_STYLES } = await import('./builtin');
+		expect(widen(BUILTIN_STYLES, parseSetting('aquarium/reef'))).toBeNull();
 	});
 });
 

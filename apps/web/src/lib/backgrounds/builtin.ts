@@ -1,6 +1,6 @@
 /**
- * Styles the app ships with: Dots and ASCII, which it draws itself
- * (agents/plan/backgrounds-plan.md, "Moving styles"), and the starter part
+ * Styles the app ships with: Dots, ASCII and the washes, which it draws
+ * itself (agents/plan/backgrounds-plan.md, "Moving styles"), and the starter part
  * of Watercolors, whose pictures are in static/backgrounds/. They resolve
  * like any installed style (lib/backgrounds/resolve.ts), and the store lists
  * them before the server's.
@@ -11,40 +11,26 @@
  * anything. Once the server has the whole style, the server's copy takes the
  * starter's place (agents/build/backgrounds.md, "The starter set").
  */
-import { filesOf, type AsciiStyle, type DotsStyle, type ImageStyle, type StyleManifest } from './resolve';
+import { filesOf, type AsciiStyle, type DotsStyle, type ImageStyle, type SceneId, type StyleManifest, type WashStyle, type WashTint } from './resolve';
 import watercolorsStarter from './watercolors-starter.json';
 
+/** The scenes Dots and ASCII both draw, in the order the pickers list them. */
+const SCENE_TITLES: readonly (readonly [SceneId, string])[] = [
+	['mountains', 'Mountains'],
+	['sea', 'Sea'],
+	['fields', 'Fields'],
+	['dunes', 'Dunes'],
+	['city', 'City'],
+];
+
+// Each scene is a collection of one picture, so a setting can name it as
+// `dots/sea` and a later second version of a scene has a place to go.
 export const DOTS: DotsStyle = {
 	version: 1,
 	style: 'dots',
 	title: 'Dots',
 	renderer: 'dots',
-	collections: [
-		{
-			id: 'current',
-			title: 'Current',
-			pictures: [
-				{ id: 'fine', title: 'Fine', params: { motion: 'drift', gap: 15, radius: 1.35, reach: 6, period: 40 } },
-				{ id: 'wide', title: 'Wide', params: { motion: 'drift', gap: 26, radius: 1.8, reach: 10, period: 60 } },
-			],
-		},
-		{
-			id: 'swell',
-			title: 'Swell',
-			pictures: [
-				{ id: 'tide', title: 'Tide', params: { motion: 'swell', gap: 18, radius: 1.4, reach: 2, period: 14 } },
-				{ id: 'breath', title: 'Breath', params: { motion: 'swell', gap: 24, radius: 1.8, reach: 3, period: 20 } },
-			],
-		},
-		{
-			id: 'rain',
-			title: 'Rain',
-			pictures: [
-				{ id: 'drizzle', title: 'Drizzle', params: { motion: 'rain', gap: 16, radius: 1.25, reach: 3, period: 30 } },
-				{ id: 'snowfall', title: 'Snowfall', params: { motion: 'rain', gap: 24, radius: 1.8, reach: 8, period: 50 } },
-			],
-		},
-	],
+	collections: SCENE_TITLES.map(([scene, title]) => ({ id: scene, title, pictures: [{ id: scene, title, params: { scene, gap: 7, speed: 1 } }] })),
 };
 
 export const ASCII: AsciiStyle = {
@@ -52,21 +38,26 @@ export const ASCII: AsciiStyle = {
 	style: 'ascii',
 	title: 'ASCII',
 	renderer: 'ascii',
-	collections: [
-		{
-			id: 'sea',
-			title: 'Sea',
-			pictures: [
-				{ id: 'sharks', title: 'Sharks', params: { scene: 'sharks', cell: 11, speed: 1 } },
-				{ id: 'whale', title: 'Whale', params: { scene: 'whale', cell: 12, speed: 1 } },
-			],
-		},
-		{
-			id: 'night',
-			title: 'Night',
-			pictures: [{ id: 'moon', title: 'Moon', params: { scene: 'moon', cell: 10, speed: 1 } }],
-		},
-	],
+	collections: SCENE_TITLES.map(([scene, title]) => ({ id: scene, title, pictures: [{ id: scene, title, params: { scene, cell: 11, speed: 1 } }] })),
+};
+
+const WASH_TITLES: readonly (readonly [WashTint, string])[] = [
+	['dawn', 'Dawn'],
+	['sage', 'Sage'],
+	['slate', 'Slate'],
+	['dusk', 'Dusk'],
+];
+
+/** The style of the washes: a soft tint rising from the bottom of the window.
+ *  The picker lists them under Plain (BackgroundPicker). */
+export const WASH_STYLE = 'wash';
+
+export const WASH: WashStyle = {
+	version: 1,
+	style: WASH_STYLE,
+	title: 'Wash',
+	renderer: 'wash',
+	collections: WASH_TITLES.map(([tint, title]) => ({ id: tint, title, pictures: [{ id: tint, title, params: { tint } }] })),
 };
 
 /** The starter parts of downloaded styles the app ships. */
@@ -76,7 +67,7 @@ export const ASCII: AsciiStyle = {
 export const STARTER_STYLES: ImageStyle[] = [watercolorsStarter as unknown as ImageStyle];
 
 /** Every built-in style, in the order the pickers list them. */
-export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, ...STARTER_STYLES];
+export const BUILTIN_STYLES: StyleManifest[] = [DOTS, ASCII, WASH, ...STARTER_STYLES];
 
 /** The style home shows until one is chosen: Watercolors, changing daily.
  *  The app ships its starter, so it draws before the server answers and on
