@@ -1264,11 +1264,13 @@ fn delete_data_tool() -> ToolConfig {
 /// What each of the skill tool's actions does, in the words the model reads.
 /// The tool's description and schema are built from this table, so a caller
 /// offered only some actions (a skill's own run may only read) is told
-/// about exactly those.
+/// about exactly those. Setup's line sends chat to the new-skill skill,
+/// which holds the authoring guide; [`skill_tool_for_mcp`] puts the guide in
+/// the line instead, for agents that cannot load a skill.
 const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("list", "skills and their last run. Owner `ai` means made in a chat."),
     ("get", "one skill's full config and last 10 runs, by id. Read it before editing or debugging one."),
-    ("setup", "create or change one. A skill is a short file. Give it a `name` of a few words and a one-sentence `description` of what it does for the person and when to use it. Add a `prompt` if it should do something: what to read, what to write and how long, in under 300 words, naming only tables you have seen with sql_query. It runs later with no chat history and your tools (`tools` narrows them); it cannot fetch a URL or send a message, so never write one that needs to. Add a `trigger` if it should start on its own, in the box's time: `every day at 07:00`, `every monday at 09:00`, `every hour`, or `on 2026-11-02 at 09:00` for a one-off; or on rows in a data table: `new data_health_workout`, `30 minutes before data_calendar_event`, `15 minutes after data_calendar_event ends`. Add a `gate`, SQL that returns a row only when it should run; with a data trigger, it and the prompt get the rows as new_rows. Add `tables` with CREATE TABLE statements for its own records, and send all of them each time; its prompt, `gate` and view name them with no schema; its prompt writes them with sql_write. Add a `view` when they ask to see or keep track of something: one HTML document that links virtues.css and virtues.js and reads with `await virtues.query(sql)` in `<script type=module>`. They keep it, so write a whole page: a title, a sentence that says what the data shows, then the chart or table. No other host loads, so its styles, scripts and charts go in the document. It shows what was recorded, with dates and values. If they want it behind a new chat (Settings, Appearance, Background, Your sites), `virtues.surface` is 'background' there: leave out the title and sentence, fill the whole window, keep the middle clear for the greeting and message box, and hold still under prefers-reduced-motion. `invoke` is `assistant` unless you add `chat`, which puts it in the owner's / menu. `limit` defaults to $1 per day. The same name changes only the keys you send, a built-in skill's prompt and trigger too. It starts on. If setup returns findings, fix each and call again."),
+    ("setup", "create or change one. Load the new-skill skill with use_skill first: it says what to ask and what a skill holds. If setup returns findings, fix each and call again."),
     ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what a skill is with setup."),
     ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped skill."),
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
@@ -1282,14 +1284,42 @@ pub const SKILL_READ_ACTIONS: [&str; 2] = ["list", "get"];
 
 const SKILL_TRIGGERS: [&str; 5] = ["cron", "manual", "tool", "webhook", "message"];
 
+/// The new-skill skill, whose `<setup>` section is the guide to writing a
+/// skill. Chat loads the skill; an agent on `/api/mcp` has no `use_skill`,
+/// so its `skill` tool carries the guide ([`skill_tool_for_mcp`]).
+const NEW_SKILL_MD: &str = include_str!("../../../skills/new-skill/SKILL.md");
+
+/// The text inside new-skill's `<setup>` section.
+pub fn skill_setup_guide() -> &'static str {
+    let start = NEW_SKILL_MD.find("<setup>\n").map(|i| i + "<setup>\n".len());
+    let end = NEW_SKILL_MD.find("\n</setup>");
+    match (start, end) {
+        (Some(start), Some(end)) if start < end => &NEW_SKILL_MD[start..end],
+        _ => "",
+    }
+}
+
 /// The skill tool, offering `actions`. One tool for everything chat does with
 /// skills, so their schema is sent once per step rather than six times.
 pub fn skill_tool(actions: &[&str]) -> ToolConfig {
+    skill_tool_with(actions, None)
+}
+
+/// The skill tool for an agent on `/api/mcp`: every action, with the whole
+/// setup guide in setup's line, since it cannot load the new-skill skill.
+pub fn skill_tool_for_mcp() -> ToolConfig {
+    skill_tool_with(&SKILL_ALL_ACTIONS, Some(format!("create or change one. {}", skill_setup_guide())))
+}
+
+fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
     let offers = |a: &str| actions.contains(&a);
     let lines: Vec<String> = SKILL_ACTIONS
         .iter()
         .filter(|(a, _)| offers(a))
-        .map(|(a, what)| format!("- {a}: {what}"))
+        .map(|(a, what)| match (*a, &setup_line) {
+            ("setup", Some(line)) => format!("- {a}: {line}"),
+            _ => format!("- {a}: {what}"),
+        })
         .collect();
     let mut properties = serde_json::Map::new();
     let mut add = |key: &str, schema: serde_json::Value| {
@@ -1333,9 +1363,8 @@ pub fn skill_tool(actions: &[&str]) -> ToolConfig {
         id: "skill".to_string(),
         name: "Skills".to_string(),
         description: "List, read, set up, change, run or delete skills".to_string(),
-        // Setup's line is the whole authoring instruction: a skill is a
-        // short file a modest model writes in one call, so nothing is fetched
-        // by a second one (agents/archive/applet-shape.md, slice 8).
+        // Setup's guide is in the new-skill skill, loaded only when a skill
+        // is written, so the other turns don't carry it.
         llm_description: format!(
             "Skills are the owner's scheduled tasks, reminders, monitors, trackers and dashboards; one with a view is a site. Set `action`:\n{}",
             lines.join("\n")
@@ -1570,6 +1599,19 @@ pub fn default_enabled_tools() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chat's setup line sends the model to new-skill, and the MCP tool
+    /// carries the guide itself, read from that skill's `<setup>` section.
+    #[test]
+    fn the_setup_guide_lives_in_new_skill() {
+        let guide = skill_setup_guide();
+        assert!(guide.starts_with("A skill is a short file."), "{guide}");
+        assert!(guide.contains("every day at 07:00") && guide.contains("virtues.query(sql)"));
+        let chat = skill_tool(&SKILL_ALL_ACTIONS).llm_description;
+        assert!(chat.contains("Load the new-skill skill") && !chat.contains("every day at 07:00"));
+        let mcp = skill_tool_for_mcp().llm_description;
+        assert!(mcp.contains(guide) && !mcp.contains("Load the new-skill skill"));
+    }
 
     /// The sql_query description is generated: its table block is spliced in
     /// from the catalog when `default_tools()` runs. A placeholder that
