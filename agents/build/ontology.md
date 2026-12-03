@@ -1,12 +1,19 @@
-# Glossary: the words Virtues uses
+# Ontology: the kinds of thing in Virtues, how they connect, and their names
 
-This page defines the words Virtues uses, in the app, its data, its prompts
-and these docs. Each thing has exactly one name, so schemas, prompts, UI copy
-and docs use these words and no synonyms. It covers the whole app: the
+This page defines the kinds of thing Virtues holds, how they connect, and the
+one word for each, across the app, its data, its prompts and these docs. Each
+thing has exactly one name, so schemas, prompts, UI copy and docs use these
+words and no synonyms. It covers the whole app: the
 primitives, the principles the data rests on, time, subjects, resolution,
 and objects, projects and tasks. The sections on time began as the
 vocabulary of the timeline drawing ("The Lifeline"). Its reasoning is in that
 artifact, and this page lists only the decisions.
+
+In code, `ontology` means something narrower and older than this page's name:
+one record type in the registry (`crates/virtues-registry/src/ontologies.rs`,
+`OntologyDescriptor`, the stored column `search_embeddings.ontology`). Its
+grouping of record types into domains, such as health or communication, is a
+taxonomy. The code's word is not renamed yet, because the column is stored.
 
 ## The primitives in one screen
 

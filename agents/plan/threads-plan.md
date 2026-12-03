@@ -36,7 +36,7 @@ from the items dated 2026-12-02. That day had two rounds. In the first the
 owner required a goal with an end date, merged the two switches into one and
 put a general interest in a folder in Pinned. In the second he reversed all
 three and removed states. The items below give the second round's decisions, and
-[the glossary](../build/glossary.md#object-project-task) lists them as seven
+[the ontology](../build/ontology.md#object-project-task) lists them as seven
 statements. Slices
 24 to 29 are built on `wave` and have not
 run on a real server; the rest is not built. On the same day the owner chose
@@ -115,7 +115,7 @@ fine while there are no users, with every schema change still a migration.
   "also about", read main link and link.
 - **The one word is goal.** A project's goal covers what it aims for and
   when that is judged. "Aim" (2026-11-25) and "end" are not separate words
-  on screen or in the glossary.
+  on screen or in the ontology.
 - **Your server never advises against tracking (2026-12-02).**
 - **A project cannot hold a project.** Decided again on 2026-12-01; "No
   nesting" (2026-11-26) stands.
@@ -166,7 +166,7 @@ fine while there are no users, with every schema change still a migration.
   the project on those subjects' pages.
 - **The word is subject.** A person, a place, an organization or an object is
   a subject. "Entity" stays only in the code that resolves records to
-  subjects; the [glossary](../build/glossary.md#subjects-and-attachments)
+  subjects; the [ontology](../build/ontology.md#subjects-and-attachments)
   says where.
 - **The fourth class of subject is Objects.** An object is a particular
   physical thing in the person's life, such as a car or a bicycle. The word

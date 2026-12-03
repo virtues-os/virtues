@@ -261,10 +261,10 @@ replaced:
 ## Conventions
 
 - The product's words are defined in
-  [`agents/build/glossary.md`](agents/build/glossary.md). Read its first
+  [`agents/build/ontology.md`](agents/build/ontology.md). Read its first
   section, "The primitives in one screen", before you name anything in UI
   copy, a prompt, a doc or new code. Where a name in the code differs from
-  the word, the glossary says so.
+  the word, that page says so.
 - Authored skills (chat/AI-created) are per-box runtime state and live in the
   **state root**, never in `skills/`: `/var/lib/virtues/skills` on a box,
   `data/skills/` in a dev checkout. `skills/` is shipped, read-only package

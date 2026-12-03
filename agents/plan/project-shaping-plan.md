@@ -6,7 +6,7 @@ page is built, and the dialog has to be redrawn.** It covers when a goal can
 be tracked, examples, what is settled about the New project dialog, and the
 prompt for the help. The model this rests on is in
 [threads-plan.md](threads-plan.md#the-model-from-2026-12-01) and the words
-are in the [glossary](../build/glossary.md). The boards are on the Claude
+are in the [ontology](../build/ontology.md). The boards are on the Claude
 Design canvas "Project page with tracking" (private to the owner). They
 were drawn before the second round and still show one switch, an end date
 that is required and an "Add to Backlog" button. Every example here is

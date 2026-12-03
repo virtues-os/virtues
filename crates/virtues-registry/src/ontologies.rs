@@ -24,10 +24,16 @@
 //!   * The thing with actual ontological commitments is the PIPELINE —
 //!     ingest → resolve → index → cite → narrate — not this table of metadata.
 //!
-//! The name is not being changed today because `ontology` appears ~340 times and,
-//! more to the point, is a stored value in `search_embeddings.ontology` — so a
-//! rename is a data migration plus a full reindex, for a word. Written down
-//! instead, so at least it means one thing.
+//! The name is not being changed today because `ontology` appears about 900
+//! times and, more to the point, is a stored value in `search_embeddings.ontology`
+//! — so a rename is a data migration plus a full reindex, for a word. Written
+//! down instead, so at least it means one thing.
+//!
+//! The product's ontology, the kinds of thing in a life and how they connect,
+//! is `agents/build/ontology.md`. Here the word means one record type, and the
+//! `domain` grouping is a taxonomy.
+//! TODO(2026-12-02): migrate `ontology` in code to record type, with a
+//! migration for `search_embeddings.ontology`.
 //!
 //! ## The contract is load-bearing, and silence is its failure mode
 //!

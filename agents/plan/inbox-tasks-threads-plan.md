@@ -12,7 +12,7 @@ item, and a filter on the left shows every task, including the ones set for
 later. That replaces rule 1's "A task lives in Tasks", decision 1, the Tasks
 door in decision 2, decision 3 and the Tasks row of decision 4. Threads are
 projects, and a project has no state. The words are in the
-[glossary](../build/glossary.md) and the decisions are in
+[ontology](../build/ontology.md) and the decisions are in
 [threads-plan.md](threads-plan.md#the-model-from-2026-12-01). The rest of
 this page is not yet rewritten for them.
 
