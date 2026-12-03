@@ -99,6 +99,62 @@ So a record reaches a project in three ways:
   it as needed, or update the story or edit the story."
 - **The person adds it.**
 
+**A project is resolved like any other subject (owner, 2026-12-03).**
+"The semantic resolution process / the project resolution process / the
+wiki article resolution process on the pipeline's ingestion of the ELT
+data is all the same if the project's wiki articles is considered the same
+as the people, places, orgs, objects. But perhaps in that list, we
+prioritize with projects at the top."
+
+What that is in the code today, and what it changes:
+
+- **It is already one read.** The read of a finished conversation is one
+  Lite call that is shown two lists: your projects, each with what belongs
+  in it (`summaries::projects_block`, marks `P1`, `P2`), and the people,
+  places, organizations and objects the conversation may be about
+  (`sessionize::about`, marks `S1`, `S2`). Projects are printed first.
+- **The answers go to two places.** A project match becomes an item of
+  the project with a reason (`projects::file_by_model`,
+  `app_project_items`, removals in `app_project_removals`). A subject
+  match becomes an `about` link with a reason (`wiki_refs`, removals in
+  `wiki_ref_removals`).
+- **One list, projects first.** A project joins the subjects as a kind of
+  its own. Like an object it is always offered, because projects are few,
+  named by you, and spoken of in other words.
+- **The two stores become one (owner, 2026-12-03).** Asked whether a
+  record your server files in a project should be kept the same way as a
+  link to a person's page, he answered "Yes, one way". What your server
+  links is kept as an `about` link, and what you place stays the
+  project's own items. Not built:
+  - What it gives: the editor's check for "has anything changed"
+    (`evidence_fingerprint`) counts a subject's links already, so it works
+    for a project's story with no second check. One writer and one way to
+    take a record out. The code that moves links when a conversation is
+    cut again (`sessionize::carry`) handles one kind in place of two. The
+    page already splits this way: All is what you made or added, Records
+    is what your server gathered.
+  - What stays the project's own: pages, files, links, chats and linked
+    subjects you add, with their order. Some have no record behind them (a
+    web link, a file), so they cannot be links of this kind.
+  - What it costs: a migration that moves the rows your server filed, and
+    their removals, into the other tables. It has to move them, because
+    released prereleases have filed such rows. Then every reader moves:
+    the project's records and their previews, the sidebar's unseen dot, a
+    project chat's search scope, the look back, the filing of single
+    records and the removals question. `wiki_refs` needs `project` added
+    to the narrower of its two checks.
+  - A record you add to a project by hand is kept the same way, marked
+    as added by you, and shows under Records with the ones your server
+    filed (owner, 2026-12-03: "Under Records"). Records then holds every
+    record in the project, whoever put it there.
+- **Single records are only filed into projects today**
+  (`project_records::file_new_records`). Under one list a calendar event or a
+  transaction could also be about an object or a person.
+- **"At the top" read two ways.** In the list the read is shown, which is
+  so today. And, as the designer reads it, in the editor's queue: a
+  project's story is taken up before a person's or a place's article when
+  a run can only write a few. The second is not confirmed.
+
 Virtues Tracking keeps notes of its own and shows only a headline: "if the
 gather is needed for the virtues tracking, it should be a part of virtues
 tracking and not really centered in the main UI view."
@@ -117,7 +173,7 @@ records of that project."
 This exists. The `semantic-resolution` skill reads each finished
 conversation (`sessionize::summaries`) and each batch of new calendar
 events, transactions, saved links, documents and photo favorites
-(`smart_folder::file_new_records`). It shows the Lite slot the list of
+(`project_records::file_new_records`). It shows the Lite slot the list of
 projects and files each record into the ones it is clearly about, with a
 reason (`projects::file_by_model`). The list is only the projects with
 Smart folder on before API 21, and every project that is not archived
@@ -192,7 +248,9 @@ One editor writes every article of the wiki (the `wiki-editor` skill and
 ### How a project's story uses it
 
 - **A project becomes a kind the editor writes,** with a brief of its own
-  beside `thing.md` and `entity.md`.
+  beside `thing.md` and `entity.md`. Its story is kept as a wiki article
+  (owner, 2026-12-03), so it has an article's history, the person's
+  sentences kept word for word, and the same page editor.
 - **What comes in is the project's own items:** what the person added, and
   what your server filed (see "How a record reaches a project"), with the
   notable facts worked out from the sessions. The fingerprint is taken
@@ -235,6 +293,49 @@ that passes one test is a sentence in the next section, when there is one.
 - Second person, past tense for what happened. The abstract may use the
   present for where things stand.
 
+### What writing three stories by hand added (2026-12-03)
+
+Build step 3 was done on 2026-12-03: three stories written by hand from a
+read-only copy of real records. The worked pages are outside the repo and
+stay there. What follows is the kinds of mistake that work found, each
+with an invented example. The brief's own examples are invented the same
+way, one for each kind.
+
+- **Enough is a record that states a step, a decision or a commitment.**
+  A count of records is the wrong measure: a project can have many records
+  that only mention it exists and still have nothing to write. "I'm
+  rehearsing the talk this month" is a mention. "The slides are finished"
+  is a step.
+- **A story can be an abstract and nothing else.** A project with one or
+  two such records gets a sentence or two and no sections.
+- **Another person's version of the same thing stays out.** A colleague's
+  talk at a different conference uses the same words and is not this
+  project. This was the largest group of wrong matches.
+- **A plan, a wish and an event are three different sentences.** A room
+  booked for March 2 is "a room was booked for March 2". It is not "you
+  stayed there". The editor writes the one the record shows.
+- **A story is never finished for the person.** When the records lead up
+  to an event and none says it happened, the section stops at the last
+  record. It does not say the event happened, and it does not say that no
+  record shows it.
+- **A confirmation counts once.** A booking or a registration is a
+  commitment with a date. Its reminders, a receipt that repeats, a request
+  for a review and a newsletter count for nothing.
+- **Many records of one fact are one sentence.** Several calendar
+  acceptances for one event are "you accepted the schedule".
+- **A recording can support a sentence a message already makes. It cannot
+  be a sentence's only source,** since it cannot say who spoke.
+- **A record gives the story only its sentence about the project.** A
+  message that settles a booking and also talks about a private matter
+  gives the booking and nothing else.
+- **A section is a phase:** a run of records close in time with a change
+  in it, such as invited, booked, planned, happened. One later record is a
+  sentence added to the latest section, or it waits.
+- **A project with an end date stops growing after it.** Follow-up mail
+  arrives for weeks and opens no section.
+- **A look back finds an earlier chapter.** An earlier attempt at the same
+  thing, from before the project was made, is a proper first section.
+
 ## The record timeline
 
 Records is a list the project page already has, shown by time:
@@ -262,44 +363,56 @@ a day's events, and Records draws many kinds of record across weeks.
 - The web has no Smart folder switch, no setup panel, and no description
   on the project page, in the New project dialog or on the Projects list.
   A project's heading is Goal and Links.
-- `TODO(2026-12-03)`: `client.ts` still has `draftProjectDescription`,
-  `previewSmartFolder` and `startSmartFolder`, which nothing calls.
-  Another session had the file open when the callers were removed. They
-  go with the server's routes.
-- The Inbox still shows a `description` suggestion with the description it
-  proposes (`ChangeDetail.svelte`). It goes when the server stops raising
-  that suggestion.
+- After a few similar removals the Inbox asks whether to stop adding
+  records like them. It shows no description; saying yes rewrites the note
+  on the server.
 - While your server reads earlier records for a project, the page says so
   and asks again every two seconds for up to three minutes
   (`ProjectPage.svelte`, from `look_back` and `looked_back_at`).
 - From API 21 your server files records into every project that is not
   archived or deleted, and reads no switch (`summaries::open_projects`,
-  `projects::file_by_model`, `api/smart_folder.rs`). A project is judged
+  `projects::file_by_model`, `api/project_records.rs`). A project is judged
   by its name, its goal and its note (`app_projects.instructions`), and by
   the name and the goal alone when it has no note.
-- A project made through `POST /api/projects` looks back over the last
-  year by itself (`smart_folder::start_for_new`): your server drafts the
-  note when there is none, sets `look_back` to `year`, and runs the look
-  back. This starts just after the request answers, so the first read of
-  a new project has `look_back` null. A look back that fails is tried
-  again every five minutes for a day.
+- A new project looks back over the last year by itself. Making the
+  project sets `look_back` to `year` in the same statement
+  (`projects::create_project`), so the first read already has it. Then
+  your server drafts the note when there is none and runs the look back
+  (`project_records::start_for_new`). While search is not ready the look back
+  stays unfinished, with `looked_back_at` null, and is tried again until
+  it runs.
 - A project that existed before API 21 has no look back unless one was
   started in the old setup, and the web no longer offers one. New records
   are still filed into it. The owner decided on 2026-12-03 that it stays
   so: asked whether existing projects get one look back on upgrade, he
   answered "No, new ones only".
-- The `is_adding_automatic` column, its rules with tracking, and the
-  preview, start and draft routes still answer. They are to be removed
-  now that the web calls none of them.
+- From API 22 the setup's three routes are gone, the
+  `is_adding_automatic` column is dropped (migration 0162), and Virtues
+  Tracking needs only a goal (`projects::tracking`).
 - A chat in a project is still given the note with the goal.
 - No workout, night of sleep, heart rate session, step count or location
   visit is filed into a project. The look back and the filing of new
   records cover conversations, calendar events, transactions, saved links,
   documents and photo favorites (`RECORD_GROUPS`).
-- The wiki editor has no brief for a project, and a project has no
-  article.
-- Nothing writes a story, and nothing decides whether there is enough to
-  write.
+- The editor has a brief for a project's story
+  (`virtues-core/prompts/wiki/project.md`), and
+  `api::wiki_editor::project_story` holds what needs no storage: the
+  prompt, what one run is handed, reading the reply, and the checks a
+  story passes. Each record a run hands over has a mark (`r1`, `r2`), and
+  every sentence ends with the marks of the records it rests on. Code
+  refuses a sentence with no mark, a mark that was not handed over, and a
+  sentence that rests on recordings alone.
+- Six invented runs are the brief's acceptance test
+  (`virtues-core/tests/fixtures/project_story_eval.json`): a first write
+  with enough to say, a project with only mentions, the same project with
+  one step, a revision with a change of plan, a revision with only noise,
+  and records after the end date. The model run is ignored by default.
+- `project` is a kind of subject (migration 0163, `api/subjects.rs`), so a
+  project can have a wiki article and a link to `/project/{id}` in an
+  article is checked like any other. It has no brief in the registry, so
+  the hourly editor cannot take it up: its story has its own writer.
+- Nothing gathers a project's records into a run, calls the model, keeps a
+  story or shows one. No project has an article yet.
 
 ## Build order
 
@@ -310,17 +423,20 @@ a day's events, and Records draws many kinds of record across weeks.
    switch, and a new project looks back over the last year by itself. The
    web
    half is done: the Smart folder switch, its setup panel, the dialog's
-   switch and the description are removed, and the web calls neither the
-   preview nor the start route. The server can now remove those routes and
-   the switch's column.
+   switch and the description are removed. The server then removed the
+   setup's routes and the switch's column (API 22).
 3. **Show the test works, by hand, before any prompt.** The wiki's notes
    plan set the same condition ([wiki-notes-plan.md](wiki-notes-plan.md)).
    On a copy of real data, take three projects and write by hand the
    sections that should exist and the records that should produce none.
-   Those become the brief's examples and its acceptance test. Only totals
-   come back to the repo.
-4. **The brief and the first draft:** the abstract and the first sections
-   for a project with enough records.
+   Done on 2026-12-03. Nothing from those pages comes back to the repo,
+   and no count from them either. The kinds of mistake they showed are
+   under "Rules for the brief", and the brief's examples and acceptance
+   test are invented to cover each kind.
+4. **The brief and the first draft.** The brief, the run's material, the
+   checks and the acceptance test are written. Left: a first draft for a
+   real project, which needs the run built from the project's items and a
+   place to keep the story (see Open).
 5. **Revision with the test,** the Story pill, and sources on sentences.
 6. **The rule.** Virtues Tracking counts by it, counts first, and it files
    the sessions that have no words. Then the notable facts from those
@@ -329,6 +445,14 @@ a day's events, and Records draws many kinds of record across weeks.
 
 ## Open
 
+- **How a sentence's records are kept in the article.** The owner decided
+  on 2026-12-03 that a story is a wiki article ("Yes, a wiki article").
+  A mark is only a position in one run's list, so each sentence's records
+  have to be kept by their urls. The pick: when a story is kept, each mark
+  becomes a link to its record at the end of the sentence, which is how
+  an article cites anything, and the Story view opens it from the
+  sentence. Not confirmed, and not built.
+- **Which slot writes it.** The acceptance test runs on the Standard slot.
 - **How a record without words is matched to a project.** The rule above
   is the designer's proposal. The owner asked for these records to be
   filed and has not said how.
@@ -341,8 +465,16 @@ a day's events, and Records draws many kinds of record across weeks.
 
 - **The rail's insights repeat the story.** Either insights move into the
   story, or the rail keeps only the chart and where you stand.
-- **What "enough to start" is.** The designer's pick: at least five
-  records across at least two days. Not confirmed.
+- **What "enough to start" is.** The first pick, at least five records
+  across at least two days, failed the hand test: a project passed it with
+  nothing to write. The replacement is one record that states a step, a
+  decision or a commitment. Not confirmed.
+- **How a project that is an event with dates gets its records.** Words
+  find the planning of a trip and miss the trip: while it happens, most
+  recordings, calendar events and visits never name it. Those records
+  belong to the project because of when and where they are. This is a
+  second kind of rule beside the one for records without words, and
+  without it the "happened" section reads like a schedule.
 - **How often a project is due.** The editor takes up a year or an object
   page every seven days and any other page every thirty (`due_articles`).
   A project someone is working on changes faster. The owner asked: "Do we

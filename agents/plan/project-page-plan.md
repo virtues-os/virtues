@@ -287,7 +287,11 @@ Delete this page when the work ships.
    whether to stop adding records like them, and accepting rewrites the
    description. Not built: the suggestion to update a description when
    the goal or main link changes. The screens
-   below read all of it.
+   below read all of it. On 2026-12-03 the Smart folder switch, its setup
+   and the description were removed again, on the web and on the server
+   (`api::project_records`, migration 0162, API 22): your server files
+   records into every project, and
+   [project-story-plan.md](project-story-plan.md) says what they are for.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on
    2026-12-03.
