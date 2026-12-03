@@ -489,7 +489,9 @@ mod tests {
             assert!(props.iter().any(|p| p == must), "missing {must}");
         }
         assert!(props.iter().any(|p| p == "RestrictAddressFamilies=AF_UNIX"));
-        assert!(!props.iter().any(|p| p.contains("/skill")), "only a skill's run has a folder");
+        // A mount at `/skill`, not the word: the hidden folders listed in the
+        // properties include the skills folder itself.
+        assert!(!props.iter().any(|p| p.ends_with(":/skill")), "only a skill's run has a folder");
     }
 
     /// A skill's run sees its folder at /skill, and has no way out.
