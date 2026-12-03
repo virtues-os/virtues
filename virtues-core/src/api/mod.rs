@@ -79,7 +79,7 @@ pub mod live_turn;
 pub mod turn_recorder;
 pub mod pins;
 pub mod tasks;
-pub mod smart_folder;
+pub mod project_records;
 pub mod suggestions;
 pub mod trash;
 pub mod visits;

@@ -1,74 +1,54 @@
-//! Smart folder's setup: the description your server drafts, the examples it
-//! shows before it adds anything, and the look back over earlier records.
+//! How records reach a project: the note of what belongs in it, the look
+//! back over earlier records, and the filing of new ones.
 //!
-//! Smart folder (`app_projects.is_adding_automatic`) adds the records that
-//! fit a project's description. A person sets it up in a short exchange
-//! (owner, 2026-12-03):
+//! A project gathers the records that are clearly about it, with nothing for
+//! the person to turn on. Each is filed with a reason and can be taken out,
+//! and a record taken out stays out.
 //!
-//! 1. Your server says what it thinks the project is about ([`draft`]) and
-//!    shows a few records in two groups, the ones it would add and the ones
-//!    it is not sure of ([`preview`]).
-//! 2. The person moves a record between the groups or types a correction,
-//!    and your server rewrites the description and shows the records again
-//!    ([`revise`], through [`preview`]).
-//! 3. One question asks how far back to look ([`Back`]), with an answer
-//!    proposed from when the records that fit start.
-//! 4. Nothing is added until the person starts it ([`start`]). Then the look
-//!    back runs in the background ([`look_back`]) and adds the close matches,
-//!    each with its reason.
+//! - **The note.** What a record is judged against is the project's name,
+//!   its goal, and a note of what belongs in it (`app_projects.instructions`).
+//!   Your server drafts the note once, when the project is made ([`draft`]).
+//!   No page shows it.
+//! - **The look back.** A new project looks back once over the last year,
+//!   asked for when it is made ([`start_for_new`], [`look_back`]). Search on
+//!   your server finds the candidates ([`shortlist`]) and the Lite slot
+//!   judges them ([`judge`]): `close`, `related` or no. Only a close match is
+//!   added.
+//! - **New records.** The `semantic-resolution` skill files what arrives:
+//!   its read of each finished conversation files the ones that fit
+//!   (`sessionize::summaries`), and [`file_new_records`] shows the Lite slot
+//!   every project that is not archived and the single records indexed since
+//!   its last run, and adds each record to the projects it is clearly about.
+//! - **Removals.** When the person has taken out a few records your server
+//!   added, [`ask_about_removals`] asks the Lite slot whether those have
+//!   something in common, and if so asks once in the Inbox whether to stop
+//!   adding records like them. Saying yes rewrites the note.
 //!
-//! Search on your server finds the candidates ([`shortlist`]) and the Lite
-//! slot judges them ([`judge`]): `close`, `related` or no. Only a close match
-//! is added. The preview judges a sample of the candidates in one round, so a
-//! correction costs a fraction of a cent, and the rough count it shows is an
-//! estimate from that sample ([`estimate`]). The look back judges every
-//! candidate once.
-//!
-//! What the look back covers is the record types in [`RECORD_GROUPS`]:
-//! conversations, calendar events, transactions, saved links, documents and
-//! photo favorites. A single message, email or transcript line is covered by
-//! its conversation. A chat with your assistant belongs to one project by its
-//! own binding, and pages and files are yours to place.
-//!
-//! After setup, the `semantic-resolution` skill keeps a Smart folder filled.
-//! Its read of each finished conversation files the ones that fit
-//! (`sessionize::summaries`), and [`file_new_records`] files the single
-//! records that arrived since its last run: it shows the Lite slot every
-//! project with Smart folder on and the new records, and adds each record to
-//! the projects it is clearly about.
-//!
-//! A record the person takes out of a project stays out. When they have
-//! taken out a few that your server added, [`ask_about_removals`] asks the
-//! Lite slot whether those have something in common, and if so asks once in
-//! the Inbox whether to stop adding records like them. Accepting writes the
-//! description it proposed.
+//! The look back covers the record types in [`RECORD_GROUPS`]: conversations,
+//! calendar events, transactions, saved links, documents and photo
+//! favorites. A single message, email or transcript line is covered by its
+//! conversation. A chat with your assistant belongs to one project by its own
+//! binding, and pages and files are yours to place.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use axum::{
-    extract::{Path, State},
-    response::{IntoResponse, Response},
-    Json,
-};
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Utc};
 use pgvector::Vector;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
-use crate::api::projects::{self, AddProjectItemRequest, Project};
+use crate::api::projects::{self, Project};
 use crate::error::{Error, Result};
 use crate::search::query::{rrf_merge, SearchFilters, SearchResult, SemanticSearchEngine, RRF_K};
-use crate::server::AppState;
-use crate::types::Timestamp;
 use crate::virtues_api::completion::system_completion;
 use crate::virtues_api::request::Thinking;
 
 /// The spend tag of a drafted or rewritten description.
 pub const DESCRIPTION_FEATURE: &str = "project_description";
 /// The spend tag of a judgment of which records fit a project.
-pub const JUDGE_FEATURE: &str = "smart_folder";
+pub const JUDGE_FEATURE: &str = "project_records";
 
 /// The record types the look back covers, in groups searched apart, so a
 /// project's few transactions are not crowded out by its many messages.
@@ -97,81 +77,24 @@ const AHEAD_DAYS: i64 = 366;
 const PER_SEARCH: i64 = 150;
 /// The most candidates the look back judges.
 const LOOK_BACK_MAX: usize = 300;
-/// The candidates a drafted description is shown, by title.
-const HINTS: usize = 12;
-/// The preview judges the first [`SAMPLE_TOP`] candidates and
-/// [`SAMPLE_SPREAD`] more spread evenly over the rest.
-const SAMPLE_TOP: usize = 18;
-const SAMPLE_SPREAD: usize = 30;
-/// The most records one Lite call judges in the look back, and the calls
-/// that run at once. The preview's calls are smaller, so its whole sample is
-/// judged in one round and the person waits for one short answer.
+/// The most records one Lite call judges, and the calls that run at once.
 const JUDGE_BATCH: usize = 25;
-const PREVIEW_BATCH: usize = 12;
 const JUDGE_AT_ONCE: usize = 4;
-/// The most records the preview shows in each group.
-const ADD_SHOWN: usize = 6;
-const UNSURE_SHOWN: usize = 4;
 /// The most characters of a record the judge is shown.
 const RECORD_CHARS: usize = 500;
 /// The longest description kept, and the longest reason, in characters.
 const DESCRIPTION_MAX: usize = 700;
 const REASON_MAX: usize = 140;
-/// How often the loop looks for a look back the server lost, how long a run
-/// keeps its claim, and how long after the person asked a lost one is still
-/// started again.
+/// How often the loop looks for a look back that has not finished, and how
+/// long a run keeps its claim before another may start.
 const RESUME_EVERY_SECS: u64 = 5 * 60;
 const CLAIM_MINUTES: i64 = 15;
-const RESUME_FOR_HOURS: i64 = 24;
 
-/// How far back the look back goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Back {
-    /// Nothing earlier: only what arrives from now on.
-    #[serde(rename = "today")]
-    Today,
-    #[serde(rename = "months_3")]
-    Months3,
-    #[serde(rename = "year")]
-    Year,
-    #[serde(rename = "all")]
-    All,
-}
-
-impl Back {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Back::Today => "today",
-            Back::Months3 => "months_3",
-            Back::Year => "year",
-            Back::All => "all",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        [Back::Today, Back::Months3, Back::Year, Back::All].into_iter().find(|b| b.as_str() == s)
-    }
-
-    /// The earliest moment the look back covers, counted from when the person
-    /// asked. None is no limit.
-    pub fn since(self, asked_at: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        match self {
-            Back::Today => Some(asked_at),
-            Back::Months3 => Some(asked_at - Duration::days(92)),
-            Back::Year => Some(asked_at - Duration::days(366)),
-            Back::All => None,
-        }
-    }
-
-    /// The shortest look back that reaches `first`, the earliest record that
-    /// fits.
-    pub fn covering(first: DateTime<Utc>, now: DateTime<Utc>) -> Self {
-        [Back::Months3, Back::Year]
-            .into_iter()
-            .find(|b| b.since(now).is_some_and(|since| first >= since))
-            .unwrap_or(Back::All)
-    }
-}
+/// What a project's `look_back` says once it was asked to look back: over
+/// the last year.
+pub const LOOK_BACK: &str = "year";
+/// How many days before the moment it was asked a look back reaches.
+const LOOK_BACK_DAYS: i64 = 366;
 
 /// What the judge is told about a project.
 #[derive(Debug, Clone)]
@@ -251,12 +174,6 @@ fn url_for(record_type: &str, id: &str) -> String {
     }
 }
 
-/// Whether `url` is the page of something Smart folder adds.
-fn is_record_page(url: &str) -> bool {
-    let id = |prefix: &str| url.strip_prefix(prefix).is_some_and(|rest| !rest.is_empty());
-    id("/conversation/") || crate::api::record_refs::record_table(url).is_some_and(|_| url.starts_with("/record/"))
-}
-
 fn clip(text: &str, max: usize) -> String {
     let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= max {
@@ -288,8 +205,8 @@ fn interleave<T>(groups: Vec<Vec<T>>, max: usize) -> Vec<T> {
 /// work without search, and the person can do nothing about the cause from
 /// the project's page.
 fn search_failed(e: anyhow::Error) -> Error {
-    tracing::warn!(error = %e, "smart folder: search failed");
-    Error::Other("Search is not ready on your server yet, so Smart folder cannot look for records. Try again in a few minutes.".into())
+    tracing::warn!(error = %e, "project records: search failed");
+    Error::Other("Search is not ready on your server yet, so it cannot look for records.".into())
 }
 
 /// The records that may fit, best first: each group of record types searched
@@ -379,7 +296,7 @@ async fn describe(pool: &PgPool, hits: Vec<SearchResult>) -> Result<Vec<Candidat
         .collect())
 }
 
-// ── The description ─────────────────────────────────────────────────────────
+// ── The note of what belongs ─────────────────────────────────────────────────────────
 
 const DRAFT_SYSTEM: &str = "\
 You write the description of a project in an app that keeps one person's messages, email, calendar, \
@@ -389,59 +306,16 @@ project, and the app uses it to decide which of the person's records to add.
 Write two or three plain sentences to the person, as \"you\". Say what the project is about, then which \
 records belong: the people, places, shops, events or subjects that mark a record as part of it.
 
-You may be given records that a search matched to the project's name. Some are unrelated. Use one only \
-when it is clearly about this project.
-
-State only what the name, the goal, the main link and those records show. Refer to a person by name, or as \
+State only what the name, the goal and the main link show. Refer to a person by name, or as \
 \"they\". Answer with the sentences alone.";
 
-const REVISE_SYSTEM: &str = "\
-You rewrite the description of a project in an app that keeps one person's messages, email, calendar, \
-transactions, saved links, documents, photos and recordings. The description says what belongs in the \
-project, and the app uses it to decide which of the person's records to add.
-
-The person has corrected it. They may have marked records that belong, marked records that do not belong, \
-and written a note. Rewrite the description so that it covers what they say belongs and leaves out what \
-they say does not. Keep everything else it says.
-
-Write two to four plain sentences to the person, as \"you\". Refer to a person by name, or as \"they\". \
-Answer with the sentences alone.";
-
-fn draft_prompt(name: &str, goal: Option<&str>, main_link: Option<&str>, hints: &[Candidate]) -> String {
+fn draft_prompt(name: &str, goal: Option<&str>, main_link: Option<&str>) -> String {
     let mut out = format!("Name: {}\n", name.trim());
     if let Some(goal) = goal {
         out.push_str(&format!("Goal: {}\n", goal.trim()));
     }
     if let Some(link) = main_link {
         out.push_str(&format!("Main link: {}\n", link.trim()));
-    }
-    if !hints.is_empty() {
-        out.push_str("\nRecords a search matched to the name:\n");
-        for hint in hints {
-            out.push_str(&format!("- {}: {}\n", kind_word(&hint.record_type), clip(&hint.title, 100)));
-        }
-    }
-    out
-}
-
-fn revise_prompt(brief: &Brief, belong: &[String], do_not: &[String], note: Option<&str>) -> String {
-    let mut out = format!("Name: {}\n", brief.name.trim());
-    if let Some(goal) = &brief.goal {
-        out.push_str(&format!("Goal: {}\n", goal.trim()));
-    }
-    out.push_str(&format!("Description now: {}\n", brief.description.trim()));
-    let mut list = |heading: &str, titles: &[String]| {
-        if !titles.is_empty() {
-            out.push_str(&format!("\n{heading}\n"));
-            for title in titles {
-                out.push_str(&format!("- {}\n", clip(title, 100)));
-            }
-        }
-    };
-    list("Records the person says belong:", belong);
-    list("Records the person says do not belong:", do_not);
-    if let Some(note) = note {
-        out.push_str(&format!("\nThe person's note: {}\n", clip(note, 400)));
     }
     out
 }
@@ -458,19 +332,11 @@ fn read_description(reply: &str) -> Result<String> {
     Ok(one.chars().take(DESCRIPTION_MAX).collect::<String>().trim_end().to_string())
 }
 
-/// Draft a description from a project's name, goal and main link, and from
-/// the titles of the records a search matched to the name when the caller
-/// has them.
-async fn draft(pool: &PgPool, name: &str, goal: Option<&str>, main_link: Option<&str>, hints: &[Candidate]) -> Result<String> {
-    let prompt = draft_prompt(name, goal, main_link, hints);
+/// Draft the note of what belongs in a project from its name, goal and main
+/// link. Nothing from the person's records goes with it.
+async fn draft(pool: &PgPool, name: &str, goal: Option<&str>, main_link: Option<&str>) -> Result<String> {
+    let prompt = draft_prompt(name, goal, main_link);
     let reply = system_completion(pool, ModelSlot::Lite, DESCRIPTION_FEATURE, DRAFT_SYSTEM, &prompt, Thinking::Off, 0.2).await?;
-    read_description(&reply)
-}
-
-/// Rewrite a description from the person's corrections.
-async fn revise(pool: &PgPool, brief: &Brief, belong: &[String], do_not: &[String], note: Option<&str>) -> Result<String> {
-    let prompt = revise_prompt(brief, belong, do_not, note);
-    let reply = system_completion(pool, ModelSlot::Lite, DESCRIPTION_FEATURE, REVISE_SYSTEM, &prompt, Thinking::Off, 0.2).await?;
     read_description(&reply)
 }
 
@@ -480,29 +346,16 @@ async fn link_name(pool: &PgPool, url: Option<&str>) -> Option<String> {
     crate::api::refs::resolve_refs(pool, &[url.clone()]).await.remove(&url).map(|r| r.title)
 }
 
-/// The records a draft is shown, found by the name and goal alone. A search
-/// that fails gives none: a draft from the name is still a draft.
-async fn hints_for(pool: &PgPool, name: &str, goal: Option<&str>, skip: &HashSet<String>) -> Vec<Candidate> {
-    let brief = Brief { name: name.to_string(), goal: goal.map(str::to_string), description: String::new() };
-    match shortlist(pool, &brief.queries(), None, Utc::now(), skip, HINTS).await {
-        Ok(found) => found,
-        Err(_) => Vec::new(),
-    }
-}
-
-/// Draft the description of a project that was made without one, and keep it
-/// unless the person wrote one in the meantime. Your server drafts a
-/// description once and never rewrites it. This draft is from the name, the
-/// goal and the main link alone: nobody asked for it, so no record goes with
-/// it. The setup's draft, which the person opens, is also shown the titles
-/// of matching records ([`preview`]).
+/// Draft the note for a project that has none, and keep it unless one was
+/// written in the meantime. Your server drafts a note once and never
+/// rewrites it by itself.
 pub async fn draft_for(pool: &PgPool, project_id: &str) -> Result<bool> {
     let project = projects::get_project(pool, project_id).await?.project;
     if project.instructions.as_deref().is_some_and(|d| !d.trim().is_empty()) {
         return Ok(false);
     }
     let main_link = link_name(pool, project.main_subject_url.as_deref()).await;
-    let text = draft(pool, &project.name, project.goal.as_deref(), main_link.as_deref(), &[]).await?;
+    let text = draft(pool, &project.name, project.goal.as_deref(), main_link.as_deref()).await?;
     let kept = sqlx::query(
         "UPDATE app_projects SET instructions = $2 \
          WHERE id = $1 AND deleted_at IS NULL AND (instructions IS NULL OR btrim(instructions) = '')",
@@ -514,11 +367,27 @@ pub async fn draft_for(pool: &PgPool, project_id: &str) -> Result<bool> {
     Ok(kept.rows_affected() > 0)
 }
 
-/// [`draft_for`] off the request, for a project that was just made.
-pub fn draft_in_background(pool: PgPool, project_id: String) {
+/// What a new project gets by itself: the note of what belongs in it,
+/// drafted once, then the one look back over the last year that it was asked
+/// for when it was made (`projects::create_project`). A draft that fails does
+/// not stop the look back, which then judges by the name and the goal. A
+/// look back that fails, or a project made where nothing calls this, is
+/// started by the loop ([`spawn`]). Returns how many records were added, or
+/// None when there was no look back to run.
+pub async fn start_for_new(pool: &PgPool, project_id: &str) -> Result<Option<usize>> {
+    if let Err(e) = draft_for(pool, project_id).await {
+        tracing::warn!(project = %project_id, error = %e, "project: the note of what belongs was not drafted");
+    }
+    look_back(pool, project_id).await
+}
+
+/// [`start_for_new`] off the request that made the project.
+pub fn start_for_new_in_background(pool: PgPool, project_id: String) {
     tokio::spawn(async move {
-        if let Err(e) = draft_for(&pool, &project_id).await {
-            tracing::warn!(project = %project_id, error = %e, "smart folder: the description was not drafted");
+        match start_for_new(&pool, &project_id).await {
+            Ok(Some(filed)) => tracing::info!(project = %project_id, filed, "project: looked back"),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(project = %project_id, error = %e, "project: the look back failed and will be tried again"),
         }
     });
 }
@@ -527,16 +396,20 @@ pub fn draft_in_background(pool: PgPool, project_id: String) {
 
 const JUDGE_SYSTEM: &str = "\
 You decide which of a person's records belong in one of their projects. You are given the project's name, \
-its goal when it has one, a description of what belongs in it, and numbered records.
+its goal when it has one, a note of what belongs in it when there is one, and numbered records.
 
 For each record choose one:
 - close: the record is clearly about this project.
 - related: it touches the project's subject, and it is not clear that it is about this project.
 - no: anything else.
 
-When you are unsure between close and related, choose related. For a close or related record, give the \
-reason as a plain phrase of at most twelve words, such as \"The tile shop's quote\". Refer to a person by \
-name, or as \"they\".
+The project is the person's own. A record about someone else's version of the same thing, such as a \
+friend's trip to the same city or another person's remodel, is related at most. So is a record about the \
+wider subject that does not bear on this project. When you are unsure between close and related, choose \
+related.
+
+For a close or related record, give the reason as a plain phrase of at most twelve words, such as \"The \
+tile shop's quote\". Call the person whose records these are \"you\", and anyone else by name, or \"they\".
 
 Answer only with JSON: {\"records\":[{\"n\":1,\"fit\":\"close\",\"why\":\"...\"}]}. Leave out the records \
 you answer no for.";
@@ -546,7 +419,11 @@ fn judge_prompt(brief: &Brief, records: &[&Candidate]) -> String {
     if let Some(goal) = &brief.goal {
         out.push_str(&format!("Goal: {}\n", goal.trim()));
     }
-    out.push_str(&format!("What belongs in it: {}\n\nRecords:\n", brief.description.trim()));
+    // A project with no note is judged by its name and goal.
+    if !brief.description.trim().is_empty() {
+        out.push_str(&format!("What belongs in it: {}\n", brief.description.trim()));
+    }
+    out.push_str("\nRecords:\n");
     for (n, record) in records.iter().enumerate() {
         let day = record.at.map(|t| format!(", {}", t.format("%Y-%m-%d"))).unwrap_or_default();
         out.push_str(&format!("{}. {}{day}: {}\n", n + 1, kind_word(&record.record_type), record.text));
@@ -598,11 +475,11 @@ async fn ask_judge(pool: &PgPool, prompt: &str, n: usize) -> Result<Vec<Judged>>
     read_judgment(&reply, n)
 }
 
-/// Judge each record against the project, `batch` to a Lite call and
+/// Judge each record against the project, [`JUDGE_BATCH`] to a Lite call and
 /// [`JUDGE_AT_ONCE`] calls at a time.
-async fn judge(pool: &PgPool, brief: &Brief, records: &[&Candidate], batch: usize) -> Result<Vec<Judged>> {
+async fn judge(pool: &PgPool, brief: &Brief, records: &[&Candidate]) -> Result<Vec<Judged>> {
     let prompts: Vec<(String, usize)> =
-        records.chunks(batch).map(|batch| (judge_prompt(brief, batch), batch.len())).collect();
+        records.chunks(JUDGE_BATCH).map(|batch| (judge_prompt(brief, batch), batch.len())).collect();
     let mut out = Vec::with_capacity(records.len());
     for group in prompts.chunks(JUDGE_AT_ONCE) {
         let calls = group.iter().map(|(prompt, n)| ask_judge(pool, prompt, *n));
@@ -613,111 +490,14 @@ async fn judge(pool: &PgPool, brief: &Brief, records: &[&Candidate], batch: usiz
     Ok(out)
 }
 
-// ── The preview ─────────────────────────────────────────────────────────────
-
-/// Which of `n` candidates the preview judges: the first [`SAMPLE_TOP`], and
-/// [`SAMPLE_SPREAD`] spread evenly over the rest.
-fn pick_sample(n: usize) -> Vec<usize> {
-    if n <= SAMPLE_TOP + SAMPLE_SPREAD {
-        return (0..n).collect();
-    }
-    let rest = n - SAMPLE_TOP;
-    (0..SAMPLE_TOP).chain((0..SAMPLE_SPREAD).map(|k| SAMPLE_TOP + k * rest / SAMPLE_SPREAD)).collect()
-}
-
-/// Roughly how many candidates the look back would add: the close matches
-/// the sample found inside the window, and, for the candidates it did not
-/// judge, the share of close matches among the spread part of the sample.
-fn estimate(in_window: &[bool], sample: &[usize], fits: &[Fit]) -> i64 {
-    let judged: HashSet<usize> = sample.iter().copied().collect();
-    let found = sample.iter().zip(fits).filter(|(i, fit)| **fit == Fit::Close && in_window[**i]).count();
-    let spread: Vec<Fit> = sample.iter().zip(fits).filter(|(i, _)| **i >= SAMPLE_TOP).map(|(_, fit)| *fit).collect();
-    let unjudged = (0..in_window.len()).filter(|i| in_window[*i] && !judged.contains(i)).count();
-    if spread.is_empty() || unjudged == 0 {
-        return found as i64;
-    }
-    let share = spread.iter().filter(|fit| **fit == Fit::Close).count() as f64 / spread.len() as f64;
-    about(found as f64 + share * unjudged as f64)
-}
-
-/// A count rounded the way "About 140 records" is said: to the nearest 5
-/// from 20, and to the nearest 10 from 100.
-fn about(n: f64) -> i64 {
-    let n = n.round() as i64;
-    match n {
-        ..=19 => n,
-        20..=99 => (n + 2) / 5 * 5,
-        _ => (n + 5) / 10 * 10,
-    }
-}
-
-/// What the person sends for a preview. Everything is optional: with nothing,
-/// your server uses the project's description, or drafts one, and proposes
-/// how far back.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct PreviewRequest {
-    /// The description as the person has it now. Left out, the project's own
-    /// is used, or one is drafted.
-    #[serde(default)]
-    pub description: Option<String>,
-    /// How far back to count. Left out, your server's proposal is used.
-    #[serde(default)]
-    pub back: Option<Back>,
-    /// Records the person said belong, by their pages.
-    #[serde(default)]
-    pub add: Vec<String>,
-    /// Records the person said do not belong.
-    #[serde(default)]
-    pub leave: Vec<String>,
-    /// A correction in the person's words.
-    #[serde(default)]
-    pub note: Option<String>,
-    /// Rewrite the description from `add`, `leave` and `note` before looking.
-    #[serde(default)]
-    pub revise: bool,
-}
-
-/// One record in the preview.
-#[derive(Debug, Clone, Serialize)]
-pub struct Example {
-    pub url: String,
-    pub title: String,
-    /// The record type, such as `message_session` or `calendar_event`.
-    pub kind: String,
-    pub occurred_at: Option<Timestamp>,
-    /// Why it fits, in the judge's words. None for a record the person chose.
-    pub why: Option<String>,
-}
-
-/// What Smart folder would do, shown before it does anything.
-#[derive(Debug, Clone, Serialize)]
-pub struct Preview {
-    /// The description the records were judged against: the one sent, the
-    /// project's, a draft, or a rewrite.
-    pub description: String,
-    /// How far back your server proposes, from when the records that fit
-    /// start.
-    pub proposed_back: Back,
-    /// How far back `count` and the examples cover.
-    pub back: Back,
-    /// Records that would be added: the ones the person chose, then close
-    /// matches.
-    pub add: Vec<Example>,
-    /// Records your server is not sure of. They are not added unless the
-    /// person moves them.
-    pub unsure: Vec<Example>,
-    /// Roughly how many earlier records the look back would add.
-    pub count: i64,
-    /// The day of the earliest record that fits.
-    pub starts_on: Option<NaiveDate>,
-}
+// ── The look back ───────────────────────────────────────────────────────────
 
 fn page_of(url: &str) -> String {
     let url = url.trim();
     url.split_once('?').map_or(url, |(page, _)| page).to_string()
 }
 
-/// The pages Smart folder never offers for a project: what is in it already
+/// The pages your server never offers for a project: what is in it already
 /// and what the person took out of it.
 async fn settled_pages(pool: &PgPool, project_id: &str) -> Result<HashSet<String>> {
     let urls: Vec<String> = sqlx::query_scalar(
@@ -730,221 +510,65 @@ async fn settled_pages(pool: &PgPool, project_id: &str) -> Result<HashSet<String
     Ok(urls.iter().map(|u| page_of(u)).collect())
 }
 
-/// The records the person chose, as examples: their titles and times.
-async fn chosen(pool: &PgPool, urls: &[String]) -> Result<Vec<Example>> {
+/// A record the person took out of a project, as the model is shown it.
+#[derive(Debug, Clone, PartialEq)]
+struct Removed {
+    title: String,
+    /// The record type, or `conversation`.
+    kind: String,
+}
+
+/// What each removed record is called and what kind of record it is.
+async fn removed_records(pool: &PgPool, urls: &[String]) -> Vec<Removed> {
     let mut names = crate::api::refs::resolve_refs(pool, urls).await;
-    let keys: Vec<(String, String)> = urls.iter().filter_map(|u| crate::api::record_refs::record_table(u)).collect();
-    let facts = crate::api::record_refs::record_facts(pool, &keys).await?;
-    Ok(urls
-        .iter()
+    urls.iter()
         .map(|url| {
-            let key = crate::api::record_refs::record_table(url);
-            let kind = key.as_ref().map(|(table, _)| table.trim_start_matches("data_").to_string());
-            Example {
-                url: url.clone(),
+            let kind = crate::api::record_refs::record_table(url).map(|(table, _)| table.trim_start_matches("data_").to_string());
+            Removed {
                 title: names.remove(url).map(|r| r.title).unwrap_or_else(|| "A record".to_string()),
                 kind: kind.unwrap_or_else(|| "conversation".to_string()),
-                occurred_at: key.and_then(|k| facts.get(&k)).and_then(|f| f.at).map(Timestamp::from),
-                why: None,
             }
         })
-        .collect())
-}
-
-fn example(candidate: &Candidate, why: Option<String>) -> Example {
-    Example {
-        url: candidate.url.clone(),
-        title: clip(&candidate.title, 120),
-        kind: candidate.record_type.clone(),
-        occurred_at: candidate.at.map(Timestamp::from),
-        why,
-    }
-}
-
-const ARCHIVED: &str = "This project is archived. Unarchive it to set up Smart folder.";
-
-fn record_pages(urls: &[String]) -> Result<Vec<String>> {
-    let pages: Vec<String> = urls.iter().map(|u| page_of(u)).filter(|u| !u.is_empty()).collect();
-    match pages.iter().find(|u| !is_record_page(u)) {
-        Some(other) => Err(Error::InvalidInput(format!("Smart folder adds records and conversations, and {other} is neither."))),
-        None => Ok(pages),
-    }
-}
-
-/// Show what Smart folder would add to a project, and add nothing.
-pub async fn preview(pool: &PgPool, project_id: &str, req: PreviewRequest) -> Result<Preview> {
-    let project = projects::get_project(pool, project_id).await?.project;
-    if project.archived_at.is_some() {
-        return Err(Error::InvalidInput(ARCHIVED.into()));
-    }
-    let now = Utc::now();
-    let add = record_pages(&req.add)?;
-    let leave = record_pages(&req.leave)?;
-    let mut skip = settled_pages(pool, project_id).await?;
-    skip.extend(add.iter().cloned());
-    skip.extend(leave.iter().cloned());
-
-    let filled = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let goal = filled(project.goal.as_deref());
-    let mut description = match filled(req.description.as_deref()).or(filled(project.instructions.as_deref())) {
-        Some(written) => written,
-        None => {
-            let main_link = link_name(pool, project.main_subject_url.as_deref()).await;
-            let hints = hints_for(pool, &project.name, goal.as_deref(), &skip).await;
-            draft(pool, &project.name, goal.as_deref(), main_link.as_deref(), &hints).await?
-        }
-    };
-    let pinned = chosen(pool, &add).await?;
-    if req.revise {
-        let belong: Vec<String> = pinned.iter().map(|e| e.title.clone()).collect();
-        let do_not: Vec<String> = chosen(pool, &leave).await?.into_iter().map(|e| e.title).collect();
-        let brief = Brief { name: project.name.clone(), goal: goal.clone(), description };
-        description = revise(pool, &brief, &belong, &do_not, filled(req.note.as_deref()).as_deref()).await?;
-    }
-    let brief = Brief { name: project.name.clone(), goal, description };
-
-    let candidates = shortlist(pool, &brief.queries(), None, now + Duration::days(AHEAD_DAYS), &skip, LOOK_BACK_MAX).await?;
-    let sample = pick_sample(candidates.len());
-    let shown: Vec<&Candidate> = sample.iter().map(|i| &candidates[*i]).collect();
-    let judged = judge(pool, &brief, &shown, PREVIEW_BATCH).await?;
-    let fits: Vec<Fit> = judged.iter().map(|j| j.fit).collect();
-
-    let first = shown.iter().zip(&fits).filter(|(_, fit)| **fit == Fit::Close).filter_map(|(c, _)| c.at).min();
-    let proposed_back = first.map_or(Back::Today, |first| Back::covering(first, now));
-    let back = req.back.unwrap_or(proposed_back);
-    // Looking back from today adds nothing earlier, and the examples still
-    // show what fits, so the person can judge the description.
-    let since = if back == Back::Today { None } else { back.since(now) };
-    let inside = |c: &Candidate| since.is_none_or(|since| c.at.is_some_and(|at| at >= since));
-    let in_window: Vec<bool> = candidates.iter().map(inside).collect();
-    let count = if back == Back::Today { 0 } else { estimate(&in_window, &sample, &fits) };
-
-    let of = |fit: Fit, most: usize| -> Vec<Example> {
-        shown
-            .iter()
-            .zip(&judged)
-            .filter(|(c, j)| j.fit == fit && inside(c))
-            .take(most)
-            .map(|(c, j)| example(c, j.why.clone()))
-            .collect()
-    };
-    let mut adding = pinned;
-    adding.extend(of(Fit::Close, ADD_SHOWN));
-    Ok(Preview {
-        description: brief.description,
-        proposed_back,
-        back,
-        add: adding,
-        unsure: of(Fit::Related, UNSURE_SHOWN),
-        count,
-        starts_on: first.map(|t| t.date_naive()),
-    })
-}
-
-// ── Starting, and the look back ─────────────────────────────────────────────
-
-/// What the person sends to start Smart folder.
-#[derive(Debug, Clone, Deserialize)]
-pub struct StartRequest {
-    /// The description they accepted or fixed. Left out, the project's own is
-    /// kept.
-    #[serde(default)]
-    pub description: Option<String>,
-    pub back: Back,
-    /// Records the person said belong. They are added as theirs.
-    #[serde(default)]
-    pub add: Vec<String>,
-    /// Records the person said do not belong. Smart folder never adds them.
-    #[serde(default)]
-    pub leave: Vec<String>,
-}
-
-/// Turn Smart folder on for a project with the description the person
-/// accepted, and record how far back to look. Looking back from today is
-/// finished at once. For anything earlier the caller starts [`look_back`].
-/// Starting again with a longer look back runs it again; what is already in
-/// the project, and what the person took out, stays as it is.
-pub async fn start(pool: &PgPool, project_id: &str, req: StartRequest) -> Result<Project> {
-    let project = projects::get_project(pool, project_id).await?.project;
-    if project.archived_at.is_some() {
-        return Err(Error::InvalidInput(ARCHIVED.into()));
-    }
-    let filled = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let Some(description) = filled(req.description.as_deref()).or(filled(project.instructions.as_deref())) else {
-        return Err(Error::InvalidInput("Smart folder needs a description of what belongs in this project.".into()));
-    };
-    let add = record_pages(&req.add)?;
-    let leave = record_pages(&req.leave)?;
-
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "UPDATE app_projects \
-         SET instructions = $2, is_adding_automatic = true, look_back = $3, look_back_asked_at = now(), \
-             look_back_tried_at = NULL, looked_back_at = CASE WHEN $3 = 'today' THEN now() END \
-         WHERE id = $1",
-    )
-    .bind(project_id)
-    .bind(&description)
-    .bind(req.back.as_str())
-    .execute(&mut *tx)
-    .await?;
-    for url in &leave {
-        projects::remember_removal(&mut tx, project_id, url).await?;
-    }
-    // The description the person just accepted already answers for every
-    // record taken out so far, so none of them is asked about later.
-    sqlx::query("UPDATE app_project_removals SET asked_at = now() WHERE project_id = $1 AND asked_at IS NULL")
-        .bind(project_id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    for url in add {
-        projects::add_project_item(pool, project_id, AddProjectItemRequest { url }).await?;
-    }
-    Ok(projects::get_project(pool, project_id).await?.project)
+        .collect()
 }
 
 /// A look back this run has claimed.
 struct Claimed {
     brief: Brief,
-    back: Back,
     asked_at: DateTime<Utc>,
 }
 
 /// Claim a project's unfinished look back, so one run works on it at a time.
-/// None when it is finished, another run holds it, or Smart folder is off.
+/// None when it is finished, another run holds it, or the project is archived.
 async fn claim(pool: &PgPool, project_id: &str) -> Result<Option<Claimed>> {
     let row = sqlx::query(
         "UPDATE app_projects SET look_back_tried_at = now() \
          WHERE id = $1 AND look_back IS NOT NULL AND looked_back_at IS NULL \
-           AND is_adding_automatic AND archived_at IS NULL AND deleted_at IS NULL \
+           AND archived_at IS NULL AND deleted_at IS NULL \
            AND (look_back_tried_at IS NULL OR look_back_tried_at < now() - make_interval(mins => $2)) \
-         RETURNING name, goal, instructions, look_back, look_back_asked_at",
+         RETURNING name, goal, instructions, look_back_asked_at",
     )
     .bind(project_id)
     .bind(CLAIM_MINUTES as i32)
     .fetch_optional(pool)
     .await?;
     let Some(row) = row else { return Ok(None) };
-    let back: String = row.try_get("look_back")?;
     let description: Option<String> = row.try_get("instructions")?;
     Ok(Some(Claimed {
         brief: Brief {
             name: row.try_get("name")?,
             goal: row.try_get("goal")?,
-            // absent-ok: `start` refuses a project without a description, so
-            // this is empty only if the person cleared it since. The name
-            // and goal still say what belongs.
+            // absent-ok: a project whose note was never drafted, or was
+            // cleared, is judged by its name and goal.
             description: description.unwrap_or_default(),
         },
-        back: Back::parse(&back).ok_or_else(|| Error::Other(format!("Unknown look back {back}")))?,
         asked_at: row.try_get("look_back_asked_at")?,
     }))
 }
 
 /// File the close matches into the project, each with the judge's reason.
-/// `file_by_model` checks the switch and what the person took out, so a
-/// project whose Smart folder was turned off during the run gets nothing.
+/// `file_by_model` leaves out what the person took out, and a project
+/// archived during the run gets nothing.
 async fn file_close(pool: &PgPool, project_id: &str, candidates: &[Candidate], judged: &[Judged]) -> Result<usize> {
     let mut filed = 0;
     for (candidate, answer) in candidates.iter().zip(judged) {
@@ -960,23 +584,21 @@ async fn file_close(pool: &PgPool, project_id: &str, candidates: &[Candidate], j
     Ok(filed)
 }
 
-/// Run a project's look back: find the earlier records that may fit, judge
-/// each one, and add the close matches. Returns how many were added, or None
-/// when there was no look back to run. A run that fails keeps its claim for
-/// [`CLAIM_MINUTES`], and the loop starts it again after that.
+/// Run a project's look back: find the records of the last year that may
+/// fit, judge each one, and add the close matches. It reaches a year ahead
+/// too, so an event already on the calendar is covered. Returns how many
+/// were added, or None when there was no look back to run. A run that fails
+/// keeps its claim for [`CLAIM_MINUTES`], and the loop starts it again after
+/// that.
 pub async fn look_back(pool: &PgPool, project_id: &str) -> Result<Option<usize>> {
-    let Some(Claimed { brief, back, asked_at }) = claim(pool, project_id).await? else { return Ok(None) };
-    let filed = if back == Back::Today {
-        0
-    } else {
-        let skip = settled_pages(pool, project_id).await?;
-        let until = asked_at + Duration::days(AHEAD_DAYS);
-        let candidates = shortlist(pool, &brief.queries(), back.since(asked_at), until, &skip, LOOK_BACK_MAX).await?;
-        let judged = judge(pool, &brief, &candidates.iter().collect::<Vec<_>>(), JUDGE_BATCH).await?;
-        file_close(pool, project_id, &candidates, &judged).await?
-    };
-    // Only the look back this run claimed is finished: the person may have
-    // started another while it ran.
+    let Some(Claimed { brief, asked_at }) = claim(pool, project_id).await? else { return Ok(None) };
+    let skip = settled_pages(pool, project_id).await?;
+    let since = asked_at - Duration::days(LOOK_BACK_DAYS);
+    let until = asked_at + Duration::days(AHEAD_DAYS);
+    let candidates = shortlist(pool, &brief.queries(), Some(since), until, &skip, LOOK_BACK_MAX).await?;
+    let judged = judge(pool, &brief, &candidates.iter().collect::<Vec<_>>()).await?;
+    let filed = file_close(pool, project_id, &candidates, &judged).await?;
+    // Only the look back this run claimed is finished.
     sqlx::query("UPDATE app_projects SET looked_back_at = now() WHERE id = $1 AND look_back_asked_at = $2")
         .bind(project_id)
         .bind(asked_at)
@@ -985,34 +607,23 @@ pub async fn look_back(pool: &PgPool, project_id: &str) -> Result<Option<usize>>
     Ok(Some(filed))
 }
 
-/// [`look_back`] off the request.
-pub fn look_back_in_background(pool: PgPool, project_id: String) {
-    tokio::spawn(async move {
-        match look_back(&pool, &project_id).await {
-            Ok(Some(filed)) => tracing::info!(project = %project_id, filed, "smart folder: looked back"),
-            Ok(None) => {}
-            Err(e) => tracing::warn!(project = %project_id, error = %e, "smart folder: the look back failed and will be tried again"),
-        }
-    });
-}
-
-/// The projects whose look back was asked for in the last
-/// [`RESUME_FOR_HOURS`] and has not finished.
+/// The projects whose look back was asked for and has not finished: one
+/// that has not run yet, one the server lost, and one that failed. A look
+/// back waits here until search is ready, however long that takes, as on a
+/// server whose index is still being built.
 async fn unfinished(pool: &PgPool) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM app_projects \
          WHERE look_back IS NOT NULL AND looked_back_at IS NULL \
-           AND is_adding_automatic AND archived_at IS NULL AND deleted_at IS NULL \
-           AND look_back_asked_at > now() - make_interval(hours => $1) \
+           AND archived_at IS NULL AND deleted_at IS NULL \
          ORDER BY look_back_asked_at",
     )
-    .bind(RESUME_FOR_HOURS as i32)
     .fetch_all(pool)
     .await?)
 }
 
-/// Starts again any look back the server lost: one that was running when it
-/// stopped, or one whose model call failed.
+/// Runs every look back that has not finished: one that was never started,
+/// one that was running when the server stopped, and one that failed.
 pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -1023,33 +634,34 @@ pub fn spawn(pool: PgPool) {
             let ids = match unfinished(&pool).await {
                 Ok(ids) => ids,
                 Err(e) => {
-                    tracing::warn!(error = %e, "smart folder: could not list unfinished look backs");
+                    tracing::warn!(error = %e, "project records: could not list unfinished look backs");
                     continue;
                 }
             };
             for id in ids {
                 match look_back(&pool, &id).await {
-                    Ok(Some(filed)) => tracing::info!(project = %id, filed, "smart folder: looked back"),
+                    Ok(Some(filed)) => tracing::info!(project = %id, filed, "project records: looked back"),
                     Ok(None) => {}
-                    Err(e) => tracing::warn!(project = %id, error = %e, "smart folder: the look back failed and will be tried again"),
+                    Err(e) => tracing::warn!(project = %id, error = %e, "project records: the look back failed and will be tried again"),
                 }
             }
         }
     });
 }
 
-// ── New records after setup ─────────────────────────────────────────────────
+// ── New records ─────────────────────────────────────────────────
 
 const FILE_SYSTEM: &str = "\
 You file a person's new records into their projects. You are given the projects, each with a handle, its \
 name and what belongs in it, and numbered records.
 
 Name a project for a record only when the record is clearly about that project. A record that only \
-touches a project's subject belongs to none, and most records belong to none. A record may belong to more \
-than one project.
+touches a project's subject belongs to none, and most records belong to none. The projects are the \
+person's own: a record about someone else's version of the same thing, such as a friend's trip to the same \
+city or another person's remodel, belongs to none. A record may belong to more than one project.
 
 For each record you file, give the reason as a plain phrase of at most twelve words, such as \"The tile \
-shop's quote\". Refer to a person by name, or as \"they\".
+shop's quote\". Call the person whose records these are \"you\", and anyone else by name, or \"they\".
 
 Answer only with JSON: {\"records\":[{\"n\":1,\"project\":\"P2\",\"why\":\"...\"}]}. Leave out the records \
 that belong to no project.";
@@ -1168,7 +780,7 @@ async fn new_records(pool: &PgPool, through: &ReadThrough) -> Result<(Vec<Search
 
 /// File the filings: each record into each project the model named.
 /// `file_by_model` leaves out what is already in the project and what the
-/// person took out, and checks that Smart folder is still on.
+/// person took out, and files nothing into an archived project.
 async fn file_filings(
     pool: &PgPool,
     projects: &[crate::sessionize::summaries::ProjectHint],
@@ -1192,11 +804,11 @@ async fn ask_filings(pool: &PgPool, prompt: &str, records: usize, projects: usiz
 
 /// Add the single records that arrived since the last run to the projects
 /// they are clearly about: calendar events, transactions, saved links,
-/// documents and photo favorites, for every project with Smart folder on.
+/// documents and photo favorites, for every project that is not archived.
 /// `through` is where the last run read to, and it is moved past what this
 /// run read. The first run starts from now, because earlier records belong
-/// to a look back. With no Smart folder on, nothing is read and the new
-/// records are passed over: a project set up later looks back over them.
+/// to a look back. With no project, nothing is read and the new records are
+/// passed over: a project made later looks back over them.
 /// A model call that fails leaves `through` where it was, so the same
 /// records are read again next run.
 pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) -> Result<FiledNew> {
@@ -1205,7 +817,7 @@ pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) 
         *through = Some(ReadThrough { at: now, id: String::new() });
         return Ok(FiledNew::default());
     };
-    let folders = crate::sessionize::summaries::smart_folders(pool).await?;
+    let folders = crate::sessionize::summaries::open_projects(pool).await?;
     if folders.is_empty() {
         *through = Some(ReadThrough { at: now, id: String::new() });
         return Ok(FiledNew::default());
@@ -1252,7 +864,7 @@ person by name, or as \"they\".
 
 When they do not, answer {\"common\":null}.";
 
-fn narrow_prompt(brief: &Brief, removed: &[Example]) -> String {
+fn narrow_prompt(brief: &Brief, removed: &[Removed]) -> String {
     let mut out = format!("Name: {}\n", brief.name.trim());
     if let Some(goal) = &brief.goal {
         out.push_str(&format!("Goal: {}\n", goal.trim()));
@@ -1359,7 +971,8 @@ async fn propose_narrowing(
 pub async fn ask_about_removals(pool: &PgPool, project_id: &str) -> Result<Option<String>> {
     let project = projects::get_project(pool, project_id).await?.project;
     let description = project.instructions.as_deref().map(str::trim).filter(|d| !d.is_empty());
-    let (Some(description), true, None) = (description, project.is_adding_automatic, project.archived_at.as_ref()) else {
+    // With no note there is nothing to rewrite, so nothing to ask.
+    let (Some(description), None) = (description, project.archived_at.as_ref()) else {
         return Ok(None);
     };
     let removed = take_removals(pool, project_id).await?;
@@ -1369,7 +982,7 @@ pub async fn ask_about_removals(pool: &PgPool, project_id: &str) -> Result<Optio
     let shown: Vec<String> = removed.iter().take(REMOVALS_SHOWN).cloned().collect();
     let asked = async {
         let brief = Brief { name: project.name.clone(), goal: project.goal.clone(), description: description.to_string() };
-        let prompt = narrow_prompt(&brief, &chosen(pool, &shown).await?);
+        let prompt = narrow_prompt(&brief, &removed_records(pool, &shown).await);
         let reply = system_completion(pool, ModelSlot::Lite, DESCRIPTION_FEATURE, NARROW_SYSTEM, &prompt, Thinking::Off, 0.2).await?;
         match read_narrowing(&reply)? {
             Some((common, rewritten)) => propose_narrowing(pool, &project, &shown, &common, rewritten).await,
@@ -1395,76 +1008,11 @@ pub async fn ask_about_removals(pool: &PgPool, project_id: &str) -> Result<Optio
 pub fn ask_about_removals_in_background(pool: PgPool, project_id: String) {
     tokio::spawn(async move {
         match ask_about_removals(&pool, &project_id).await {
-            Ok(Some(id)) => tracing::info!(project = %project_id, suggestion = %id, "smart folder: asked about removed records"),
+            Ok(Some(id)) => tracing::info!(project = %project_id, suggestion = %id, "project records: asked about removed records"),
             Ok(None) => {}
-            Err(e) => tracing::warn!(project = %project_id, error = %e, "smart folder: could not ask about removed records"),
+            Err(e) => tracing::warn!(project = %project_id, error = %e, "project records: could not ask about removed records"),
         }
     });
-}
-
-// ── HTTP ────────────────────────────────────────────────────────────────────
-
-/// What the New project dialog sends for a draft, before the project exists.
-#[derive(Debug, Clone, Deserialize)]
-pub struct DraftRequest {
-    pub name: String,
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub main_subject_url: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Drafted {
-    pub text: String,
-}
-
-/// POST /api/projects/description-draft - a description for a project that
-/// is being made. Nothing is stored.
-pub async fn draft_handler(State(state): State<AppState>, Json(req): Json<DraftRequest>) -> Response {
-    let pool = state.db.pool();
-    let name = req.name.trim();
-    if name.is_empty() {
-        return Error::InvalidInput("A description is drafted from the project's name. Name it first.".into()).into_response();
-    }
-    let goal = req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
-    let main_link = link_name(pool, req.main_subject_url.as_deref().map(str::trim).filter(|u| !u.is_empty())).await;
-    match draft(pool, name, goal, main_link.as_deref(), &[]).await {
-        Ok(text) => Json(Drafted { text }).into_response(),
-        Err(e) => e.into_response(),
-    }
-}
-
-/// POST /api/projects/:id/smart-folder/preview - what Smart folder would
-/// add. Nothing is added or stored.
-pub async fn preview_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<PreviewRequest>,
-) -> Response {
-    match preview(state.db.pool(), &id, req).await {
-        Ok(found) => Json(found).into_response(),
-        Err(e) => e.into_response(),
-    }
-}
-
-/// POST /api/projects/:id/smart-folder/start - turn Smart folder on with the
-/// description the person accepted, and look back in the background.
-pub async fn start_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<StartRequest>,
-) -> Response {
-    let pool = state.db.pool();
-    match start(pool, &id, req).await {
-        Ok(project) => {
-            if project.looked_back_at.is_none() {
-                look_back_in_background(pool.clone(), id);
-            }
-            Json(project).into_response()
-        }
-        Err(e) => e.into_response(),
-    }
 }
 
 #[cfg(test)]
@@ -1481,58 +1029,16 @@ mod tests {
     }
 
     fn named(name: &str) -> CreateProjectRequest {
-        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None, description: None }
+        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
     }
 
-    fn starting(description: Option<&str>, back: Back) -> StartRequest {
-        StartRequest { description: description.map(str::to_string), back, add: Vec::new(), leave: Vec::new() }
+    fn with_goal(name: &str, goal: &str) -> CreateProjectRequest {
+        CreateProjectRequest { goal: Some(goal.into()), ..named(name) }
     }
 
-    #[test]
-    fn a_look_back_reaches_the_first_record_that_fits() {
-        let now = at("2026-12-03T12:00:00Z");
-        assert_eq!(Back::covering(at("2026-10-20T00:00:00Z"), now), Back::Months3);
-        assert_eq!(Back::covering(at("2026-03-01T00:00:00Z"), now), Back::Year);
-        assert_eq!(Back::covering(at("2024-06-01T00:00:00Z"), now), Back::All);
-        assert_eq!(Back::Today.since(now), Some(now), "from today covers nothing earlier");
-        assert_eq!(Back::All.since(now), None);
-        for back in [Back::Today, Back::Months3, Back::Year, Back::All] {
-            assert_eq!(Back::parse(back.as_str()), Some(back));
-            assert_eq!(serde_json::to_value(back).unwrap(), serde_json::json!(back.as_str()), "the wire name is the stored name");
-        }
-    }
-
-    #[test]
-    fn the_sample_is_the_first_candidates_and_a_spread_of_the_rest() {
-        assert_eq!(pick_sample(7), (0..7).collect::<Vec<_>>(), "a short list is judged whole");
-        let picked = pick_sample(300);
-        assert_eq!(picked.len(), SAMPLE_TOP + SAMPLE_SPREAD);
-        assert_eq!(picked[..SAMPLE_TOP], (0..SAMPLE_TOP).collect::<Vec<_>>()[..]);
-        assert!(picked.windows(2).all(|w| w[0] < w[1]) && picked.iter().all(|i| *i < 300), "each once, in order, in range");
-        assert!(picked[SAMPLE_TOP + SAMPLE_SPREAD - 1] > 250, "the spread reaches the end of the list");
-        let near = pick_sample(SAMPLE_TOP + SAMPLE_SPREAD + 1);
-        assert!(near.windows(2).all(|w| w[0] < w[1]), "no candidate is picked twice just past the whole-list size");
-    }
-
-    #[test]
-    fn the_count_is_estimated_from_the_sample_inside_the_window() {
-        // 138 candidates, all inside the window. Of the first 18, 10 are
-        // close. Of the 30 spread over the other 120, 3 are close: a tenth
-        // of the 90 not judged is 9 more, and 22 is said as about 20.
-        let sample = pick_sample(138);
-        let fits: Vec<Fit> = (0..sample.len())
-            .map(|n| if n < 10 || (SAMPLE_TOP..SAMPLE_TOP + 3).contains(&n) { Fit::Close } else { Fit::No })
-            .collect();
-        assert_eq!(estimate(&vec![true; 138], &sample, &fits), 20);
-
-        // Only the first five are inside the window: what the sample found
-        // there is the count.
-        let mut narrow = vec![false; 138];
-        narrow[..5].fill(true);
-        assert_eq!(estimate(&narrow, &sample, &fits), 5);
-        assert_eq!(estimate(&[], &[], &[]), 0);
-
-        assert_eq!((about(7.4), about(23.0), about(138.0), about(996.0)), (7, 25, 140, 1000));
+    async fn note(pool: &PgPool, project_id: &str, text: &str) {
+        let edit = UpdateProjectRequest { instructions: Some(Some(text.into())), ..Default::default() };
+        update_project(pool, project_id, edit).await.unwrap();
     }
 
     #[test]
@@ -1563,19 +1069,18 @@ mod tests {
         assert!(prompt.contains("1. Messages, 2026-10-03: Tile order with Nick\n"));
         assert!(prompt.contains("2. Transaction: Lakeside Tile\n"), "a record with no time has no date");
 
-        let drafted = draft_prompt("Kitchen remodel", None, Some("Nick"), &[thread.clone()]);
-        assert_eq!(drafted, "Name: Kitchen remodel\nMain link: Nick\n\nRecords a search matched to the name:\n- Messages: Tile order with Nick\n");
-        assert_eq!(draft_prompt("Model trains", None, None, &[]), "Name: Model trains\n");
+        // A project with no note is judged by its name and goal.
+        let bare = Brief { name: "Model trains".into(), goal: None, description: String::new() };
+        assert_eq!(bare.queries(), ["Model trains"]);
+        let link = candidate("/record/content_bookmark/bm_1", "content_bookmark", "HO scale track plans", None);
+        assert_eq!(judge_prompt(&bare, &[&link]), "Project: Model trains\n\nRecords:\n1. Saved link: HO scale track plans\n");
 
-        let revised = revise_prompt(&brief, &["Appliance order".into()], &[], Some("also the appliance orders"));
-        assert!(revised.contains("Description now: Redoing the kitchen with Nick.\n"));
-        assert!(revised.contains("Records the person says belong:\n- Appliance order\n"));
-        assert!(!revised.contains("do not belong"), "an empty list has no heading");
-        assert!(revised.ends_with("The person's note: also the appliance orders\n"));
+        assert_eq!(draft_prompt("Kitchen remodel", Some("Finish by March"), Some("Nick")), "Name: Kitchen remodel\nGoal: Finish by March\nMain link: Nick\n");
+        assert_eq!(draft_prompt("Model trains", None, None), "Name: Model trains\n");
     }
 
     #[test]
-    fn a_description_is_cleaned_and_an_empty_one_is_refused() {
+    fn a_note_is_cleaned_and_an_empty_one_is_refused() {
         assert_eq!(read_description("\"This project is about\n your kitchen.\"").unwrap(), "This project is about your kitchen.");
         assert!(read_description("  \n ").is_err());
         assert_eq!(read_description(&"word ".repeat(400)).unwrap().chars().count(), DESCRIPTION_MAX - 1, "cut, and no trailing space");
@@ -1588,76 +1093,26 @@ mod tests {
         assert_eq!(interleave(groups, 4), ["m1", "t1", "l1", "m2"]);
         assert_eq!(url_for("email_session", "es_1"), "/conversation/es_1");
         assert_eq!(url_for("calendar_event", "ev_1"), "/record/calendar_event/ev_1");
-        assert!(is_record_page("/conversation/es_1") && is_record_page("/record/calendar_event/ev_1"));
-        assert!(!is_record_page("/page/pg_1") && !is_record_page("/conversation/") && !is_record_page("calendar_event/ev_1"));
-        assert!(record_pages(&["/chat/chat_1".into()]).is_err(), "a chat is not something Smart folder adds");
-        assert_eq!(record_pages(&["/conversation/msess_1?exchange=exch_2".into()]).unwrap(), ["/conversation/msess_1"]);
+        assert_eq!(page_of(" /conversation/msess_1?exchange=exch_2 "), "/conversation/msess_1");
     }
 
-    /// A project with only a name gets Smart folder through the setup, with
-    /// the description the person accepted. Until then the switch is refused.
-    /// What they said belongs is added as theirs, and what they said does not
-    /// belong is never added.
+    /// A new project is asked to look back over the last year when it is
+    /// made, so the answer to the request already says so. It waits for a run
+    /// until one finishes it, however long search takes to be ready, and one
+    /// run works on it at a time. An archived project is left alone.
     #[sqlx::test(migrations = "./migrations")]
-    async fn starting_turns_smart_folder_on_with_the_description(pool: PgPool) {
-        let p = create_project(&pool, named("Model trains")).await.unwrap();
-        assert!(p.look_back.is_none() && p.looked_back_at.is_none() && !p.is_adding_automatic);
-        let switch = || UpdateProjectRequest { is_adding_automatic: Some(true), ..Default::default() };
-        let refused = update_project(&pool, &p.id, switch()).await.unwrap_err().to_string();
-        assert!(refused.contains("what belongs in this project"), "{refused}");
-        assert!(start(&pool, &p.id, starting(None, Back::Today)).await.is_err(), "no description, no start");
-        assert!(start(&pool, &p.id, starting(Some("   "), Back::Today)).await.is_err(), "a blank one is none");
+    async fn a_new_project_is_asked_to_look_back_and_one_run_claims_it(pool: PgPool) {
+        let p = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
+        assert_eq!(p.look_back.as_deref(), Some(LOOK_BACK));
+        assert!(p.looked_back_at.is_none());
+        note(&pool, &p.id, "Redoing the kitchen with Nick.").await;
+        assert_eq!(unfinished(&pool).await.unwrap(), [p.id.clone()], "the loop runs it if nothing else does");
 
-        let req = StartRequest {
-            add: vec!["/record/financial_transaction/tx_1".into()],
-            leave: vec!["/conversation/msess_club?exchange=exch_1".into()],
-            ..starting(Some("  Your HO layout and the club's running days.  "), Back::Today)
-        };
-        let started = start(&pool, &p.id, req).await.unwrap();
-        assert_eq!(started.instructions.as_deref(), Some("Your HO layout and the club's running days."));
-        assert!(started.is_adding_automatic && !started.is_tracking);
-        assert_eq!(started.look_back.as_deref(), Some("today"));
-        assert!(started.look_back_asked_at.is_some() && started.looked_back_at.is_some(), "from today is finished at once");
-
-        let items: Vec<(String, String)> =
-            sqlx::query_as("SELECT url, added_by FROM app_project_items WHERE project_id = $1").bind(&p.id).fetch_all(&pool).await.unwrap();
-        assert_eq!(items, vec![("/record/financial_transaction/tx_1".to_string(), "user".to_string())]);
-        assert!(!projects::file_by_model(&pool, &p.id, "/conversation/msess_club", "the club").await.unwrap(), "left out stays out");
-        assert!(settled_pages(&pool, &p.id).await.unwrap().contains("/conversation/msess_club"));
-
-        // Set up once, the switch works from the menu again.
-        let off = UpdateProjectRequest { is_adding_automatic: Some(false), ..Default::default() };
-        assert!(!update_project(&pool, &p.id, off).await.unwrap().is_adding_automatic);
-        assert!(update_project(&pool, &p.id, switch()).await.unwrap().is_adding_automatic);
-
-        projects::archive_project(&pool, &p.id).await.unwrap();
-        let archived = start(&pool, &p.id, starting(Some("Trains"), Back::Year)).await.unwrap_err().to_string();
-        assert!(archived.contains("archived"), "{archived}");
-        assert!(start(&pool, "nb_missing", starting(Some("Trains"), Back::Year)).await.is_err());
-    }
-
-    /// A project that got Smart folder from its goal keeps its description
-    /// when the person starts the look back without sending one, and a look
-    /// back over earlier records waits for a run.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_look_back_is_claimed_by_one_run_at_a_time(pool: PgPool) {
-        let made = CreateProjectRequest {
-            goal: Some("Finish the kitchen by March".into()),
-            description: Some("Redoing the kitchen with Nick.".into()),
-            ..named("Kitchen remodel")
-        };
-        let p = create_project(&pool, made).await.unwrap();
-        assert_eq!(p.instructions.as_deref(), Some("Redoing the kitchen with Nick."), "a description sent with the project is kept");
-        assert!(p.is_adding_automatic && p.look_back.is_none(), "a goal turns Smart folder on, and nothing has looked back");
-        assert!(claim(&pool, &p.id).await.unwrap().is_none(), "nothing to run before the person starts it");
-
-        let started = start(&pool, &p.id, starting(None, Back::Year)).await.unwrap();
-        assert_eq!(started.instructions.as_deref(), Some("Redoing the kitchen with Nick."));
-        assert!(started.looked_back_at.is_none(), "a look back over a year is not finished by starting it");
+        // It still waits days later: a look back runs once search is ready.
+        sqlx::query("UPDATE app_projects SET look_back_asked_at = now() - interval '9 days' WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
         assert_eq!(unfinished(&pool).await.unwrap(), [p.id.clone()]);
 
         let claimed = claim(&pool, &p.id).await.unwrap().expect("the first run claims it");
-        assert_eq!(claimed.back, Back::Year);
         assert_eq!(claimed.brief.queries(), ["Kitchen remodel. Finish the kitchen by March", "Redoing the kitchen with Nick."]);
         assert!(claim(&pool, &p.id).await.unwrap().is_none(), "a second run does not work beside the first");
 
@@ -1669,28 +1124,33 @@ mod tests {
             .unwrap();
         assert!(claim(&pool, &p.id).await.unwrap().is_some());
 
-        // Smart folder turned off: nothing runs, and the loop lets it be.
-        let off = UpdateProjectRequest { is_adding_automatic: Some(false), is_tracking: Some(false), ..Default::default() };
-        update_project(&pool, &p.id, off).await.unwrap();
+        // An archived project is left alone by a run and by the loop.
         sqlx::query("UPDATE app_projects SET look_back_tried_at = NULL WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        projects::archive_project(&pool, &p.id).await.unwrap();
         assert!(claim(&pool, &p.id).await.unwrap().is_none());
         assert!(unfinished(&pool).await.unwrap().is_empty());
+        projects::unarchive_project(&pool, &p.id).await.unwrap();
 
-        // Starting again asks again, and from today finishes at once.
-        let again = start(&pool, &p.id, starting(None, Back::Today)).await.unwrap();
-        assert!(again.is_adding_automatic && again.looked_back_at.is_some());
-        assert_eq!(look_back(&pool, &p.id).await.unwrap(), None, "a finished look back has nothing to run");
+        // Once finished there is nothing to run.
+        sqlx::query("UPDATE app_projects SET looked_back_at = now() WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        assert_eq!(look_back(&pool, &p.id).await.unwrap(), None);
+        assert!(unfinished(&pool).await.unwrap().is_empty());
+
+        // A project with only a name is looked back over too.
+        let trains = create_project(&pool, named("Model trains")).await.unwrap();
+        let claimed = claim(&pool, &trains.id).await.unwrap().expect("a project with only a name");
+        assert_eq!(claimed.brief.queries(), ["Model trains"], "with no note, the name is what is searched for");
     }
 
     /// The look back files the close matches with their reasons, and nothing
-    /// else: not a related record, not one you took out, and nothing once
-    /// Smart folder is off.
+    /// else: not a related record, not one you took out, and nothing into an
+    /// archived project.
     #[sqlx::test(migrations = "./migrations")]
     async fn only_close_matches_are_filed(pool: PgPool) {
-        let made = CreateProjectRequest { goal: Some("Finish the kitchen by March".into()), ..named("Kitchen remodel") };
-        let p = create_project(&pool, made).await.unwrap();
-        let leave = StartRequest { leave: vec!["/record/calendar_event/ev_dinner".into()], ..starting(Some("Redoing the kitchen."), Back::Year) };
-        start(&pool, &p.id, leave).await.unwrap();
+        let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
+        // Your server added the dinner before, and you took it out.
+        assert!(projects::file_by_model(&pool, &p.id, "/record/calendar_event/ev_dinner", "At Nick's").await.unwrap());
+        projects::remove_project_item(&pool, &p.id, "/record/calendar_event/ev_dinner").await.unwrap();
 
         let candidates = vec![
             candidate("/conversation/msess_tile", "message_session", "Tile order with Nick", Some("2026-10-03T15:00:00Z")),
@@ -1722,10 +1182,9 @@ mod tests {
         let skip = settled_pages(&pool, &p.id).await.unwrap();
         assert!(candidates[..3].iter().all(|c| skip.contains(&c.url)) && !skip.contains(&candidates[3].url));
 
-        let off = UpdateProjectRequest { is_adding_automatic: Some(false), is_tracking: Some(false), ..Default::default() };
-        update_project(&pool, &p.id, off).await.unwrap();
+        projects::archive_project(&pool, &p.id).await.unwrap();
         let late = [candidate("/conversation/msess_late", "message_session", "Grout color", None)];
-        assert_eq!(file_close(&pool, &p.id, &late, &judged[..1]).await.unwrap(), 0, "Smart folder is off");
+        assert_eq!(file_close(&pool, &p.id, &late, &judged[..1]).await.unwrap(), 0, "an archived project takes nothing");
     }
 
     #[test]
@@ -1773,8 +1232,8 @@ mod tests {
 
     /// The step reads the single records indexed after where it last read
     /// to, oldest first, and leaves out conversations, other chunks and
-    /// records dated long ago. It makes no model call until a Smart folder is
-    /// on and a record is new.
+    /// records dated long ago. It makes no model call until there is a project
+    /// and a record is new.
     #[sqlx::test(migrations = "./migrations")]
     async fn new_records_are_read_once_from_where_the_last_run_stopped(pool: PgPool) {
         let mut through = None;
@@ -1795,14 +1254,13 @@ mod tests {
         assert_eq!(last.id, "financial_transaction:tx_tile:0");
         assert!(new_records(&pool, &last).await.unwrap().0.is_empty(), "nothing is read twice");
 
-        // No Smart folder is on: the new records are passed over with no call.
+        // There is no project: the new records are passed over with no call.
         let before = through.clone();
         assert_eq!(file_new_records(&pool, &mut through).await.unwrap(), FiledNew::default());
         assert!(through.as_ref().unwrap().at >= before.unwrap().at);
 
-        // A Smart folder is on and nothing is new since then: no call either.
-        let made = CreateProjectRequest { goal: Some("Finish the kitchen by March".into()), ..named("Kitchen remodel") };
-        create_project(&pool, made).await.unwrap();
+        // There is a project and nothing is new since then: no call either.
+        create_project(&pool, named("Kitchen remodel")).await.unwrap();
         let mut caught_up = Some(last.clone());
         assert_eq!(file_new_records(&pool, &mut caught_up).await.unwrap(), FiledNew::default());
         assert_eq!(caught_up, Some(last), "with nothing new the place is kept");
@@ -1812,16 +1270,22 @@ mod tests {
     }
 
     /// A filing goes into the project the model named, with its reason, and
-    /// not into a project you took the record out of.
+    /// not into a project you took the record out of. Every project that is
+    /// not archived is shown to the model, with or without a goal.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_new_record_is_filed_where_the_model_said(pool: PgPool) {
-        let kitchen = create_project(&pool, CreateProjectRequest { goal: Some("Finish the kitchen by March".into()), ..named("Kitchen remodel") })
-            .await
-            .unwrap();
-        let trip = create_project(&pool, CreateProjectRequest { goal: Some("Book the lake trip".into()), ..named("Lake trip") }).await.unwrap();
-        create_project(&pool, named("Model trains")).await.unwrap();
-        let folders = crate::sessionize::summaries::smart_folders(&pool).await.unwrap();
-        assert_eq!(folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), [kitchen.id.as_str(), trip.id.as_str()], "only Smart folders");
+        let kitchen = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
+        let trip = create_project(&pool, with_goal("Lake trip", "Book the lake trip")).await.unwrap();
+        let trains = create_project(&pool, named("Model trains")).await.unwrap();
+        let old = create_project(&pool, named("Old flat")).await.unwrap();
+        projects::archive_project(&pool, &old.id).await.unwrap();
+        let folders = crate::sessionize::summaries::open_projects(&pool).await.unwrap();
+        let mut shown: Vec<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+        shown.sort_unstable();
+        let mut open = vec![kitchen.id.as_str(), trip.id.as_str(), trains.id.as_str()];
+        open.sort_unstable();
+        assert_eq!(shown, open);
+        let at = |id: &str| folders.iter().position(|f| f.id == id).unwrap();
 
         let records = [
             candidate("/record/calendar_event/ev_tile", "calendar_event", "Tile shop visit", None),
@@ -1831,8 +1295,8 @@ mod tests {
         assert!(projects::file_by_model(&pool, &trip.id, &records[1].url, "The cabin").await.unwrap());
         projects::remove_project_item(&pool, &trip.id, &records[1].url).await.unwrap();
         let filings = [
-            Filing { record: 0, project: 0, why: "A visit for the kitchen tile".into() },
-            Filing { record: 1, project: 1, why: "The cabin deposit".into() },
+            Filing { record: 0, project: at(&kitchen.id), why: "A visit for the kitchen tile".into() },
+            Filing { record: 1, project: at(&trip.id), why: "The cabin deposit".into() },
         ];
         assert_eq!(file_filings(&pool, &folders, &records, &filings).await.unwrap(), 1);
         let filed: Vec<(String, String, String, Option<String>)> =
@@ -1856,32 +1320,22 @@ mod tests {
         assert!(read_narrowing("They look unrelated.").is_err());
 
         let brief = Brief { name: "Kitchen remodel".into(), goal: None, description: "Redoing your kitchen with Nick.".into() };
-        let removed = [Example {
-            url: "/record/financial_transaction/tx_1".into(),
-            title: "Elm Street Hardware".into(),
-            kind: "financial_transaction".into(),
-            occurred_at: None,
-            why: None,
-        }];
+        let removed = [Removed { title: "Elm Street Hardware".into(), kind: "financial_transaction".into() }];
         assert_eq!(
             narrow_prompt(&brief, &removed),
             "Name: Kitchen remodel\nDescription: Redoing your kitchen with Nick.\n\nRecords they took out:\n- Transaction: Elm Street Hardware\n"
         );
     }
 
-    /// Removals are considered three at a time and each once. A setup marks
-    /// the ones before it considered. The question is a suggestion that rests
-    /// on the removed records; accepting writes the description, and it is
-    /// withdrawn when you change the description yourself.
+    /// Removals are considered three at a time and each once. The question
+    /// is a suggestion that rests on the removed records; saying yes writes
+    /// the note, and the question is withdrawn when the note changes first.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_few_removals_make_one_question_and_accepting_writes_the_description(pool: PgPool) {
+    async fn a_few_removals_make_one_question_and_yes_writes_the_note(pool: PgPool) {
         use crate::api::suggestions;
-        let made = CreateProjectRequest {
-            goal: Some("Finish the kitchen by March".into()),
-            description: Some("Redoing your kitchen with Nick.".into()),
-            ..named("Kitchen remodel")
-        };
-        let p = create_project(&pool, made).await.unwrap();
+        let p = create_project(&pool, with_goal("Kitchen remodel", "Finish the kitchen by March")).await.unwrap();
+        assert_eq!(ask_about_removals(&pool, &p.id).await.unwrap(), None, "with no note there is nothing to rewrite");
+        note(&pool, &p.id, "Redoing your kitchen with Nick.").await;
         let receipts: Vec<String> = (1..=3).map(|n| format!("/record/financial_transaction/tx_{n}")).collect();
         for (n, url) in receipts.iter().enumerate() {
             assert!(projects::file_by_model(&pool, &p.id, url, "A purchase").await.unwrap());
@@ -1921,31 +1375,24 @@ mod tests {
 
         suggestions::accept(&pool, &id).await.unwrap();
         let after = projects::get_project(&pool, &p.id).await.unwrap().project;
-        assert_eq!(after.instructions.as_deref(), Some(rewritten.as_str()), "accepting writes the description");
+        assert_eq!(after.instructions.as_deref(), Some(rewritten.as_str()), "saying yes writes the note");
 
-        // A second question, then you edit the description yourself: it is withdrawn.
+        // A second question, then the note changes: it is withdrawn.
         sqlx::query("UPDATE app_suggestions SET created_at = created_at - interval '2 days'").execute(&pool).await.unwrap();
         let (second, _) = propose_narrowing(&pool, &after, &removed, "site visits", "Only the cabinets.".into()).await.unwrap();
         assert!(second.is_some());
-        assert_eq!(suggestions::withdraw_settled(&pool).await.unwrap(), 0, "the description has not changed");
-        let edit = UpdateProjectRequest { instructions: Some(Some("Cabinets and tile only.".into())), ..Default::default() };
-        update_project(&pool, &p.id, edit).await.unwrap();
+        assert_eq!(suggestions::withdraw_settled(&pool).await.unwrap(), 0, "the note has not changed");
+        note(&pool, &p.id, "Cabinets and tile only.").await;
         assert_eq!(suggestions::withdraw_settled(&pool).await.unwrap(), 1);
-        let reason: String = sqlx::query_scalar("SELECT withdrawn_reason FROM app_suggestions WHERE status = 'withdrawn'").fetch_one(&pool).await.unwrap();
-        assert_eq!(reason, "You changed the description yourself.");
 
-        // Setting Smart folder up again answers for every removal so far.
-        for n in 4..=6 {
+        // An archived project is asked nothing, and its removals are left untaken.
+        for n in 7..=9 {
             let url = format!("/record/financial_transaction/tx_{n}");
             projects::file_by_model(&pool, &p.id, &url, "A purchase").await.unwrap();
             projects::remove_project_item(&pool, &p.id, &url).await.unwrap();
         }
-        start(&pool, &p.id, starting(None, Back::Today)).await.unwrap();
-        assert!(take_removals(&pool, &p.id).await.unwrap().is_empty(), "a setup settles the removals before it");
-
-        // With Smart folder off there is nothing to ask.
-        let off = UpdateProjectRequest { is_adding_automatic: Some(false), is_tracking: Some(false), ..Default::default() };
-        update_project(&pool, &p.id, off).await.unwrap();
+        projects::archive_project(&pool, &p.id).await.unwrap();
         assert_eq!(ask_about_removals(&pool, &p.id).await.unwrap(), None);
+        assert_eq!(take_removals(&pool, &p.id).await.unwrap().len(), 3);
     }
 }

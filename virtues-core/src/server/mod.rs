@@ -290,7 +290,7 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // Suggestions: every few minutes, withdraw the ones life has settled
     // (you did it yourself, the project ended, the moment passed).
     crate::api::suggestions::spawn(pool.clone());
-    crate::api::smart_folder::spawn(pool.clone());
+    crate::api::project_records::spawn(pool.clone());
 
     // The setup pass, if it started and did not finish: it carries on where
     // its rows say it stopped. See `api::setup_pass`.

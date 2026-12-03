@@ -1,6 +1,6 @@
 ---
 name: semantic-resolution
-description: "Reads each conversation in your messages, email and AI chats after an hour of quiet, and each recorded conversation after its day ends. Gives it a title and summary, links it to what it is about, and offers any task in your Inbox. Adds new calendar events, transactions, saved links, documents and photos to your projects that have Smart folder on."
+description: "Reads each conversation in your messages, email and AI chats after an hour of quiet, and each recorded conversation after its day ends. Gives it a title and summary, links it to what it is about, and offers any task in your Inbox. Adds each conversation and each new calendar event, transaction, saved link, document and photo to the projects it is clearly about."
 metadata:
   invoke: none
   trigger: cron 0 */15 * * * *
@@ -36,7 +36,7 @@ metadata:
                 AND (summary_tried_at IS NULL OR summary_tried_at < now() - interval '1 day'))
         OR (EXISTS (
               SELECT 1 FROM app_projects
-               WHERE is_adding_automatic AND archived_at IS NULL AND deleted_at IS NULL)
+               WHERE archived_at IS NULL AND deleted_at IS NULL)
             AND (EXISTS (SELECT 1 FROM data_calendar_event WHERE created_at > now() - interval '45 minutes')
               OR EXISTS (SELECT 1 FROM data_financial_transaction WHERE created_at > now() - interval '45 minutes')
               OR EXISTS (SELECT 1 FROM data_content_bookmark WHERE created_at > now() - interval '45 minutes')

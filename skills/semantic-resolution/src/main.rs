@@ -14,13 +14,13 @@
 //! `agents/plan/resolution-pipeline-plan.md`.
 //!
 //! After the conversations it files the single records that arrived since
-//! its last run into the projects that have Smart folder on
-//! (`virtues::api::smart_folder::file_new_records`): calendar events,
+//! its last run into the projects they are clearly about
+//! (`virtues::api::project_records::file_new_records`): calendar events,
 //! transactions, saved links, documents and photo favorites. Where it read to
 //! is kept in this skill's state.
 
 use anyhow::Result;
-use virtues::api::smart_folder::{self, FiledNew, ReadThrough};
+use virtues::api::project_records::{self, FiledNew, ReadThrough};
 use virtues::sessionize::{arcs, summaries, Kind};
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
 
@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
     // project's look back.
     let mut through: Option<ReadThrough> =
         input.config.get(RECORDS_KEY).filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok());
-    let filed = match smart_folder::file_new_records(&pool, &mut through).await {
+    let filed = match project_records::file_new_records(&pool, &mut through).await {
         Ok(filed) => filed,
         Err(e) => {
             tracing::warn!(error = %e, "new records not filed");

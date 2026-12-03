@@ -5,10 +5,11 @@
 //! A task suggestion (`task`) adds a task when you accept it. A question
 //! about a name (`who`) is answered with a choice instead ([`answer`]): who a
 //! first name several people share means in conversations with one person.
-//! A suggestion to update a project's description (`description`) writes the
-//! description your server proposed when you accept it: it is made when you
-//! take several records your server added out of a project and they have
-//! something in common (`crate::api::smart_folder::ask_about_removals`).
+//! A question after similar removals (`description`) is made when you take
+//! several records your server added out of a project and they have
+//! something in common (`crate::api::project_records::ask_about_removals`).
+//! Saying yes writes the note of what belongs in the project that your
+//! server proposed, so records like them stop being added.
 //! "Not now" sets any of them aside. Nothing here changes your data until you
 //! accept or answer.
 //!
@@ -193,13 +194,13 @@ pub struct Payload {
     /// For `who`: the people who have that first name, each with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<WhoOption>,
-    /// For `description`: the description accepting writes. `title` says what
-    /// the records you removed have in common.
+    /// For `description`: the note of what belongs in the project that
+    /// accepting writes. `title` says what the records you removed have in
+    /// common.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// For `description`: the project's description when this was suggested.
-    /// Once the project's differs, you changed it yourself and the
-    /// suggestion is withdrawn.
+    /// For `description`: the project's note when this was suggested. Once
+    /// the project's differs, the suggestion is withdrawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
@@ -665,7 +666,7 @@ struct OpenRow {
     /// Its project is archived. False when it has no project or the project is gone.
     project_archived: bool,
     project_gone: bool,
-    /// Its project's description now.
+    /// Its project's note of what belongs in it now.
     project_description: Option<String>,
 }
 
@@ -690,7 +691,7 @@ fn settled(s: &OpenRow, now: DateTime<Utc>, titles: &[(String, DateTime<Utc>, bo
         Some(Kind::Description) => {
             let trimmed = |s: &Option<String>| s.as_deref().map(str::trim).unwrap_or_default().to_string();
             if trimmed(&s.project_description) != trimmed(&s.payload.was) {
-                return Some("You changed the description yourself.");
+                return Some("What belongs in the project changed.");
             }
         }
         _ => {}

@@ -7,8 +7,8 @@
 	 * "Not now" sets it aside, and your server does not suggest it again.
 	 *
 	 * A task shows its project and due date as properties, then Add task.
-	 * A new description for a project (`description`) shows the project and
-	 * the description your server would write, then Update description.
+	 * A question after you took a few similar records out of a project
+	 * (`description`) shows the project, then Stop adding them.
 	 * A question about a name (`who`) offers up to two people who have it,
 	 * each with why, and "Someone new". Choosing one means the name stands
 	 * for them in conversations with that person from now on.
@@ -36,8 +36,8 @@
 	} = $props();
 
 	const who = $derived(change.kind === 'who');
-	/** The description accepting would write, for a `description` suggestion. */
-	const described = $derived(change.kind === 'description' ? (change.payload.description ?? null) : null);
+	/** Whether records like the ones you removed should stop being added. */
+	const stops = $derived(change.kind === 'description');
 	const title = $derived(change.kind === 'task' ? (change.payload.title ?? change.sentence) : change.sentence);
 	/** The sentence says more than the title: why your server suggests it. */
 	const why = $derived(change.kind === 'task' && change.payload.title && change.sentence !== change.payload.title ? change.sentence : null);
@@ -65,7 +65,7 @@
 	{/if}
 	{#if why}<p class="why-line">{why}</p>{/if}
 
-	{#if !who && (change.project_id || change.payload.due_on || described)}
+	{#if !who && (change.project_id || change.payload.due_on)}
 		<dl class="props" aria-label="Properties">
 			{#if change.project_id}
 				<div class="prop">
@@ -77,12 +77,6 @@
 				<div class="prop">
 					<dt>Due</dt>
 					<dd>{dueLabel(change.payload.due_on, null)}</dd>
-				</div>
-			{/if}
-			{#if described}
-				<div class="prop long">
-					<dt>New description</dt>
-					<dd>{described}</dd>
 				</div>
 			{/if}
 		</dl>
@@ -106,7 +100,7 @@
 		<div class="replies"><TextAction quiet onclick={onNotNow}>Not now</TextAction></div>
 	{:else}
 		<div class="replies">
-			<Button variant="primary" onclick={onAccept}>{described ? 'Update description' : 'Add task'}</Button>
+			<Button variant="primary" onclick={onAccept}>{stops ? 'Stop adding them' : 'Add task'}</Button>
 			<TextAction quiet onclick={onNotNow}>Not now</TextAction>
 		</div>
 	{/if}
@@ -163,11 +157,6 @@
 		align-items: center;
 		gap: 12px;
 		min-height: 32px;
-	}
-	/* A value of several lines: the label sits on its first line. */
-	.prop.long {
-		align-items: baseline;
-		padding: 8px 0;
 	}
 	dt {
 		flex: 0 0 104px;

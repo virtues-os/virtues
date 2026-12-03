@@ -2327,15 +2327,11 @@ export interface Project {
 	answers_from?: number;
 	/** What the project aims for, in your words. Absent from a server below API 13. */
 	goal?: string | null;
-	/** Virtues Tracking. On only with a goal and with Smart folder on (from API 16; below it, a goal and a target). Nothing on the server reads it yet. */
+	/** Virtues Tracking. On only with a goal (below API 16, a goal and a target). Nothing on the server reads it yet. */
 	is_tracking?: boolean;
-	/** Smart folder: your server adds the records and conversations that fit. Off, it adds nothing and suggests nothing. */
-	is_adding_automatic?: boolean;
-	/** How far back you had your server look when you set Smart folder up. Null is a project whose Smart folder was never set up. Absent from a server below API 19. */
-	look_back?: SmartFolderBack | null;
-	/** When you chose `look_back`. */
-	look_back_asked_at?: string | null;
-	/** When the look back finished. Null with `look_back` set is a look back still running. */
+	/** The look back your server was asked for when the project was made: `year`. Null on a project made before look backs. Absent from a server below API 19. */
+	look_back?: string | null;
+	/** When the look back finished. Null with `look_back` set is a look back that is running or waiting for search. */
 	looked_back_at?: string | null;
 	created_at: string;
 	updated_at: string;
@@ -2517,90 +2513,8 @@ export function createProject(body: {
 	main_subject_url?: string | null;
 	/** What it aims for. */
 	goal?: string | null;
-	/** What it is about. Left out, your server drafts one shortly after (from API 19). */
-	description?: string | null;
 }): Promise<Project> {
 	return apiSend<Project>('POST', '/projects', body);
-}
-
-/** How far back Smart folder looks: nothing earlier, the last 3 months, the last year, or everything. */
-export type SmartFolderBack = 'today' | 'months_3' | 'year' | 'all';
-
-/** One record in Smart folder's preview. */
-export interface SmartFolderExample {
-	/** `/conversation/{id}` or `/record/{type}/{id}`. */
-	url: string;
-	title: string;
-	/** The record type, such as `message_session` or `calendar_event`. */
-	kind: string;
-	occurred_at: string | null;
-	/** Why it fits, in a short phrase. Null for a record you chose. */
-	why: string | null;
-}
-
-/** What Smart folder would do for a project, before it does anything. */
-export interface SmartFolderPreview {
-	/** The description the records were judged against: the one sent, the project's, a draft, or a rewrite. */
-	description: string;
-	/** How far back your server proposes, from when the records that fit start. */
-	proposed_back: SmartFolderBack;
-	/** How far back `count` and the examples cover. */
-	back: SmartFolderBack;
-	/** Records that would be added: the ones you chose first, then close matches. */
-	add: SmartFolderExample[];
-	/** Records your server is not sure of. They are not added unless you move them. */
-	unsure: SmartFolderExample[];
-	/** Roughly how many earlier records the look back would add. Zero when looking back from today. */
-	count: number;
-	/** The day of the earliest record that fits, `YYYY-MM-DD`. */
-	starts_on: string | null;
-}
-
-/** POST /api/projects/description-draft — a description for a project being made, from its name, goal and main link. Nothing is stored. One model call. From API 19. */
-export function draftProjectDescription(body: {
-	name: string;
-	goal?: string | null;
-	main_subject_url?: string | null;
-}): Promise<{ text: string }> {
-	return apiSend<{ text: string }>('POST', '/projects/description-draft', body);
-}
-
-/**
- * POST /api/projects/:id/smart-folder/preview — what Smart folder would add,
- * and nothing is added. With an empty body your server uses the project's
- * description, or drafts one, and proposes how far back. Send `revise` with
- * the records you moved (`add`, `leave`) or a `note` to have the description
- * rewritten first. Each call asks a model, so call it when a choice changes,
- * not on every keystroke. From API 19.
- */
-export function previewSmartFolder(
-	id: string,
-	body: {
-		description?: string;
-		back?: SmartFolderBack;
-		/** Records you said belong, by url. */
-		add?: string[];
-		/** Records you said do not belong. */
-		leave?: string[];
-		/** A correction in your words. */
-		note?: string;
-		revise?: boolean;
-	} = {}
-): Promise<SmartFolderPreview> {
-	return apiSend<SmartFolderPreview>('POST', `/projects/${encodeURIComponent(id)}/smart-folder/preview`, body);
-}
-
-/**
- * POST /api/projects/:id/smart-folder/start — turn Smart folder on with the
- * description you accepted and look back in the background. `add` is added as
- * yours, and `leave` is never added. `back: 'today'` adds nothing earlier and
- * is finished at once. From API 19.
- */
-export function startSmartFolder(
-	id: string,
-	body: { description?: string; back: SmartFolderBack; add?: string[]; leave?: string[] }
-): Promise<Project> {
-	return apiSend<Project>('POST', `/projects/${encodeURIComponent(id)}/smart-folder/start`, body);
 }
 
 /**
@@ -2621,12 +2535,10 @@ export function updateProject(
 		target_span?: ProjectTargetSpan;
 		main_subject_url?: string | null;
 		sort_order?: number;
-		/** Smart folder. False also turns tracking off. */
-		is_adding_automatic?: boolean;
 		answers_from?: number;
-		/** null removes the goal, which also turns tracking off. A goal on a project that had none turns both switches on. */
+		/** null removes the goal, which also turns tracking off. A goal on a project that had none turns tracking on. */
 		goal?: string | null;
-		/** Virtues Tracking. True needs a goal and turns Smart folder on. */
+		/** Virtues Tracking. True needs a goal. */
 		is_tracking?: boolean;
 	}
 ): Promise<Project> {
@@ -4157,7 +4069,7 @@ export function dismissProjectSuggestion(id: string): Promise<Record<string, nev
  */
 export interface Suggestion {
 	id: string;
-	/** `who` is a question: who a first name several people share means. It is answered with a choice. `description` (from API 20) offers a new description for a project after you took a few similar records out of it; accepting writes it. */
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. `description` (from API 20) asks whether to stop adding records like a few you took out of a project. */
 	kind: 'task' | 'who' | 'description';
 	/** The project it is about. A task your server was unsure you asked for has none. */
 	project_id: string | null;
@@ -4172,8 +4084,6 @@ export interface Suggestion {
 		word?: string;
 		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
 		options?: { person_id: string; name: string; why: string }[];
-		/** For `description`: the description accepting writes. `title` says what the removed records have in common. */
-		description?: string;
 	};
 	/** When it stops mattering, if it does. */
 	until: string | null;

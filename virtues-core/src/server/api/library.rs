@@ -112,11 +112,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/:id/archive", post(archive_project_handler))
         .route("/api/projects/:id/unarchive", post(unarchive_project_handler))
         .route("/api/projects/:id/seen", post(mark_project_seen_handler))
-        // Smart folder's setup (`api::smart_folder`): a drafted description,
-        // what would be added, and the start of the look back.
-        .route("/api/projects/description-draft", post(crate::api::smart_folder::draft_handler))
-        .route("/api/projects/:id/smart-folder/preview", post(crate::api::smart_folder::preview_handler))
-        .route("/api/projects/:id/smart-folder/start", post(crate::api::smart_folder::start_handler))
         .route(
             "/api/projects/:id/items",
             post(add_project_item_handler).delete(remove_project_item_handler),
@@ -427,10 +422,9 @@ pub async fn create_project_handler(
 ) -> Response {
     match crate::api::projects::create_project(state.db.pool(), request).await {
         Ok(project) => {
-            // Made without a description: your server drafts one, once.
-            if project.instructions.is_none() {
-                crate::api::smart_folder::draft_in_background(state.db.pool().clone(), project.id.clone());
-            }
+            // A new project gets its note of what belongs and one look
+            // back over the last year, by itself.
+            crate::api::project_records::start_for_new_in_background(state.db.pool().clone(), project.id.clone());
             (StatusCode::CREATED, Json(project)).into_response()
         }
         Err(e) => error_response(e),
@@ -484,7 +478,7 @@ pub async fn remove_project_item_handler(
         Ok(_) => {
             // A few similar removals make one question in the Inbox. It
             // does nothing until enough removals wait.
-            crate::api::smart_folder::ask_about_removals_in_background(state.db.pool().clone(), id);
+            crate::api::project_records::ask_about_removals_in_background(state.db.pool().clone(), id);
             success_message("Item removed from project")
         }
         Err(e) => error_response(e),
