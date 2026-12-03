@@ -165,7 +165,7 @@
 		<SettingRow
 			id="start-with"
 			label={label('start-with')}
-			help={startError ?? `What you picked in Setup. Clearing it also clears the copy Virtues keeps with your account.`}
+			help={startError ?? undefined}
 		>
 			<Select id="profile-start-with" label={label('start-with')} value={startWith} options={START_OPTIONS} disabled={phase !== 'ready'} block onchange={chooseStart} />
 		</SettingRow>
