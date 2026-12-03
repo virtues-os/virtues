@@ -446,6 +446,11 @@
 html,
 body {
 	background-color: var(--color-background);
+	/* The window doesn't rubber-band. On a Mac trackpad, WebKit otherwise lets
+	   a two-finger scroll pull the whole page past its edge and shows the
+	   webview's own white or black behind the app. Inner panes still scroll
+	   and bounce inside themselves. */
+	overscroll-behavior: none;
 }
 
 /* Grayscale antialiasing for all text. On macOS, WebKit's default thickens
