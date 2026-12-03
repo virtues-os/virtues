@@ -112,7 +112,7 @@ covers each route case.
   their union, α, and for each result which arm found it (`meaning`, `words`
   or `both`).
 - The inspector also needs each passage's scores, stored as compact arrays:
-  - `trace.records: [[ontology, record_id], ...]`, each record once per call.
+  - `trace.records: [[record_type, record_id], ...]`, each record once per call.
   - `trace.phrasings[i].candidates: [[record_index, dz, bz, boost], ...]`,
     scores rounded to 3 decimals and `boost` 0 or 1.
   - At most 400 passages per phrasing: about 8 KiB each, 32 KiB for four.

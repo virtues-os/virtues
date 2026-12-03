@@ -1,15 +1,15 @@
-//! Raw record viewer — fetch a single life-graph record by (ontology, id).
+//! Raw record viewer — fetch a single life-graph record by (record type, id).
 //!
-//! Every searchable ontology is a raw `data_*` table, and a semantic-search hit
+//! Every searchable record type is a raw `data_*` table, and a semantic-search hit
 //! points at one row in it. This gives that row a viewable surface: the data
-//! viewer opens `/record/<ontology>/<id>`, and citations link straight to it, so
+//! viewer opens `/record/<record_type>/<id>`, and citations link straight to it, so
 //! "open the source" lands on the actual email / event / transaction — not just
 //! the entity it's about. It also backs the Today/Day drill-down (click a row in
-//! the day's ontology table to see the record whole).
+//! the day's record type table to see the record whole).
 //!
 //! Safety: the table name is never taken from the request. We resolve the
-//! ontology through the registry (`get_ontology`), which is a static allowlist,
-//! and use its `table_name`. An unknown ontology is a 404, not a query.
+//! record type through the registry (`get_record_type`), which is a static allowlist,
+//! and use its `table_name`. An unknown record type is a 404, not a query.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -19,12 +19,13 @@ use crate::error::{Error, Result};
 
 /// A single raw record plus the descriptor metadata a viewer needs to render it.
 #[derive(Debug, Serialize)]
-pub struct OntologyRecord {
-    /// Ontology name (e.g. `communication_email`).
-    pub ontology: String,
+pub struct TypedRecord {
+    /// Record type name (e.g. `communication_email`).
+    #[serde(rename = "record_type")]
+    pub record_type: String,
     /// The record's id within its table.
     pub record_id: String,
-    /// Human-readable ontology label (e.g. `Email`).
+    /// Human-readable record type label (e.g. `Email`).
     pub display_name: String,
     /// Resolved table name (e.g. `data_communication_email`).
     pub table_name: String,
@@ -34,29 +35,29 @@ pub struct OntologyRecord {
     pub row: Value,
 }
 
-/// Fetch one record. `ontology` is validated against the registry; `record_id`
-/// is bound as a parameter. Missing ontology or row → `NotFound`.
+/// Fetch one record. `record_type` is validated against the registry; `record_id`
+/// is bound as a parameter. Missing record type or row → `NotFound`.
 ///
-/// `ontology` may be either the ontology **name** (`calendar_event`, what
+/// `record_type` may be either the record type **name** (`calendar_event`, what
 /// `semantic_search` cites) or the **table name** (`data_calendar_event`, what
-/// the day/ontology data tables carry) — we accept both so every caller can link
+/// the day/record_type data tables carry) — we accept both so every caller can link
 /// with whatever it has on hand.
 ///
-/// When a table is described by more than one ontology — `app_pages` carries
+/// When a table is described by more than one record type — `app_pages` carries
 /// both `app_page` and `wiki_article` since migration 0081 — a lookup by TABLE
 /// name resolves to the first descriptor registered for it. The row returned is
 /// identical either way (same table, same id); only `display_name` can be
 /// wrong, so an article reached by table name reads as "Page Edits". Callers
-/// that know which they hold should pass the ontology NAME, which is exact.
+/// that know which they hold should pass the record type NAME, which is exact.
 /// `semantic_search` and `attach_record_refs` both do.
-pub async fn get_record(pool: &PgPool, ontology: &str, record_id: &str) -> Result<OntologyRecord> {
-    let desc = virtues_registry::ontologies::get_ontology(ontology)
+pub async fn get_record(pool: &PgPool, record_type: &str, record_id: &str) -> Result<TypedRecord> {
+    let desc = virtues_registry::record_types::get_record_type(record_type)
         .or_else(|| {
-            virtues_registry::ontologies::registered_ontologies()
+            virtues_registry::record_types::registered_record_types()
                 .into_iter()
-                .find(|o| o.table_name == ontology)
+                .find(|o| o.table_name == record_type)
         })
-        .ok_or_else(|| Error::NotFound(format!("Unknown ontology: {}", ontology)))?;
+        .ok_or_else(|| Error::NotFound(format!("Unknown record type: {}", record_type)))?;
 
     // `table_name` is a compile-time constant from the registry, never user
     // input, so interpolating it here is injection-safe. The id is bound.
@@ -69,10 +70,10 @@ pub async fn get_record(pool: &PgPool, ontology: &str, record_id: &str) -> Resul
         .fetch_optional(pool)
         .await
         .map_err(|e| Error::Database(format!("Failed to load record: {}", e)))?
-        .ok_or_else(|| Error::NotFound(format!("Record not found: {}/{}", ontology, record_id)))?;
+        .ok_or_else(|| Error::NotFound(format!("Record not found: {}/{}", record_type, record_id)))?;
 
-    Ok(OntologyRecord {
-        ontology: desc.name.to_string(),
+    Ok(TypedRecord {
+        record_type: desc.name.to_string(),
         record_id: record_id.to_string(),
         display_name: desc.display_name.to_string(),
         table_name: desc.table_name.to_string(),

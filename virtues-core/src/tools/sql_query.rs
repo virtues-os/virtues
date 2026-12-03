@@ -688,12 +688,12 @@ fn write_csv(
     Ok(())
 }
 
-/// Attach a citable `/record/{ontology}/{id}` to each row, matching the `ref`
+/// Attach a citable `/record/{record type}/{id}` to each row, matching the `ref`
 /// that `semantic_search` already returns — the frontend renders that route as
 /// a click-through to the record itself.
 ///
 /// Deliberately conservative: only for a JOIN-free query naming exactly ONE
-/// registered ontology table, on rows that actually carry an `id`. An
+/// registered record type table, on rows that actually carry an `id`. An
 /// aggregate has no record to point at, and in a join the `id` column may
 /// belong to either side — `SELECT d.id FROM wiki_events e JOIN wiki_days d`
 /// would otherwise be labelled a wiki_event. Resolving that needs real alias
@@ -701,34 +701,34 @@ fn write_csv(
 /// the agent prompt tells the model to skip results without a `ref`, so
 /// silence degrades to "uncited", never to "miscited".
 fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
-    use virtues_registry::ontologies::registered_ontologies;
+    use virtues_registry::record_types::registered_record_types;
 
     let lowered = query.to_lowercase();
     if mentions_table(&lowered, "join") {
         return;
     }
-    // Ambiguity is about TABLES, not ontologies.
+    // Ambiguity is about TABLES, not record types.
     //
-    // Two ontologies can share one table — `app_page` and `wiki_article` both
+    // Two record types can share one table — `app_page` and `wiki_article` both
     // sit on `app_pages`, split by `kind` (migration 0081) so the record's own
     // prose stays out of the day view. They point at the same rows, so a query
     // naming that table is not ambiguous about WHICH ROW to cite; only about
     // which label to hang on it.
     //
-    // Counting ontologies instead of tables turned the split into a silent
+    // Counting record types instead of tables turned the split into a silent
     // regression: every SQL-tool result touching `app_pages` would lose its
     // `ref`, and because the agent prompt tells the model to skip uncited
     // results, they would quietly vanish from answers rather than error.
     let mut matched_table: Option<&'static str> = None;
     let mut matched: Option<&'static str> = None;
-    for ont in registered_ontologies() {
+    for ont in registered_record_types() {
         if !mentions_table(&lowered, ont.table_name) {
             continue;
         }
         match matched_table {
             // A genuinely different table — that is real ambiguity.
             Some(t) if t != ont.table_name => return,
-            // Same table, second ontology: keep the first. `get_record`
+            // Same table, second record type: keep the first. `get_record`
             // resolves a bare table name the same way, so the ref still opens.
             Some(_) => continue,
             None => {
@@ -737,7 +737,7 @@ fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
             }
         }
     }
-    let Some(ontology) = matched else { return };
+    let Some(record_type) = matched else { return };
 
     for row in rows.iter_mut() {
         let Some(obj) = row.as_object_mut() else { continue };
@@ -748,7 +748,7 @@ fn attach_record_refs(query: &str, rows: &mut [serde_json::Value]) {
         let Some(id) = obj.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
-        let route = format!("/record/{ontology}/{id}");
+        let route = format!("/record/{record_type}/{id}");
         obj.insert("ref".to_string(), serde_json::Value::String(route));
     }
 }
@@ -892,7 +892,7 @@ mod tests {
     }
 
     /// The repo has TWO hand-maintained lists of what the model can see:
-    /// `registered_ontologies()` (drives search, lifeline, day sources) and
+    /// `registered_record_types()` (drives search, lifeline, day sources) and
     /// this file's `get_table_metadata()` (the SQL catalog the model reads at
     /// runtime). They were maintained independently and disagreed in both
     /// directions — `data_activity_listening` was a registry citizen the SQL
@@ -948,7 +948,7 @@ mod tests {
             ),
         ];
 
-        let registry: BTreeSet<&str> = virtues_registry::ontologies::registered_ontologies()
+        let registry: BTreeSet<&str> = virtues_registry::record_types::registered_record_types()
             .iter()
             .map(|d| d.table_name)
             .filter(|t| t.starts_with("data_"))
@@ -997,7 +997,7 @@ mod tests {
 
     /// And a THIRD list: the prose catalog inside the tool's own
     /// `llm_description`, which is what the model actually reads before it
-    /// writes SQL. The test above keeps `registered_ontologies()` and
+    /// writes SQL. The test above keeps `registered_record_types()` and
     /// `get_table_metadata()` honest with each other; nothing kept either
     /// honest with the paragraph the model is given.
     ///
@@ -1164,11 +1164,11 @@ mod tests {
         assert_eq!(ref_of(&r[0]), None);
     }
 
-    /// Two ontologies on two DIFFERENT tables, named without a join (a union, a
+    /// Two record types on two DIFFERENT tables, named without a join (a union, a
     /// subquery), is just as ambiguous as a join.
     ///
-    /// Renamed from `two_ontologies_get_no_refs`: since migration 0081 two
-    /// ontologies can describe one table, and that case must still cite. The
+    /// Renamed from `two_record_types_get_no_refs`: since migration 0081 two
+    /// record types can describe one table, and that case must still cite. The
     /// old name now reads as asserting the opposite of what the code does.
     #[test]
     fn two_tables_get_no_refs() {
@@ -1195,7 +1195,7 @@ mod tests {
         assert_eq!(ref_of(&r[0]), Some("mine"));
     }
 
-    /// Two ontologies over one table must not read as ambiguity.
+    /// Two record types over one table must not read as ambiguity.
     ///
     /// `app_page` and `wiki_article` both sit on `app_pages` (migration 0081).
     /// Before this was distinguished from real ambiguity, the split silently
@@ -1203,14 +1203,14 @@ mod tests {
     /// since the agent prompt says to skip uncited results, they disappeared
     /// from answers instead of erroring.
     #[test]
-    fn two_ontologies_on_one_table_still_cite() {
+    fn two_record_types_on_one_table_still_cite() {
         let mut r = rows(&["page_abc"]);
         attach_record_refs("SELECT id, title FROM app_pages LIMIT 5", &mut r);
         let got = r[0].get("ref").and_then(|v| v.as_str());
         assert!(
             got.is_some_and(|s| s.contains("page_abc")),
             "a query naming one table should still cite, even when two \
-             ontologies describe it; got {got:?}"
+             record_types describe it; got {got:?}"
         );
     }
 

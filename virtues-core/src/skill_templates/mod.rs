@@ -204,7 +204,7 @@ struct Template {
     /// start. For your own and imported ones it merges (`upsert_row`).
     #[serde(default)]
     config: Option<toml::Value>,
-    /// Ontologies this skill writes, by registry name (`health_sleep`, not
+    /// Record types this skill writes, by registry name (`health_sleep`, not
     /// `data_health_sleep`). Declared rather than inferred: the box cannot know
     /// what a subprocess will INSERT into, and an installed package's streams
     /// have to be discoverable the same way a shipped one's are.
@@ -1372,7 +1372,7 @@ pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
     template_for_skill_id(&guard.action, skill_id).map(|t| t.dir.clone())
 }
 
-/// Which ontologies a live skill instance writes, resolved from its id.
+/// Which record types a live skill instance writes, resolved from its id.
 ///
 /// The instance-id → template match is [`template_for_skill_id`].
 ///
@@ -1380,25 +1380,25 @@ pub fn dir_for_skill_id(skill_id: &str) -> Option<String> {
 /// cannot: a stream whose writing skill has failed on every run for three days
 /// has exactly the same row counts as one with nothing to report, and was
 /// therefore reported as `idle`.
-pub fn ontologies_written_by_skill_id(skill_id: &str) -> Vec<String> {
+pub fn record_types_written_by_skill_id(skill_id: &str) -> Vec<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
     template_for_skill_id(&guard.action, skill_id)
         .map(|t| t.writes.clone())
         .unwrap_or_default()
 }
 
-/// Which catalog sources can produce a given ontology, by source id.
+/// Which catalog sources can produce a given record type, by source id.
 ///
 /// Built from the `writes` each template declares, joined to the source that
 /// template fans out from. Empty means nothing installed writes it — which is
 /// a different fact from "connected but silent", and the difference is the
 /// whole reason this exists.
-pub fn sources_writing(ontology: &str) -> Vec<String> {
+pub fn sources_writing(record_type: &str) -> Vec<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
     let mut out: Vec<String> = guard
         .action
         .iter()
-        .filter(|t| t.writes.iter().any(|w| w == ontology))
+        .filter(|t| t.writes.iter().any(|w| w == record_type))
         .filter_map(|t| t.source.as_ref().map(|s| s.id.clone()))
         .collect();
     out.sort();
@@ -1406,11 +1406,11 @@ pub fn sources_writing(ontology: &str) -> Vec<String> {
     out
 }
 
-/// The inverse of [`sources_writing`]: which ontologies a source can produce.
+/// The inverse of [`sources_writing`]: which record types a source can produce.
 ///
 /// Catalog-side question — "what would connecting this give me" — where
 /// `sources_writing` answers the stream-side one, "what would fill this".
-pub fn ontologies_written_by(source_id: &str) -> Vec<String> {
+pub fn record_types_written_by(source_id: &str) -> Vec<String> {
     let guard = catalog_lock().read().expect("catalog rwlock poisoned");
     let mut out: Vec<String> = guard
         .action
@@ -1890,14 +1890,14 @@ mod tests {
     use super::*;
 
     /// Both roots are scanned, and an authored skill in the state root
-    /// Every `writes` entry must name a real ontology. A typo here fails
+    /// Every `writes` entry must name a real record type. A typo here fails
     /// silently and in the worst direction: the stream reports that *nothing*
     /// provides it, so the UI tells the user to connect something they already
     /// have. Cheap to assert, impossible to notice otherwise.
     #[test]
-    fn declared_writes_name_real_ontologies() {
+    fn declared_writes_name_real_record_types() {
         let known: std::collections::HashSet<String> =
-            virtues_registry::ontologies::registered_ontologies()
+            virtues_registry::record_types::registered_record_types()
                 .into_iter()
                 .map(|o| o.name.to_string())
                 .collect();
@@ -1911,7 +1911,7 @@ mod tests {
                 }
             }
         }
-        assert!(bad.is_empty(), "unknown ontologies in `writes`: {bad:#?}");
+        assert!(bad.is_empty(), "unknown record types in `writes`: {bad:#?}");
     }
 
     /// The map has to actually resolve, or the feature it exists for is a very

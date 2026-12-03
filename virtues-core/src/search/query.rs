@@ -31,7 +31,8 @@ use super::bm25;
 /// ranking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
-    pub ontology: String,
+    #[serde(rename = "record_type")]
+    pub record_type: String,
     pub record_id: String,
     pub score: f64,
     pub title: Option<String>,
@@ -111,7 +112,7 @@ pub enum ScopeMode {
 /// `recall_and_fuse` does no I/O of its own.
 #[derive(Debug, Clone, Default)]
 pub struct SearchFilters {
-    pub ontologies: Vec<String>,
+    pub record_types: Vec<String>,
     pub date_after: Option<String>,
     pub date_before: Option<String>,
     pub entities: Vec<String>,
@@ -145,8 +146,8 @@ fn reach(answers_from: f32, asked: ScopeMode) -> (ScopeMode, f64) {
 /// `Default` = search everything, top 10.
 #[derive(Debug, Clone, Default)]
 pub struct SearchOptions {
-    /// Restrict to these ontologies. Empty = all.
-    pub ontologies: Vec<String>,
+    /// Restrict to these record types. Empty = all.
+    pub record_types: Vec<String>,
     pub date_after: Option<String>,
     pub date_before: Option<String>,
     /// Resolved entity IDs (person/place/org). When set, only rows whose
@@ -200,7 +201,7 @@ fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchRe
     let mut acc: HashMap<(String, String), (f64, SearchResult)> = HashMap::new();
     for list in lists {
         for (rank, hit) in list.into_iter().enumerate() {
-            let key = (hit.ontology.clone(), hit.record_id.clone());
+            let key = (hit.record_type.clone(), hit.record_id.clone());
             let entry = acc.entry(key).or_insert_with(|| (0.0, hit.clone()));
             entry.0 += 1.0 / (k + rank as f64 + 1.0);
         }
@@ -315,7 +316,7 @@ impl SemanticSearchEngine {
             return Ok(None);
         }
         Ok(Some(SearchFilters {
-            ontologies: opts.ontologies.clone(),
+            record_types: opts.record_types.clone(),
             date_after: opts.date_after.clone(),
             date_before: opts.date_before.clone(),
             entities: opts.entities.clone(),
@@ -421,12 +422,12 @@ impl SemanticSearchEngine {
         // recall limit.
         let mut filter_sql = String::new();
         let mut next = 3usize;
-        if !filters.ontologies.is_empty() {
-            let ph: Vec<String> = (0..filters.ontologies.len())
+        if !filters.record_types.is_empty() {
+            let ph: Vec<String> = (0..filters.record_types.len())
                 .map(|i| format!("${}", next + i))
                 .collect();
-            filter_sql.push_str(&format!(" AND se.ontology IN ({})", ph.join(",")));
-            next += filters.ontologies.len();
+            filter_sql.push_str(&format!(" AND se.record_type IN ({})", ph.join(",")));
+            next += filters.record_types.len();
         }
         if filters.date_after.is_some() {
             filter_sql.push_str(&format!(
@@ -450,7 +451,7 @@ impl SemanticSearchEngine {
                 " AND (EXISTS (SELECT 1 FROM wiki_refs er \
                   WHERE er.source_table = se.source_table AND er.source_id = se.record_id \
                   AND er.entity_id = ANY(${next})) \
-                  OR (se.ontology = 'wiki_article' AND EXISTS (SELECT 1 FROM wiki_articles wa \
+                  OR (se.record_type = 'wiki_article' AND EXISTS (SELECT 1 FROM wiki_articles wa \
                   WHERE wa.page_id = se.record_id AND wa.subject_id = ANY(${next}))))",
             ));
             next += 1;
@@ -528,13 +529,13 @@ impl SemanticSearchEngine {
                FROM sc \
              ), best AS ( \
                SELECT DISTINCT ON (se.record_id) \
-                      se.ontology, se.record_id, se.title, se.preview, se.author, \
+                      se.record_type, se.record_id, se.title, se.preview, se.author, \
                       to_char(se.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as ts, \
                       ({wd}*z.dz + {wl}*z.bz{boost})::float8 AS s \
                FROM z JOIN search_embeddings se ON se.id = z.id \
                ORDER BY se.record_id, s DESC, se.id \
              ) \
-             SELECT ontology, record_id, title, preview, author, ts, s \
+             SELECT record_type, record_id, title, preview, author, ts, s \
              FROM best ORDER BY s DESC, record_id LIMIT ${lim}",
             f = filter_sql,
             pool = CANDIDATE_POOL,
@@ -565,7 +566,7 @@ impl SemanticSearchEngine {
         .bind(query_vector)
         .bind(terms);
 
-        for ont in &filters.ontologies {
+        for ont in &filters.record_types {
             db_query = db_query.bind(ont);
         }
         if let Some(da) = &filters.date_after {
@@ -601,7 +602,7 @@ impl SemanticSearchEngine {
         // Keep scanning the graph when the WHERE clause throws candidates away.
         //
         // The dense arm post-filters: HNSW returns `ef_search` nearest rows,
-        // and only then does `AND se.ontology IN (…)` / `AND se.occurred_at >= $n`
+        // and only then does `AND se.record_type IN (…)` / `AND se.occurred_at >= $n`
         // discard whatever does not match. So a narrow filter — "what did I do
         // last March?" — could leave the dense arm returning a handful of rows
         // instead of a full pool, and the hybrid would quietly degrade to
@@ -621,7 +622,7 @@ impl SemanticSearchEngine {
         Ok(rows
             .into_iter()
             .map(|row| SearchResult {
-                ontology: row.0,
+                record_type: row.0,
                 record_id: row.1,
                 title: row.2,
                 preview: row.3,
@@ -635,7 +636,7 @@ impl SemanticSearchEngine {
     /// Resolve an active project's members into the two buckets the search
     /// scope understands: direct record_ids (page/day/source/chat, plus the
     /// document CHUNKS of `/drive/file_` members — the uploaded_document
-    /// ontology indexes per-chunk) and entity_ids (person/place/org —
+    /// record type indexes per-chunk) and entity_ids (person/place/org —
     /// matched via `wiki_refs`). Filters to `role='library'` (= grounds
     /// chat; nav-only 'pin' rows are ignored, and 'manuscript' rows are the
     /// user's own draft — retrieving them would cite their unfinished prose
@@ -765,9 +766,9 @@ mod tests {
 
     use super::*;
 
-    fn sr(ontology: &str, record_id: &str) -> SearchResult {
+    fn sr(record_type: &str, record_id: &str) -> SearchResult {
         SearchResult {
-            ontology: ontology.to_string(),
+            record_type: record_type.to_string(),
             record_id: record_id.to_string(),
             score: 0.0,
             title: None,
@@ -862,7 +863,7 @@ mod live_filter_matrix {
                 for ent in &ents {
                     for (nb_r, nb_e, mode) in &scopes {
                         let filters = SearchFilters {
-                            ontologies: ont.clone(),
+                            record_types: ont.clone(),
                             date_after: date.clone(),
                             date_before: date.clone(),
                             entities: ent.clone(),
@@ -926,7 +927,7 @@ mod entity_filter_tests {
                VALUES ('art-david', 'person', 'person_david', 'page-david'),
                       ('art-nick', 'person', 'person_nick', 'page-nick')",
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, source_table, bm25_len, doc_hash)
+               (id, record_type, record_id, model, chunk_index, content, source_table, bm25_len, doc_hash)
              VALUES ('wiki_article:page-david:0', 'wiki_article', 'page-david', 'test-model', 0,
                      'David writes most mornings.', 'app_pages', 4, 'h'),
                     ('wiki_article:page-nick:0', 'wiki_article', 'page-nick', 'test-model', 0,
@@ -953,7 +954,7 @@ mod entity_filter_tests {
 
         let engine = SemanticSearchEngine::new(Arc::new(pool));
         let filters = SearchFilters {
-            ontologies: vec![],
+            record_types: vec![],
             date_after: None,
             date_before: None,
             entities: vec!["person_david".into()],

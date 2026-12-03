@@ -44,7 +44,7 @@ boundary or a name. The others can re-rank or trigger a rewrite, and nothing
 revises a day for them yet.
 
 Convergence exists as `wiki_events.confidence` (`dayline/annotate.rs`): how
-many distinct ontologies have rows inside the event's window (3 or more is
+many distinct record types have rows inside the event's window (3 or more is
 high, 2 medium, else low). It counts sources and does not say the label is
 right. The event API does not return it and the web app does not show it.
 Show it under the word coverage.
@@ -113,7 +113,7 @@ morning in 12 words and in 60 scores differently.
   centroid. `usualScore` (`lib/wiki/dayLine.ts`) reads it first, then
   `novelty_z`.
 - **Input: open.** Build the vector from the event's evidence: label,
-  subjects, source ontologies, merchants, places, the dossier slice.
+  subjects, source record types, merchants, places, the dossier slice.
 
 The rule: an embedding used for retrieval may come from prose, and one that
 scores something about a person's life must come from evidence.

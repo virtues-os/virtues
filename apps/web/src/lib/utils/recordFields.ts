@@ -4,7 +4,7 @@
  * so a record names itself the same way in both.
  */
 
-import type { OntologyRecord } from '$lib/api/client';
+import type { TypedRecord } from '$lib/api/client';
 
 /** Columns a reader never needs: search plumbing and opaque blobs. */
 export const HIDDEN_FIELD = /embedding|vector|tsv|_hash$|bm25|search_/i;
@@ -63,7 +63,7 @@ export function renderValue(value: unknown): RenderedValue {
 		if (looksLikeDate(value)) return { kind: 'date', text: formatRecordDate(value) };
 		// A record whose whole point is an address — a bookmark, an asset —
 		// is useless if the address is only selectable text. Linkifying is
-		// generic on purpose: any ontology with a url field benefits.
+		// generic on purpose: any record type with a url field benefits.
 		if (/^https?:\/\//i.test(value)) return { kind: 'link', text: value };
 		return { kind: 'text', text: value };
 	}
@@ -77,7 +77,7 @@ export type RecordField = { key: string; label: string; value: unknown };
  * Everything meaningful in the row: the timestamp column first, minus the id,
  * the hidden plumbing, empty values and the value already used as the title.
  */
-export function recordFields(record: OntologyRecord, title: string): RecordField[] {
+export function recordFields(record: TypedRecord, title: string): RecordField[] {
 	const row = record.row;
 	const tsCol = record.timestamp_column;
 	const usedTitleKey = TITLE_KEYS.find((k) => typeof row[k] === 'string' && (row[k] as string).trim() === title);

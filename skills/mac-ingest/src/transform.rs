@@ -1,4 +1,4 @@
-//! Mac activity → ontology transforms.
+//! Mac activity → record type transforms.
 //!
 //! The Mac client app posts batches of four record kinds in one webhook:
 //!   - `app_events` → aggregated into app sessions in `data_activity_app_session`

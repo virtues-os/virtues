@@ -179,7 +179,7 @@
 				label: 'Show the record',
 				icon: 'mynaui:database',
 				action: () => {
-					windowShellStore.openTabFromRoute(`/record/${RECORD_ONTOLOGY[c.kind]}/${c.id}`);
+					windowShellStore.openTabFromRoute(`/record/${RECORD_TYPE_OF[c.kind]}/${c.id}`);
 				},
 			},
 		];
@@ -200,7 +200,7 @@
 	const isPicture = (mime: string | null) => !!mime && mime.startsWith('image/');
 
 	/** Where each kind's raw row opens. */
-	const RECORD_ONTOLOGY = { messages: 'message_session', email: 'email_session', ai_chat: 'ai_chat_session' } as const;
+	const RECORD_TYPE_OF = { messages: 'message_session', email: 'email_session', ai_chat: 'ai_chat_session' } as const;
 
 	/** An email thread runs over days, so its sections say the day too. */
 	const sectionTime = (c: Conversation, at: string) =>

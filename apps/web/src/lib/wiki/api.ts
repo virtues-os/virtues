@@ -919,7 +919,7 @@ export function getDayEvents(date: string): Promise<TemporalEventApi[]> {
 }
 
 // ============================================================================
-// Day Sources Types (Ontology records for a day)
+// Day Sources Types (Records for a day)
 // ============================================================================
 
 export interface DaySourceApi {
@@ -934,7 +934,7 @@ export interface DaySourceApi {
 }
 
 /**
- * Get all ontology data sources for a specific date.
+ * Get all data sources for a specific date.
  * Returns calendar events, emails, location visits, workouts, etc.
  * @param date - The date in YYYY-MM-DD format
  */

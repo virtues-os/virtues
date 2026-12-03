@@ -6,6 +6,18 @@ push. All of it is committed on `wave` and in the prereleases from
 this plan records no run of slice 8 on a device or in the Mac app. Slice 9 is
 blocked on Slack. Written 2026-11-30.
 
+**Changed on 2026-12-02:** the owner decided that tasks are in the Inbox and
+there is no Tasks page. Pills at the top of the Inbox filter it by kind of
+item, and a filter on the left shows every task, including the ones set for
+later. That replaces rule 1's "A task lives in Tasks", decision 1, the Tasks
+door in decision 2, decision 3 and the Tasks row of decision 4. Threads are
+projects, and a project has no state. The words are in the
+[ontology](../build/ontology.md) and the decisions are in
+[threads-plan.md](threads-plan.md#the-model-from-2026-12-01). The Inbox
+with tasks is designed in
+[project-page-plan.md](project-page-plan.md#tasks-in-the-inbox). The rest of
+this page is not yet rewritten for them.
+
 ## The three rules
 
 1. **Everything has a home.** A task lives in Tasks. An insight lives on its

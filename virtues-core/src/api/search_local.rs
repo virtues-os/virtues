@@ -36,14 +36,15 @@ const MIN_QUERY_CHARS: usize = 2;
 pub struct LocalSearchRequest {
     pub q: String,
     pub limit: Option<i64>,
-    /// Restrict to these ontologies. Absent or empty = everything.
+    /// Restrict to these record types. Absent or empty = everything.
     ///
     /// The palette is global by definition, but the wiki's own search box is
     /// not: asking a question from inside the wiki should search the wiki. That
     /// is a scope, not a ranking change — `SearchFilters` already carries the
     /// field; nothing had ever passed it here.
     #[serde(default)]
-    pub ontologies: Option<Vec<String>>,
+    #[serde(rename = "record_types")]
+    pub record_types: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,11 +81,11 @@ pub async fn search_local(
     let terms = crate::search::bm25::tokens(&query);
 
     // No PROJECT scoping: that is the project's own surface, not this one.
-    // Ontology scoping is different — it is the caller saying which room they
+    // Record type scoping is different — it is the caller saying which room they
     // are standing in, and an empty list means the whole house.
     let filters = SearchFilters {
-        ontologies: request
-            .ontologies
+        record_types: request
+            .record_types
             .unwrap_or_default()
             .into_iter()
             .filter(|o| !o.trim().is_empty())

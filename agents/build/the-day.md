@@ -45,8 +45,8 @@ story. It has three sections, headed in sentence case:
   stretch reads "Not recorded". The event furthest from your usual carries
   "Most unlike your usual" when its score is at least `UNLIKE_USUAL_Z`
   (`lib/wiki/dayLine.ts`).
-- **Data ontologies**: every record of the day in one table, all ontologies
-  in time order, with a chip per ontology and its count to filter by.
+- **Record types**: every record of the day in one table, all record types
+  in time order, with a chip per record type and its count to filter by.
 
 There is no Metadata section.
 
@@ -295,7 +295,7 @@ It must not become a score to keep up, a streak or an overdue alarm.
 | `virtues-core/src/dayline/novelty.rs` | The two novelty scores |
 | `virtues-core/src/dayline/autonomic_scoring.rs` | The autonomic score |
 | `skills/day-summary-eod/src/main.rs`, `skills/day-summary-eod/` | The end-of-day run and its prompts |
-| `crates/virtues-registry/src/ontologies.rs` | The ontology registry |
+| `crates/virtues-registry/src/record_types.rs` | The record type registry |
 | `apps/web/src/lib/components/wiki/DayPage.svelte` | The page: the story and the day's records |
 | `apps/web/src/lib/components/wiki/DayHours.svelte`, `apps/web/src/lib/wiki/dayHours.ts` | The day line and its rows |
 | `apps/web/src/lib/components/wiki/EventTimeline.svelte`, `apps/web/src/lib/wiki/dayLine.ts` | The event timeline; `usualScore` |

@@ -78,7 +78,7 @@ pub(crate) fn local_msg(
     }
 }
 
-/// Map a provider's sender label to the ontology's role CHECK
+/// Map a provider's sender label to the record type's role CHECK
 /// (`user` | `assistant` | `system`). Returns `None` for roles we drop
 /// (e.g. ChatGPT `tool`), which the caller skips.
 fn normalize_role(raw: &str) -> Option<&'static str> {

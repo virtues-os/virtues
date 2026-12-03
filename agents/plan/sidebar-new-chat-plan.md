@@ -1,7 +1,7 @@
 # Sidebar, New menu and new chat
 
-**Status:** designed on 2026-12-02, not built. The design is one board, the
-master copy, on a Claude Design canvas:
+**Status:** designed on 2026-12-02. Steps 1 to 6 are built and step 7 is
+not. The design is one board, the master copy, on a Claude Design canvas:
 <https://claude.ai/artifact/74YrNN5wPDWwKhhRURgH5L#artboard-NewChat>. The
 canvas is private to the owner. Press Play on the board and it works: the
 sidebar folds, the New menu opens, the composer takes a message and dictation.
@@ -36,17 +36,26 @@ Sidebar
   wiki)").
 - "New" replaces "Create".
 - Search is a row that opens the search palette the app has today, unchanged.
-- Projects, Pinned and Recents are section rows with the same height, corner
-  and hover fill as an item row. Projects is above Pinned. The label is
-  "Recents".
-- Projects is a section row like the other two, and its projects are not
+- Projects and Recents are section rows with the same height, corner and
+  hover fill as an item row. The label is "Recents".
+- There is no Pinned section ("no more pinned in sidebar, pinned things go
+  to the top of 'recents' with a pin icon mark filled in on the right").
+  This replaced the Pinned section row decided earlier the same day.
+- The search glass at the top right of the sidebar is gone, since Search is
+  a row.
+- The sidebar lists the first seven active projects, in your order, and
+  nothing in it scrolls on its own. There is no "All projects" row ("no all
+  projects row, user can hit projects to get there"). ⌘1 to ⌘7 open them.
+- A project in the sidebar is its glyph in the project's color, with no
+  tile behind it ("drop the tile, keep the colored project icon").
+- Projects is a section row like Recents, and its projects are not
   indented. A door that also folds was drawn and rejected.
 - The Recents row opens all recents, and its chevron folds the list.
 - Settings is a row at the foot.
 - Inbox shows a dot when something is waiting.
 - People cannot add sections. A drop at the bottom of the list that made a
   section, and then one that made a project, were both drawn and removed.
-- Drag and drop works across the lists: Pinned to Recents and back, a row
+- Drag and drop works across the lists: a row to the pins and back, a row
   onto a project, and a row onto the Projects row to start a project with it.
 
 New menu
@@ -65,7 +74,7 @@ New chat
 - Quick nav is a plain row of icon and word under the composer: Yesterday,
   Tasks, Calendar, Bookmarks, People, Places. Its purpose is to show what the
   app has. It is the same for everyone and is not edited. It is separate
-  from Pinned: Pinned holds things a person made, and quick nav lists places.
+  from pins: a pin is a thing a person made, and quick nav lists places.
 
 ## The designer's choices, not confirmed
 
@@ -79,7 +88,6 @@ New chat
 - Recents stays in time order, so dragging inside it does not reorder it.
 - A project in the sidebar lists only its chats and pages.
 - Only active projects are listed.
-- Pinned hides while it is empty.
 - The detail pass on the board: a press state on everything, lists that fold
   by height, a new item that arrives lit and settles, a new project named in
   place, New showing its key command once after the menu is used, a caption
@@ -111,9 +119,10 @@ headline.
   same menu holds Today, Yesterday, Browser and Go to, which need another
   place.
 - Search is `components/sidebar/SearchModal.svelte`.
-- The new chat's headline is `components/chat/home/HomeHero.svelte`, at 40px.
-- The composer already has dictation on the Mac and the phone
-  (`lib/tauri/dictation`), and none in a browser.
+- The new chat's headline is `components/chat/home/HomeHero.svelte`, at 28px,
+  and the row under the composer is `HomeQuickNav.svelte` beside it.
+- The composer has dictation on the Mac and the phone
+  (`lib/tauri/dictation`), and in a browser tab (`lib/dictation/browser.ts`).
 - The model is chosen in the composer's + menu (`components/chat/modelMenu.ts`).
 - Table, Calendar and Map exist only behind the Tasks door. The Inbox draws
   the List alone (`components/tabs/views/InboxView.svelte`).
@@ -123,9 +132,8 @@ headline.
 
 ## Build order
 
-1. **Section rows. Built 2026-12-02, not seen in the app.** Projects,
-   Pinned and Recents are rows the height and type size of an item row,
-   Projects is above Pinned, and the label reads Recents. The Projects row
+1. **Section rows. Built 2026-12-02.** Projects and Recents are rows the
+   height and type size of an item row, and the label reads Recents. The Projects row
    opens the Projects page and its chevron folds. The Recents row still
    folds; it opens all recents in step 2. In the open sidebar every row, head
    or item, takes a fill on hover, as the board draws; the rail takes none.
@@ -135,8 +143,8 @@ headline.
    every chat and page, and the Recents row opens it; "See all" is gone.
    `/tasks`, `/page` and `/bookmarks` still open from the New menu's Go to
    and from search. The phone's bar keeps Tasks and Pages. New still opens
-   the old menu, which is step 3, and the search glass in the sidebar's
-   header is still there beside the Search row.
+   the old menu, which is step 3. The search glass in the sidebar's header
+   is gone.
 3. **New menu. Built 2026-12-02.** Four rows, Chat, Page, Task and Project,
    each with its key command. It opens as wide as the New row and on Chat,
    so New then Enter makes a chat. The rest of the sidebar fades while it
@@ -152,16 +160,37 @@ headline.
    files, Add photos, Model as a submenu, and Temporary chat as one row
    with a check. The model chip is gone. The temporary chat left the tab
    strip's + menu and is still found in search and on its key command. On
-   the Mac the microphone is the last button while the field is empty, and
-   send replaces it once there are words; this was not seen, since
-   dictation does not exist in a browser. The phone's composer is unchanged.
-5. **New chat.** The smaller headline and quick nav.
-6. **Drag and drop** across the lists and onto the Projects row.
+   the Mac the last button is the microphone while the field is empty, and
+   its icon turns into send once there are words. A browser tab does the
+   same with the browser's own speech recognition, where it has one, and
+   the button is a stop while it listens, with a ring leaving it, four
+   bars at the start of the field and "Listening" as the placeholder. On a
+   computer the last button is a circle. The composer's text is 16px.
+   The @ and / menus each have a title, "Add context" and "Skills".
+   The phone's composer is unchanged.
+5. **New chat. Built 2026-12-02.** The headline is 28px on a computer and
+   sits 20px above the composer, which is centered on its one-row height.
+   Quick nav is a row of icon and word 12px under the composer: Yesterday,
+   Tasks, Calendar, Bookmarks, People, Places. Each opens its place in a
+   tab. Calendar opens Tasks in its Calendar view. The row is not on the
+   phone, whose bar already names places, and not on a temporary chat. The
+   board's hover captions are not in.
+6. **Pins and drag and drop. Built 2026-12-02.** Pins are the first rows
+   of Recents, in your order, each with a filled pin at its end. Under
+   Recents' Chats or Pages filter only the pins of that kind show. A
+   Recents row dropped among the pins is pinned where the line shows. A
+   pin dragged among the pins moves. A pin dropped lower in Recents is
+   unpinned, and Recents lists it again by its own date. A row or a pin
+   dropped on a project is filed there, as before. Dropped on the Projects
+   row it opens the New project dialog, and the new project starts with
+   it. With no pins the first one is made from a row's menu. The collapsed
+   sidebar does not show pins, since it does not show Recents. The drags
+   were run with scripted drag events in a browser, not by hand.
 7. **Dots.** Needs a record of what a person has seen, which is new state on
    the server and a migration.
 
 ## Not drawn
 
 Dark, the phone, a long project list, a message that wraps, and a first day
-with nothing in Projects, Pinned or Recents. Draw the empty sidebar before
+with nothing in Projects or Recents. Draw the empty sidebar before
 step 1, since it decides whether an empty section shows at all.

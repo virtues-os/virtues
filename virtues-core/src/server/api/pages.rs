@@ -21,9 +21,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         // Local content search — the ⌘K palette. Never leaves the box.
         .route("/api/search/local", post(search_local_handler))
-        // Raw record viewer — one life-graph row by (ontology, id)
+        // Raw record viewer — one life-graph row by (record type, id)
         .route(
-            "/api/records/:ontology/:record_id",
+            "/api/records/:record_type/:record_id",
             get(get_record_handler),
         )
         .merge(page_routes())
@@ -178,12 +178,12 @@ pub async fn get_page_handler(
     .into_response()
 }
 
-/// GET /api/records/:ontology/:record_id - fetch one raw life-graph record.
+/// GET /api/records/:record type/:record_id - fetch one raw life-graph record.
 pub async fn get_record_handler(
     State(state): State<AppState>,
-    Path((ontology, record_id)): Path<(String, String)>,
+    Path((record_type, record_id)): Path<(String, String)>,
 ) -> Response {
-    api_response(crate::api::records::get_record(state.db.pool(), &ontology, &record_id).await)
+    api_response(crate::api::records::get_record(state.db.pool(), &record_type, &record_id).await)
 }
 
 /// POST /api/pages - Create a new page, in the format the request names or

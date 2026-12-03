@@ -303,7 +303,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     // page. Kept until each run's record of what it wrote replaces it.
     let writes: Vec<String> = meta("writes").map(list).unwrap_or_default();
     if !writes.is_empty() {
-        let known: Vec<&str> = virtues_registry::registered_ontologies().iter().map(|o| o.name).collect();
+        let known: Vec<&str> = virtues_registry::registered_record_types().iter().map(|o| o.name).collect();
         for w in &writes {
             if !known.contains(&w.as_str()) {
                 errors.push(unknown_key(w, "a data stream", &known));
@@ -1239,7 +1239,7 @@ fn parse_watch(entry: &str) -> Result<Watch, String> {
         }
     };
     let Some(o) = data_table(table) else {
-        let known: Vec<&str> = virtues_registry::registered_ontologies()
+        let known: Vec<&str> = virtues_registry::registered_record_types()
             .iter()
             .filter(|o| o.table_name.starts_with("data_"))
             .map(|o| o.table_name)

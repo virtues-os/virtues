@@ -1052,14 +1052,14 @@ pub struct EntityRecordFacet {
 const ENTITY_RECORDS_MAX_LIMIT: i64 = 100;
 
 /// Build the UNION ALL body over every source table holding refs for this
-/// entity, each subquery rendered with its ontology's `DaySourceConfig` SQL
+/// entity, each subquery rendered with its record type's `DaySourceConfig` SQL
 /// (same labels/previews as the day page). Roles are merged per record inside
 /// each subquery, so pagination and totals count records, not refs. Returns
 /// `None` when the entity has no refs in any renderable table.
 ///
 /// All subqueries bind the entity id as `$1`; callers add outer binds from $2.
 async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<String>> {
-    use virtues_registry::ontologies::registered_ontologies;
+    use virtues_registry::record_types::registered_record_types;
 
     // A conversation your server linked as being about the subject is listed
     // in the page's Conversations section, with its reason, and not here.
@@ -1073,11 +1073,11 @@ async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<S
 
     let mut subqueries: Vec<String> = Vec::new();
     for table in &tables {
-        let Some(ont) = registered_ontologies()
+        let Some(ont) = registered_record_types()
             .into_iter()
             .find(|o| o.table_name == table.as_str() && o.day_source.is_some())
         else {
-            // Refs exist but no ontology knows how to render them. Unlike the
+            // Refs exist but no record type knows how to render them. Unlike the
             // day pipeline (where a hole feeds an LLM), this only starves a
             // reading surface — so skip loudly instead of failing the page,
             // and treat the log line as the bug report it is.
@@ -1099,7 +1099,7 @@ async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<S
         //  - `WHERE true` so `extra_where` (which carries its own leading AND)
         //    splices the same way it does in the day-source template.
         //  - The refs JOIN introduces a second `timestamp` column, so the
-        //    ontology's timestamp must be `t.`-qualified or Postgres calls it
+        //    record type's timestamp must be `t.`-qualified or Postgres calls it
         //    ambiguous.
         //  - The refs unique key includes `role`, so one record can join once
         //    per role (sender AND recipient): the GROUP BY collapses those to
@@ -1124,7 +1124,7 @@ async fn entity_records_union(pool: &PgPool, entity_id: &str) -> Result<Option<S
             label = cfg.label_sql,
             preview = cfg.preview_sql,
             st = source_type_col,
-            cont = if ont.temporal_type == virtues_registry::ontologies::TemporalType::Continuous {
+            cont = if ont.temporal_type == virtues_registry::record_types::TemporalType::Continuous {
                 "TRUE"
             } else {
                 "FALSE"

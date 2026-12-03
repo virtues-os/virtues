@@ -1,11 +1,11 @@
 //! Background embedding indexer.
 //!
-//! Processes records from searchable ontologies, embeds them through the box's
+//! Processes records from searchable record types, embeds them through the box's
 //! embedding endpoint (`embedder.rs`), and stores them in `search_embeddings` +
 //! `search_vectors` (pgvector `halfvec`, as wide as the model, with an HNSW
 //! cosine index).
 //!
-//! The backlog is worked newest first: every ontology's last [`RECENT_DAYS`]
+//! The backlog is worked newest first: every record type's last [`RECENT_DAYS`]
 //! days, then everything older (see [`PASSES`]).
 
 use anyhow::Result;
@@ -13,11 +13,11 @@ use chrono::{DateTime, Utc};
 use pgvector::Vector;
 use sqlx::PgPool;
 use std::collections::HashMap;
-use virtues_registry::ontologies::OntologyDescriptor;
+use virtues_registry::record_types::RecordType;
 
 use super::embedder::{get_embedder, LocalEmbedder};
 
-/// Maximum records to process per ontology per batch (memory bound — rows are
+/// Maximum records to process per record type per batch (memory bound — rows are
 /// held in memory while their chunks embed).
 const BATCH_SIZE: i64 = 500;
 
@@ -25,10 +25,10 @@ const BATCH_SIZE: i64 = 500;
 /// indexed before anything older, so a new server can search its last month
 /// while years of history wait. A message's id says nothing about its age (a
 /// Mac message's id is a UUIDv5 hash), so the order comes from each
-/// ontology's `timestamp_sql`.
+/// record type's `timestamp_sql`.
 const RECENT_DAYS: i64 = 30;
 
-/// Searchable ontologies indexed ahead of the rest in each pass: the pages you
+/// Searchable record types indexed ahead of the rest in each pass: the pages you
 /// wrote, the articles your server writes about days and people, the events a
 /// day is made of, and your chats and highlights. Mail, messages, transcripts,
 /// documents and the rest follow in registry order.
@@ -41,14 +41,14 @@ const INDEXED_FIRST: [&str; 6] = [
     "document_marginalia",
 ];
 
-/// A slice of one ontology's backlog, cut by the date its `timestamp_sql`
+/// A slice of one record type's backlog, cut by the date its `timestamp_sql`
 /// gives each row. The three slices cover every row exactly once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Band {
     /// Dated on or after the cutoff, which includes what is still to come,
     /// such as next week's calendar.
     Recent,
-    /// No date. Of the searchable ontologies, only wiki articles about
+    /// No date. Of the searchable record types, only wiki articles about
     /// something other than a day have none, and they describe the present.
     Undated,
     /// Dated before the cutoff.
@@ -56,8 +56,8 @@ enum Band {
 }
 
 /// The order the drain works in: the recent and undated rows of every
-/// ontology, then the older rows of every ontology. Within a pass the
-/// ontologies go in [`INDEXED_FIRST`] order.
+/// record type, then the older rows of every record type. Within a pass the
+/// record types go in [`INDEXED_FIRST`] order.
 const PASSES: [&[Band]; 2] = [&[Band::Recent, Band::Undated], &[Band::Older]];
 
 /// Wall-clock ceiling for one invocation in drain mode. A fresh corpus drains
@@ -214,7 +214,7 @@ pub async fn run_embedding_job(pool: &PgPool) -> Result<u64> {
 
 /// Index everything not yet indexed, for a caller holding the indexer lock.
 ///
-/// Drain semantics: for each pass, ontology and band we loop batches
+/// Drain semantics: for each pass, record type and band we loop batches
 /// back-to-back until a short batch signals that slice of the backlog is empty
 /// (or [`MAX_DRAIN_DURATION`] trips). One invocation therefore drains an entire
 /// onboarding backlog in hours instead of trickling `BATCH_SIZE` records per
@@ -247,28 +247,28 @@ async fn drain_with(
     reconcile_index_geometry(pool, &embedder.model_id(), embedder.dimension() as i32).await?;
 
     let searchable = in_index_order(
-        virtues_registry::ontologies::registered_ontologies()
+        virtues_registry::record_types::registered_record_types()
             .into_iter()
             .filter(|o| o.embedding.is_some())
             .collect(),
     );
 
-    tracing::debug!("Embedding indexer: checking {} ontologies", searchable.len());
+    tracing::debug!("Embedding indexer: checking {} record types", searchable.len());
 
     let started = std::time::Instant::now();
     let mut total_embedded = 0u64;
 
     // Before any draining, so a run that stops at the drain ceiling still
-    // dates every ontology.
+    // dates every record type.
     if !DATES_BACKFILLED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        for ontology in &searchable {
-            let config = ontology.embedding.as_ref().unwrap();
+        for record_type in &searchable {
+            let config = record_type.embedding.as_ref().unwrap();
             let ts = prefix_col(config.timestamp_sql);
-            match backfill_dates(pool, ontology.name, ontology.table_name, &ts).await {
+            match backfill_dates(pool, record_type.name, record_type.table_name, &ts).await {
                 Ok(0) => {}
-                Ok(n) => tracing::info!(ontology = ontology.name, dated = n, "backfilled chunk dates"),
+                Ok(n) => tracing::info!(record_type = record_type.name, dated = n, "backfilled chunk dates"),
                 Err(e) => tracing::error!(
-                    ontology = ontology.name,
+                    record_type = record_type.name,
                     error = %e,
                     "could not backfill chunk dates"
                 ),
@@ -291,21 +291,21 @@ async fn drain_with(
     // clears its own index rows eagerly, and orphaned document chunks have
     // their own sweep — because "the row is gone" and "the row moved out
     // of scope" fail differently and should not share one blunt DELETE.
-    for ontology in &searchable {
-        let Some(scope) = ontology.embedding.as_ref().and_then(|c| c.embed_where) else {
+    for record_type in &searchable {
+        let Some(scope) = record_type.embedding.as_ref().and_then(|c| c.embed_where) else {
             continue;
         };
-        match evict_out_of_scope(pool, ontology.name, ontology.table_name, scope).await {
+        match evict_out_of_scope(pool, record_type.name, record_type.table_name, scope).await {
             Ok(0) => {}
             Ok(n) => tracing::info!(
-                ontology = ontology.name,
+                record_type = record_type.name,
                 evicted = n,
-                "records left the ontology's scope; their embeddings are gone"
+                "records left the record type's scope; their embeddings are gone"
             ),
             // An eviction failure must not stop the run: indexing what is
             // missing matters more than removing what is stale.
             Err(e) => tracing::error!(
-                ontology = ontology.name,
+                record_type = record_type.name,
                 error = %e,
                 "could not evict out-of-scope embeddings"
             ),
@@ -318,16 +318,16 @@ async fn drain_with(
     let mut records_this_run = 0u64;
 
     'passes: for bands in PASSES {
-        for ontology in &searchable {
+        for record_type in &searchable {
             for &band in bands {
                 // Keep pulling batches while they come back full. A short
-                // batch means this band of this ontology is drained.
+                // batch means this band of this record type is drained.
                 let mut after: Option<Cursor> = None;
                 let mut batches_run = 0u64;
                 loop {
                     if started.elapsed() >= MAX_DRAIN_DURATION {
                         tracing::warn!(
-                            ontology = ontology.name,
+                            record_type = record_type.name,
                             band = ?band,
                             records = records_this_run,
                             "Embedding indexer: {}s drain ceiling reached; stopping — the \
@@ -338,12 +338,12 @@ async fn drain_with(
                     }
 
                     let rows =
-                        fetch_backlog(pool, ontology, band, cutoff, after.as_ref(), batch_size)
+                        fetch_backlog(pool, record_type, band, cutoff, after.as_ref(), batch_size)
                             .await?;
                     let Some(last) = rows.last() else { break };
                     after = Some(Cursor { ts: last.ts, id: last.id.clone() });
                     total_embedded +=
-                        embed_rows(pool, embedder, ontology.name, ontology.table_name, &rows)
+                        embed_rows(pool, embedder, record_type.name, record_type.table_name, &rows)
                             .await?;
                     records_this_run += rows.len() as u64;
                     batches_run += 1;
@@ -352,7 +352,7 @@ async fn drain_with(
                         let elapsed = started.elapsed().as_secs_f64().max(0.001);
                         tracing::info!(
                             "Embedding indexer: {} ({:?}) — {} records this run ({:.0} records/sec)",
-                            ontology.name,
+                            record_type.name,
                             band,
                             records_this_run,
                             records_this_run as f64 / elapsed,
@@ -379,9 +379,9 @@ async fn drain_with(
     Ok(total_embedded)
 }
 
-/// The searchable ontologies with [`INDEXED_FIRST`] at the front, in that
+/// The searchable record types with [`INDEXED_FIRST`] at the front, in that
 /// order, and the rest after them in the order given.
-fn in_index_order(mut searchable: Vec<OntologyDescriptor>) -> Vec<OntologyDescriptor> {
+fn in_index_order(mut searchable: Vec<RecordType>) -> Vec<RecordType> {
     searchable.sort_by_key(|o| {
         INDEXED_FIRST
             .iter()
@@ -416,7 +416,7 @@ struct Cursor {
     id: String,
 }
 
-/// One batch of `ontology`'s backlog in `band`, newest first, starting after
+/// One batch of `record_type`'s backlog in `band`, newest first, starting after
 /// `after`.
 ///
 /// Every table that grows large has a btree on the column its `timestamp_sql`
@@ -426,16 +426,16 @@ struct Cursor {
 /// small.
 async fn fetch_backlog(
     pool: &PgPool,
-    ontology: &OntologyDescriptor,
+    record_type: &RecordType,
     band: Band,
     cutoff: DateTime<Utc>,
     after: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<BacklogRow>> {
-    let config = ontology
+    let config = record_type
         .embedding
         .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("{} is not searchable", ontology.name))?;
+        .ok_or_else(|| anyhow::anyhow!("{} is not searchable", record_type.name))?;
     let title_sql = config
         .title_sql
         .map(prefix_col)
@@ -450,7 +450,7 @@ async fn fetch_backlog(
     // plain column still matches its index.
     let ts = format!("({})::timestamptz", prefix_col(config.timestamp_sql));
 
-    // $1 ontology, $2 limit; a dated band then takes $3 cutoff and the
+    // $1 record type, $2 limit; a dated band then takes $3 cutoff and the
     // cursor as $4, $5; the undated band takes only the cursor's id, as $3.
     let (band_where, after_where, order) = match band {
         Band::Recent | Band::Older => (
@@ -491,7 +491,7 @@ async fn fetch_backlog(
     // onto the end unparenthesised would parse as
     //   se.id IS NULL OR (doc_hash differs AND kind = 'page')
     // by operator precedence. Every never-indexed row of the *other*
-    // ontology would satisfy the left branch and get embedded under the
+    // record type would satisfy the left branch and get embedded under the
     // wrong name, which is precisely the double-indexing the scope exists
     // to prevent — and it would report success while doing it.
     let embed_text_is_stale = format!(
@@ -508,7 +508,7 @@ async fn fetch_backlog(
          md5(COALESCE({embed_text}, '')) as doc_hash \
          FROM {table} t \
          LEFT JOIN search_embeddings se \
-                ON se.ontology = $1 AND se.record_id = t.id AND se.chunk_index = 0 \
+                ON se.record_type = $1 AND se.record_id = t.id AND se.chunk_index = 0 \
          WHERE ({embed_text_is_stale}) {scope} {band_where} {after_where} \
          ORDER BY {order} \
          LIMIT $2",
@@ -517,10 +517,10 @@ async fn fetch_backlog(
         title = title_sql,
         preview = preview_sql,
         author = author_sql,
-        table = ontology.table_name,
+        table = record_type.table_name,
     );
 
-    let mut query = sqlx::query_as::<_, BacklogRow>(&sql).bind(ontology.name).bind(limit);
+    let mut query = sqlx::query_as::<_, BacklogRow>(&sql).bind(record_type.name).bind(limit);
     if band != Band::Undated {
         query = query.bind(cutoff);
         if let Some(after) = after {
@@ -555,7 +555,7 @@ static DATES_BACKFILLED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// date filter would keep excluding them.
 async fn backfill_dates(
     pool: &PgPool,
-    ontology: &str,
+    record_type: &str,
     table: &str,
     timestamp_sql: &str,
 ) -> Result<u64> {
@@ -563,16 +563,16 @@ async fn backfill_dates(
         "UPDATE search_embeddings se \
          SET occurred_at = ({timestamp_sql})::timestamptz \
          FROM {table} t \
-         WHERE se.ontology = $1 AND se.record_id = t.id \
+         WHERE se.record_type = $1 AND se.record_id = t.id \
            AND se.occurred_at IS NULL AND ({timestamp_sql}) IS NOT NULL"
     ))
-    .bind(ontology)
+    .bind(record_type)
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
 }
 
-/// Delete this ontology's embeddings for records that no longer satisfy its
+/// Delete this record type's embeddings for records that no longer satisfy its
 /// `embed_where`, keeping the BM25 corpus stats honest (the same accounting as
 /// `trash::drop_embeddings` and `extraction::sweep_orphaned_embeddings`).
 ///
@@ -582,7 +582,7 @@ async fn backfill_dates(
 /// thought about leaves the index alone rather than emptying it.
 async fn evict_out_of_scope(
     pool: &PgPool,
-    ontology: &str,
+    record_type: &str,
     table: &str,
     scope: &str,
 ) -> Result<usize> {
@@ -590,10 +590,10 @@ async fn evict_out_of_scope(
     let dropped: Vec<Option<i64>> = sqlx::query_scalar(&format!(
         "DELETE FROM search_embeddings se \
          USING {table} t \
-         WHERE se.ontology = $1 AND t.id = se.record_id AND NOT (TRUE {scope}) \
+         WHERE se.record_type = $1 AND t.id = se.record_id AND NOT (TRUE {scope}) \
          RETURNING se.bm25_len"
     ))
-    .bind(ontology)
+    .bind(record_type)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -673,7 +673,7 @@ pub(super) async fn embed_all(
     out
 }
 
-/// Embed and write one batch of one ontology's backlog. Returns the chunks
+/// Embed and write one batch of one record type's backlog. Returns the chunks
 /// embedded, for progress accounting.
 async fn embed_rows(
     pool: &PgPool,
@@ -728,7 +728,7 @@ async fn embed_rows(
 
                 let stale: Vec<(String, Option<i64>)> = sqlx::query_as(
                     "SELECT id, bm25_len FROM search_embeddings \
-                     WHERE ontology = $1 AND record_id = $2",
+                     WHERE record_type = $1 AND record_id = $2",
                 )
                 .bind(ont_name)
                 .bind(record_id)
@@ -769,9 +769,9 @@ async fn embed_rows(
                 // record eternally stale, and the indexer would spin on it forever.
                 sqlx::query(
                     "INSERT INTO search_embeddings \
-                     (id, ontology, record_id, model, chunk_index, doc_hash) \
+                     (id, record_type, record_id, model, chunk_index, doc_hash) \
                      VALUES ($1, $2, $3, 'skip', 0, $4) \
-                     ON CONFLICT (ontology, record_id, chunk_index) DO UPDATE SET \
+                     ON CONFLICT (record_type, record_id, chunk_index) DO UPDATE SET \
                        doc_hash = EXCLUDED.doc_hash",
                 )
                 .bind(embedding_id(ont_name, record_id, 0))
@@ -822,7 +822,7 @@ async fn embed_rows(
         // accounted for; this is where that gets paid).
         let stale: Vec<(String, Option<i64>)> = sqlx::query_as(
             "SELECT id, bm25_len FROM search_embeddings \
-             WHERE ontology = $1 AND record_id = $2 AND chunk_index >= $3",
+             WHERE record_type = $1 AND record_id = $2 AND chunk_index >= $3",
         )
         .bind(ont_name)
         .bind(record_id)
@@ -876,9 +876,9 @@ async fn embed_rows(
 
             sqlx::query(
                 "INSERT INTO search_embeddings \
-                 (id, ontology, record_id, model, chunk_index, title, preview, author, occurred_at, content, source_table, bm25_len, doc_hash) \
+                 (id, record_type, record_id, model, chunk_index, title, preview, author, occurred_at, content, source_table, bm25_len, doc_hash) \
                  VALUES ($1, $2, $3, $12, $9, $4, $5, $6, $7, $8, $10, $11, $13) \
-                 ON CONFLICT (ontology, record_id, chunk_index) DO UPDATE SET \
+                 ON CONFLICT (record_type, record_id, chunk_index) DO UPDATE SET \
                    model = EXCLUDED.model, \
                    title = EXCLUDED.title, \
                    preview = EXCLUDED.preview, \
@@ -986,12 +986,12 @@ async fn embed_rows(
 /// (parallel to `terms`), and the total token count (the document length used
 /// for BM25 length normalization). Uses the shared [`bm25::tokens`](super::bm25)
 /// tokenizer so ingest-time terms match query-time terms exactly.
-/// THE id rule: `{ontology}:{record_id}:{chunk_index}`. One Rust authority for
+/// THE id rule: `{record type}:{record_id}:{chunk_index}`. One Rust authority for
 /// both writers; migration 0086's trigger enforces the same rule in Postgres,
 /// so a writer that drifts is corrected rather than colliding (see 0085 for
 /// what convention-only enforcement cost).
-fn embedding_id(ontology: &str, record_id: &str, chunk_index: usize) -> String {
-    format!("{ontology}:{record_id}:{chunk_index}")
+fn embedding_id(record_type: &str, record_id: &str, chunk_index: usize) -> String {
+    format!("{record_type}:{record_id}:{chunk_index}")
 }
 
 fn bm25_postings(chunk: &str) -> (Vec<String>, Vec<i32>, i64) {
@@ -1208,11 +1208,11 @@ mod eviction_tests {
 
     #[sqlx::test]
     async fn a_tombstoned_bookmark_leaves_the_index(pool: PgPool) {
-        let scope = virtues_registry::ontologies::registered_ontologies()
+        let scope = virtues_registry::record_types::registered_record_types()
             .into_iter()
             .find(|o| o.name == "content_bookmark")
             .and_then(|o| o.embedding.as_ref().map(|e| e.embed_where))
-            .expect("content_bookmark is a searchable ontology")
+            .expect("content_bookmark is a searchable record type")
             .expect("its embedding config declares a scope");
 
         // Two saves with identical text. Only the tombstone is out of scope.
@@ -1232,7 +1232,7 @@ mod eviction_tests {
 
             sqlx::query(
                 "INSERT INTO search_embeddings
-                   (id, ontology, record_id, model, chunk_index, title, content,
+                   (id, record_type, record_id, model, chunk_index, title, content,
                     bm25_len, doc_hash, created_at)
                  VALUES ($1, 'content_bookmark', $2, 'test-model', 0, 'A saved thing',
                          'A saved thing', 3, 'hash', now())",
@@ -1418,7 +1418,7 @@ mod order_tests {
         assert_eq!(
             embedded(&seen),
             [
-                // The first pass, ontology by ontology: your page, the day's
+                // The first pass, record type by record type: your page, the day's
                 // article and the undated one about a person, the event, then
                 // the messages newest first, the tie broken by id.
                 "garden", "birthday", "okafor", "swim", "lunch", "lantern", "harbor", "tide",
@@ -1438,20 +1438,20 @@ mod order_tests {
         assert_eq!(seen.lock().unwrap()[before..], ["iMessage with Nick\nNick: Cafe at noon instead."]);
     }
 
-    /// The list is matched by name, so a renamed ontology would drop out of it
+    /// The list is matched by name, so a renamed record type would drop out of it
     /// without an error anywhere else.
     #[test]
-    fn every_name_indexed_first_is_a_searchable_ontology() {
-        let searchable: Vec<&str> = virtues_registry::ontologies::registered_ontologies()
+    fn every_name_indexed_first_is_a_searchable_record_type() {
+        let searchable: Vec<&str> = virtues_registry::record_types::registered_record_types()
             .into_iter()
             .filter(|o| o.embedding.is_some())
             .map(|o| o.name)
             .collect();
         for name in INDEXED_FIRST {
-            assert!(searchable.contains(&name), "{name} is not a searchable ontology");
+            assert!(searchable.contains(&name), "{name} is not a searchable record type");
         }
         let ordered: Vec<&str> = in_index_order(
-            virtues_registry::ontologies::registered_ontologies()
+            virtues_registry::record_types::registered_record_types()
                 .into_iter()
                 .filter(|o| o.embedding.is_some())
                 .collect(),
@@ -1460,25 +1460,25 @@ mod order_tests {
         .map(|o| o.name)
         .collect();
         assert_eq!(ordered[..INDEXED_FIRST.len()], INDEXED_FIRST);
-        assert_eq!(ordered.len(), searchable.len(), "no ontology is dropped");
+        assert_eq!(ordered.len(), searchable.len(), "no record type is dropped");
     }
 }
 
-/// The backfill runs each ontology's `timestamp_sql` against its own table, so
+/// The backfill runs each record type's `timestamp_sql` against its own table, so
 /// every registered expression has to execute, and a day's article has to land
 /// on that day.
 #[cfg(test)]
 mod date_tests {
     use super::*;
 
-    async fn index_row(pool: &PgPool, ontology: &str, record_id: &str) {
+    async fn index_row(pool: &PgPool, record_type: &str, record_id: &str) {
         sqlx::query(
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
+               (id, record_type, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
              VALUES ($1, $2, $3, 'test-model', 0, 'text', 1, 'hash', now())",
         )
-        .bind(format!("{ontology}:{record_id}:0"))
-        .bind(ontology)
+        .bind(format!("{record_type}:{record_id}:0"))
+        .bind(record_type)
         .bind(record_id)
         .execute(pool)
         .await
@@ -1519,7 +1519,7 @@ mod date_tests {
         index_row(&pool, "wiki_article", "page-person").await;
         index_row(&pool, "content_bookmark", "bm-1").await;
 
-        for o in virtues_registry::ontologies::registered_ontologies() {
+        for o in virtues_registry::record_types::registered_record_types() {
             let Some(config) = o.embedding.as_ref() else { continue };
             backfill_dates(&pool, o.name, o.table_name, &prefix_col(config.timestamp_sql))
                 .await
@@ -1538,10 +1538,10 @@ mod date_tests {
         assert_eq!(occurred_at(&pool, "page-person").await, None, "a person is not dated");
     }
 
-    /// Every searchable ontology's text, title, preview and author run
+    /// Every searchable record type's text, title, preview and author run
     /// against the real schema, and a message and a conversation read as the
     /// registry says. An embed text that fails is spliced raw into the
-    /// backlog query, so it would stop that ontology's indexing on a server.
+    /// backlog query, so it would stop that record type's indexing on a server.
     #[sqlx::test]
     async fn every_embed_text_runs(pool: PgPool) {
         for sql in [
@@ -1562,7 +1562,7 @@ mod date_tests {
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        for o in virtues_registry::ontologies::registered_ontologies() {
+        for o in virtues_registry::record_types::registered_record_types() {
             let Some(c) = o.embedding.as_ref() else { continue };
             let sql = format!(
                 "SELECT ({}) AS embed_text, ({}) AS title, ({}) AS preview, ({}) AS author FROM {} t WHERE true {}",
@@ -1578,10 +1578,10 @@ mod date_tests {
             }
         }
 
-        let text = |ontology: &'static str, table: &'static str| {
+        let text = |record_type: &'static str, table: &'static str| {
             let pool = pool.clone();
             async move {
-                let c = virtues_registry::ontologies::get_ontology(ontology).unwrap().embedding.unwrap();
+                let c = virtues_registry::record_types::get_record_type(record_type).unwrap().embedding.unwrap();
                 sqlx::query_scalar::<_, String>(&format!("SELECT ({}) FROM {table} t", c.embed_text_sql))
                     .fetch_one(&pool)
                     .await
@@ -1619,7 +1619,7 @@ pub(crate) mod geometry_tests {
         let mut tx = pool.begin().await?;
         sqlx::query(
             "INSERT INTO search_embeddings
-               (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
+               (id, record_type, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at)
              VALUES ($1, 'content_bookmark', $2, 'm', 0, 'text', 1, 'hash', now())",
         )
         .bind(&id)

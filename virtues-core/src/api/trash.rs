@@ -71,10 +71,10 @@ impl TrashKind {
         }
     }
 
-    /// The `search_embeddings.ontology` names a record of this kind can be
+    /// The `search_embeddings.record_type` names a record of this kind can be
     /// indexed under. A page is `app_page` or `wiki_article` by its `kind`;
     /// clearing both is cheaper than asking. Projects are not embedded.
-    fn ontologies(self) -> &'static [&'static str] {
+    fn record_types(self) -> &'static [&'static str] {
         match self {
             Self::Chat => &["app_chat"],
             Self::Page => &["app_page", "wiki_article"],
@@ -296,15 +296,15 @@ pub async fn purge_expired(pool: &PgPool) -> Result<u64> {
 
 /// Clear a record's rows from the search index (`search::evict`).
 async fn drop_embeddings(pool: &PgPool, kind: TrashKind, id: &str) -> Result<()> {
-    let ontologies = kind.ontologies();
-    if ontologies.is_empty() {
+    let record_types = kind.record_types();
+    if record_types.is_empty() {
         return Ok(());
     }
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| Error::Database(format!("drop embeddings tx: {e}")))?;
-    crate::search::evict::evict_records(&mut tx, ontologies, &[id.to_string()])
+    crate::search::evict::evict_records(&mut tx, record_types, &[id.to_string()])
         .await
         .map_err(|e| Error::Database(format!("drop embeddings: {e}")))?;
     tx.commit()

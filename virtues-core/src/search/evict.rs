@@ -36,23 +36,23 @@ pub async fn subtract_corpus_totals(conn: &mut PgConnection, dropped: &[Option<i
     Ok(())
 }
 
-/// Remove every index row of `record_ids` under any of `ontologies`, and
+/// Remove every index row of `record_ids` under any of `record_types`, and
 /// return how many rows went. Run it in the transaction that deletes the
 /// records, so the index and the table change together.
 pub async fn evict_records(
     conn: &mut PgConnection,
-    ontologies: &[&str],
+    record_types: &[&str],
     record_ids: &[String],
 ) -> sqlx::Result<u64> {
-    if ontologies.is_empty() || record_ids.is_empty() {
+    if record_types.is_empty() || record_ids.is_empty() {
         return Ok(0);
     }
     let dropped: Vec<Option<i64>> = sqlx::query_scalar(
         "DELETE FROM search_embeddings \
-         WHERE ontology = ANY($1) AND record_id = ANY($2) \
+         WHERE record_type = ANY($1) AND record_id = ANY($2) \
          RETURNING bm25_len",
     )
-    .bind(ontologies)
+    .bind(record_types)
     .bind(record_ids)
     .fetch_all(&mut *conn)
     .await?;

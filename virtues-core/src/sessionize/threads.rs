@@ -233,7 +233,7 @@ struct OldSession {
 pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> Result<()> {
     // Read under the lock a rename and the opened mark take too.
     let mut tx = pool.begin().await?;
-    super::carry::lock(&mut tx, kind.ontology(), conversation_id).await?;
+    super::carry::lock(&mut tx, kind.record_type(), conversation_id).await?;
     let members = load_members(&mut *tx, kind, conversation_id).await?;
     let table = kind.table();
     let old_rows = sqlx::query(&format!(
@@ -275,9 +275,9 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
             let mut m: HashMap<String, Vec<_>> = HashMap::new();
             for r in sqlx::query(
                 "SELECT id, session_id, started_at, ended_at, member_count, heading, created_at FROM data_session_exchange \
-                 WHERE session_ontology = $1 AND session_id = ANY($2) ORDER BY session_id, ordinal",
+                 WHERE session_record_type = $1 AND session_id = ANY($2) ORDER BY session_id, ordinal",
             )
-            .bind(kind.ontology())
+            .bind(kind.record_type())
             .bind(&old_ids)
             .fetch_all(&mut *tx)
             .await?
@@ -310,8 +310,8 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
     }
 
     let now = Utc::now();
-    sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
-        .bind(kind.ontology())
+    sqlx::query("DELETE FROM data_session_exchange WHERE session_record_type = $1 AND session_id = ANY($2)")
+        .bind(kind.record_type())
         .bind(&old_ids)
         .execute(&mut *tx)
         .await?;
@@ -394,12 +394,12 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
                 let lost_ex = retitle || lost_members(&ex_shared[k], ex_carried[k], |o| olds[o].3);
                 sqlx::query(
                     "INSERT INTO data_session_exchange \
-                       (id, session_ontology, session_id, ordinal, started_at, ended_at, member_count, heading, \
+                       (id, session_record_type, session_id, ordinal, started_at, ended_at, member_count, heading, \
                         source_provider, created_at, updated_at) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
                 )
                 .bind(kept_ex.map_or_else(|| mint("exch", &id), |o| o.0.clone()))
-                .bind(kind.ontology())
+                .bind(kind.record_type())
                 .bind(&id)
                 .bind(k as i32)
                 .bind(ex[0].at)
@@ -414,7 +414,7 @@ pub async fn resessionize(pool: &PgPool, kind: Kind, conversation_id: &str) -> R
         }
         new_ids.push(id);
     }
-    super::carry::settle(&mut tx, kind.ontology(), &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
+    super::carry::settle(&mut tx, kind.record_type(), &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -457,11 +457,11 @@ pub async fn run_pass(pool: &PgPool, kind: Kind, since: Option<DateTime<Utc>>, r
             Ok(()) => outcome.conversations += 1,
             Err(e) => {
                 outcome.failed += 1;
-                tracing::warn!(kind = kind.ontology(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
+                tracing::warn!(kind = kind.record_type(), conversation = %crate::ids::generate_id("conv", &[&c]), error = %e, "conversation not rebuilt");
                 let tried = tries.get(&c).copied().unwrap_or(0);
                 match super::Retry::again(c, None, tried) {
                     Some(r) => outcome.retry.push(r),
-                    None => tracing::warn!(kind = kind.ontology(), "a conversation failed {} passes in a row; it is rebuilt when it changes", super::MAX_TRIES),
+                    None => tracing::warn!(kind = kind.record_type(), "a conversation failed {} passes in a row; it is rebuilt when it changes", super::MAX_TRIES),
                 }
             }
         }
@@ -497,7 +497,7 @@ pub async fn rebuild_span(pool: &PgPool, kind: Kind, from: DateTime<Utc>, to: Da
                 .bind(&c)
                 .fetch_all(pool)
                 .await?;
-            super::carry::cut_again_later(pool, kind.table(), kind.ontology(), &ids).await?;
+            super::carry::cut_again_later(pool, kind.table(), kind.record_type(), &ids).await?;
             first_error.get_or_insert(e);
         }
     }
@@ -636,7 +636,7 @@ mod tests {
         resessionize(&pool, Kind::AiChat, "chat-1").await.unwrap();
         let content: String = sqlx::query_scalar("SELECT content FROM data_ai_chat_session").fetch_one(&pool).await.unwrap();
         assert!(content.starts_with("You: An invented turn.\n\nClaude: An invented turn."), "{content}");
-        let exchanges: i64 = sqlx::query_scalar("SELECT count(*) FROM data_session_exchange WHERE session_ontology = 'ai_chat_session'")
+        let exchanges: i64 = sqlx::query_scalar("SELECT count(*) FROM data_session_exchange WHERE session_record_type = 'ai_chat_session'")
             .fetch_one(&pool)
             .await
             .unwrap();

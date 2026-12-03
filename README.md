@@ -193,9 +193,9 @@ The database schema matters more here than in most apps. The assistant reads
 it at runtime to write its queries, and the UI builds its tables from it, so
 column names need to make sense to both a language model and a person.
 
-All incoming data is stored in one of about two dozen **registered
-ontologies**, listed in
-[`crates/virtues-registry/src/ontologies.rs`](crates/virtues-registry/src/ontologies.rs).
+All incoming data is stored in one of about two dozen **registered record
+types**, listed in
+[`crates/virtues-registry/src/record_types.rs`](crates/virtues-registry/src/record_types.rs).
 These are the main ones:
 
 | Family | Tables |
@@ -231,8 +231,8 @@ the event happened. Mixing the two up is how a table once ended up with both
 
 The assistant's `sql_query` tool reads a description of this schema and runs
 read-only queries against it. That is how the assistant answers from your data.
-To add a new data type, you add an ontology and a text extractor; the UI and
-the search index are generated from the ontology's descriptor.
+To add a new data type, you add a record type and a text extractor; the UI
+and the search index are generated from the record type's descriptor.
 
 <a id="architecture"></a>
 ## <picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/headings/h2-architecture-dark.svg"><img alt="Architecture" src=".github/images/headings/h2-architecture-light.svg" height="28"></picture>

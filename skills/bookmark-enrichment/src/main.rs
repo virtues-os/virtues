@@ -2,7 +2,7 @@
 //!
 //! Drains `data_content_bookmark.enrichment_status = 'pending'`: fetch the
 //! page, compose an extraction record, write it back. The `content_bookmark`
-//! ontology then re-embeds the row through the ordinary embedding_index cron,
+//! record type then re-embeds the row through the ordinary embedding_index cron,
 //! because changing the embed text changes its `doc_hash`.
 //!
 //! All real work lives in [`virtues::bookmark_enrichment::run_enrichment_job`];

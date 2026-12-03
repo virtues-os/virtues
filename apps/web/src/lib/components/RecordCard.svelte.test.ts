@@ -9,9 +9,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { OntologyRecord } from '$lib/api/client';
+import type { TypedRecord } from '$lib/api/client';
 
-const ROWS: Record<string, OntologyRecord> = {
+const ROWS: Record<string, TypedRecord> = {
 	'calendar_event/evt_one': {
 		ontology: 'calendar_event',
 		record_id: 'evt_one',

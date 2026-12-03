@@ -54,7 +54,7 @@ const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
  * A day's page, `daysAgo` before today. Dated, as an open day tab's route
  * is, so a day already open in a tab comes to the front (`inNewTab`).
  */
-function dayPageRoute(daysAgo: number): string {
+export function dayPageRoute(daysAgo: number): string {
 	const d = new Date();
 	d.setDate(d.getDate() - daysAgo);
 	return `/day/day_${getLocalDateSlug(d)}`;
@@ -102,7 +102,7 @@ export function createMenuItems(open: Opener, paneId?: 'left' | 'right', opts: {
 }
 
 /**
- * The + menu. The Create menu's rows first, then today's and yesterday's
+ * The + menu. The four things you can make first, then today's and yesterday's
  * pages, then the ways to reach something that exists: the in-app browser
  * (Mac only, so the caller says whether it is there) and the sidebar's
  * doors. Search has its own button in the window's corner, so it is not

@@ -5,7 +5,7 @@
 	 * sent), with when it happened. The card opens the record beside the
 	 * task. A source that is not a record shows as its name.
 	 */
-	import { getRecord, type OntologyRecord } from '$lib/api/client';
+	import { getRecord, type TypedRecord } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
 	import RecordCardBody, { KIND_LABEL, recordKind } from '$lib/components/RecordCardBody.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
@@ -19,7 +19,7 @@
 	const identity = $derived(identityOf(url));
 	const kind = $derived(ref ? recordKind(ref.ontology) : 'other');
 
-	let record = $state<OntologyRecord | null>(null);
+	let record = $state<TypedRecord | null>(null);
 	let failed = $state(false);
 
 	$effect(() => {

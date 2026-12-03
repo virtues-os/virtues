@@ -87,8 +87,8 @@ pub enum WatchKind {
 }
 
 /// The registry's entry for a `data_*` table.
-pub fn data_table(table: &str) -> Option<virtues_registry::OntologyDescriptor> {
-    virtues_registry::registered_ontologies()
+pub fn data_table(table: &str) -> Option<virtues_registry::RecordType> {
+    virtues_registry::registered_record_types()
         .into_iter()
         .find(|o| o.table_name == table && o.table_name.starts_with("data_"))
 }

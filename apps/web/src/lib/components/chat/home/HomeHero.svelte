@@ -31,8 +31,8 @@
 		margin: 0 0 0 2px;
 		font-family: var(--font-serif);
 		font-weight: 400;
-		font-size: 40px;
-		line-height: 1.05;
+		font-size: 28px;
+		line-height: 1.1;
 		letter-spacing: -0.012em;
 		color: var(--on-scene, var(--color-foreground));
 		text-shadow: var(--on-scene-shade, none);

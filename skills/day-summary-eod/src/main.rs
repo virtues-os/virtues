@@ -242,7 +242,7 @@ async fn main() -> Result<()> {
 
     // 3. Annotate the surviving events from their own time windows: avg_hr
     //    (the input autonomic scoring has always lacked), the entity refs
-    //    that overlap them, and which ontologies actually had data.
+    //    that overlap them, and which record types actually had data.
     let annotated = virtues::dayline::annotate::annotate_events_for_day(&pool, date)
         .await
         .context("event annotation failed")?;

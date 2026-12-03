@@ -1,7 +1,7 @@
 /**
  * "Press ⌘ to see what the number keys do."
  *
- * Shows ⌘1 to ⌘9 on the sidebar's project rows while the accelerator is down,
+ * Shows ⌘1 to ⌘7 on the sidebar's project rows while the accelerator is down,
  * so the shortcut is discoverable without a permanent badge.
  *
  * It waits HOLD_MS before showing, so the labels don't flash during

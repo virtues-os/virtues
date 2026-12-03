@@ -323,8 +323,8 @@ The assistant matches the request to the skill (decision 27). A skill writes
 no phrases. When a request addressed by name is not a task, a note or a
 question, the listening skill asks for the skills that can take one
 (`tell_skill`, `tools/heard.rs`): the ones you made, or had the assistant
-make, that are on, have a prompt, run no program and do not run once for
-each thread. It sees each one's name and description,
+make, that are on, have a prompt and run no program. It sees each one's
+name and description,
 and starts the one that plainly fits with your words as its message. "Log
 water", "I drank two glasses" and "add water" all reach the same skill. When
 none fits, nothing runs.
@@ -337,9 +337,10 @@ A run started this way may only add, which keeps to the mic's rule.
 - The writing tool takes an INSERT into the skill's own tables alone: no
   UPDATE, no DELETE, no `ON CONFLICT … DO UPDATE`, and no other skill's
   table.
-- A skill's program is not held to any of that, and a pass over each thread
-  has tools of its own, so the runner refuses to start either from speech
-  (`skill_runner::said_aloud`).
+- A skill's program is not held to any of that, so the runner refuses to
+  start one from speech (`skill_runner::said_aloud`). A skill could once run
+  once for each project; that setting went with the morning pass on
+  2026-12-02.
 - When the run ends it starts no other skill. A skill that follows it
   (`after <skill>`) starts after its next ordinary run.
 

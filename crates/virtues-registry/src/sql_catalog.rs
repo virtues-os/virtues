@@ -166,7 +166,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         description: "Exercise and workout sessions",
         category: "health",
         key_columns: &["workout_type", "started_at", "ended_at", "duration_minutes", "calories_burned", "distance_km", "avg_heart_rate", "max_heart_rate"],
-        join_hint: Some("JOIN wiki_refs er ON er.source_table = 'data_health_workout' AND er.source_id = data_health_workout.id JOIN wiki_places ON er.entity_id = wiki_places.id AND er.entity_type = 'place'"),
+        join_hint: None,
         note: None,
     });
     m.insert("data_health_active_energy", TableMetadata {
@@ -278,7 +278,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         description: "Exchanges: stretches of back and forth inside a message conversation, in order",
         category: "communication",
         key_columns: &["session_id", "started_at", "heading"],
-        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_ontology = 'message_session'"),
+        join_hint: Some("JOIN data_message_session s ON s.id = data_session_exchange.session_id AND data_session_exchange.session_record_type = 'message_session'"),
         note: None,
     });
 
@@ -600,7 +600,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // WIKI TABLES - References
     // ============================================================================
     m.insert("wiki_refs", TableMetadata {
-        description: "Junction table linking entities (people, places, orgs, objects) to ontology records. Use for 'everything about entity X' queries.",
+        description: "Junction table linking entities (people, places, orgs, objects) to records. Use for 'everything about entity X' queries.",
         category: "wiki_reference",
         key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,

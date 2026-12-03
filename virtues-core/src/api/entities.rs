@@ -1085,15 +1085,14 @@ mod entity_crud_tests {
 /// delivered it. It is never derived from another table (that is `wiki_*`) and
 /// never product state (that is `app_*`).
 ///
-/// An `OntologyDescriptor` is that observation type's PARTICIPATION CONTRACT —
+/// A `RecordType` is that observation type's PARTICIPATION CONTRACT —
 /// how to read its time, whether to embed it, whether it carries prose worth
 /// extracting entities from, how it reaches a day page, whether it counts as the
-/// owner doing something. (The word "ontology" is doing the work of "record
-/// type" here; there is no concept hierarchy and no inference. See the note at
-/// the top of `crates/virtues-registry/src/ontologies.rs`.)
+/// owner doing something. See the note at the top of
+/// `crates/virtues-registry/src/record_types.rs`.
 ///
 /// `search/indexer.rs` decides what is searchable by iterating
-/// `registered_ontologies()`. So a table with no descriptor is written and then
+/// `registered_record_types()`. So a table with no descriptor is written and then
 /// invisible — not searchable, absent from the lifeline, the dayline, and day
 /// summaries. Nothing anywhere reports this: the collector succeeds, the rows
 /// are there, and the data simply never appears.
@@ -1148,7 +1147,7 @@ async fn every_data_table_participates_or_is_exempted(pool: sqlx::PgPool) {
     .expect("list data_* tables");
 
     let described: std::collections::HashSet<&str> =
-        virtues_registry::ontologies::registered_ontologies()
+        virtues_registry::record_types::registered_record_types()
             .iter()
             .map(|o| o.table_name)
             .collect();
@@ -1161,7 +1160,7 @@ async fn every_data_table_participates_or_is_exempted(pool: sqlx::PgPool) {
         .collect();
     assert!(
         orphans.is_empty(),
-        "these data_* tables have no OntologyDescriptor, so they are collected and \
+        "these data_* tables have no RecordType, so they are collected and \
          then invisible to search, the lifeline, the dayline and day summaries.\n\
          Give each one a descriptor, or add it to EXEMPT in this test with the \
          reason:\n  {orphans:?}"

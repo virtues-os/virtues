@@ -1,5 +1,5 @@
 //! Home-page loops that aren't "wiki": current weather (the environment
-//! ontology), the next few calendar events, and the unnamed-place backlog the
+//! record type), the next few calendar events, and the unnamed-place backlog the
 //! box asks the owner to name. Each is a small read the home page composes.
 
 use chrono::{DateTime, Utc};

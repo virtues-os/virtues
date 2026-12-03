@@ -139,8 +139,8 @@ pub(crate) async fn resolve_evidence(pool: &PgPool, cited: &[String]) -> Vec<Evi
 
 /// One record as an evidence line: what kind of record, its day, and the
 /// words that name it. `None` when the row is gone.
-async fn record_evidence(pool: &PgPool, tz: &chrono_tz::Tz, ontology: &str, id: &str) -> Option<Evidence> {
-    let record = crate::api::records::get_record(pool, ontology, id).await.ok()?;
+async fn record_evidence(pool: &PgPool, tz: &chrono_tz::Tz, record_type: &str, id: &str) -> Option<Evidence> {
+    let record = crate::api::records::get_record(pool, record_type, id).await.ok()?;
     let row = &record.row;
     let named = ["subject", "title", "item_name", "merchant_name", "place_name", "page_title", "workout_type", "summary", "body_preview", "body", "text", "name"]
         .iter()
@@ -157,7 +157,7 @@ async fn record_evidence(pool: &PgPool, tz: &chrono_tz::Tz, ontology: &str, id: 
         (None, Some(n)) => format!("{}: {n}", record.display_name),
         (None, None) => record.display_name.clone(),
     };
-    Some(Evidence { text, route: format!("/record/{}/{}", record.ontology, record.record_id) })
+    Some(Evidence { text, route: format!("/record/{}/{}", record.record_type, record.record_id) })
 }
 
 /// `s` on one line, at most `n` characters, with an ellipsis when cut.

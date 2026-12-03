@@ -233,6 +233,7 @@
 <!-- A press inside the panel would otherwise take the focus from the field. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="context-panel" bind:this={panelEl} onmousedown={(e) => e.preventDefault()}>
+	<p class="panel-title" id="{uid}-title">Add context</p>
 	<div class="context-head">
 		<div class="context-tabs" role="tablist" aria-label="Kind">
 			{#each TABS as t (t.id)}
@@ -261,7 +262,7 @@
 		bind:this={listEl}
 		onscroll={updateFade}
 		role="listbox"
-		aria-label="Add context"
+		aria-labelledby="{uid}-title"
 	>
 		{#if today.length > 0}
 			<div class="context-group" class:ruled={results.length > 0} role="group" aria-labelledby="{uid}-today">
@@ -313,6 +314,14 @@
 		gap: 0.25rem;
 		width: 100%;
 		min-width: 0;
+	}
+
+	/* The panel's name, in the type of a group's name in the list. */
+	.panel-title {
+		margin: 0;
+		padding: 0.125rem 0.5rem 0.25rem;
+		font-size: 0.75rem;
+		color: var(--color-foreground-subtle);
 	}
 
 	.context-head {

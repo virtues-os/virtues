@@ -34,8 +34,8 @@ use crate::error::Result;
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 
-/// The ontology name of an audio session, as links and redirects name it.
-pub const ONTOLOGY: &str = "audio_session";
+/// The record type name of an audio session, as links and redirects name it.
+pub const RECORD_TYPE: &str = "audio_session";
 
 /// The key every audio re-cut locks on. The day pass cuts a whole day at a
 /// time, and two days' windows can overlap, so there is one lock for all.
@@ -320,7 +320,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
     // The lock covers every day: after a change of zone, two neighboring
     // days' windows overlap and would rewrite the same sessions.
     let mut tx = pool.begin().await?;
-    carry::lock(&mut tx, ONTOLOGY, LOCK_KEY).await?;
+    carry::lock(&mut tx, RECORD_TYPE, LOCK_KEY).await?;
     let chunks = day_chunks(&mut *tx, &start_str, &end_str).await?;
     let arrivals: Vec<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT started_at FROM data_location_visit \
@@ -421,7 +421,7 @@ pub async fn sessionize_day(pool: &PgPool, date: chrono::NaiveDate) -> Result<u3
         .await?;
         new_ids.push(id);
     }
-    carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
+    carry::settle(&mut tx, RECORD_TYPE, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
 
     tracing::info!(date = %date, chunks = chunks.len(), sessions = sessions.len(), "audio sessionized");

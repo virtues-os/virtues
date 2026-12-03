@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM search_embeddings WHERE record_type = 'wiki_article' AND record_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e03357fb687bc9cb47be0b63da91b8b82e4372b83d79e6a07c87baecedc10a9b"
+}

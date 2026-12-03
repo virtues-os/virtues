@@ -227,7 +227,7 @@ async fn fetch_names(
     kind: &str,
     ids: &[String],
 ) -> Vec<(String, String, Option<String>, Option<String>)> {
-    // A record's id is `<ontology>/<id>`, and each ontology is its own
+    // A record's id is `<record_type>/<id>`, and each record type is its own
     // table with its own title column (`api::record_refs`).
     if kind == "record" {
         let keyed: Vec<((String, String), &String)> = ids

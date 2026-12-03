@@ -53,9 +53,9 @@ use super::carry::{carry, lost_members, lost_words, mint, overlaps};
 use super::carry::holder;
 use crate::error::Result;
 
-/// The ontology name of a message session, and what an exchange's
-/// `session_ontology` says.
-pub const ONTOLOGY: &str = "message_session";
+/// The record type name of a message session, and what an exchange's
+/// `session_record_type` says.
+pub const RECORD_TYPE: &str = "message_session";
 
 /// The exchange gap when this server has too few labels to fit its own.
 pub const DEFAULT_EXCHANGE_GAP: Duration = Duration::hours(1);
@@ -343,7 +343,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     // Everything is read under the lock, so a rename or an opened mark lands
     // before the old rows are read or after the new ones are written.
     let mut tx = pool.begin().await?;
-    super::carry::lock(&mut tx, ONTOLOGY, conversation_id).await?;
+    super::carry::lock(&mut tx, RECORD_TYPE, conversation_id).await?;
     let range_start: Option<DateTime<Utc>> = match from {
         None => None,
         Some(f) => {
@@ -394,10 +394,10 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
 
     let ex_rows = sqlx::query(
         "SELECT id, session_id, started_at, ended_at, member_count, heading, created_at \
-         FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2) \
+         FROM data_session_exchange WHERE session_record_type = $1 AND session_id = ANY($2) \
          ORDER BY session_id, ordinal",
     )
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .bind(&old_ids)
     .fetch_all(&mut *tx)
     .await?;
@@ -435,8 +435,8 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
     let shared = overlaps(&times, &session_ranges, &old_spans);
     let carried = carry(&shared);
 
-    sqlx::query("DELETE FROM data_session_exchange WHERE session_ontology = $1 AND session_id = ANY($2)")
-        .bind(ONTOLOGY)
+    sqlx::query("DELETE FROM data_session_exchange WHERE session_record_type = $1 AND session_id = ANY($2)")
+        .bind(RECORD_TYPE)
         .bind(&old_ids)
         .execute(&mut *tx)
         .await?;
@@ -539,12 +539,12 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             let ex_id = kept_ex.map_or_else(|| mint("exch", &id), |o| o.id.clone());
             sqlx::query(
                 "INSERT INTO data_session_exchange \
-                   (id, session_ontology, session_id, ordinal, started_at, ended_at, member_count, heading, \
+                   (id, session_record_type, session_id, ordinal, started_at, ended_at, member_count, heading, \
                     source_provider, created_at, updated_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
             )
             .bind(&ex_id)
-            .bind(ONTOLOGY)
+            .bind(RECORD_TYPE)
             .bind(&id)
             .bind(k as i32)
             .bind(ex[0].at)
@@ -558,7 +558,7 @@ pub async fn resessionize(pool: &PgPool, conversation_id: &str, from: Option<Dat
             outcome.exchanges += 1;
         }
     }
-    let gone = super::carry::settle(&mut tx, ONTOLOGY, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
+    let gone = super::carry::settle(&mut tx, RECORD_TYPE, &old_ids, &kept_ids, &lost_ids, &new_ids, &shared).await?;
     tx.commit().await?;
     outcome.removed = gone.len();
     Ok(outcome)
@@ -833,7 +833,7 @@ pub async fn rebuild_span(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>)
                 .bind(to)
                 .fetch_all(pool)
                 .await?;
-                super::carry::cut_again_later(pool, "data_message_session", ONTOLOGY, &ids).await?;
+                super::carry::cut_again_later(pool, "data_message_session", RECORD_TYPE, &ids).await?;
                 first_error.get_or_insert(e);
             }
         }
@@ -1064,7 +1064,7 @@ mod tests {
         let route = format!("/conversation/{id}");
         for (sql, binds) in [
             (
-                "INSERT INTO search_embeddings (id, ontology, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at) \
+                "INSERT INTO search_embeddings (id, record_type, record_id, model, chunk_index, content, bm25_len, doc_hash, created_at) \
                  VALUES ('message_session:' || $1 || ':0', 'message_session', $1, 'm', 0, 'Invented words', 2, 'h', now())",
                 vec![id.clone()],
             ),

@@ -248,7 +248,7 @@ migration widens `wiki_refs_entity_type_check` to take `object` (migration
 **On the subject's page** the conversation is listed with its reason, worded
 so it reads as your server's judgment and not as an observation, and a
 Remove control. The page's record list cannot show these today: it renders a
-ref only when its table has a `day_source` in the ontology registry
+ref only when its table has a `day_source` in the record type registry
 (`entity_records_union` in `api/wiki.rs`), and the four session tables have
 none, so the list skips them with a warning. Slice 4 adds a Conversations
 section to subject pages that reads `about` links directly, which is simpler

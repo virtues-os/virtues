@@ -323,7 +323,7 @@ impl Verbs {
             heading("Records");
         }
         let results = array(&data, "results");
-        table(&["rank", "timestamp", "ontology", "title", "record_id"], results);
+        table(&["rank", "timestamp", "record_type", "title", "record_id"], results);
         if results.is_empty() && wiki.is_empty() {
             note("nothing found");
         }

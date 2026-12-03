@@ -303,7 +303,7 @@ export function startRefDrag(e: DragEvent, url: string, label: string): void {
 export const MENTION_DRAG_TYPE = 'application/x-virtues-mention';
 
 /** The url a row can be mentioned by: one thing, a project included, a
- *  record (`/record/<ontology>/<id>`), or a link out. */
+ *  record (`/record/<record_type>/<id>`), or a link out. */
 export function mentionableUrl(route: string): string | null {
 	if (/^https?:\/\//.test(route)) return route;
 	const path = route.split(/[?#]/)[0];

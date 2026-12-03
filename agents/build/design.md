@@ -287,6 +287,22 @@ in prose: the correction in prose would move the first baseline across the
 wiki and pages. The derivation is the comment above the registration in
 `app.css`.
 
+#### Center text by its capitals
+
+Where one line of text sits in a box beside an icon or a button (a field, a
+row, a composer, a button's label), center the capitals: the middle of the
+band from the top of a capital to the baseline goes on the box's middle
+line. This is how Apple centers text in its controls. Lowercase letters then
+sit a little low, and that is expected. Centering the lowercase, or all the
+ink, leaves capitals and tall stems (A, k, d, t) looking high.
+
+Measure it, since the line box does not show it: put a zero-height
+inline-block at the start of the line to find the baseline, and take the cap
+height from `measureText('A').actualBoundingBoxAscent` on a canvas in the
+same font. Move the text with the box's top and bottom padding, keeping
+their sum, so the box's height does not change. In Avenir at 16px the
+capitals center with even padding.
+
 #### In the chrome
 
 The chrome is set in the sans. The one serif in it is "Virtues" beside the ∴

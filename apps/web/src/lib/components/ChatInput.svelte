@@ -3,7 +3,7 @@
 	import { motion } from "$lib/stores/motion.svelte";
 	import { onDestroy, onMount } from "svelte";
 	import { Spring } from "svelte/motion";
-	import { fly } from "$lib/utils/transitions";
+	import { fade, fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
 	import ContextPanel from "$lib/components/chat/ContextPanel.svelte";
 	import SkillsPanel from "$lib/components/chat/SkillsPanel.svelte";
@@ -20,6 +20,7 @@
 	import { canDictate, canDictateOnPhone, startPhoneDictation, stopPhoneDictation } from "$lib/tauri/bridge";
 	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
+	import { canDictateInBrowser } from "$lib/dictation/browserSupport";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
 	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
@@ -40,6 +41,8 @@
 		mentionQuery = $bindable(null),
 		inline = false,
 		glass = false,
+		centered = false,
+		cardHeight = $bindable(0),
 		plusItems = undefined as (() => ContextMenuItem[]) | undefined,
 	}: {
 		value?: string;
@@ -60,13 +63,17 @@
 		/** What is typed after an open `@`, else null. The chat sky lights
 		 *  the moments it matches. */
 		mentionQuery?: string | null;
-		/** One row: (+), the field, then the buttons. Used once a chat has
-		 *  messages, where the composer is docked under the chat. The card
-		 *  goes back to two rows as soon as the text wraps. */
+		/** One row: the field and the buttons. A computer's composer always
+		 *  starts this way; a phone's does once a chat has messages. The
+		 *  card goes to two rows as soon as the text wraps. */
 		inline?: boolean;
 		/** The composer sits on the painting (home), so it is drawn in the
 		 *  app's glass and follows the Glass setting. */
 		glass?: boolean;
+		/** The composer stands mid-page with room under it, so its (+) menu opens below. */
+		centered?: boolean;
+		/** How tall the composer's card is now, for a page that places things around it. */
+		cardHeight?: number;
 		/** More rows for the (+) menu, under its own: a new chat's model and its temporary switch. */
 		plusItems?: () => ContextMenuItem[];
 	} = $props();
@@ -121,10 +128,10 @@
 			],
 			{
 				anchor: { x: r.left, y: r.top, width: r.width, height: r.height },
-				// Under the composer on home, where it sits mid-page; above it
-				// once it is docked at the foot of a chat. On a computer (+) is
-				// at the composer's right end, so the menu hangs from that end.
-				placement: phone ? "top-start" : glass ? "bottom-end" : "top-end",
+				// Under the composer where it sits mid-page; above it once it
+				// is docked at the foot of a chat. On a computer (+) is at the
+				// composer's right end, so the menu hangs from that end.
+				placement: phone ? "top-start" : centered ? "bottom-end" : "top-end",
 			},
 		);
 		attachOpen = true;
@@ -264,8 +271,12 @@
 				// The default name stays in the placeholder.
 			});
 	});
+	// A dictation session in progress, the phone's or a browser tab's.
+	let listening = $state(false);
 	const placeholder = $derived(
-		placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context"),
+		listening && !mobileLayout.isMobile
+			? "Listening"
+			: (placeholderProp ?? (mobileLayout.isMobile ? `Message ${assistantName}` : "Ask anything, or type @ to add context")),
 	);
 
 	// The placeholder can change after the editor exists: the chat's mode
@@ -293,8 +304,19 @@
 	// The field is as tall as its content.
 	function setHeight(contentPx: number) {
 		if (inputIsEmpty) lineHeight = contentPx;
+		// A draft restored into the field was never measured empty, so one
+		// line's height is read from the field's own style.
+		else if (!lineHeight) lineHeight = oneLinePx();
 		if (contentPx > Math.max(MIN_HEIGHT, lineHeight) + 4) wrapped = true;
 		inputHeight.target = Math.min(Math.max(contentPx, MIN_HEIGHT), MAX_HEIGHT);
+	}
+
+	function oneLinePx(): number {
+		const field = inputEl?.querySelector<HTMLElement>(".composer-field");
+		if (!field) return 0;
+		const style = getComputedStyle(field);
+		const line = parseFloat(style.lineHeight);
+		return Number.isFinite(line) ? line + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
 	}
 
 	function pickContext(result: RefSearchResult) {
@@ -389,7 +411,7 @@
 
 		// Sending ends the dictation that was writing the message.
 		endDictation();
-		endPhoneDictation();
+		endListening();
 		onSubmit?.(content);
 		docText = "";
 		value = "";
@@ -402,35 +424,56 @@
 		onStop?.();
 	}
 
-	// The Mac app's mic: Apple's dictation, into this field. A browser has
-	// nothing to ask, so only a Mac shell new enough to answer shows it. The
-	// phone app has its own mic below.
+	// The Mac app's mic: Apple's dictation, into this field, on a Mac shell
+	// new enough to start it. The phone app has its own mic below.
 	let showMic = $state(false);
-	// On a computer the mic is the last button while the field is empty, and
-	// send takes its place once there is something to send.
-	const micLast = $derived(showMic && !phone && trailingMode === "send" && inputIsEmpty && !canSubmit && !isBusy);
+	// A browser tab's mic: the browser's own speech recognition, where it
+	// has one. It runs as a session, like the phone's.
+	let browserMic = $state(false);
+	// On a computer the last button is the mic while the field is empty, and
+	// becomes send once there is something to send. It is one button, so the
+	// two icons trade places in it. A browser's session keeps the button
+	// while it listens, as the place to stop it.
+	const micLast = $derived(
+		!phone &&
+			trailingMode === "send" &&
+			((browserMic && listening) || ((showMic || browserMic) && inputIsEmpty && !canSubmit && !isBusy)),
+	);
 	function dictate() {
 		editor?.focus();
-		beginDictation();
+		if (browserMic) void toggleListening();
+		else beginDictation();
 	}
 
-	// The phone app's mic: Apple's speech recognizer, run on the phone. It
-	// sits where send goes while the box is empty, and send takes its place
-	// once there is text. The field is not focused, so the keyboard stays
-	// down while you talk. Each tap of the mic starts or stops a session,
-	// and what it hears follows whatever the box held when it began.
+	// A session of listening: the phone app's (Apple's speech recognizer,
+	// run on the phone) or a browser tab's. The phone's mic sits where send
+	// goes while the box is empty, and send takes its place once there is
+	// text. There the field is not focused, so the keyboard stays down while
+	// you talk. Each press of the mic starts or stops a session, and what it
+	// hears follows whatever the box held when it began.
 	let phoneMic = $state(false);
-	let listening = $state(false);
 	let session = 0;
-	async function togglePhoneDictation() {
+	// A tab's listening code loads on the first press of the mic, so it is not
+	// part of what loads before the composer first paints.
+	let browserDictation: typeof import("$lib/dictation/browser") | null = null;
+	async function startListening(onWords: (text: string | null, final: boolean) => void) {
+		if (!browserMic) return startPhoneDictation(onWords);
+		browserDictation ??= await import("$lib/dictation/browser");
+		return browserDictation.startBrowserDictation(onWords);
+	}
+	function stopListening() {
+		if (browserMic) browserDictation?.stopBrowserDictation();
+		else void stopPhoneDictation();
+	}
+	async function toggleListening() {
 		if (listening) {
-			void stopPhoneDictation();
+			stopListening();
 			return;
 		}
 		const id = ++session;
 		const before = docText.trim() ? `${docText.trimEnd()} ` : "";
 		listening = true;
-		const failure = await startPhoneDictation((text, final) => {
+		const failure = await startListening((text, final) => {
 			if (id !== session) return;
 			if (text !== null) editor?.setMarkdown(before + text);
 			if (final) listening = false;
@@ -441,11 +484,11 @@
 		}
 	}
 	/** End a session without keeping what it hears after this point. */
-	function endPhoneDictation() {
+	function endListening() {
 		if (!listening) return;
 		session++;
 		listening = false;
-		void stopPhoneDictation();
+		stopListening();
 	}
 
 	function handleWrapperClick(e: MouseEvent) {
@@ -495,10 +538,11 @@
 		markStartup("composer-ready");
 		void canDictate().then((yes) => (showMic = yes));
 		void canDictateOnPhone().then((yes) => (phoneMic = yes));
+		browserMic = canDictateInBrowser();
 	});
 
 	onDestroy(() => {
-		endPhoneDictation();
+		endListening();
 		editor?.destroy();
 		editor = null;
 	});
@@ -560,7 +604,7 @@
 			</div>
 		</div>
 
-		<div class="composer-card" class:bg-surface={!phone && !onGlass} class:one-row={oneRow} class:plus-end={!phone}>
+		<div class="composer-card" class:bg-surface={!phone && !onGlass} class:one-row={oneRow} class:plus-end={!phone} bind:offsetHeight={cardHeight}>
 			{#if onAttach}
 				<input
 					bind:this={fileInputEl}
@@ -582,6 +626,9 @@
 			{/if}
 
 			<div class="field-row" style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
+				{#if listening && !phone}
+					<span class="bars" aria-hidden="true" transition:fade={{ duration: 120 }}><span></span><span></span><span></span><span></span></span>
+				{/if}
 				{#if skill}
 					<span class="skill-chip" title={skill.description} bind:offsetWidth={skillChipWidth}>
 						<Icon icon={skill.icon ?? "mynaui:zap"} width="13" style="color: inherit" />
@@ -631,10 +678,10 @@
 						}}
 						class="pill-btn attach-button"
 						class:open={attachOpen}
-						aria-label={attachOpen ? "Close" : "Add files or photos"}
+						aria-label={attachOpen ? "Close" : "Add files and more"}
 						aria-haspopup="menu"
 						aria-expanded={attachOpen}
-						title="Add files or photos"
+						title="Add files and more"
 					>
 						<span class="plus-mark"><Icon icon="mynaui:plus" width="18" /></span>
 					</button>
@@ -651,25 +698,10 @@
 
 				<span class="toolbar-spacer"></span>
 
-				{#if micLast}
-					<!-- mousedown is held back so the field keeps the focus the
-					     dictation writes into. -->
-					<button
-						type="button"
-						onmousedown={(e) => e.preventDefault()}
-						onclick={dictate}
-						{disabled}
-						class="pill-btn mic-button"
-						aria-label="Dictate"
-						title="Dictate (⌘D)"
-					>
-						<Icon icon="mynaui:microphone" width="17" />
-					</button>
-				{/if}
 				{#if phoneMic && phone && trailingMode === "send" && (listening || (inputIsEmpty && !isBusy))}
 					<button
 						type="button"
-						onclick={togglePhoneDictation}
+						onclick={toggleListening}
 						{disabled}
 						class="pill-btn mic-button"
 						class:listening
@@ -679,26 +711,36 @@
 						<Icon icon={listening ? "mynaui:stop-solid" : "mynaui:microphone"} width={listening ? 15 : 17} />
 					</button>
 				{/if}
-				<!-- One persistent trailing button — its icon flips between send and
-				     stop so a turn starting animates rather than swaps. -->
+				<!-- One persistent trailing button. Its icon flips between the mic,
+				     send and stop, so each change animates. As the mic, mousedown is
+				     held back so the field keeps the focus the dictation writes into. -->
 				<button
 					type="button"
-					onclick={trailingAction}
-					disabled={trailingMode === "send" && !canSubmit && !canQueue}
+					onmousedown={(e) => {
+						if (micLast) e.preventDefault();
+					}}
+					onclick={micLast ? dictate : trailingAction}
+					disabled={micLast ? disabled : trailingMode === "send" && !canSubmit && !canQueue}
 					class="pill-btn action-btn"
-					class:gone={micLast}
+					class:mic={micLast}
+					class:listening={micLast && listening}
+					title={micLast && !listening ? (showMic ? "Dictate (⌘D)" : "Dictate") : undefined}
+					aria-pressed={micLast && browserMic ? listening : undefined}
 					class:idle={phone && trailingMode === "send" && ((!canSubmit && !canQueue && !isBusy) || listening)}
-					aria-label={trailingLabel}
+					aria-label={micLast ? (listening ? "Stop dictating" : "Dictate") : trailingLabel}
 				>
 					<span class="icon-swap">
-						<span class="swap-icon" class:active={trailingMode === "send" && (!isBusy || canQueue)}>
+						<span class="swap-icon" class:active={micLast && !listening}>
+							<Icon icon="mynaui:microphone" width="17" style="color: inherit" />
+						</span>
+						<span class="swap-icon arrow" class:active={!micLast && trailingMode === "send" && (!isBusy || canQueue)}>
 							<Icon icon="mynaui:arrow-up" width="15" style="color: inherit" />
 						</span>
 						<span class="swap-icon" class:active={trailingMode === "send" && isBusy && !canQueue}>
 							<!-- Spin only while shown: a hidden infinite animation keeps the page repainting. -->
 							<Icon icon="mynaui:spinner" class={trailingMode === "send" && isBusy && !canQueue ? "animate-spin" : ""} width="15" style="color: inherit" />
 						</span>
-						<span class="swap-icon" class:active={trailingMode === "stop"}>
+						<span class="swap-icon" class:active={trailingMode === "stop" || (micLast && listening)}>
 							<Icon icon="mynaui:stop-solid" width="15" style="color: inherit" />
 						</span>
 					</span>
@@ -778,21 +820,15 @@
 	.plus-end .composer-toolbar .offline-note { order: 0; }
 	.plus-end .composer-toolbar .toolbar-spacer { order: 1; }
 	.plus-end .composer-toolbar .attach-button { order: 2; }
-	.plus-end .composer-toolbar .mic-button { order: 3; }
 	.plus-end .composer-toolbar .action-btn { order: 3; }
 	.composer-card.plus-end.one-row {
-		grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
 		padding-left: 1rem;
 	}
 	.plus-end.one-row .field-row { grid-area: 1 / 1; }
 	.plus-end.one-row .offline-note { grid-area: 1 / 2; }
 	.plus-end.one-row .attach-button { grid-area: 1 / 3; }
-	.plus-end.one-row .mic-button { grid-area: 1 / 4; }
-	.plus-end.one-row .action-btn { grid-area: 1 / 5; }
-	/* The mic stands where send goes while the field is empty. */
-	.action-btn.gone {
-		display: none;
-	}
+	.plus-end.one-row .action-btn { grid-area: 1 / 4; }
 	/* One row is a full pill. Once the text wraps, or the tray opens above
 	   the card, the corners ease back to the card's own. */
 	.chat-input-wrapper {
@@ -810,10 +846,9 @@
 	   essay layout, whose serif is for the assistant's replies. */
 	.chat-input-wrapper {
 		--prose-family: var(--font-body);
-	}
-
-	.chat-input-wrapper.phone {
-		--prose-size: 1rem;
+		/* One size over the sidebar's rows. The essay layout's larger body
+		   size is for the transcript. */
+		--prose-size: var(--text-body);
 	}
 
 	/* On a phone the composer is one row with 12px corners, and takes the
@@ -1021,11 +1056,10 @@
 
 	/* The field around the message as typed. The text itself is prose.css's
 	   (`prose prose--compact`), so it reads as it will in the chat. */
-	/* Avenir's letters sit about 1px low in their line, and EB Garamond's
-	   about 3px (their ascent is taller than their descent), so the text
-	   moves up by that much and reads centered in the box. */
+	/* Even padding puts the middle of Avenir's capitals on the box's middle
+	   line, as design.md's "Center text by its capitals" asks. */
 	.chat-input :global(.composer-field) {
-		padding: 1px 0.25rem 3px;
+		padding: 2px 0.25rem;
 		outline: none;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
@@ -1122,7 +1156,8 @@
 		color: var(--color-surface);
 	}
 
-	/* Send is a soft square: grey while there is nothing to send, the navy
+	/* Send is a soft square on the phone and a circle on a computer (below):
+	   grey while there is nothing to send, the navy
 	   primary once there is. */
 	.action-btn {
 		width: 1.875rem;
@@ -1143,6 +1178,102 @@
 		background-color: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 		color: var(--color-foreground-subtle);
 		cursor: not-allowed;
+	}
+
+	/* As the mic the button has no fill, like (+) beside it. The fill comes
+	   in with the send arrow. */
+	.action-btn.mic,
+	.action-btn.mic:disabled {
+		background-color: transparent;
+		color: var(--color-foreground-muted);
+	}
+	.action-btn.mic:hover:not(:disabled) {
+		background-color: var(--hover-bg);
+		color: var(--color-foreground);
+	}
+	.action-btn.mic:active:not(:disabled) {
+		background-color: var(--press-bg);
+	}
+	/* Listening: the mic is a stop in send's own fill, as on the phone, and
+	   a ring leaves it while it hears you. */
+	.action-btn.mic.listening,
+	.action-btn.mic.listening:hover:not(:disabled) {
+		background-color: var(--color-primary);
+		color: var(--color-surface);
+	}
+	.action-btn.mic.listening::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border: 1.5px solid var(--color-primary);
+		border-radius: var(--radius-full);
+		pointer-events: none;
+		animation: mic-ring 1.4s var(--ease-premium) infinite;
+	}
+	@keyframes mic-ring {
+		from {
+			opacity: 0.6;
+			transform: scale(1);
+		}
+		to {
+			opacity: 0;
+			transform: scale(1.7);
+		}
+	}
+
+	/* On a computer the last button is a circle the size of (+) beside it,
+	   and the arrow lifts under the pointer. The phone keeps the square. */
+	.plus-end .action-btn {
+		position: relative;
+		width: 2rem;
+		height: 2rem;
+		border-radius: var(--radius-full);
+	}
+	.plus-end .action-btn .arrow :global(svg) {
+		transition: transform 180ms var(--ease-premium);
+	}
+	.plus-end .action-btn:hover:not(:disabled) .arrow.active :global(svg) {
+		transform: translateY(-1.5px);
+	}
+
+	/* Listening: four bars move where the words will start. */
+	.bars {
+		display: inline-flex;
+		align-items: center;
+		/* design-ok: the bars are 2px wide and stand 2px apart. */
+		gap: 2px;
+		flex: none;
+		align-self: center;
+		height: 16px;
+		margin-right: 8px;
+	}
+	.bars span {
+		width: 2px;
+		height: 14px;
+		border-radius: var(--radius-full);
+		background: var(--color-primary);
+		animation: mic-bar 900ms ease-in-out infinite;
+	}
+	.bars span:nth-child(2) { animation-delay: -300ms; }
+	.bars span:nth-child(3) { animation-delay: -600ms; }
+	.bars span:nth-child(4) { animation-delay: -150ms; }
+	@keyframes mic-bar {
+		0%, 100% { transform: scaleY(0.3); }
+		50% { transform: scaleY(1); }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.action-btn.mic.listening::after {
+			display: none;
+		}
+		.bars span {
+			animation: none;
+			transform: scaleY(0.6);
+		}
+		.plus-end .action-btn .arrow :global(svg) {
+			transition: none;
+			transform: none;
+		}
 	}
 
 	/* Icon crossfade/flip: all states share one stacked box; the active one
@@ -1170,6 +1301,14 @@
 	.swap-icon.active {
 		opacity: 1;
 		transform: rotate(0deg) scale(1);
+	}
+
+	/* Keep the fade, drop the turn. */
+	@media (prefers-reduced-motion: reduce) {
+		.swap-icon {
+			transform: none;
+			transition: opacity 0.16s ease;
+		}
 	}
 
 </style>

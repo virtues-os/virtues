@@ -1886,7 +1886,7 @@ pub struct DayFacts {
     pub sources: Vec<DaySourceKind>,
 }
 
-/// One kind of record (a registry ontology's day source) on a day.
+/// One kind of record (a registry record type's day source) on a day.
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct DaySourceKind {
     /// The registry's source type, which the page names ("message").
@@ -1903,7 +1903,7 @@ const COLLECTING_DAYS: i32 = 30;
 /// has reported for a month is not expected of the day, so it is left out.
 async fn day_source_kinds(pool: &PgPool, start: &str, end: &str) -> Result<Vec<DaySourceKind>> {
     let mut out: Vec<DaySourceKind> = Vec::new();
-    for ont in virtues_registry::ontologies::registered_ontologies() {
+    for ont in virtues_registry::record_types::registered_record_types() {
         let Some(cfg) = &ont.day_source else { continue };
         if out.iter().any(|k| k.source_type == cfg.source_type) {
             continue;

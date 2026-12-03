@@ -9,7 +9,7 @@ use sqlx::{PgPool, Row};
 
 use crate::api::conversations::{fixed_label, in_projects, InProject, Neighbor};
 use crate::error::{Error, Result};
-use crate::sessionize::browsing::ONTOLOGY;
+use crate::sessionize::browsing::RECORD_TYPE;
 use crate::sessionize::messages::zone_at;
 
 /// The longest title you can give a run, in characters.
@@ -58,10 +58,10 @@ async fn resolve<'e>(db: impl sqlx::PgExecutor<'e>, id: &str) -> Result<String> 
         "SELECT id FROM data_browsing_session WHERE id = $1 \
          UNION ALL \
          SELECT r.to_id FROM wiki_session_redirects r JOIN data_browsing_session s ON s.id = r.to_id \
-         WHERE r.from_ontology = $2 AND r.from_id = $1 LIMIT 1",
+         WHERE r.from_record_type = $2 AND r.from_id = $1 LIMIT 1",
     )
     .bind(id)
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .fetch_optional(db)
     .await?;
     found.ok_or_else(|| Error::NotFound("That browsing isn't on your server. Its pages may have been deleted.".into()))
@@ -86,7 +86,7 @@ async fn neighbor(pool: &PgPool, started_at: DateTime<Utc>, earlier: bool) -> Re
 /// now, and whether the lock is held. The id is looked up again after the
 /// lock, since a re-cut that finished while this waited may have merged it.
 async fn hold(tx: &mut sqlx::PgConnection, id: &str, wait: crate::sessionize::carry::Wait) -> Result<(String, bool)> {
-    if !crate::sessionize::carry::lock_for_page(&mut *tx, ONTOLOGY, "all", wait).await? {
+    if !crate::sessionize::carry::lock_for_page(&mut *tx, RECORD_TYPE, "all", wait).await? {
         return Ok((id.to_string(), false));
     }
     Ok((resolve(&mut *tx, id).await?, true))
@@ -181,11 +181,11 @@ pub async fn rename(pool: &PgPool, id: &str, title: Option<&str>) -> Result<Brow
 pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
         "SELECT asked.id, s.title, s.started_at FROM unnest($1::text[]) AS asked(id) \
-         LEFT JOIN wiki_session_redirects r ON r.from_ontology = $2 AND r.from_id = asked.id \
+         LEFT JOIN wiki_session_redirects r ON r.from_record_type = $2 AND r.from_id = asked.id \
          JOIN data_browsing_session s ON s.id = COALESCE(r.to_id, asked.id)",
     )
     .bind(ids)
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .fetch_all(pool)
     .await?;
     let mut out = Vec::with_capacity(rows.len());

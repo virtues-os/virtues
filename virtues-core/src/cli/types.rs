@@ -915,7 +915,7 @@ pub enum Commands {
     ComputeAutonomic,
 
     /// Annotate events from their own time windows: avg_hr, entities,
-    /// source_ontologies. Backfills history; safe to re-run (idempotent).
+    /// source_record_types. Backfills history; safe to re-run (idempotent).
     #[command(hide = true)]
     AnnotateEvents,
 

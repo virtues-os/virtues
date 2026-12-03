@@ -37,11 +37,11 @@ const STALE_AFTER_DAYS: i64 = 2;
 /// same quantized instant `<circumstances>` uses, so the two agree on what
 /// "today" is.
 pub async fn build_coverage(pool: &PgPool, today: NaiveDate) -> Option<String> {
-    // One row per table: the registry lists several ontologies over one
+    // One row per table: the registry lists several record types over one
     // table (messages sent and received are two lanes on one table), and
     // they share a timestamp column, so the first wins.
     let mut tables: BTreeMap<&'static str, &'static str> = BTreeMap::new();
-    for ont in virtues_registry::ontologies::registered_ontologies() {
+    for ont in virtues_registry::record_types::registered_record_types() {
         tables.entry(ont.table_name).or_insert(ont.timestamp_column);
     }
     // The catalog is the fence: a table the model cannot query has no
@@ -111,7 +111,7 @@ mod tests {
         assert!(build_coverage(&pool, today).await.is_none());
 
         let catalog = virtues_registry::sql_catalog::get_table_metadata();
-        for ont in virtues_registry::ontologies::registered_ontologies() {
+        for ont in virtues_registry::record_types::registered_record_types() {
             if !catalog.contains_key(ont.table_name) {
                 continue;
             }

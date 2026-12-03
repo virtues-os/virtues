@@ -106,7 +106,7 @@ async fn main() -> Result<()> {
         }
         // The share sheet's landing point. Named `bookmark` (singular) to match
         // the payload's `stream` field; it fans into data_content_bookmark the
-        // same way every other arm fans into its ontology.
+        // same way every other arm fans into its record type.
         "bookmark" => {
             // Pictures FIRST, the microphone arm's order: a shared image is kept
             // in Drive and its base64 taken out before the record is archived,
@@ -245,7 +245,7 @@ fn records<'a>(payload: Option<&'a Value>, who: &str) -> Result<&'a [Value]> {
         .ok_or_else(|| anyhow!("ios_ingest({who}) requires a `records` array in the payload"))
 }
 
-/// HealthKit fans one batch across several ontology tables by `metric_type`,
+/// HealthKit fans one batch across several record type tables by `metric_type`,
 /// so it gets a dedicated entry point rather than a single write call.
 async fn healthkit_ingest(db: &PgPool, records: &[Value]) -> Result<String> {
     let mut heart_rate = Vec::new();

@@ -1,11 +1,13 @@
-//! The registry of observation types, and how each takes part in the pipeline.
+//! The registry of record types, and how each takes part in the pipeline.
 //!
-//! ## What "ontology" means here — and what it does not
+//! ## What a record type is
 //!
-//! It is a misnomer we have kept, and it is worth being precise about because the
-//! word invites the wrong expectations. There is no concept hierarchy in this
-//! module, no relations between concepts, no inference. What an
-//! `OntologyDescriptor` actually declares is a **participation contract**: given
+//! A record type is one kind of record: one `data_*` table, or one part of a
+//! table that holds two kinds. The product's ontology, the kinds of thing in a
+//! life and how they connect, is `agents/build/ontology.md`; this registry is
+//! its code half for records, and the `domain` grouping is its taxonomy. There
+//! is no concept hierarchy here and no inference. What a `RecordType`
+//! declares is a **participation contract**: given
 //! one table of observations, how to read its time, whether to embed it for
 //! search, whether it carries prose worth extracting entities from, how it
 //! reaches a day page, which lifeline lane it plots on, and whether its presence
@@ -24,15 +26,14 @@
 //!   * The thing with actual ontological commitments is the PIPELINE —
 //!     ingest → resolve → index → cite → narrate — not this table of metadata.
 //!
-//! The name is not being changed today because `ontology` appears ~340 times and,
-//! more to the point, is a stored value in `search_embeddings.ontology` — so a
-//! rename is a data migration plus a full reindex, for a word. Written down
-//! instead, so at least it means one thing.
+//! The code said `ontology` for a record type until 2026-12-02. Wire names
+//! that apps and stored chats read still say it (`ontology`, `ontologies`,
+//! `ontology_name`, `source_ontologies`), through `#[serde(rename)]`.
 //!
 //! ## The contract is load-bearing, and silence is its failure mode
 //!
 //! `search/indexer.rs` decides what is searchable by iterating
-//! `registered_ontologies()`. A `data_*` table with no descriptor is therefore
+//! `registered_record_types()`. A `data_*` table with no descriptor is therefore
 //! collected and then invisible: not searchable, absent from the lifeline, the
 //! dayline and day summaries. The collector succeeds, the rows are there, and the
 //! data never appears anywhere. That had happened to SEVEN tables before anyone
@@ -46,15 +47,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Entity-extraction configuration — which ontologies carry PROSE.
+/// Entity-extraction configuration — which record types carry PROSE.
 ///
-/// Keyed on the **ontology**, not the source, and that is the whole point:
+/// Keyed on the **record type**, not the source, and that is the whole point:
 /// Gmail, Fastmail and an mbox import all normalize into
 /// `data_communication_email`, so entity extraction is configured once and
 /// every present and future source inherits it. Slack lands in
 /// `data_communication_message` and works with no new code at all.
 ///
-/// Of 23 ontologies, five carry prose. The other eighteen — every health,
+/// Of 23 record types, five carry prose. The other eighteen — every health,
 /// location, financial and activity table — have no free text and never enter
 /// extraction. That is the real size of this problem.
 ///
@@ -100,20 +101,20 @@ pub struct EmbeddingConfig {
     /// SQL expression for timestamp (use `t.` prefix — query aliases table as `t`)
     pub timestamp_sql: &'static str,
     /// Optional extra predicate restricting WHICH ROWS of the table this
-    /// ontology owns. Must begin with `AND` — it is spliced into the indexer's
+    /// record type owns. Must begin with `AND` — it is spliced into the indexer's
     /// backlog query (see `extra_where_carries_its_own_and`).
     ///
     /// Exists because one table can hold two kinds of document. `app_pages`
     /// holds pages a person wrote and articles the record wrote about itself;
     /// they want different `content_type` labels, different day-source
     /// behaviour, and different retrieval treatment, so they are two
-    /// ontologies over one table. Without a filter here they are not two
-    /// ontologies at all — the indexer would embed every row twice, once under
-    /// each name, because `embedding_id` is keyed `{ontology}:{record}:{chunk}`.
+    /// record types over one table. Without a filter here they are not two
+    /// record types at all — the indexer would embed every row twice, once under
+    /// each name, because `embedding_id` is keyed `{record type}:{record}:{chunk}`.
     pub embed_where: Option<&'static str>,
 }
 
-/// Whether an ontology produces discrete events or continuous measurement streams
+/// Whether a record type produces discrete events or continuous measurement streams
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum TemporalType {
     /// Individual occurrences with timestamps (e.g., calendar events, messages, workouts)
@@ -122,7 +123,7 @@ pub enum TemporalType {
     Continuous,
 }
 
-/// How a discrete ontology contributes to day sources.
+/// How a discrete record type contributes to day sources.
 /// SQL expressions use `t.` prefix (table aliased as `t`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaySourceConfig {
@@ -142,7 +143,7 @@ pub struct DaySourceConfig {
     pub use_date_filter: bool,
 }
 
-/// How a continuous ontology produces per-window summary stats.
+/// How a continuous record type produces per-window summary stats.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContinuousAggConfig {
     /// Template string with placeholders: {avg}, {min}, {max}, {std}, {sum}, {count}
@@ -153,14 +154,14 @@ pub struct ContinuousAggConfig {
     pub agg_type: &'static str,
 }
 
-/// Ontology descriptor - metadata only
+/// Record type descriptor - metadata only
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OntologyDescriptor {
-    /// Unique ontology name (e.g., "health_sleep", "calendar")
+pub struct RecordType {
+    /// Unique record type name (e.g., "health_sleep", "calendar")
     pub name: &'static str,
     /// Human-readable display name
     pub display_name: &'static str,
-    /// Description of what this ontology stores
+    /// Description of what this record type stores
     pub description: &'static str,
     /// Domain grouping (e.g., "health", "location", "social")
     pub domain: &'static str,
@@ -179,7 +180,7 @@ pub struct OntologyDescriptor {
     pub lane: Option<&'static str>,
     /// Full database table name (e.g., "data_health_sleep", "chats")
     pub table_name: &'static str,
-    /// Source streams that feed into this ontology
+    /// Source streams that feed into this record type
     pub source_streams: Vec<&'static str>,
     /// Primary timestamp column
     pub timestamp_column: &'static str,
@@ -187,17 +188,17 @@ pub struct OntologyDescriptor {
     pub end_timestamp_column: Option<&'static str>,
     /// Embedding configuration for semantic search (None if not searchable)
     pub embedding: Option<EmbeddingConfig>,
-    /// Entity-extraction configuration (None = this ontology carries no prose,
+    /// Entity-extraction configuration (None = this record type carries no prose,
     /// which is true of 18 of the 23 — every health, location, financial and
     /// activity table). See `ExtractionConfig`.
     pub extraction: Option<ExtractionConfig>,
-    /// Whether this ontology produces discrete events or continuous measurements
+    /// Whether this record type produces discrete events or continuous measurements
     pub temporal_type: TemporalType,
-    /// How discrete ontologies contribute to day sources (None for continuous/non-event ontologies)
+    /// How discrete record types contribute to day sources (None for continuous/non-event record types)
     pub day_source: Option<DaySourceConfig>,
-    /// How continuous ontologies produce aggregated summaries (None for discrete ontologies)
+    /// How continuous record types produce aggregated summaries (None for discrete record types)
     pub continuous_agg: Option<ContinuousAggConfig>,
-    /// Whether this ontology represents active behavioral signal (for action activation gates).
+    /// Whether this record type represents active behavioral signal (for action activation gates).
     /// True for: app_usage, location_visit, calendar, outbound messages, transcription, web_browsing, workout.
     /// False for passive data: heart_rate, hrv, steps, sleep, inbound email, financial records.
     pub is_activation_signal: bool,
@@ -213,7 +214,7 @@ pub struct OntologyDescriptor {
 ///
 /// Kept as one flat table rather than a field on all 26 descriptors, because
 /// measures are worth reading AS a table — every number the lifeline can draw,
-/// in sixty lines you can scan — and because most ontologies have none.
+/// in sixty lines you can scan — and because most record types have none.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct LaneMeasure {
     /// Stable id; appears in the URL, so renaming one breaks saved views.
@@ -402,7 +403,7 @@ pub fn measures_for_lane(lane: &str) -> Vec<LaneMeasure> {
 pub struct ActivitySource {
     pub table: &'static str,
     pub timestamp_column: &'static str,
-    /// Narrowing beyond the ontology, where the table mixes signals.
+    /// Narrowing beyond the record type, where the table mixes signals.
     pub filter: Option<&'static str>,
 }
 
@@ -420,7 +421,7 @@ pub struct ActivitySource {
 /// awake to read it. The registry's own comment says the signal is *outbound*
 /// messages, so that is what this asks for.
 pub fn activity_sources() -> Vec<ActivitySource> {
-    registered_ontologies()
+    registered_record_types()
         .into_iter()
         .filter(|o| o.lane.is_some() && o.is_activation_signal)
         .map(|o| ActivitySource {
@@ -434,11 +435,11 @@ pub fn activity_sources() -> Vec<ActivitySource> {
         .collect()
 }
 
-/// Get all registered ontology descriptors
-pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
+/// Get all registered record type descriptors
+pub fn registered_record_types() -> Vec<RecordType> {
     vec![
-        // ===== Health Ontologies =====
-        OntologyDescriptor {
+        // ===== Health Record types =====
+        RecordType {
             name: "health_heart_rate",
             display_name: "Heart Rate",
             description: "Heart rate measurements from HealthKit",
@@ -471,7 +472,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_hrv",
             display_name: "Heart Rate Variability",
             description: "HRV measurements indicating stress and recovery",
@@ -501,7 +502,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_steps",
             display_name: "Steps",
             description: "Step count data from HealthKit",
@@ -531,7 +532,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "environment_weather",
             display_name: "Weather",
             description: "Weather where the owner was — observations, and forecasts kept separately",
@@ -568,7 +569,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             // Not activation: rain is not the owner doing something.
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "activity_listening",
             display_name: "Listening",
             description: "What you played on Spotify, one row per play, from a data download",
@@ -591,7 +592,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "financial_purchase",
             display_name: "Purchases",
             description: "Items you ordered, one row per item, from an Amazon data download",
@@ -611,7 +612,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "content_photo",
             display_name: "Photo favorites",
             description: "Photos and videos the owner favorited on their iPhone: when, where, a picture, and what it shows",
@@ -646,7 +647,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "content_conversation",
             display_name: "AI Conversations",
             description: "Imported chat history from other AI providers — one row per turn",
@@ -695,7 +696,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             // gate is about whether the box saw activity at all.
             is_activation_signal: true,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_sleep",
             display_name: "Sleep Sessions",
             description: "Sleep analysis from HealthKit with quality metrics",
@@ -727,7 +728,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // the same gate because a nightly temperature series reveals the cycle
         // on its own and some symptoms are reproductive. See
         // agents/plan/cycle-tracking-plan.md.
-        OntologyDescriptor {
+        RecordType {
             name: "health_cycle_log",
             display_name: "Cycle Log",
             description: "Menstrual cycle samples from Apple Health: flow, spotting, tests, basal temperature and cycle factors",
@@ -744,7 +745,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_symptom",
             display_name: "Symptoms",
             description: "Symptoms logged in Apple Health, with severity",
@@ -761,7 +762,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_wrist_temperature",
             display_name: "Wrist Temperature",
             description: "Apple Watch nightly sleeping wrist temperature, absolute degrees Celsius",
@@ -778,7 +779,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "health_workout",
             display_name: "Workouts",
             description: "Workout sessions from HealthKit and Strava",
@@ -804,8 +805,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        // ===== Location Ontologies =====
-        OntologyDescriptor {
+        // ===== Location Record types =====
+        RecordType {
             name: "location_point",
             display_name: "Location Points",
             description: "Raw GPS coordinates from device location services",
@@ -823,7 +824,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "location_visit",
             display_name: "Location Visits",
             description: "Clustered location visits with place resolution",
@@ -854,8 +855,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        // ===== Communication Ontologies =====
-        OntologyDescriptor {
+        // ===== Communication Record types =====
+        RecordType {
             name: "communication_email",
             display_name: "Email",
             description: "Email messages from Gmail and other providers",
@@ -904,7 +905,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "communication_message",
             display_name: "Messages",
             description: "SMS and iMessage conversations",
@@ -961,8 +962,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        // ===== Calendar Ontology =====
-        OntologyDescriptor {
+        // ===== Calendar Record type =====
+        RecordType {
             name: "calendar_event",
             display_name: "Calendar Events",
             description: "Scheduled events from Google Calendar and iOS EventKit",
@@ -996,8 +997,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        // ===== Activity Ontologies =====
-        OntologyDescriptor {
+        // ===== Activity Record types =====
+        RecordType {
             name: "activity_app_session",
             display_name: "App Usage",
             description: "Attended time in an app — bounded by idle, lock and machine suspend",
@@ -1030,7 +1031,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "activity_web_browsing",
             display_name: "Web Browsing",
             description: "Browser history from Safari and Chrome",
@@ -1056,7 +1057,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: true,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "communication_transcription",
             display_name: "Voice Transcriptions",
             description: "Transcribed audio from microphone recordings",
@@ -1120,8 +1121,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // point → visit. Sessions with speech are searchable as a whole: a header
         // (how many voices, and the day in the home zone), the title and summary
         // once written, then the stitched chunk summaries. The chunks stay
-        // searchable on their own ontology, for the exact words.
-        OntologyDescriptor {
+        // searchable on their own record type, for the exact words.
+        RecordType {
             name: "audio_session",
             display_name: "Audio Sessions",
             description: "Recorded conversations (runs of speech ended by a pause) and the quiet stretches between them, rolled up from transcription chunks",
@@ -1177,7 +1178,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // owner's home zone), then the title and summary when the Lite slot
         // has written them, then the turns. A session is embedded again when
         // it is titled or re-cut, and evicted when a re-cut removes it.
-        OntologyDescriptor {
+        RecordType {
             name: "message_session",
             display_name: "Message conversations",
             description: "One conversation-day of messages, cut at each night (rollup of messages)",
@@ -1217,7 +1218,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // twice). Searchable once closed: a header (who, the subject, the day
         // in the home zone), the title and summary once written, then each
         // email's own words, quoted replies and signatures left out.
-        OntologyDescriptor {
+        RecordType {
             name: "email_session",
             display_name: "Email conversations",
             description: "One email thread, each email's own words in order (rollup of email)",
@@ -1254,7 +1255,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // An AI CHAT conversation: one chat imported from another assistant,
         // rolled up by `sessionize::threads`, with each question and its
         // answers as an exchange. Searchable once closed.
-        OntologyDescriptor {
+        RecordType {
             name: "ai_chat_session",
             display_name: "AI chat conversations",
             description: "One chat imported from another assistant, questions and answers in order (rollup of AI conversations)",
@@ -1289,7 +1290,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // "Browsing". No lane (it would count the visits twice). No model reads
         // it; it is searchable on the server by a header (the day in the home
         // zone and its top sites) and its page titles, once closed.
-        OntologyDescriptor {
+        RecordType {
             name: "browsing_session",
             display_name: "Browsing",
             description: "A run of page visits, cut at a long gap or a switch to another app (rollup of web browsing)",
@@ -1321,7 +1322,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         },
         // An EXCHANGE: a stretch of back and forth inside a session, cut at a
         // long gap. What a thread links. One table for every conversation kind.
-        OntologyDescriptor {
+        RecordType {
             name: "session_exchange",
             display_name: "Exchanges",
             description: "A stretch of back and forth inside a conversation, or a question and its answers in an AI chat",
@@ -1338,8 +1339,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             continuous_agg: None,
             is_activation_signal: false,
         },
-        // ===== Content Ontologies =====
-        OntologyDescriptor {
+        // ===== Content Record types =====
+        RecordType {
             name: "content_document",
             display_name: "Documents",
             description: "Pages from Notion and other document sources",
@@ -1382,7 +1383,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // `content_conversation` lived here — zero rows, ever. Its own comment said
         // it was for "messages created directly by chat API", which is what
         // `app_chat` does, and its description called it a "search artifact" too.
-        // A duplicate ontology over an empty table that would have double-indexed
+        // A duplicate record type over an empty table that would have double-indexed
         // every conversation the day anything wrote to it.
         //
         // ===== The narrative layer =====
@@ -1398,7 +1399,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // nightly. Event ids are content-addressed from their boundaries, so a
         // re-cut day mints new ids and strands the old chunks — the indexer prunes
         // records that no longer exist (see `search::indexer`).
-        OntologyDescriptor {
+        RecordType {
             name: "wiki_event",
             display_name: "Events",
             description: "Segmented narrative events — the day as it was lived",
@@ -1440,8 +1441,8 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        // ===== Financial Ontologies =====
-        OntologyDescriptor {
+        // ===== Financial Record types =====
+        RecordType {
             name: "financial_account",
             display_name: "Financial Accounts",
             description: "Bank accounts, credit cards, and other financial accounts from Plaid",
@@ -1459,7 +1460,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "financial_transaction",
             display_name: "Financial Transactions",
             description: "Bank and credit card transactions from Plaid with merchant and category info",
@@ -1496,7 +1497,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             //                    who  whom what when where why  how
             is_activation_signal: false,
         },
-        OntologyDescriptor {
+        RecordType {
             name: "content_bookmark",
             display_name: "Bookmarks",
             description: "Saved/curated items: GitHub stars, browser bookmarks, saved links",
@@ -1528,7 +1529,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             // raises on a non-array, and this expression is interpolated into the
             // indexer's scan for EVERY bookmark row — so one malformed `tags`
             // value from any producer would abort indexing for the whole
-            // ontology, not just skip its own row.
+            // record type, not just skip its own row.
             embedding: Some(EmbeddingConfig {
                 embed_text_sql: "COALESCE(t.title, '') || '\n\n' || COALESCE(t.description, '') \
                      || '\n\n' || COALESCE(t.note, '') || '\n\n' || \
@@ -1590,7 +1591,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // ─────────────────────────────────────────────────────────────
         // App (intra-Virtues activity)
         // ─────────────────────────────────────────────────────────────
-        OntologyDescriptor {
+        RecordType {
             name: "app_chat",
             display_name: "Chat Sessions",
             description: "Conversations with Virtues AI assistant",
@@ -1667,7 +1668,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             is_activation_signal: false,
         },
         // `app_chat_message` lived here, and its own description called it a
-        // "search artifact" — an ontology that existed for no reason but to be
+        // "search artifact" — a record type that existed for no reason but to be
         // indexed. It indexed each TURN as a standalone document, which is what
         // made nearly all of the corpus's chunks chat fragments, and what put the
         // one-word message "theme" within 0.08 of an unrelated address record
@@ -1677,7 +1678,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // The conversation is the document. See `app_chat` above. The messages
         // remain, of course — they are facts, and facts are kept at source
         // granularity. Nothing semantic reads them one row at a time any more.
-        OntologyDescriptor {
+        RecordType {
             name: "app_page",
             display_name: "Page Edits",
             description: "Wiki page creations and modifications",
@@ -1690,7 +1691,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
             // Your own writing — and it was not searchable. A page is already a
             // document; there is nothing to assemble.
             //
-            // Pages are LIVE (Yjs), so this is the ontology that most needs the
+            // Pages are LIVE (Yjs), so this is the record type that most needs the
             // re-embed-on-change guard: without it an edit never reaches the index
             // and search answers with the version you wrote first.
             embedding: Some(EmbeddingConfig {
@@ -1729,7 +1730,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // it with `use_date_filter: true` over `updated_at` — every page edit
         // shows in the day as authorship. Articles are written by the record
         // about itself, on a schedule, and every CRDT flush bumps `updated_at`.
-        // Left in the same ontology, a nightly maintenance pass over a few
+        // Left in the same record type, a nightly maintenance pass over a few
         // dozen articles would fill the day view with "you wrote a page today"
         // for prose the user never touched. That is the same provenance failure
         // that once read calendar RSVPs as attendance, and it lands at skill
@@ -1741,7 +1742,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // you want to find — but under its own `content_type`, so a citation
         // chip can say what it is rather than labelling machine prose as your
         // own writing.
-        OntologyDescriptor {
+        RecordType {
             name: "wiki_article",
             display_name: "Wiki Articles",
             description: "The record's own prose about a subject — people, places, days",
@@ -1780,7 +1781,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // One row per retrieval chunk of an extracted drive file. Universal
         // extraction: every text-bearing upload lands here via the
         // document_extraction cron; the generic indexer embeds rows for free.
-        OntologyDescriptor {
+        RecordType {
             name: "uploaded_document",
             display_name: "Documents",
             description: "Extracted text chunks from files in Drive (PDF, DOCX, text, HTML)",
@@ -1819,7 +1820,7 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
         // Highlights + margin notes on documents (agents/record/researcher.md D2). Your
         // own marks are dense signal — embedding quote + note makes "what did
         // I highlight about X" work, and annotations out-rank raw text.
-        OntologyDescriptor {
+        RecordType {
             name: "document_marginalia",
             display_name: "Highlights",
             description: "Highlights and margin notes on documents in Drive",
@@ -1852,27 +1853,27 @@ pub fn registered_ontologies() -> Vec<OntologyDescriptor> {
     ]
 }
 
-/// Get ontology by name
-pub fn get_ontology(name: &str) -> Option<OntologyDescriptor> {
-    registered_ontologies().into_iter().find(|o| o.name == name)
+/// Get record type by name
+pub fn get_record_type(name: &str) -> Option<RecordType> {
+    registered_record_types().into_iter().find(|o| o.name == name)
 }
 
-/// Get ontologies by domain
-pub fn get_ontologies_by_domain(domain: &str) -> Vec<OntologyDescriptor> {
-    registered_ontologies()
+/// Get record types by domain
+pub fn get_record_types_by_domain(domain: &str) -> Vec<RecordType> {
+    registered_record_types()
         .into_iter()
         .filter(|o| o.domain == domain)
         .collect()
 }
 
-/// Get ontologies that have semantic search enabled
-/// The ontologies that carry prose worth reading for names.
+/// Get record types that have semantic search enabled
+/// The record types that carry prose worth reading for names.
 ///
 /// The extractor walks THIS, not a hardcoded list of tables. A new source
-/// (Slack, Fastmail, an mbox import) normalizes into an existing ontology and
+/// (Slack, Fastmail, an mbox import) normalizes into an existing record type and
 /// inherits extraction for free — there is nothing to add.
-pub fn get_extractable_ontologies() -> Vec<OntologyDescriptor> {
-    registered_ontologies()
+pub fn get_extractable_record_types() -> Vec<RecordType> {
+    registered_record_types()
         .into_iter()
         .filter(|o| o.extraction.is_some())
         .collect()
@@ -1881,7 +1882,7 @@ pub fn get_extractable_ontologies() -> Vec<OntologyDescriptor> {
 /// The `source_type`s that mean YOU DID SOMETHING — as opposed to a sensor
 /// noticing that you exist.
 ///
-/// This is `is_activation_signal`, which has been declared on all 22 ontologies
+/// This is `is_activation_signal`, which has been declared on all 22 record types
 /// since the beginning, describes exactly this in its own doc comment, and was
 /// read by nobody. A dormant field with no reader, like `avg_hr` and
 /// `significance` before it.
@@ -1892,7 +1893,7 @@ pub fn get_extractable_ontologies() -> Vec<OntologyDescriptor> {
 /// days** hold nothing but passive data, and each one was an Opus call away
 /// from a confident account of a day nobody lived.
 pub fn activation_source_types() -> Vec<&'static str> {
-    registered_ontologies()
+    registered_record_types()
         .into_iter()
         .filter(|o| o.is_activation_signal)
         .filter_map(|o| o.day_source.map(|d| d.source_type))
@@ -1913,23 +1914,23 @@ pub fn activation_source_types() -> Vec<&'static str> {
 /// activity but only a minority carry a single span. Narrating the rest would be
 /// an LLM writing the day it assumes you had.
 pub fn span_source_types() -> Vec<&'static str> {
-    registered_ontologies()
+    registered_record_types()
         .into_iter()
         .filter(|o| o.is_activation_signal && o.end_timestamp_column.is_some())
         .filter_map(|o| o.day_source.map(|d| d.source_type))
         .collect()
 }
 
-pub fn get_searchable_ontologies() -> Vec<OntologyDescriptor> {
-    registered_ontologies()
+pub fn get_searchable_record_types() -> Vec<RecordType> {
+    registered_record_types()
         .into_iter()
         .filter(|o| o.embedding.is_some())
         .collect()
 }
 
-/// Get ontologies that are fed by a specific stream
-pub fn get_ontologies_for_stream(stream_table: &str) -> Vec<OntologyDescriptor> {
-    registered_ontologies()
+/// Get record types that are fed by a specific stream
+pub fn get_record_types_for_stream(stream_table: &str) -> Vec<RecordType> {
+    registered_record_types()
         .into_iter()
         .filter(|o| o.source_streams.contains(&stream_table))
         .collect()
@@ -1954,12 +1955,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_registered_ontologies() {
-        let ontologies = registered_ontologies();
-        assert!(!ontologies.is_empty());
+    fn test_registered_record_types() {
+        let record_types = registered_record_types();
+        assert!(!record_types.is_empty());
 
         // Check we have all expected domains
-        let domains: std::collections::HashSet<_> = ontologies.iter().map(|o| o.domain).collect();
+        let domains: std::collections::HashSet<_> = record_types.iter().map(|o| o.domain).collect();
         assert!(domains.contains(&"health"));
         assert!(domains.contains(&"location"));
         assert!(domains.contains(&"communication"));
@@ -1970,8 +1971,8 @@ mod tests {
     }
 
     #[test]
-    fn test_get_ontology() {
-        let sleep = get_ontology("health_sleep");
+    fn test_get_record_type() {
+        let sleep = get_record_type("health_sleep");
         assert!(sleep.is_some());
         let s = sleep.unwrap();
         assert_eq!(s.domain, "health");
@@ -1980,8 +1981,8 @@ mod tests {
     }
 
     #[test]
-    fn extractable_ontologies_are_exactly_the_prose_ones() {
-        let names: Vec<&str> = get_extractable_ontologies()
+    fn extractable_record_types_are_exactly_the_prose_ones() {
+        let names: Vec<&str> = get_extractable_record_types()
             .iter()
             .map(|o| o.table_name)
             .collect();
@@ -2010,14 +2011,14 @@ mod tests {
 
         // Everything else has no free text at all. If this number grows, someone
         // pointed an LLM at heart-rate samples.
-        assert_eq!(names.len(), 4, "unexpected extractable ontologies: {names:?}");
+        assert_eq!(names.len(), 4, "unexpected extractable record types: {names:?}");
     }
 
     /// The two filters that are load-bearing, not cosmetic.
     #[test]
     fn prose_filters_hold_the_line() {
         let by = |t: &str| {
-            registered_ontologies()
+            registered_record_types()
                 .into_iter()
                 .find(|o| o.table_name == t)
                 .and_then(|o| o.extraction)
@@ -2049,8 +2050,8 @@ mod tests {
     }
 
     #[test]
-    fn test_searchable_ontologies() {
-        let searchable = get_searchable_ontologies();
+    fn test_searchable_record_types() {
+        let searchable = get_searchable_record_types();
         assert!(searchable.len() >= 7);
         for o in &searchable {
             assert!(o.embedding.is_some());
@@ -2079,7 +2080,7 @@ mod tests {
     /// The template lives in `api::wiki_streams::get_day_sources`. This test is the only
     /// thing standing between that convention and the next person who writes a
     /// filter that reads perfectly well in isolation.
-    /// `is_activation_signal` sat on all 22 ontologies, read by nobody, while the
+    /// `is_activation_signal` sat on all 22 record types, read by nobody, while the
     /// day summary asked an LLM to narrate every day that contained nothing but a
     /// heartbeat. A field with no reader is not a design; it is a comment that
     /// compiles.
@@ -2127,7 +2128,7 @@ mod tests {
 
     #[test]
     fn extra_where_carries_its_own_and() {
-        for o in registered_ontologies() {
+        for o in registered_record_types() {
             let Some(ds) = &o.day_source else { continue };
             let Some(w) = ds.extra_where else { continue };
             let t = w.trim_start();
@@ -2146,10 +2147,10 @@ mod tests {
     /// into different queries and a failure means different things: a bad
     /// `day_source.extra_where` drops rows from a day view, a bad
     /// `embedding.embed_where` corrupts the search index under the wrong
-    /// ontology name. Naming them separately makes the failure legible.
+    /// record type name. Naming them separately makes the failure legible.
     #[test]
     fn embed_where_carries_its_own_and() {
-        for o in registered_ontologies() {
+        for o in registered_record_types() {
             let Some(e) = &o.embedding else { continue };
             let Some(w) = e.embed_where else { continue };
             let t = w.trim_start();
@@ -2162,15 +2163,15 @@ mod tests {
         }
     }
 
-    /// Two ontologies over one table must partition it, or the indexer embeds
-    /// the overlap twice — once per ontology name, since `embedding_id` is
-    /// `{ontology}:{record_id}:{chunk}`. An unscoped descriptor claims every
+    /// Two record types over one table must partition it, or the indexer embeds
+    /// the overlap twice — once per record type name, since `embedding_id` is
+    /// `{record type}:{record_id}:{chunk}`. An unscoped descriptor claims every
     /// row, so it can only be the sole owner of its table.
     #[test]
-    fn tables_shared_by_two_ontologies_are_scoped() {
+    fn tables_shared_by_two_record_types_are_scoped() {
         use std::collections::HashMap;
-        let all = registered_ontologies();
-        let mut by_table: HashMap<&str, Vec<&OntologyDescriptor>> = HashMap::new();
+        let all = registered_record_types();
+        let mut by_table: HashMap<&str, Vec<&RecordType>> = HashMap::new();
         for o in &all {
             if o.embedding.is_some() {
                 by_table.entry(o.table_name).or_default().push(o);
@@ -2183,7 +2184,7 @@ mod tests {
             for o in &owners {
                 assert!(
                     o.embedding.as_ref().unwrap().embed_where.is_some(),
-                    "{table} is indexed by {} ontologies ({}), so each needs an \
+                    "{table} is indexed by {} record_types ({}), so each needs an \
                      embed_where that carves out its share — {} claims the whole table",
                     owners.len(),
                     owners.iter().map(|x| x.name).collect::<Vec<_>>().join(", "),
@@ -2195,7 +2196,7 @@ mod tests {
 
     #[test]
     fn the_indexed_unit_is_a_document() {
-        let indexed: Vec<&str> = get_searchable_ontologies()
+        let indexed: Vec<&str> = get_searchable_record_types()
             .iter()
             .map(|o| o.table_name)
             .collect();
@@ -2241,18 +2242,18 @@ mod tests {
     }
 
     #[test]
-    fn test_get_ontologies_for_stream() {
-        let healthkit_ontologies = get_ontologies_for_stream("stream_ios_healthkit");
-        assert!(healthkit_ontologies.len() >= 5); // heart_rate, hrv, steps, sleep, workout
+    fn test_get_record_types_for_stream() {
+        let healthkit_record_types = get_record_types_for_stream("stream_ios_healthkit");
+        assert!(healthkit_record_types.len() >= 5); // heart_rate, hrv, steps, sleep, workout
     }
 
     #[test]
-    fn test_ontology_table_names() {
-        for ontology in registered_ontologies() {
+    fn test_record_type_table_names() {
+        for record_type in registered_record_types() {
             assert!(
-                !ontology.table_name.is_empty(),
-                "Ontology {} should have a table_name",
-                ontology.name
+                !record_type.table_name.is_empty(),
+                "RecordType {} should have a table_name",
+                record_type.name
             );
         }
     }

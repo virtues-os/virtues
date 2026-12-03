@@ -293,7 +293,7 @@ async fn resolve_sleep_for_date(pool: &PgPool, date: NaiveDate) {
         let _ = sqlx::query(
             r#"INSERT INTO wiki_events
                (id, day_id, started_at, ended_at, auto_label, auto_location,
-                source_ontologies, kind, event_summary, topics, entities,
+                source_record_types, kind, event_summary, topics, entities,
                 agent_action, avg_hr, confidence)
                VALUES ($1, $2, $3, $4, 'Sleep', 'Home', '["sleep"]'::jsonb,
                        'sleep', $5, '["sleep"]'::jsonb, '[]'::jsonb, 'NEW', $6, 'high')
@@ -335,10 +335,10 @@ async fn reconcile_overlaps(pool: &PgPool, day_id: &str, start: DateTime<Utc>, e
     let _ = sqlx::query(
         "INSERT INTO wiki_events \
            (id, day_id, started_at, ended_at, auto_label, auto_location, \
-            source_ontologies, kind, is_user_added, is_user_edited, \
+            source_record_types, kind, is_user_added, is_user_edited, \
             user_hidden, topics, entities, event_summary, confidence) \
          SELECT 'ev_' || replace(gen_random_uuid()::text, '-', ''), day_id, $3, ended_at, \
-                auto_label, auto_location, source_ontologies, kind, \
+                auto_label, auto_location, source_record_types, kind, \
                 FALSE, is_user_edited, user_hidden, topics, entities, \
                 event_summary, confidence \
          FROM wiki_events \

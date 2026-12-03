@@ -6,7 +6,7 @@
 //! batch — all invisible until someone queried the tables directly. This turns
 //! that into an at-a-glance signal.
 //!
-//! Driven off the ontology registry (`registered_ontologies()`), so a new
+//! Driven off the record type registry (`registered_record_types()`), so a new
 //! stream shows up here automatically — there is no second list to keep in sync.
 //!
 //! # Status — self-calibrating, no hardcoded per-stream cadence
@@ -113,7 +113,7 @@ pub struct StreamDays {
 /// at home.
 pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse> {
     let days = days.clamp(7, 365);
-    let streams: Vec<_> = virtues_registry::ontologies::registered_ontologies()
+    let streams: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .collect();
@@ -196,7 +196,7 @@ pub async fn stream_days(db: &Database, days: i64) -> Result<StreamDaysResponse>
 pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     // Ingest streams only. Chats/pages are user content in the same registry,
     // not sources, so a quiet project must not read as a broken pipe.
-    let streams: Vec<_> = virtues_registry::ontologies::registered_ontologies()
+    let streams: Vec<_> = virtues_registry::record_types::registered_record_types()
         .into_iter()
         .filter(|o| o.table_name.starts_with("data_"))
         .collect();
@@ -303,8 +303,8 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     // Applied after the freshness pass so it overrides it: a known cause always
     // outranks an inference from counts. `live` is left alone — rows arriving
     // now means the pipe works, whatever the last run said.
-    for (ontology, reason) in blocked_streams(db).await? {
-        for s in out.iter_mut().filter(|s| s.name == ontology) {
+    for (record_type, reason) in blocked_streams(db).await? {
+        for s in out.iter_mut().filter(|s| s.name == record_type) {
             if s.status != "live" {
                 s.status = "blocked".to_string();
                 s.blocked_reason = Some(reason.clone());
@@ -330,7 +330,7 @@ pub async fn stream_health(db: &Database) -> Result<Vec<StreamHealth>> {
     Ok(out)
 }
 
-/// Ontologies whose writing skill's most recent run failed, mapped to that
+/// Record types whose writing skill's most recent run failed, mapped to that
 /// run's error text.
 ///
 /// Keyed on the LATEST run per skill rather than a failure count: one error
@@ -360,8 +360,8 @@ async fn blocked_streams(db: &Database) -> Result<Vec<(String, String)>> {
         let skill_id: String = row.get("skill_id");
         let error: Option<String> = row.get("error");
         let reason = error.unwrap_or_else(|| "last run failed".to_string());
-        for ontology in crate::skill_templates::ontologies_written_by_skill_id(&skill_id) {
-            out.push((ontology, reason.clone()));
+        for record_type in crate::skill_templates::record_types_written_by_skill_id(&skill_id) {
+            out.push((record_type, reason.clone()));
         }
     }
     Ok(out)

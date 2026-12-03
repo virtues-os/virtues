@@ -87,6 +87,13 @@ muted; the data sovereign, magnets listed on the thread's page.
 
 ## Magnets (slice 2, not built)
 
+Since 2026-12-02 the word people see is **Smart folder**, and it is one
+switch on a project that is on or off, with no setting that asks first. It
+works from a description of the project that your server writes
+([threads-plan.md](threads-plan.md#what-was-decided)). The saved rules
+below were written before that, and whether any of them survive beside the
+description is not decided.
+
 A thread has **magnets** (owner's word, 2026-11-25). A magnet is a saved rule
 naming a field and a value, and every record that matches is in the thread.
 No model runs, and it can say why: "In this thread because it is from Maya."

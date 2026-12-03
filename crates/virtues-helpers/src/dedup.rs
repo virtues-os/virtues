@@ -1,6 +1,6 @@
 //! Batch insert helpers with `ON CONFLICT DO NOTHING` for idempotent writes.
 //!
-//! Every ontology table has `source_stream_id TEXT UNIQUE`. Actions generate
+//! Every record type table has `source_stream_id TEXT UNIQUE`. Actions generate
 //! deterministic stream IDs per record so replays are safe — duplicate writes
 //! become no-ops at the database layer.
 

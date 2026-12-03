@@ -17,7 +17,7 @@ use serde::Serialize;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::error::{Error, Result};
-use crate::sessionize::messages::{day_tz, ONTOLOGY};
+use crate::sessionize::messages::{day_tz, RECORD_TYPE};
 use crate::sessionize::Kind;
 
 /// The longest title you can give a conversation, in characters.
@@ -203,12 +203,12 @@ async fn find(conn: &mut PgConnection, kind: Kind, id: &str) -> Result<Option<St
          UNION ALL \
          SELECT r.to_id FROM wiki_session_redirects r \
            JOIN {table} s ON s.id = r.to_id \
-         WHERE r.from_ontology = $2 AND r.from_id = $1 \
+         WHERE r.from_record_type = $2 AND r.from_id = $1 \
          LIMIT 1",
         table = kind.table()
     ))
     .bind(id)
-    .bind(kind.ontology())
+    .bind(kind.record_type())
     .fetch_optional(conn)
     .await?)
 }
@@ -232,7 +232,7 @@ async fn hold(tx: &mut PgConnection, kind: Kind, id: &str, wait: crate::sessioni
             .fetch_optional(&mut *tx)
             .await?;
     let conversation_id = conversation_id.ok_or_else(not_found)?;
-    if !crate::sessionize::carry::lock_for_page(&mut *tx, kind.ontology(), &conversation_id, wait).await? {
+    if !crate::sessionize::carry::lock_for_page(&mut *tx, kind.record_type(), &conversation_id, wait).await? {
         return Ok((current, false));
     }
     Ok((find(tx, kind, &current).await?.ok_or_else(not_found)?, true))
@@ -418,9 +418,9 @@ async fn message_conversation(pool: &PgPool, id: String) -> Result<Conversation>
     let mut exchanges = Vec::new();
     for r in sqlx::query(
         "SELECT id, ordinal, heading, started_at, ended_at FROM data_session_exchange \
-         WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+         WHERE session_record_type = $1 AND session_id = $2 ORDER BY ordinal",
     )
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .bind(&id)
     .fetch_all(pool)
     .await?
@@ -523,9 +523,9 @@ async fn thread_conversation(pool: &PgPool, kind: Kind, id: String) -> Result<Co
     } else {
         for r in sqlx::query(
             "SELECT id, ordinal, heading, started_at, ended_at FROM data_session_exchange \
-             WHERE session_ontology = $1 AND session_id = $2 ORDER BY ordinal",
+             WHERE session_record_type = $1 AND session_id = $2 ORDER BY ordinal",
         )
-        .bind(kind.ontology())
+        .bind(kind.record_type())
         .bind(&id)
         .fetch_all(pool)
         .await?
@@ -680,11 +680,11 @@ async fn links(pool: &PgPool, zones: &mut Zones, id: &str) -> Result<Vec<Link>> 
          JOIN data_message_session s \
            ON s.id = CASE WHEN l.from_id = $1 THEN l.to_id ELSE l.from_id END \
          WHERE l.kind = 'continues' \
-           AND ((l.from_ontology = $2 AND l.from_id = $1) OR (l.to_ontology = $2 AND l.to_id = $1)) \
+           AND ((l.from_record_type = $2 AND l.from_id = $1) OR (l.to_record_type = $2 AND l.to_id = $1)) \
          ORDER BY s.started_at",
     )
     .bind(id)
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .fetch_all(pool)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -830,11 +830,11 @@ pub async fn around_messages(pool: &PgPool, message_ids: &[String]) -> Result<Ha
          JOIN data_message_session s \
            ON s.conversation_id = m.conversation_id AND m.occurred_at BETWEEN s.started_at AND s.ended_at \
          LEFT JOIN data_session_exchange e \
-           ON e.session_ontology = $2 AND e.session_id = s.id AND m.occurred_at BETWEEN e.started_at AND e.ended_at \
+           ON e.session_record_type = $2 AND e.session_id = s.id AND m.occurred_at BETWEEN e.started_at AND e.ended_at \
          WHERE m.id = ANY($1)",
     )
     .bind(message_ids)
-    .bind(ONTOLOGY)
+    .bind(RECORD_TYPE)
     .fetch_all(pool)
     .await?;
     let mut zones = Zones::default();

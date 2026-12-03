@@ -104,18 +104,18 @@ pub fn lost_words(old: &str, new: &str, speaker_first: bool) -> bool {
 /// audio session, or every run of browsing. A re-cut waits as long as it
 /// takes; a request from a page uses [`try_lock`] or [`lock_briefly`], so it
 /// never holds one of the server's few connections through a long re-cut.
-pub async fn lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<()> {
+pub async fn lock(conn: &mut PgConnection, record_type: &str, key: &str) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("{ontology}:{key}"))
+        .bind(format!("{record_type}:{key}"))
         .execute(conn)
         .await?;
     Ok(())
 }
 
 /// [`lock`] if no one holds it now. False when a re-cut does.
-pub async fn try_lock(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+pub async fn try_lock(conn: &mut PgConnection, record_type: &str, key: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("{ontology}:{key}"))
+        .bind(format!("{record_type}:{key}"))
         .fetch_one(conn)
         .await?)
 }
@@ -132,10 +132,10 @@ pub enum Wait {
 /// [`try_lock`] or [`lock_briefly`], as `wait` says. False when a re-cut
 /// holds the lock; after [`Wait::Briefly`] the transaction has failed and the
 /// caller drops it.
-pub async fn lock_for_page(conn: &mut PgConnection, ontology: &str, key: &str, wait: Wait) -> Result<bool> {
+pub async fn lock_for_page(conn: &mut PgConnection, record_type: &str, key: &str, wait: Wait) -> Result<bool> {
     match wait {
-        Wait::Not => try_lock(conn, ontology, key).await,
-        Wait::Briefly => lock_briefly(conn, ontology, key).await,
+        Wait::Not => try_lock(conn, record_type, key).await,
+        Wait::Briefly => lock_briefly(conn, record_type, key).await,
     }
 }
 
@@ -144,9 +144,9 @@ const BRIEFLY: &str = "5s";
 
 /// [`lock`], waiting at most a few seconds. False when it timed out, which
 /// leaves the transaction failed: the caller drops it.
-pub async fn lock_briefly(conn: &mut PgConnection, ontology: &str, key: &str) -> Result<bool> {
+pub async fn lock_briefly(conn: &mut PgConnection, record_type: &str, key: &str) -> Result<bool> {
     sqlx::query(&format!("SET LOCAL lock_timeout = '{BRIEFLY}'")).execute(&mut *conn).await?;
-    match lock(conn, ontology, key).await {
+    match lock(conn, record_type, key).await {
         Ok(()) => Ok(true),
         Err(crate::error::Error::Sql(sqlx::Error::Database(e))) if e.code().as_deref() == Some("55P03") => Ok(false),
         Err(e) => Err(e),
@@ -168,8 +168,8 @@ pub fn mint(prefix: &str, parent: &str) -> String {
 
 /// The page a session kind opens on, which is how a project item names it.
 /// None for a kind with no page (audio), which no project item names.
-pub fn page_base(ontology: &str) -> Option<&'static str> {
-    match ontology {
+pub fn page_base(record_type: &str) -> Option<&'static str> {
+    match record_type {
         "message_session" | "email_session" | "ai_chat_session" => Some("/conversation"),
         "browsing_session" => Some("/browsing"),
         _ => None,
@@ -245,7 +245,7 @@ async fn move_project_items(tx: &mut PgConnection, base: &str, old_id: &str, to:
 /// holds the new sessions' ids in cut order.
 pub async fn settle(
     tx: &mut PgConnection,
-    ontology: &str,
+    record_type: &str,
     old_ids: &[String],
     kept_ids: &[String],
     lost_ids: &[String],
@@ -263,30 +263,30 @@ pub async fn settle(
             .filter_map(|(n, m)| m.get(&o).map(|k| (*k, n)))
             .max()
             .map(|(_, n)| new_ids[n].clone());
-        if let Some(base) = page_base(ontology) {
+        if let Some(base) = page_base(record_type) {
             move_project_items(tx, base, old_id, heir.as_deref()).await?;
         }
         match heir {
             Some(to) => {
-                sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_ontology = $1 AND to_id = $2")
-                    .bind(ontology)
+                sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_record_type = $1 AND to_id = $2")
+                    .bind(record_type)
                     .bind(old_id)
                     .bind(&to)
                     .execute(&mut *tx)
                     .await?;
                 sqlx::query(
-                    "INSERT INTO wiki_session_redirects (from_ontology, from_id, to_id) VALUES ($1, $2, $3) \
-                     ON CONFLICT (from_ontology, from_id) DO UPDATE SET to_id = EXCLUDED.to_id",
+                    "INSERT INTO wiki_session_redirects (from_record_type, from_id, to_id) VALUES ($1, $2, $3) \
+                     ON CONFLICT (from_record_type, from_id) DO UPDATE SET to_id = EXCLUDED.to_id",
                 )
-                .bind(ontology)
+                .bind(record_type)
                 .bind(old_id)
                 .bind(&to)
                 .execute(&mut *tx)
                 .await?;
             }
             None => {
-                sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND to_id = $2")
-                    .bind(ontology)
+                sqlx::query("DELETE FROM wiki_session_redirects WHERE from_record_type = $1 AND to_id = $2")
+                    .bind(record_type)
                     .bind(old_id)
                     .execute(&mut *tx)
                     .await?;
@@ -294,26 +294,26 @@ pub async fn settle(
         }
     }
     // A redirect never names a session that exists again under its own id.
-    sqlx::query("DELETE FROM wiki_session_redirects WHERE from_ontology = $1 AND from_id = ANY($2)")
-        .bind(ontology)
+    sqlx::query("DELETE FROM wiki_session_redirects WHERE from_record_type = $1 AND from_id = ANY($2)")
+        .bind(record_type)
         .bind(new_ids)
         .execute(&mut *tx)
         .await?;
 
     sqlx::query(
         "DELETE FROM wiki_session_links \
-         WHERE (from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2))",
+         WHERE (from_record_type = $1 AND from_id = ANY($2)) OR (to_record_type = $1 AND to_id = ANY($2))",
     )
-    .bind(ontology)
+    .bind(record_type)
     .bind(&gone)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
         "UPDATE wiki_session_links SET reason = NULL, updated_at = now() \
          WHERE reason IS NOT NULL \
-           AND ((from_ontology = $1 AND from_id = ANY($2)) OR (to_ontology = $1 AND to_id = ANY($2)))",
+           AND ((from_record_type = $1 AND from_id = ANY($2)) OR (to_record_type = $1 AND to_id = ANY($2)))",
     )
-    .bind(ontology)
+    .bind(record_type)
     .bind(lost_ids)
     .execute(&mut *tx)
     .await?;
@@ -321,7 +321,7 @@ pub async fn settle(
     // they were written from: all of them for a session that is gone or lost
     // members, which the next read writes again from what is left. A removal
     // you made goes only with its session.
-    let table = format!("data_{ontology}");
+    let table = format!("data_{record_type}");
     let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
     sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2) AND role = $3")
         .bind(&table)
@@ -337,8 +337,8 @@ pub async fn settle(
     // A session that is gone leaves search. So does one that lost members:
     // its search text holds their words until the indexer embeds it again
     // from what is left, which it does because its text changed.
-    crate::search::evict::evict_records(&mut *tx, &[ontology], &out_of_search).await?;
-    if let Some(base) = page_base(ontology) {
+    crate::search::evict::evict_records(&mut *tx, &[record_type], &out_of_search).await?;
+    if let Some(base) = page_base(record_type) {
         forget_model_text(tx, base, &out_of_search, lost_ids).await?;
     }
     Ok(gone)
@@ -385,7 +385,7 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
 /// now and open them, so the next background pass, which re-cuts every open
 /// session, cuts them again from the members that are left. `table` is the
 /// kind's session table.
-pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, ontology: &str, ids: &[String]) -> Result<()> {
+pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, record_type: &str, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
@@ -394,7 +394,7 @@ pub async fn cut_again_later(pool: &sqlx::PgPool, table: &str, ontology: &str, i
         .bind(ids)
         .execute(&mut *tx)
         .await?;
-    crate::search::evict::evict_records(&mut *tx, &[ontology], ids).await?;
+    crate::search::evict::evict_records(&mut *tx, &[record_type], ids).await?;
     tx.commit().await?;
     Ok(())
 }

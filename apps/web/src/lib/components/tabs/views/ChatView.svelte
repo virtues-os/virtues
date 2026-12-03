@@ -77,6 +77,7 @@
 	import Rail, { topOfElement } from "$lib/components/Rail.svelte";
 	import RestingMark from "$lib/components/chat/RestingMark.svelte";
 	import HomeHero from "$lib/components/chat/home/HomeHero.svelte";
+	import HomeQuickNav from "$lib/components/chat/home/HomeQuickNav.svelte";
 	import HomeTiles from "$lib/components/chat/home/HomeTiles.svelte";
 	import { takeIntro } from "$lib/components/chat/home/homeIntro";
 	import HomeNotes from "$lib/components/chat/home/HomeNotes.svelte";
@@ -223,6 +224,9 @@
 	// that judges the staged attachments against it (see state/modelChoice).
 	const models = new ModelChoiceController(() => attachments.items);
 	loadModelChoices();
+	// The composer grows upward as text wraps, and home's headline stays
+	// above it by rising the same amount.
+	let composerCardHeight = $state(0);
 
 	/**
 	 * What a new chat adds to the composer's + menu: the model for this chat,
@@ -230,7 +234,8 @@
 	 * started, so a chat with messages adds nothing.
 	 */
 	function composerMenu(): ContextMenuItem[] {
-		if (!isEmpty || inRoom || inInterview) return [];
+		// A saved chat can be empty too; only a chat not yet started has these choices.
+		if (!isEmpty || inRoom || inInterview || !isNewChat(tab.route)) return [];
 		return [
 			...(isGhost ? [] : modelMenuItems(models)),
 			{
@@ -239,9 +244,7 @@
 				icon: "mynaui:incognito",
 				role: "menuitemcheckbox",
 				checked: isGhost,
-				// The tab's route says whether a chat is temporary, so the
-				// choice survives a reload and the tab strip names it.
-				action: () => windowShellStore.updateTab(tab.id, isGhost ? { route: "/", label: "New chat" } : { route: "/?temporary=1", label: "Temporary chat" }),
+				action: toggleGhost,
 			},
 		];
 	}
@@ -783,6 +786,8 @@
 		input = "";
 		attachments.items = [];
 		attachments.dragActive = false;
+		// A model picked for a new chat is for that chat alone.
+		models.backToDefault();
 		// Reset page create tracking (for auto-open)
 		tools.reset();
 
@@ -2025,6 +2030,8 @@
 	function toggleGhost() {
 		if (!isEmpty) return;
 		isGhost = !isGhost;
+		// A temporary chat has no Model row, so it does not keep a pick.
+		if (isGhost) models.backToDefault();
 		// The allow list has to know: a ghost's grants stay in the box's memory
 		// and never become rows.
 		if (conversationId) editAllowListStore.setChatId(conversationId, isGhost);
@@ -2038,7 +2045,7 @@
 		windowShellStore.updateTab(tab.id, {
 			route,
 			icon: isGhost ? "mynaui:incognito" : "atlas:chats",
-			...(PLACEHOLDER_LABELS.has(tab.label) && {
+			...(PLACEHOLDER_LABELS.has(tab.label.toLowerCase()) && {
 				label: isGhost ? "Temporary chat" : untitled("chat"),
 			}),
 		});
@@ -2129,7 +2136,7 @@
 						<GettingStartedDoor />
 					{/if}
 				</div>
-				<div class="page-container" class:is-empty={isEmpty} class:home={showsHome} class:intro class:essay={chatEssay.on && !inRoom && !inInterview} class:carrying={carryFrom !== null} bind:clientWidth={pageWidth}>
+				<div class="page-container" class:is-empty={isEmpty} class:home={showsHome} class:intro class:essay={chatEssay.on && !inRoom && !inInterview} class:carrying={carryFrom !== null} style:--composer-card-height={isEmpty && composerCardHeight ? `${composerCardHeight}px` : null} bind:clientWidth={pageWidth}>
 					<!-- Messages area -->
 					<div
 						bind:this={scrollContainer}
@@ -2707,6 +2714,11 @@
 						<div class="init-hero" out:fade={{ duration: 200 }}>
 							<HomeHero />
 						</div>
+						{#if !mobileLayout.isMobile && !inRoom && !inInterview}
+							<div class="home-nav" out:fade={{ duration: 200 }}>
+								<HomeQuickNav />
+							</div>
+						{/if}
 						{#if SHOW_HOME_WIDGETS}
 							<div class="home-tiles-wrap" out:fade={{ duration: 200 }}>
 								<HomeTiles currentChatId={conversationId}>
@@ -2812,12 +2824,14 @@
 							isStreaming={turnPhase.working}
 							maxWidth="max-w-full"
 							inline={!isEmpty || !mobileLayout.isMobile}
+							centered={isEmpty}
 							glass={showsHome}
 							placeholder={isGhost ? "Ask anything. This chat isn't saved" : undefined}
 							onSubmit={(text) => handleChatSubmit(text)}
 							onStop={() => handleChatStop()}
 							bind:skill={composerSkill}
 							bind:mentionQuery
+							bind:cardHeight={composerCardHeight}
 							plusItems={composerMenu}
 						/>
 						{/if}
@@ -2918,7 +2932,8 @@
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: calc(50% + 52px + var(--home-lift));
+		/* 28px above the composer's card, and rising with it as text wraps. */
+		bottom: calc(50% + 5px + var(--composer-card-height, 45px) + var(--home-lift));
 		z-index: 2;
 		display: flex;
 		flex-direction: column;
@@ -2954,13 +2969,27 @@
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: calc(50% + 72px + var(--home-lift));
+		/* 18px above the composer's card, whose foot is 23px under the
+		   middle (see .chat-input-wrapper.is-empty). */
+		bottom: calc(50% - 5px + var(--composer-card-height, 45px) + var(--home-lift));
 		z-index: 2;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		pointer-events: none;
 		color: var(--color-foreground);
+	}
+
+	/* The row of places, 12px under the composer. */
+	.home-nav {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: calc(50% + 36px - var(--home-lift));
+		z-index: 2;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
 	}
 
 	/* ── Home ──
@@ -2997,6 +3026,10 @@
 
 		.page-container.intro .chat-input-wrapper.is-empty {
 			animation: intro-rise 255ms var(--ease-premium) 510ms backwards;
+		}
+
+		.page-container.intro .home-nav {
+			animation: intro-rise 220ms var(--ease-premium) 595ms backwards;
 		}
 
 		.page-container.intro .home-tiles-wrap :global(.tiles-head) {
@@ -3272,13 +3305,14 @@
 	}
 
 	.chat-input-wrapper.is-empty {
-		/* The bottom edge is fixed half the resting composer's height (111px)
-		   below the middle, so a resting composer is centered. Anything that
+		/* The bottom edge is fixed below the middle by half the one-row
+		   composer's height (45px) plus the wrapper's own padding under it,
+		   so a resting composer is centered. Anything that
 		   grows it, the @ and / menus or a second line, opens upward and the
 		   message box stays put. Centering on its own height moved the box
 		   down by half of whatever opened. The hero and the tiles are placed
 		   from the same middle. */
-		bottom: calc(50% - 56px + var(--home-lift));
+		bottom: calc(50% - 48px + var(--home-lift));
 		transform: translateY(0);
 		/* Nothing to mask when centered — let the background (incl. ghost field)
 		   show through instead of a solid surface block around the composer. */
@@ -3300,6 +3334,10 @@
 	   fading out there too, so the town at the painting's foot sits just
 	   above the composer and the door bar rests on plain page. */
 	@media (max-width: 768px), (pointer: coarse) {
+		/* The composer is docked here, so nothing is under it to stand beside. */
+		.home-nav {
+			display: none;
+		}
 		.home-scene {
 			top: auto;
 			bottom: calc(var(--shell-dock-inset, 0px) + 40px);
@@ -3601,14 +3639,5 @@
 		outline: 1px solid var(--color-border-subtle);
 		outline-offset: 6px;
 		margin: 0.75rem 8px 1.25rem;
-	}
-	.page-container.essay :global(.chat-input) {
-		font-family: var(--font-serif);
-		font-size: 1.125rem;
-	}
-	/* EB Garamond sits about 3px low in its line: 2px more lift than the sans gets in ChatInput. */
-	.page-container.essay :global(.composer-field) {
-		padding-top: 0;
-		padding-bottom: 4px;
 	}
 </style>

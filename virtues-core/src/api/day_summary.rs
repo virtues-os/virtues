@@ -196,8 +196,8 @@ fn base_source_type(source_type: &str) -> &str {
 
 impl DayShape {
     pub fn of(sources: &[DaySource]) -> Self {
-        let activation: Vec<&str> = virtues_registry::ontologies::activation_source_types();
-        let spans: Vec<&str> = virtues_registry::ontologies::span_source_types();
+        let activation: Vec<&str> = virtues_registry::record_types::activation_source_types();
+        let spans: Vec<&str> = virtues_registry::record_types::span_source_types();
         let acted = sources
             .iter()
             .filter(|s| activation.contains(&base_source_type(&s.source_type)))
@@ -351,7 +351,7 @@ const DUE_PREDICATE: &str = "w.narrated_at IS NULL \
 /// backoff — oldest first. Pure bookkeeping:
 /// this says nothing about whether a day has evidence; [`next_catchup_day`]
 /// layers that on. Separated so the SQL can be tested against the real schema
-/// without ontology fixtures.
+/// without record type fixtures.
 ///
 /// A day with no `wiki_days` row at all is a candidate too (the `generate_series`
 /// LEFT JOIN): a night the box slept through never created one, and a queue that
@@ -412,7 +412,7 @@ pub async fn day_is_due(pool: &PgPool, date: NaiveDate) -> Result<bool> {
 /// Evidence is checked in Rust, per candidate, oldest first, stopping at the first
 /// hit — `get_day_sources` is a dozen indexed range queries, cheap enough to run
 /// over a ninety-day window every hour, and the alternative (mirroring the
-/// ontology registry's activation/span sets into SQL) is a second source of
+/// record type registry's activation/span sets into SQL) is a second source of
 /// truth that would drift. A sparse day is never offered and never counted as an
 /// attempt, so if its collectors fill it in later it is simply picked up.
 pub async fn next_catchup_day(pool: &PgPool, before: NaiveDate) -> Result<Option<NaiveDate>> {
@@ -457,14 +457,14 @@ pub async fn segment_day_events(pool: &PgPool, date: NaiveDate) -> Result<u32> {
 
     // 2b. Is this a day that HAPPENED, or a day you wore a watch?
     //
-    // The old gate asked whether ANY ontology had data — and heart rate counts. So
+    // The old gate asked whether ANY record type had data — and heart rate counts. So
     // a day whose only record was your pulse passed, and an LLM was asked to
     // narrate it. On a real box, 449 of 533 days hold nothing but passive data.
     // Every one of them was an Opus call away from a confident account of a day
     // nobody lived. That is not a cost bug; it is the same sin as building a day
     // around a broken query: FABRICATION.
     //
-    // `is_activation_signal` has been declared on every ontology since the
+    // `is_activation_signal` has been declared on every record type since the
     // beginning and read by nobody — its doc comment describes exactly this. A day
     // needs things you DID (a visit, a call, a meeting, a message) — not a sensor
     // noticing that you exist.
@@ -2798,11 +2798,11 @@ async fn store_structured_events(
                 user_label: None,
                 user_location: None,
                 user_notes: None,
-                // `source_ontologies` and `entities` are stamped afterwards by
+                // `source_record_types` and `entities` are stamped afterwards by
                 // `dayline::annotate` from the event's own time window — they
                 // are facts about what the window contains, not about what the
                 // model said.
-                source_ontologies: None,
+                source_record_types: None,
                 is_unknown: Some(event.is_unknown),
                 is_transit: Some(false),
                 is_user_added: Some(false),
@@ -3312,7 +3312,7 @@ mod queue_tests {
             user_label: None,
             user_location: None,
             user_notes: None,
-            source_ontologies: None,
+            source_record_types: None,
             is_unknown: Some(false),
             is_transit: Some(false),
             is_user_added: Some(false),

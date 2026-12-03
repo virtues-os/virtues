@@ -14,7 +14,7 @@ path = "src/lib.rs"
 # ── iOS ingest (one binary + one action, all paired-iPhone streams) ─────────
 # Single dispatcher for healthkit/location/eventkit/contacts/microphone/
 # financekit. The phone tags each push with a `stream` field and the dispatcher
-# fans it to the right ontology table; see ios-ingest/src/main.rs.
+# fans it to the right record type table; see ios-ingest/src/main.rs.
 
 [[bin]]
 name = "wiki_editor"

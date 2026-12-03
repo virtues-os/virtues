@@ -16,7 +16,7 @@ The prompts are `.md` files beside the code, compiled in with
 | [`virtues-core/prompts/wiki/constitution.md`](../../virtues-core/prompts/wiki/constitution.md) | the rules that never vary, shared by every article |
 | [`virtues-core/prompts/wiki/year.md`](../../virtues-core/prompts/wiki/year.md) | the brief for a year |
 | [`virtues-core/prompts/wiki/chapter.md`](../../virtues-core/prompts/wiki/chapter.md) | the brief for a chapter, an era the person drew |
-| [`virtues-core/prompts/wiki/thing.md`](../../virtues-core/prompts/wiki/thing.md) | the brief for a `wiki_things` subject (an object in the glossary, still called a thing in code) |
+| [`virtues-core/prompts/wiki/thing.md`](../../virtues-core/prompts/wiki/thing.md) | the brief for a `wiki_things` subject (an object in the ontology, still called a thing in code) |
 | [`virtues-core/prompts/wiki/entity.md`](../../virtues-core/prompts/wiki/entity.md) | the brief for a person, place or organization |
 
 A system prompt is **constitution + brief**, concatenated, plus the active

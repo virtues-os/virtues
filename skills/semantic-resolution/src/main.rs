@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
                 total.failed += o.failed;
             }
             Err(e) => {
-                tracing::warn!(kind = kind.ontology(), error = %e, "conversations not read");
+                tracing::warn!(kind = kind.record_type(), error = %e, "conversations not read");
                 notes.push(format!("{} not read: {e}", noun(kind)));
             }
         }

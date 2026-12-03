@@ -94,13 +94,13 @@ impl Kind {
     /// Every kind the per-conversation read reads (`summaries`).
     pub const READ: [Kind; 4] = [Kind::Messages, Kind::Email, Kind::AiChat, Kind::Audio];
 
-    /// The ontology name, as the registry, links and redirects name it.
-    pub fn ontology(self) -> &'static str {
+    /// The record type name, as the registry, links and redirects name it.
+    pub fn record_type(self) -> &'static str {
         match self {
             Kind::Messages => "message_session",
             Kind::Email => "email_session",
             Kind::AiChat => "ai_chat_session",
-            Kind::Audio => audio::ONTOLOGY,
+            Kind::Audio => audio::RECORD_TYPE,
         }
     }
 
@@ -132,8 +132,8 @@ impl Kind {
         }
     }
 
-    pub fn from_ontology(ontology: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| k.ontology() == ontology)
+    pub fn from_record_type(record_type: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.record_type() == record_type)
     }
 }
 
@@ -218,8 +218,8 @@ pub async fn run_pass(pool: &PgPool, cursors: &mut Cursors) -> PassReport {
                 report.failed.insert(kind, o.failed);
             }
             Err(e) => {
-                tracing::warn!(kind = kind.ontology(), error = %e, "conversation pass failed");
-                report.notes.push(format!("{} not cut: {e}", kind.ontology()));
+                tracing::warn!(kind = kind.record_type(), error = %e, "conversation pass failed");
+                report.notes.push(format!("{} not cut: {e}", kind.record_type()));
             }
         }
     }

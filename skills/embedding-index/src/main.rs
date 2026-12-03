@@ -1,6 +1,6 @@
 //! Embedding indexer cron action.
 //!
-//! Sweeps every searchable ontology (those with an `EmbeddingConfig` registered),
+//! Sweeps every searchable record type (those with an `EmbeddingConfig` registered),
 //! finds records lacking an entry in `search_embeddings`, embeds the configured
 //! `embed_text_sql` through the box's embedding endpoint (see
 //! `virtues::search::embedder`), and writes results into `search_embeddings` +

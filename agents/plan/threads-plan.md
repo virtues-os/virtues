@@ -31,7 +31,14 @@ All names in this plan and on both canvases are invented.
 
 ## The model from 2026-12-01
 
-The owner decided everything under "What was decided" on 2026-12-01. Slices
+The owner decided everything under "What was decided" on 2026-12-01, apart
+from the items dated 2026-12-02. That day had two rounds. In the first the
+owner required a goal with an end date, merged the two switches into one and
+put a general interest in a folder in Pinned. In the second he reversed all
+three and removed states. The items below give the second round's decisions, and
+[the ontology](../build/ontology.md#object-project-task) lists them as nine
+statements. The screens are designed in
+[project-page-plan.md](project-page-plan.md). Slices
 24 to 29 are built on `wave` and have not
 run on a real server; the rest is not built. On the same day the owner chose
 a new goal field over reusing the description, and said breaking changes are
@@ -41,61 +48,115 @@ fine while there are no users, with every schema change still a migration.
 
 - **Threads are gone, and projects take their place.** A project is what a
   thread was meant to be. The word "thread" leaves the app.
-- **There is one kind of project, and an Active one needs a goal with an end
-  date (2026-12-02).** Asked "Should an active project require a goal with an
-  end date?", the owner answered "yes, require a goal". No project runs
-  forever. A goal is judged once at its date, or each day, week or month
-  until that date, so "run 3 times a week" also has an until. When the date
-  comes the project finishes, and a routine it built can go on without it.
-  A project with no goal yet waits in Backlog. This replaces the 2026-12-01
-  answer ("Yes, one kind") that a goal was optional and a project without
-  one kept things together. There is no separate folder object, which agrees
-  with "There is no goal object" under Decided. Not built: the server still
-  lets a project be Active with no goal, the New project dialog asks for a
-  name and an optional goal, and a period that repeats has no column.
-- **Virtues Tracking is the one switch on each project (2026-12-02).** On,
-  your server gathers the records that fit the goal and shows progress and
-  insights. Off, it does neither. The separate setting for adding records,
-  called Adding on 2026-11-17 and Magnet on 2026-12-02, is merged into it,
-  so automatic adding is the default for an Active project and Manual is no
-  longer the default. When tracking turns on, your server looks back once
-  over the records since the project started. Tracking needs a goal with an
-  end date. The goal is judged once at that date, or each period until it,
-  such as each week. The dialog and the help are in
+- **A project is a folder, and there is one kind (2026-12-02, second round).**
+  The owner: "projects are folders that need goal for tracking". A project
+  needs only a name. It keeps things together whether or not there is
+  anything to finish, so a general interest is a project. This returns to
+  the 2026-12-01 answer ("Yes, one kind") and replaces the first round's "yes,
+  require a goal". There is no separate folder object and no goal object.
+- **A goal is optional, and so is its end date (2026-12-02, second round).** The
+  owner: "end dates for projects is not a strict requirement". A goal is
+  needed for one thing, which is Virtues Tracking. A goal is judged once, or
+  each day, week or month, with or without an end date. Not built: the
+  server refuses tracking without a date, and a period that repeats has no
+  column.
+- **Virtues Tracking and Smart folder are two switches (2026-12-02,
+  second round).** They were merged in the first round and are apart again. Virtues
+  Tracking shows progress and insights toward the goal, and needs a goal.
+  Smart folder is the new word for Magnet (2026-12-02) and Adding
+  (2026-11-17): on, your server adds the records and conversations that fit
+  the project; off, it adds nothing and suggests nothing. The owner: "magnet
+  options are either on or off. There is no suggested for adding records."
+  The first time Smart folder is turned on, your server looks back over
+  earlier records. What the dialog and the help say is in
   [project-shaping-plan.md](project-shaping-plan.md).
-- **A project has no description (2026-12-02).** The owner: "rm it
-  entirely imo, even from the projects page later on". The goal does its
-  work. This replaces "Description and instructions stay one field" from
-  2026-11-28. The column `instructions` is not dropped yet, and every chat
-  in a project is still given it.
+- **Smart folder works from a description your server writes (2026-12-02,
+  second round).** In the first round the owner removed the description
+  ("rm it entirely imo, even from the projects page later on"). With a goal
+  now optional he asked what Smart folder reads, and chose a note your
+  server writes, to be called Description. Your server writes a few lines
+  from the name, the main link, the goal and what the person added by hand,
+  updates them each night, and shows them on the page, where the person can
+  edit them. A chat in the project is given the description and the goal.
+  Not built: `instructions` is still text the person typed.
+- **Smart folder needs direction before it adds anything (2026-12-02,
+  second round).** The owner, about a project that has only a name, such
+  as "Model trains": "There needs to be some direction correct?" Without
+  it, such a project would fill with every record that mentions its name.
+  A goal is enough direction, so with a goal Smart
+  folder starts by itself. Turned on for a project with only a name, your
+  server first shows the description it drafted and a sample of what fits,
+  and adds nothing until the person accepts the description or fixes it.
+  It asks this once, and again only when the description would match a
+  very large share of the person's records.
+- **Both switches are off for a new project and turn on by themselves when
+  it is given a goal (2026-12-02, second round).** The owner: "smart folder
+  and tracking off, but auto on if has goal". The person can turn either
+  off, or turn Smart folder on with no goal.
+- **Turning tracking on turns Smart folder on (2026-12-02, second round).**
+  Tracking cannot run while Smart folder is off. Smart folder can be on
+  with tracking off. So a project has neither, Smart folder alone, or both.
+- **Projects have a priority, which is their order (2026-12-02, second round).**
+  The person drags projects into order, and a project higher in the list
+  matters more than the ones below it. `sort_order` already stores the
+  order. Asked what it changes, the owner answered: "just a loose value of
+  order/significance for later I suppose, whenever there is a dialectic
+  this coudl help". So nothing reads it yet, and it is there for when two
+  projects pull against each other.
+- **In the sidebar a project opens in place and lists its chats and pages
+  (2026-12-02, second round).** Its tasks, records and files are on its page.
+  The sidebar shows the first seven projects in the person's order, and a
+  row named All projects opens the Projects page with the rest. There is no
+  limit on how many projects a person has. This confirms a choice that
+  [sidebar-new-chat-plan.md](sidebar-new-chat-plan.md) lists as the
+  designer's, and it removes that page's "Only active projects are listed".
 - **Two words name every connection: main link and link.** The main link is
   the one place a task, a project or a record belongs. A link is any other
   place it shows. Where older sections of this page say a task's "home" or
   "also about", read main link and link.
 - **The one word is goal.** A project's goal covers what it aims for and
   when that is judged. "Aim" (2026-11-25) and "end" are not separate words
-  on screen or in the glossary.
-- **Tracking starts on (2026-12-02).** A project created with a goal and an
-  end date has tracking on, and the person can turn it off. A project with
-  no goal waits in Backlog and has tracking off. Your server never advises
-  against tracking.
+  on screen or in the ontology.
+- **Your server never advises against tracking (2026-12-02).**
 - **A project cannot hold a project.** Decided again on 2026-12-01; "No
   nesting" (2026-11-26) stands.
 - **A pet is a person's row.** A pet goes in People, which already has a
   picture, a birthday, a bond and a date of death. There is no pets class.
-- **A project has four states: Backlog, Active, Finished and Archived.**
-  Backlog is a project with no goal yet: later, not now. The owner on
-  2026-12-02: "a little like a triage, later, not now aesthetic, not supposed
-  to be used actively as a 'folder'". Its first task is to define the goal.
-  Finished is one that reached its end. Archived is one stopped or put away,
-  so there is no Cancelled.
+- **A project has no state and no status (2026-12-02, second round).** The owner:
+  "there is no backlog or status". Backlog, Active, Finished and Archived
+  are gone, and so is the status line. This replaces the four states of
+  2026-12-01. The person archives a project they are done with: it leaves
+  the sidebar, Smart folder stops adding to it, nothing shows a state, and
+  it can be brought back from the Projects page. Not built: `state` and
+  `current_status` are still columns, and the page still offers four
+  states. `archived_at` already stores the archiving.
 - **Tracking only gates what your server says about that project.** Your
   server still raises things that belong to no tracked project, for example
   the tasks and notes semantic resolution makes from something said aloud.
-  When it raises something, it prefers what relates to an active project: a
+  When it raises something, it prefers what relates to a project: a
   new task or note that relates to one ranks higher, and your server proposes
-  that project as its main link for the person to confirm. It files without
-  asking only in a project whose Virtues Tracking is on.
+  that project as its main link for the person to confirm. It adds a record
+  without asking only in a project whose Smart folder is on, and it never
+  suggests adding one.
+- **Records and sessions belong in projects, and signal does not
+  (2026-12-02, second round).** The aim is that a record or a session has a
+  project as its main link whenever one fits. A raw reading reaches a
+  project only through its session.
+- **Tasks are in the Inbox, and there is no Tasks page (2026-12-02,
+  second round).** Pills at the top of the Inbox filter it by kind of item. A
+  filter on the left shows every task, including the ones set for later, so
+  they can be reached when the Inbox is empty. This replaces "A task lives
+  in Tasks" in [inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md).
+- **Your server checks a task off when it can see the task was done
+  (2026-12-02, second round).** The owner: "tasks clear on their own through
+  agents somehow". It does so only when a record plainly shows the task was
+  done. The row then says Checked off by Virtues, links to the record and
+  offers Undo.
+- **A task Virtues suggested keeps its mark (2026-12-02, second round).** It
+  arrives as a suggestion, and after the person accepts it, and after it is
+  done, the row still says it was suggested by Virtues, so the person can
+  see which good tasks came from their server. `app_tasks.origin` already
+  records who made a task.
 - **Links to subjects are optional.** A project can link to no subject, to
   one, or to several.
 - **Every project has one main link, and the app never asks for it.** With no
@@ -106,16 +167,16 @@ fine while there are no users, with every schema change still a migration.
   the project on those subjects' pages.
 - **The word is subject.** A person, a place, an organization or an object is
   a subject. "Entity" stays only in the code that resolves records to
-  subjects; the [glossary](../build/glossary.md#subjects-and-attachments)
+  subjects; the [ontology](../build/ontology.md#subjects-and-attachments)
   says where.
 - **The fourth class of subject is Objects.** An object is a particular
   physical thing in the person's life, such as a car or a bicycle. The word
   replaces "thing" on screen and in new code.
 - **The wiki has no topics.** The wiki keeps particular people, places,
-  organizations and objects. Since 2026-12-02 a general interest, for
-  example "Model trains", is not a project either. It lives in a folder in
-  Pinned (owner, 2026-12-02): a shelf of shortcuts, one level deep, with no
-  goal, state or tracking. Not built.
+  organizations and objects. A general interest, for example "Model
+  trains", is a project with no goal (2026-12-02, second round). The folder in
+  Pinned that the owner chose for it in the first round is no longer needed and is
+  not built.
 - **The app hints when a new project is really a subject.** When the name of
   a new project matches a subject the person already has, the app offers to
   link the project to that subject. It matches against names the wiki already
@@ -130,8 +191,10 @@ fine while there are no users, with every schema change still a migration.
 - `is_suggesting` as its own "Suggestions and insights" switch, in
   [The schema](#the-schema). Tracking is the one switch for both.
 
-These still stand: one kind with no kind field, "No nesting", manual or
-automatic adding, task homes, and the page and sidebar designs.
+These still stand: one kind with no kind field, "No nesting" and task homes.
+Adding is Smart folder, on or off. The page and sidebar designs in the
+older sections below are from before 2026-12-02 and show states, a status
+line and a Tasks door, all of which are gone.
 
 ### What the code has on 2026-12-01
 
@@ -241,6 +304,40 @@ Proposed order.
 6. **How your server judges that a thing relates to a project.** A match on
    the project's name, a subject both link to, or a model's reading are the
    candidates.
+
+Opened by the second round of decisions on 2026-12-02:
+
+7. **What Smart folder reads. Settled 2026-12-02:** a description your
+   server writes, shown first when a project has only a name.
+8. **How a done project leaves the list. Settled 2026-12-02:** Archive,
+   with no state shown.
+9. **What priority changes. Settled 2026-12-02:** nothing yet. It is a
+   loose signal kept for later.
+10. **How your server checks a task off. Settled 2026-12-02:** only on a
+    plain record, marked Checked off by Virtues, with the record and Undo.
+    Which records count as plain for which tasks is not designed.
+11. **Whether each switch starts on. Settled 2026-12-02:** both off, and
+    both on by themselves once the project has a goal.
+12. **Tracking with Smart folder off. Settled 2026-12-02:** not possible.
+    Turning tracking on turns Smart folder on.
+13. **The sidebar's limit. Settled 2026-12-02:** the first seven, then All
+    projects.
+
+Still open after those answers:
+
+14. **How a project is created. Settled 2026-12-02:** a full dialog that
+    builds the project. The owner ruled out a short dialog ("not a short
+    dialog for sure") and chose the full one over making "Untitled project"
+    at once. The dialog is where Smart folder gets its direction: it shows
+    the description your server drafted and a sample of what fits, and
+    pressing Create accepts them. Its layout is not settled and is on the
+    design canvas named in
+    [project-shaping-plan.md](project-shaping-plan.md).
+15. **Whose words win in a description.** Your server rewrites it each
+    night and the person can edit it. What happens to the person's edit at
+    the next rewrite is not decided.
+16. **What the `archive` kind of suggestion becomes,** now that archiving
+    is an action with no state.
 
 ### What each persona gets from this model
 

@@ -1,12 +1,12 @@
 /**
- * Ontology display helpers.
+ * Record type display helpers.
  *
  * Maps backend `source_type` strings (calendar, sleep, message:slack, …)
- * to user-facing ontology names, in sentence case. A type with no name here
+ * to user-facing record type names, in sentence case. A type with no name here
  * shows its own word, capitalized ("audio" reads "Audio").
  */
 
-const ONTOLOGY_NAMES: Record<string, string> = {
+const RECORD_TYPE_NAMES: Record<string, string> = {
 	calendar: "Calendar events",
 	email: "Email",
 	email_sent: "Email",
@@ -27,9 +27,9 @@ const ONTOLOGY_NAMES: Record<string, string> = {
 	photo: "Photo favorites",
 };
 
-/** Map a source_type back to its ontology display name. */
-export function getOntologyName(sourceType: string): string {
+/** Map a source_type back to its display name. */
+export function getRecordTypeName(sourceType: string): string {
 	// "message:slack", "message:#design-team" etc. → Messages
 	if (sourceType.startsWith("message:")) return "Messages";
-	return ONTOLOGY_NAMES[sourceType] ?? sourceType.charAt(0).toUpperCase() + sourceType.slice(1).replace(/_/g, " ");
+	return RECORD_TYPE_NAMES[sourceType] ?? sourceType.charAt(0).toUpperCase() + sourceType.slice(1).replace(/_/g, " ");
 }
