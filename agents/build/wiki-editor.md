@@ -42,8 +42,9 @@ Rules:
   `api::wiki_editor::project_story` puts its prompt together
   (`system_prompt`), reads the project's records (`gather`), prints a
   run's material (`run_task`), checks the reply (`check_story`) and keeps
-  a first story as the project's article (`first_write`). Nothing calls
-  the first write or revises a story yet; the plan is
+  a first story as the project's article (`first_write`). `revise` adds
+  what new records show through `revise_article`, and `pass` runs both in
+  the small hours for each project whose records have moved; the plan is
   [project-story-plan.md](../plan/project-story-plan.md). Its six invented
   runs are in `virtues-core/tests/fixtures/project_story_eval.json`, and
   the model run is `cargo test -p virtues --lib project_story -- --ignored

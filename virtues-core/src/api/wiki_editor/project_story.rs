@@ -15,24 +15,34 @@
 //! ([`first_write`]). A mark is a position in one run's list, so a kept
 //! story has each mark turned into a link to its record ([`with_sources`]).
 //!
+//! A story is revised by [`revise`]: the editor is shown the story as it
+//! stands and only the records that came in since it last looked, and what
+//! it returns goes through the editor's own door (`revise_article`), which
+//! keeps the person's sentences. [`pass`] takes up each project whose
+//! records or goal have moved since the editor last looked, at most once a
+//! day, and [`spawn`] runs it in the small hours. What the editor last saw
+//! is on the project (`story_fingerprint`, `story_checked_at`), so a
+//! project it found nothing to say about is not paid for again.
+//!
 //! The page reads a story with [`read`] and asks for one with
-//! [`write_now`] (`GET` and `POST /api/projects/:id/story`). Nothing calls
-//! [`first_write`] on a schedule yet, and nothing revises a story.
+//! [`write_now`] (`GET` and `POST /api/projects/:id/story`).
 //!
 //! Three of the brief's rules are checked in code as well, because a model
 //! weighs a prompt rule against its other rules and cannot weigh a refusal:
 //! a sentence with no mark, a mark that was not handed over, and a sentence
 //! that rests on recordings alone (a recording does not say who spoke).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
 use super::{sentences, with_brief};
 use crate::error::{Error, Result};
+use crate::server::yjs::YjsState;
+use crate::skill_runner::RunnerDeps;
 
 /// The brief for a project's story. Compiled in, so the file that is
 /// reviewed is the text that runs.
@@ -294,6 +304,8 @@ const WORDS_MAX: usize = 900;
 pub struct Gathered {
     pub record: StoryRecord,
     pub url: String,
+    /// When it was filed in the project.
+    pub added_at: DateTime<Utc>,
 }
 
 /// What a record's table is called in a run, and the query that reads its
@@ -407,24 +419,26 @@ pub async fn gather(pool: &PgPool, project_id: &str) -> Result<Option<(StoryProj
     // absent-ok: with no time zone set, days are read in UTC.
     let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
     let links = sqlx::query(
-        "SELECT url, source_table, source_id FROM wiki_project_records WHERE project_id = $1",
+        "SELECT url, source_table, source_id, added_at FROM wiki_project_records WHERE project_id = $1",
     )
     .bind(project_id)
     .fetch_all(pool)
     .await?;
-    let mut by_table: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut by_table: HashMap<String, Vec<(String, String, DateTime<Utc>)>> = HashMap::new();
     for link in &links {
-        by_table
-            .entry(link.try_get("source_table")?)
-            .or_default()
-            .push((link.try_get("source_id")?, link.try_get("url")?));
+        by_table.entry(link.try_get("source_table")?).or_default().push((
+            link.try_get("source_id")?,
+            link.try_get("url")?,
+            link.try_get("added_at")?,
+        ));
     }
 
     let mut records = Vec::with_capacity(links.len());
     for (table, linked) in by_table {
         let Some((kind, query)) = reader(&table) else { continue };
-        let ids: Vec<String> = linked.iter().map(|(id, _)| id.clone()).collect();
-        let urls: HashMap<&str, &str> = linked.iter().map(|(id, url)| (id.as_str(), url.as_str())).collect();
+        let ids: Vec<String> = linked.iter().map(|(id, _, _)| id.clone()).collect();
+        let urls: HashMap<&str, (&str, DateTime<Utc>)> =
+            linked.iter().map(|(id, url, added_at)| (id.as_str(), (url.as_str(), *added_at))).collect();
         for r in sqlx::query(query).bind(&ids).bind(&zone).fetch_all(pool).await? {
             let id: String = r.try_get("id")?;
             let title: Option<String> = r.try_get("title")?;
@@ -436,7 +450,7 @@ pub async fn gather(pool: &PgPool, project_id: &str) -> Result<Option<(StoryProj
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(". ");
-            let (Some(url), false) = (urls.get(id.as_str()), said.is_empty()) else { continue };
+            let (Some((url, added_at)), false) = (urls.get(id.as_str()), said.is_empty()) else { continue };
             records.push(Gathered {
                 record: StoryRecord {
                     date: r.try_get("day")?,
@@ -445,6 +459,7 @@ pub async fn gather(pool: &PgPool, project_id: &str) -> Result<Option<(StoryProj
                     words: clip(&said, WORDS_MAX),
                 },
                 url: (*url).to_string(),
+                added_at: *added_at,
             });
         }
     }
@@ -464,6 +479,82 @@ pub fn with_sources(story: &str, urls: &[String]) -> String {
     out.replace(&format!(")[{SOURCE_LABEL}]("), &format!(") [{SOURCE_LABEL}]("))
 }
 
+/// A kept story with each link to a record turned back into that record's
+/// mark, which is how the editor is shown it. The inverse of
+/// [`with_sources`] over the same list.
+pub fn with_marks(story: &str, urls: &[String]) -> String {
+    let mut out = story.to_string();
+    for (i, url) in urls.iter().enumerate() {
+        out = out.replace(&format!("[{SOURCE_LABEL}]({url})"), &format!("[{}]", mark(i)));
+    }
+    out
+}
+
+/// The pages of the records a kept story links, each once, in the order
+/// they first appear.
+pub fn sources_in(story: &str) -> Vec<String> {
+    let open = format!("[{SOURCE_LABEL}](");
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = story;
+    while let Some(at) = rest.find(&open) {
+        let after = &rest[at + open.len()..];
+        let Some(close) = after.find(')') else { break };
+        let url = &after[..close];
+        if !url.is_empty() && !out.iter().any(|u| u == url) {
+            out.push(url.to_string());
+        }
+        rest = &after[close + 1..];
+    }
+    out
+}
+
+/// One run of the editor: ask, and send a reply that fails [`check_story`]
+/// back once with what was wrong. A reply that fails twice is an error, and
+/// nothing is kept.
+async fn ask_checked(pool: &PgPool, task: &str, records: &[StoryRecord]) -> Result<StoryReply> {
+    let system = system_prompt(&super::standing_rules(pool).await?);
+    let ask = |prompt: String| {
+        let system = system.clone();
+        async move {
+            crate::virtues_api::completion::system_completion(
+                pool,
+                ModelSlot::Standard,
+                FEATURE,
+                &system,
+                &prompt,
+                crate::virtues_api::request::Thinking::Default,
+                0.2,
+            )
+            .await
+        }
+    };
+    let task = format!("# This run\n\n{task}");
+    let mut reply = read_reply(&ask(task.clone()).await?);
+    if let StoryReply::Story { text, .. } = &reply {
+        let faults = check_story(text, records);
+        if !faults.is_empty() {
+            let told = faults.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n");
+            reply = read_reply(
+                &ask(format!(
+                    "{task}\n\nYour last answer could not be kept:\n{told}\n\nIt was:\n\n{text}\n\n\
+                     Write it again with those put right."
+                ))
+                .await?,
+            );
+        }
+    }
+    if let StoryReply::Story { text, .. } = &reply {
+        let faults = check_story(text, records);
+        if !faults.is_empty() {
+            return Err(Error::InvalidInput(format!(
+                "The story could not be kept: {}",
+                faults.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ")
+            )));
+        }
+    }
+    Ok(reply)
+}
+
 /// What a first write came to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FirstWrite {
@@ -481,11 +572,9 @@ pub enum FirstWrite {
 /// article.
 ///
 /// One call to the Standard slot under the brief, with every record filed in
-/// the project. A reply that fails [`check_story`] is sent back once with
-/// what was wrong; a second failure is an error and nothing is kept. When the
-/// editor finds nothing to write, nothing is kept either, and nothing records
-/// that it looked: whatever calls this on a schedule has to, or it will pay
-/// for the same answer every run.
+/// the project ([`ask_checked`]). When the editor finds nothing to write,
+/// nothing is kept. The caller records that the editor looked
+/// ([`mark_checked`]).
 pub async fn first_write(pool: &PgPool, project_id: &str, today: NaiveDate) -> Result<FirstWrite> {
     if crate::api::wiki_articles::get_article(pool, "project", project_id).await?.is_some() {
         return Ok(FirstWrite::Exists);
@@ -499,53 +588,240 @@ pub async fn first_write(pool: &PgPool, project_id: &str, today: NaiveDate) -> R
     let records: Vec<StoryRecord> = gathered.iter().map(|g| g.record.clone()).collect();
     let urls: Vec<String> = gathered.into_iter().map(|g| g.url).collect();
 
-    let system = system_prompt(&super::standing_rules(pool).await?);
-    let task = format!("# This run\n\n{}", run_task(&project, &records, None, today));
-    let ask = |prompt: String| {
-        let system = system.clone();
-        async move {
-            crate::virtues_api::completion::system_completion(
-                pool,
-                ModelSlot::Standard,
-                FEATURE,
-                &system,
-                &prompt,
-                crate::virtues_api::request::Thinking::Default,
-                0.2,
-            )
-            .await
-        }
-    };
-
-    let mut reply = read_reply(&ask(task.clone()).await?);
-    if let StoryReply::Story { text, .. } = &reply {
-        let faults = check_story(text, &records);
-        if !faults.is_empty() {
-            let told = faults.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n");
-            reply = read_reply(
-                &ask(format!(
-                    "{task}\n\nYour last answer could not be kept:\n{told}\n\nIt was:\n\n{text}\n\n\
-                     Write it again with those put right."
-                ))
-                .await?,
-            );
-        }
-    }
-    let StoryReply::Story { text, .. } = reply else {
+    let StoryReply::Story { text, .. } = ask_checked(pool, &run_task(&project, &records, None, today), &records).await? else {
         return Ok(FirstWrite::Nothing);
     };
-    let faults = check_story(&text, &records);
-    if !faults.is_empty() {
-        return Err(Error::InvalidInput(format!(
-            "The story could not be kept: {}",
-            faults.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ")
-        )));
-    }
-
     let kept = with_sources(&text, &urls);
     let article = crate::api::wiki_articles::create_article(pool, "project", project_id, &project.name, &kept).await?;
     super::record_edition(pool, &article.id, &kept).await?;
     Ok(FirstWrite::Wrote { page_id: article.page_id, text: kept })
+}
+
+// ── Revising ─────────────────────────────────────────────────────────────────
+
+/// What a revision came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Revised {
+    /// The project has no story to revise.
+    NoStory,
+    /// Nothing came in since the editor last looked, or what came in shows
+    /// no step. The story stands as it was, which is the usual result.
+    Unchanged,
+    /// The story changed. The line is the editor's own account of what it
+    /// changed.
+    Rewrote { summary: String },
+    /// The editor's door would not take the revision, usually because it
+    /// lost a sentence the person wrote. The story stands as it was.
+    Refused(String),
+}
+
+/// Revise a project's story from the records that came in since the editor
+/// last looked.
+///
+/// The editor is shown the story with its links as marks and only the new
+/// records, so earlier sections are not reopened. A record is new when it
+/// was filed after the last look and no sentence rests on it yet. With none,
+/// no model is called. What comes back goes through `revise_article`: the
+/// person's own sentences are kept word for word, the page keeps its
+/// history, and only what changed is written.
+pub async fn revise(pool: &PgPool, yjs: &YjsState, project_id: &str, today: NaiveDate) -> Result<Revised> {
+    let Some(story) = read(pool, project_id).await? else {
+        return Ok(Revised::NoStory);
+    };
+    let (project, gathered) = gather(pool, project_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("Project not found: {project_id}")))?;
+    let checked: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT story_checked_at FROM app_projects WHERE id = $1").bind(project_id).fetch_one(pool).await?;
+    // absent-ok: before the first look, what the story has seen is dated by the story.
+    let since = checked.unwrap_or(story.updated_at);
+    let cited: HashSet<String> = sources_in(&story.text).into_iter().collect();
+    let (new, old): (Vec<Gathered>, Vec<Gathered>) =
+        gathered.into_iter().partition(|g| g.added_at > since && !cited.contains(&g.url));
+    if new.is_empty() {
+        return Ok(Revised::Unchanged);
+    }
+
+    // The run's list: what the story already had, then what came in. A
+    // record the story rests on that has since left the project keeps a
+    // place, so its mark still names something; it is never shown.
+    let mut records: Vec<StoryRecord> = old.iter().map(|g| g.record.clone()).collect();
+    let mut urls: Vec<String> = old.into_iter().map(|g| g.url).collect();
+    for url in sources_in(&story.text) {
+        if !urls.contains(&url) {
+            records.push(StoryRecord { date: today, kind: "record no longer in the project".into(), who: String::new(), words: String::new() });
+            urls.push(url);
+        }
+    }
+    let first_new = records.len();
+    for g in new {
+        records.push(g.record);
+        urls.push(g.url);
+    }
+
+    let standing = with_marks(&story.text, &urls);
+    let task = run_task(&project, &records, Some((&standing, first_new)), today);
+    let StoryReply::Story { text, summary } = ask_checked(pool, &task, &records).await? else {
+        return Ok(Revised::Unchanged);
+    };
+    let kept = with_sources(&text, &urls);
+    if kept.trim() == story.text.trim() {
+        return Ok(Revised::Unchanged);
+    }
+    let summary = summary.unwrap_or_else(|| "Added what the new records show.".to_string());
+    match super::revise_article(pool, yjs, "project", project_id, &kept, &summary).await {
+        Ok(_) => Ok(Revised::Rewrote { summary }),
+        Err(Error::InvalidInput(reason)) => Ok(Revised::Refused(reason)),
+        Err(e) => Err(e),
+    }
+}
+
+// ── The pass ─────────────────────────────────────────────────────────────────
+
+/// A project is looked at once in this long at most.
+const LOOK_AGAIN_HOURS: i32 = 20;
+
+/// The most projects one run of the pass hands to a model. Each is one or
+/// two calls to the Standard slot, and this is the pass's whole budget.
+pub const PASS_MAX: usize = 10;
+
+/// The hours of the night, in the person's time zone, in which [`spawn`]
+/// runs the pass.
+const NIGHT_HOURS: std::ops::Range<i32> = 2..5;
+
+/// What a project's story rests on, as one hash: how many records it has,
+/// when the newest was filed, and its goal. It moves when a record comes in
+/// or leaves, or the goal changes.
+pub async fn fingerprint(pool: &PgPool, project_id: &str) -> Result<String> {
+    use sha2::Digest;
+    let (records, newest): (i64, Option<DateTime<Utc>>) =
+        sqlx::query_as("SELECT count(*), max(added_at) FROM wiki_project_records WHERE project_id = $1")
+            .bind(project_id)
+            .fetch_one(pool)
+            .await?;
+    let goal: Option<String> =
+        sqlx::query_scalar("SELECT goal FROM app_projects WHERE id = $1").bind(project_id).fetch_one(pool).await?;
+    // absent-ok: a project with no records has no newest link.
+    let newest = newest.map(|t| t.timestamp_micros()).unwrap_or(0);
+    // absent-ok: a project need not have a goal.
+    let goal = goal.as_deref().map(str::trim).unwrap_or("");
+    let mut h = sha2::Sha256::new();
+    h.update(format!("records:{records}:{newest};goal:{goal};").as_bytes());
+    Ok(format!("{:x}", h.finalize()))
+}
+
+/// Record that the editor looked at the project, whatever came of it. A
+/// look that wrote nothing, was refused or failed is recorded too, so the
+/// same records are not paid for again the next night.
+pub async fn mark_checked(pool: &PgPool, project_id: &str, fingerprint: &str) -> Result<()> {
+    sqlx::query("UPDATE app_projects SET story_fingerprint = $2, story_checked_at = now() WHERE id = $1")
+        .bind(project_id)
+        .bind(fingerprint)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Today in the person's time zone.
+async fn today(pool: &PgPool) -> Result<NaiveDate> {
+    // absent-ok: with no time zone set, today is read in UTC.
+    let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
+    Ok(sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(&zone).fetch_one(pool).await?)
+}
+
+/// What one run of the pass did.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PassOutcome {
+    /// Projects handed to the editor.
+    pub looked: usize,
+    /// Stories written for the first time.
+    pub wrote: usize,
+    /// Stories that changed.
+    pub revised: usize,
+}
+
+/// Take up each project whose records or goal have moved since the editor
+/// last looked.
+///
+/// A project is due when it is not archived, has a record, has not been
+/// looked at in the last [`LOOK_AGAIN_HOURS`] hours, and its
+/// [`fingerprint`] differs from the one stored. A project with a story is
+/// left alone while the person has switched its upkeep off or edited it in
+/// the last six hours, as every article is (`due_articles`). At most `max`
+/// projects are handed to a model.
+pub async fn pass(pool: &PgPool, yjs: &YjsState, max: usize) -> Result<PassOutcome> {
+    let candidates: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, p.story_fingerprint FROM app_projects p \
+          WHERE p.archived_at IS NULL AND p.deleted_at IS NULL \
+            AND (p.story_checked_at IS NULL OR p.story_checked_at < now() - make_interval(hours => $1)) \
+            AND EXISTS (SELECT 1 FROM wiki_project_records r WHERE r.project_id = p.id) \
+            AND NOT EXISTS (SELECT 1 FROM wiki_articles a \
+                             WHERE a.subject_type = 'project' AND a.subject_id = p.id \
+                               AND (a.maintenance = 'never' OR a.last_human_edit_at > now() - interval '6 hours')) \
+          ORDER BY p.story_checked_at NULLS FIRST, p.updated_at DESC",
+    )
+    .bind(LOOK_AGAIN_HOURS)
+    .fetch_all(pool)
+    .await?;
+
+    let day = today(pool).await?;
+    let mut out = PassOutcome::default();
+    for (id, seen) in candidates {
+        if out.looked >= max {
+            break;
+        }
+        let now = fingerprint(pool, &id).await?;
+        if seen.as_deref() == Some(now.as_str()) {
+            continue;
+        }
+        out.looked += 1;
+        let came = if read(pool, &id).await?.is_some() {
+            revise(pool, yjs, &id, day).await.map(|r| matches!(r, Revised::Rewrote { .. }).then_some("revised"))
+        } else {
+            first_write(pool, &id, day).await.map(|w| matches!(w, FirstWrite::Wrote { .. }).then_some("wrote"))
+        };
+        match came {
+            Ok(Some("wrote")) => out.wrote += 1,
+            Ok(Some(_)) => out.revised += 1,
+            Ok(None) => {}
+            Err(e) => tracing::warn!(project = %id, error = %e, "project story: the editor's run failed; the project waits for new records"),
+        }
+        mark_checked(pool, &id, &now).await?;
+    }
+    Ok(out)
+}
+
+/// Run [`pass`] in the small hours of the person's night, checking twice an
+/// hour whether it is night. A project is taken up once a day at most, so
+/// the later checks of one night find little or nothing to do.
+pub fn spawn(deps: RunnerDeps) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let pool = &deps.db;
+            let hour = async {
+                // absent-ok: with no time zone set, the night is UTC's.
+                let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
+                let hour: i32 = sqlx::query_scalar("SELECT extract(hour FROM now() AT TIME ZONE $1)::int").bind(&zone).fetch_one(pool).await?;
+                Ok::<i32, Error>(hour)
+            }
+            .await;
+            match hour {
+                Ok(hour) if NIGHT_HOURS.contains(&hour) => match pass(pool, &deps.yjs, PASS_MAX).await {
+                    Ok(o) if o.looked > 0 => {
+                        tracing::info!(looked = o.looked, wrote = o.wrote, revised = o.revised, "project story: the night's pass")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "project story: the pass failed and runs again in half an hour"),
+                },
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "project story: could not read the hour"),
+            }
+        }
+    });
 }
 
 // ── What the page reads and asks for ─────────────────────────────────────────
@@ -574,24 +850,33 @@ pub async fn read(pool: &PgPool, project_id: &str) -> Result<Option<Story>> {
 /// What asking for a story came to, in the words the page shows.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Asked {
-    /// `wrote`, `exists`, `nothing` (no step to write about yet) or
-    /// `no_records` (nothing is filed in the project).
+    /// For a project with no story: `wrote`, `nothing` (no step to write
+    /// about yet) or `no_records` (nothing is filed in the project). For one
+    /// with a story: `revised`, `unchanged` or `refused`.
     pub outcome: &'static str,
     pub story: Option<Story>,
 }
 
-/// Write the project's story now, because the person asked. A project that
-/// has one keeps it, since nothing revises a story yet.
-pub async fn write_now(pool: &PgPool, project_id: &str) -> Result<Asked> {
-    // absent-ok: with no time zone set, today is read in UTC.
-    let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
-    let today: NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(&zone).fetch_one(pool).await?;
-    let outcome = match first_write(pool, project_id, today).await? {
-        FirstWrite::Wrote { .. } => "wrote",
-        FirstWrite::Exists => "exists",
-        FirstWrite::Nothing => "nothing",
-        FirstWrite::NoRecords => "no_records",
+/// Write or revise the project's story now, because the person asked, and
+/// record that the editor looked.
+pub async fn write_now(pool: &PgPool, yjs: &YjsState, project_id: &str) -> Result<Asked> {
+    let day = today(pool).await?;
+    let seen = fingerprint(pool, project_id).await?;
+    let outcome = if read(pool, project_id).await?.is_some() {
+        match revise(pool, yjs, project_id, day).await? {
+            Revised::Rewrote { .. } => "revised",
+            Revised::Refused(_) => "refused",
+            Revised::Unchanged | Revised::NoStory => "unchanged",
+        }
+    } else {
+        match first_write(pool, project_id, day).await? {
+            FirstWrite::Wrote { .. } => "wrote",
+            FirstWrite::Exists => "unchanged",
+            FirstWrite::Nothing => "nothing",
+            FirstWrite::NoRecords => "no_records",
+        }
     };
+    mark_checked(pool, project_id, &seen).await?;
     Ok(Asked { outcome, story: read(pool, project_id).await? })
 }
 
@@ -829,6 +1114,17 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_story_turns_back_into_marks_for_the_editor() {
+        let urls = vec!["/record/calendar_event/ev_1".to_string(), "/conversation/msess_2".to_string()];
+        let marked = "A room was booked [r1]. You told Maya [r2] [r1].\n\n## Booking\n\nIt was confirmed [r2].";
+        let kept = with_sources(marked, &urls);
+        assert_eq!(with_marks(&kept, &urls), marked);
+        assert_eq!(sources_in(&kept), urls);
+        // A link to a record that is not in the run's list is left as it is.
+        assert_eq!(with_marks("It moved [source](/record/calendar_event/ev_9).", &urls), "It moved [source](/record/calendar_event/ev_9).");
+    }
+
+    #[test]
     fn a_kept_story_links_each_sentence_to_its_records() {
         let urls = vec![
             "/record/calendar_event/ev_1".to_string(),
@@ -919,7 +1215,70 @@ mod tests {
         .unwrap();
         assert_eq!(first_write(&pool, &empty.id, NaiveDate::from_ymd_opt(2027, 2, 19).unwrap()).await.unwrap(), FirstWrite::NoRecords);
         assert_eq!(read(&pool, &empty.id).await.unwrap(), None);
-        assert_eq!(write_now(&pool, &empty.id).await.unwrap(), Asked { outcome: "no_records", story: None });
+        let yjs = YjsState::new(pool.clone());
+        assert_eq!(write_now(&pool, &yjs, &empty.id).await.unwrap(), Asked { outcome: "no_records", story: None });
+        // Asking recorded the look, and a project with no records is never due.
+        let seen: Option<String> = sqlx::query_scalar("SELECT story_fingerprint FROM app_projects WHERE id = $1").bind(&empty.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(seen, Some(fingerprint(&pool, &empty.id).await.unwrap()));
+        assert_eq!(fingerprint(&pool, &p.id).await.unwrap(), fingerprint(&pool, &p.id).await.unwrap());
+        assert_ne!(fingerprint(&pool, &p.id).await.unwrap(), fingerprint(&pool, &empty.id).await.unwrap());
+    }
+
+    /// What the pass decides without asking a model: a project whose
+    /// records have not moved is not taken up, a story with nothing new is
+    /// left as it is, and a story the person has switched off is skipped.
+    #[sqlx::test]
+    async fn the_pass_takes_up_only_what_has_moved(pool: PgPool) {
+        use crate::api::{project_records, projects};
+
+        let yjs = YjsState::new(pool.clone());
+        let p = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest { name: "Lakeside talk".into(), icon: None, accent_color: None, main_subject_url: None, goal: None },
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('ev_dry', 'Dry run with Maya', '2027-02-12T17:30:00Z', '2027-02-12T18:30:00Z', 'ev_dry', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = fingerprint(&pool, &p.id).await.unwrap();
+        project_records::file_by_model(&pool, &p.id, "/record/calendar_event/ev_dry", "A rehearsal of the talk.").await.unwrap();
+        let with_record = fingerprint(&pool, &p.id).await.unwrap();
+        assert_ne!(before, with_record, "a record coming in moves the fingerprint");
+
+        // The editor has seen exactly this: nothing is due.
+        mark_checked(&pool, &p.id, &with_record).await.unwrap();
+        sqlx::query("UPDATE app_projects SET story_checked_at = now() - interval '2 days' WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default());
+
+        // A story with nothing filed since the last look stands, and no model is asked.
+        let story = "A dry run with Maya was on your calendar for February 12 [source](/record/calendar_event/ev_dry).";
+        let article = crate::api::wiki_articles::create_article(&pool, "project", &p.id, "Lakeside talk", story).await.unwrap();
+        super::super::record_edition(&pool, &article.id, story).await.unwrap();
+        sqlx::query("UPDATE app_projects SET story_checked_at = now() WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        let day = NaiveDate::from_ymd_opt(2027, 2, 19).unwrap();
+        assert_eq!(revise(&pool, &yjs, &p.id, day).await.unwrap(), Revised::Unchanged);
+        assert_eq!(write_now(&pool, &yjs, &p.id).await.unwrap().outcome, "unchanged");
+
+        // The goal changed, so the fingerprint moved; but the person switched the story's upkeep off.
+        sqlx::query("UPDATE app_projects SET goal = 'Give the talk', story_checked_at = now() - interval '2 days' WHERE id = $1")
+            .bind(&p.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_ne!(fingerprint(&pool, &p.id).await.unwrap(), with_record, "a new goal moves the fingerprint");
+        sqlx::query("UPDATE wiki_articles SET maintenance = 'never' WHERE id = $1").bind(&article.id).execute(&pool).await.unwrap();
+        assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default(), "a story switched off is not taken up");
+
+        // Switched back on, it is taken up; nothing is new, so the story stands and the look is recorded.
+        sqlx::query("UPDATE wiki_articles SET maintenance = 'auto' WHERE id = $1").bind(&article.id).execute(&pool).await.unwrap();
+        assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome { looked: 1, wrote: 0, revised: 0 });
+        assert_eq!(read(&pool, &p.id).await.unwrap().unwrap().text, story);
+        assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default(), "looked at once, it waits");
     }
 
     /// A first write from end to end, with a real call to the Standard slot:
@@ -988,6 +1347,33 @@ mod tests {
         assert_eq!(first_write(&pool, &p.id, today).await.unwrap(), FirstWrite::Exists, "a first write never replaces a story");
         let story = read(&pool, &p.id).await.unwrap().expect("the page can read it");
         assert_eq!((&story.text, &story.page_id), (text, page_id));
+
+        // A night later a record that shows a step comes in, with a newsletter.
+        let yjs = YjsState::new(pool.clone());
+        mark_checked(&pool, &p.id, &fingerprint(&pool, &p.id).await.unwrap()).await.unwrap();
+        sqlx::query("UPDATE app_projects SET story_checked_at = now() - interval '1 day' WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE wiki_refs SET created_at = now() - interval '2 days' WHERE entity_id = $1").bind(&p.id).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO data_content_document (id, title, content, occurred_at, source_stream_id, source_table, source_provider) VALUES \
+             ('doc_notes', 'Notes from Maya after the dry run', 'Maya: That ran four minutes long. Cut the pricing section? You: Yes, cutting it.', '2027-02-13T02:00:00Z', 'doc_notes', 'stream_docs', 'virtues'), \
+             ('doc_news', 'Lakeside newsletter', 'Early-bird tickets for Lakeside end Friday.', '2027-02-18T15:00:00Z', 'doc_news', 'stream_docs', 'virtues')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for url in ["/record/content_document/doc_notes", "/record/content_document/doc_news"] {
+            project_records::file_by_model(&pool, &p.id, url, "About the talk.").await.unwrap();
+        }
+        let out = pass(&pool, &yjs, PASS_MAX).await.unwrap();
+        let after = read(&pool, &p.id).await.unwrap().unwrap().text;
+        println!("\n--- after the pass ({out:?}) ---\n{after}\n");
+        assert_eq!(out, PassOutcome { looked: 1, wrote: 0, revised: 1 });
+        assert!(after.contains("[source](/record/content_document/doc_notes)"), "the new step is in the story");
+        assert!(!after.contains("doc_news"), "a newsletter gives the story nothing");
+        assert!(!after.contains("[r"), "every mark became a link");
+        let first_section = text.split("\n\n").nth(2).expect("the first section's paragraph");
+        assert!(after.contains(first_section), "an earlier section stands as written");
+        assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default(), "looked at once, it waits");
     }
 
     #[tokio::test]

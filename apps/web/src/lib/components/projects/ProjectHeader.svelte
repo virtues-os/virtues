@@ -16,8 +16,8 @@
 	 *   project holds it directly.
 	 *
 	 * The controls are Ask (a chat about the project, beside it), Add, and
-	 * More, which holds the cover, icon and color, Write its story (for a
-	 * project with records and no story yet),
+	 * More, which holds the cover, icon and color, Write its story or Update
+	 * its story (for a project with records),
 	 * whether chats answer only from this project, Archive and Delete. In a
 	 * project's own tab they sit in the page bar, or on a phone in its top
 	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
@@ -65,6 +65,7 @@
 		onPick,
 		abstract = [],
 		abstractAt,
+		hasStory = false,
 		onWriteStory,
 		writingStory = false,
 	}: {
@@ -89,9 +90,11 @@
 		abstract?: StorySentence[][];
 		/** When the story was last written. */
 		abstractAt?: string;
-		/** Asks your server to write the story now. Given only when the project has records and no story. */
+		/** The project has a story, so asking for one updates it. */
+		hasStory?: boolean;
+		/** Asks your server to write or update the story now. Given only when the project has records. */
 		onWriteStory?: () => void;
-		/** Your server is writing the story. */
+		/** Your server is writing or updating the story. */
 		writingStory?: boolean;
 	} = $props();
 
@@ -336,7 +339,7 @@
 						/>
 					{/if}
 					{#if onWriteStory && !ended}
-						<MenuItem icon="mynaui:pen" label="Write its story" disabled={writingStory} onclick={() => choose(close, onWriteStory)} />
+						<MenuItem icon="mynaui:pen" label={hasStory ? 'Update its story' : 'Write its story'} disabled={writingStory} onclick={() => choose(close, onWriteStory)} />
 					{/if}
 					<div class="gap rule"></div>
 					{#if !ended}
@@ -523,8 +526,13 @@
 		{/each}
 		{#if abstractAt}<div class="as-of">As of {day(abstractAt)}</div>{/if}
 	</div>
-{:else if writingStory}
-	<p class="writing"><Icon icon="mynaui:spinner" width="14" class="spin" />Your server is writing this project's story.</p>
+{/if}
+{#if writingStory}
+	<p class="writing">
+		<Icon icon="mynaui:spinner" width="14" class="spin" />{hasStory
+			? "Your server is reading what came in since it wrote this project's story."
+			: "Your server is writing this project's story."}
+	</p>
 {/if}
 
 {#if ended}
