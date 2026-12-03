@@ -115,6 +115,10 @@ async fn main() -> Result<()> {
     if unknown_zone > 0 {
         summary.push_str(&format!("; {unknown_zone} skipped for a time zone the skill cannot read"));
     }
+    // Instances stored before the horizon existed.
+    if let Err(e) = virtues::api::calendar::trim_series(&pool).await {
+        tracing::warn!(error = %e, "could not trim repeating events");
+    }
     output_with_records(&summary, &input.config, changed as i64 + tombstoned as i64)
 }
 

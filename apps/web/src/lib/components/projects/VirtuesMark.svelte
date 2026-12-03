@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The small star that marks what your server did on a project's page: a
-	 * row Smart folder added, a task it suggested, a task it checked off. It
+	 * record it filed there, a task it suggested, a task it checked off. It
 	 * is the one mark for all three, in the primary color. `label` names it
 	 * for screen readers; without one it is decoration beside words that
 	 * say the same.

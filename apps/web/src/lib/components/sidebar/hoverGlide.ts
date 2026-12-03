@@ -1,6 +1,6 @@
 /**
- * One hover fill for the open sidebar's rows, which glides from row to row
- * as the pointer moves down the list (UnifiedSidebar's `.panel-body`).
+ * One hover fill for the sidebar's rows, which glides from row to row as
+ * the pointer moves down the list (UnifiedSidebar's `.panel-body`).
  *
  * The sidebar keeps the arrow cursor (design.md, "Interaction"), so the fill
  * is what says which row the pointer is on. A fill that travels between rows
@@ -8,14 +8,20 @@
  * outside the list, the fill comes up where it lands, without sliding in
  * from the last row it left.
  *
- * It skips the row you are on (it has its own tint), empty-state lines, rows
- * a drag left under a stale hover, and the rail, where rows take no fill.
- * While a drag is under way it stays off, since the drop tint and the
- * insertion line say where things go.
+ * In the closed rail a row is its glyph alone, and the fill there is a
+ * circle behind it (`.in-rail`, lib/styles/sidebar.css): a rounded square
+ * behind a lone icon looked boxy.
+ *
+ * It skips the row you are on (it has its own tint), empty-state lines and
+ * rows a drag left under a stale hover. While a drag is under way it stays
+ * off, since the drop tint and the insertion line say where things go.
  */
 
 /** The rows that take the fill. */
 const ROWS = '.panel-row:not(.panel-empty), .group-head';
+
+/** Shorter than this, a row is folded away and takes no fill. */
+const MIN_ROW_PX = 8;
 
 /** How long a fold or reorder keeps moving rows after a click, in ms. */
 const SETTLE_MS = 450;
@@ -35,9 +41,10 @@ export function hoverGlide(node: HTMLElement) {
 
 	function rowAt(target: EventTarget | null): HTMLElement | null {
 		if (dragging || !(target instanceof Element)) return null;
-		if (node.closest('.railed')) return null;
 		const row = target.closest<HTMLElement>(ROWS);
 		if (!row || !node.contains(row)) return null;
+		// A group's head has no height in the rail.
+		if (row.offsetHeight < MIN_ROW_PX) return null;
 		if (row.classList.contains('active') || row.classList.contains('stale-hover')) return null;
 		return row;
 	}
@@ -46,6 +53,7 @@ export function hoverGlide(node: HTMLElement) {
 		const box = node.getBoundingClientRect();
 		const r = row.getBoundingClientRect();
 		glide.classList.toggle('instant', !slide);
+		glide.classList.toggle('in-rail', !!node.closest('.railed'));
 		glide.style.width = `${r.width}px`;
 		glide.style.height = `${r.height}px`;
 		glide.style.transform = `translate(${r.left - box.left}px, ${r.top - box.top}px)`;

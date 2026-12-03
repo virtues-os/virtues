@@ -12,6 +12,11 @@
  * tools/backgrounds/build.py through GET /api/backgrounds.
  */
 
+import type { SceneId } from './scenes';
+
+/** The scenes Dots and ASCII draw (lib/backgrounds/scenes.ts). */
+export type { SceneId };
+
 export type Appearance = 'light' | 'dark';
 
 export interface Variant {
@@ -86,30 +91,29 @@ export interface DrawnPicture<P = unknown> {
 }
 
 /** The renderers that draw a style themselves, by manifest `renderer`. */
-export type DrawnRenderer = 'dots' | 'ascii';
+export type DrawnRenderer = 'dots' | 'ascii' | 'wash';
 
 export interface DotsParams {
-	/** How the field moves: drifting on a slow current, swelling in and out, or falling. */
-	motion: 'drift' | 'swell' | 'rain';
+	scene: SceneId;
 	/** Space between dots on the grid, in CSS pixels. */
 	gap: number;
-	/** Dot radius, in CSS pixels. */
-	radius: number;
-	/** How far a dot wanders from its place, in CSS pixels. */
-	reach: number;
-	/** Seconds for one slow cycle of the motion. */
-	period: number;
+	/** How fast the scene moves; 1 is its natural pace. */
+	speed: number;
 }
 
-/** The scenes the ASCII renderer draws (lib/backgrounds/ascii.ts). */
-export type AsciiScene = 'sharks' | 'whale' | 'moon';
-
 export interface AsciiParams {
-	scene: AsciiScene;
+	scene: SceneId;
 	/** Font size of a character, in CSS pixels. */
 	cell: number;
 	/** How fast the scene moves; 1 is its natural pace. */
 	speed: number;
+}
+
+/** The tints the wash renderer draws, each a `--wash-<tint>` color in themes.css. */
+export type WashTint = 'dawn' | 'sage' | 'slate' | 'dusk';
+
+export interface WashParams {
+	tint: WashTint;
 }
 
 export type Picture = ImagePicture | DrawnPicture;
@@ -150,6 +154,7 @@ export interface DrawnStyle<R extends DrawnRenderer = DrawnRenderer, P = unknown
 
 export type DotsStyle = DrawnStyle<'dots', DotsParams>;
 export type AsciiStyle = DrawnStyle<'ascii', AsciiParams>;
+export type WashStyle = DrawnStyle<'wash', WashParams>;
 
 export type StyleManifest = ImageStyle | DrawnStyle;
 
@@ -220,6 +225,20 @@ export function pool(styles: StyleManifest[], setting: Setting): Address[] {
 		}
 	}
 	return out;
+}
+
+/**
+ * The widest part of a setting that still names pictures: the collection
+ * when its picture is gone, the style when its collection is gone, or null
+ * when the style has none. A style's pictures can be redrawn and renamed
+ * between versions, and a setting saved before then should keep its style.
+ */
+export function widen(styles: StyleManifest[], setting: Setting): string | null {
+	if (setting.kind !== 'path') return null;
+	const { style, collection, picture } = setting;
+	if (pool(styles, setting).length > 0) return [style, collection, picture].filter(Boolean).join('/');
+	if (picture && pool(styles, { kind: 'path', style, collection }).length > 0) return `${style}/${collection}`;
+	return pool(styles, { kind: 'path', style }).length > 0 ? style : null;
 }
 
 export function find(styles: StyleManifest[], a: Address): Picture | undefined {

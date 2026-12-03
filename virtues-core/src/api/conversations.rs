@@ -138,10 +138,10 @@ pub struct InProject {
 /// `/browsing/<id>`), or any of its exchanges.
 pub(crate) async fn in_projects(pool: &PgPool, route: &str) -> Result<Vec<InProject>> {
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (t.id) t.id, t.name, i.reason FROM app_project_items i \
+        "SELECT t.id, t.name, i.reason FROM wiki_project_records i \
          JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL \
-         WHERE i.url = $1 OR i.url LIKE $1 || '?%' \
-         ORDER BY t.id, i.added_by = 'model'",
+         WHERE i.url = $1 \
+         ORDER BY t.id",
     )
     .bind(route)
     .fetch_all(pool)
@@ -263,6 +263,19 @@ fn weekday(day: NaiveDate) -> &'static str {
         chrono::Weekday::Sat => "Saturday",
         chrono::Weekday::Sun => "Sunday",
     }
+}
+
+/// The page of the day `at` falls on in `tz`, where a recorded conversation
+/// opens: it has no page of its own.
+fn day_route(at: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
+    let day = at.with_timezone(&tz).date_naive();
+    crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+}
+
+/// The day's page a recorded conversation that started at `at` opens on.
+pub(crate) async fn recording_route(pool: &PgPool, at: DateTime<Utc>) -> Result<String> {
+    let tz = Zones::default().of(pool, at).await?;
+    Ok(day_route(at, tz))
 }
 
 /// Day zones by local date, so a list asks once per day.
@@ -779,6 +792,7 @@ pub async fn labels(pool: &PgPool, ids: &[String]) -> Result<Vec<(String, String
            SELECT id, title, started_at FROM data_message_session \
            UNION ALL SELECT id, COALESCE(title, subject), started_at FROM data_email_session \
            UNION ALL SELECT id, title, started_at FROM data_ai_chat_session \
+           UNION ALL SELECT id, title, started_at FROM data_audio_session \
          ) s ON s.id = COALESCE(r.to_id, asked.id)",
     )
     .bind(ids)
@@ -954,8 +968,7 @@ pub async fn for_subject(
         let kind: String = r.try_get("kind")?;
         let tz = zones.of(pool, at).await?;
         let route = if kind == "audio" {
-            let day = at.with_timezone(&tz).date_naive();
-            crate::api::subjects::route_for("day", &format!("day_{day}")).unwrap_or_else(|| format!("/day/day_{day}"))
+            day_route(at, tz)
         } else {
             format!("/conversation/{id}")
         };
@@ -1226,13 +1239,10 @@ mod db_tests {
         cut(&pool).await;
         let [night, morning] = <[String; 2]>::try_from(ids(&pool).await).unwrap();
 
-        // You filed the morning in a project, and one of its exchanges too.
+        // You added the morning to a project.
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Late nights')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', $1, 0, 'library', 'user')")
-            .bind(format!("/conversation/{morning}"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        let add = crate::api::projects::AddProjectItemRequest { url: format!("/conversation/{morning}") };
+        crate::api::projects::add_project_item(&pool, "t_1", add).await.unwrap();
 
         // Sleep recorded from 6:30 moves that night's split from 4am to 6:30,
         // so the two are one conversation. The night has more messages and
@@ -1251,8 +1261,8 @@ mod db_tests {
         assert_eq!(resolve(&pool, &morning).await.unwrap(), (Kind::Messages, night.clone()), "the merged id redirects");
         let merged = get_conversation(&pool, &morning).await.unwrap();
         assert_eq!(merged.id, night);
-        let url: String = sqlx::query_scalar("SELECT url FROM app_project_items").fetch_one(&pool).await.unwrap();
-        assert_eq!(url, format!("/conversation/{night}"), "the project item moved with the merge");
+        let url: String = sqlx::query_scalar("SELECT url FROM wiki_project_records").fetch_one(&pool).await.unwrap();
+        assert_eq!(url, format!("/conversation/{night}"), "the project's link moved with the merge");
         assert_eq!(merged.projects, vec![InProject { id: "t_1".into(), name: "Late nights".into(), reason: None }]);
     }
 }

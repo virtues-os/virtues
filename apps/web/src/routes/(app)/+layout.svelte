@@ -16,6 +16,7 @@
 	import DialogHost from "$lib/components/DialogHost.svelte";
 	import { newTaskDialog } from "$lib/stores/newTask.svelte";
 	import { newProjectDialog } from "$lib/stores/newProject.svelte";
+	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
 	import LinkEditorPopover from "$lib/components/pages/LinkEditorPopover.svelte";
@@ -155,7 +156,7 @@
 	// Track initialization state
 	let initialized = $state(false);
 
-	// Whether the New task or New project dialog has opened yet: each loads
+	// Whether the New task, New project or Feedback dialog has opened yet: each loads
 	// on its first open (see the markup below).
 	let taskDialogUsed = $state(false);
 	let projectDialogUsed = $state(false);
@@ -164,6 +165,10 @@
 	});
 	$effect(() => {
 		if (newProjectDialog.isOpen) projectDialogUsed = true;
+	});
+	let feedbackDialogUsed = $state(false);
+	$effect(() => {
+		if (feedbackDialog.isOpen) feedbackDialogUsed = true;
 	});
 
 	// THE APP OPENING (2026-09-23). Armed by Setup's close just before
@@ -546,6 +551,11 @@
 		<NewProjectDialog />
 	{/await}
 {/if}
+{#if feedbackDialogUsed}
+	{#await import("$lib/components/feedback/FeedbackDialog.svelte") then { default: FeedbackDialog }}
+		<FeedbackDialog />
+	{/await}
+{/if}
 
 <!-- Ask/search palette. Mounted here rather than inside UnifiedSidebar, which
      is where it used to live: the sidebar doesn't render on the phone shell,
@@ -808,7 +818,7 @@
 	}
 
 	.window-scene {
-		--strip-height: 34%;
+		--strip-height: 44%;
 		--strip-mask: var(--window-scene-mask);
 		position: absolute;
 		inset: 0;

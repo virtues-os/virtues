@@ -186,6 +186,7 @@ async fn main() -> Result<()> {
         // Live dictation: mints the gateway token a browser streams on.
         .merge(routes::dictation::router())
         .merge(routes::unsplash::router())
+        .merge(routes::feedback::router())
         // Plaid bank-data proxy (/v1/services/plaid/*): keeps the master Plaid
         // secret server-side; the box sends only per-user access_tokens.
         .merge(routes::plaid::router())

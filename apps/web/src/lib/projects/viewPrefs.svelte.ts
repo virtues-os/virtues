@@ -9,7 +9,7 @@ export type ShowAs = 'lines' | 'icons';
 export type Arrange = 'order' | 'recent';
 
 /** Which kinds a project's page lists. This one is not kept: it is a look at one page, reset when you leave. */
-export type ShowKind = 'all' | 'tasks' | 'pages' | 'files' | 'links' | 'chats' | 'records';
+export type ShowKind = 'all' | 'tasks' | 'pages' | 'files' | 'links' | 'chats' | 'records' | 'story';
 
 const KEY = 'thread-view-prefs';
 

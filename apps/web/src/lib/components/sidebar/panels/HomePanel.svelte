@@ -2053,10 +2053,10 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* The open sidebar fills the row under the pointer, heads and items
-	   alike, with one fill that glides between rows (hoverGlide, on
-	   UnifiedSidebar's .panel-body). The rail takes no fill: a box behind a
-	   lone icon looked boxy there. */
+	/* The sidebar fills the row under the pointer, heads and items alike,
+	   with one fill that glides between rows (hoverGlide, on
+	   UnifiedSidebar's .panel-body). In the rail the fill is a circle
+	   behind the glyph. */
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
 		opacity: 1;

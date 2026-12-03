@@ -31,6 +31,7 @@ type EventRow = (
     Option<String>,            // response_status — the OWNER's RSVP, not anyone else's
     Value,                     // attendee_identifiers (jsonb array of emails)
     Option<String>,            // organizer_identifier
+    Option<String>,            // series_id — the series this is an instance of
 );
 
 /// Pull the owner's own RSVP out of the attendee list. Google flags exactly one
@@ -77,6 +78,10 @@ fn attendee_identifiers(event: &Value) -> Value {
 /// `access_role` is that calendar's role from the calendarList — the flag that
 /// says whether these are the owner's own plans or a calendar they subscribe to.
 ///
+/// An instance of a repeating event that starts after the series horizon
+/// (`virtues_helpers::calendar`) is not stored. The daily window fetch in
+/// `main.rs` brings it in once it is near enough.
+///
 /// Returns the `source_stream_id` of every row upserted. The caller needs the
 /// keys, not just a count: on a full resync, the events Google did *not* send
 /// are the ones deleted while we weren't listening, and absence is only
@@ -87,6 +92,7 @@ pub async fn write_events(
     access_role: Option<&str>,
     events: &[Value],
 ) -> Result<Vec<String>> {
+    let now = Utc::now();
     let mut pending: Vec<EventRow> = Vec::new();
     let mut written: Vec<String> = Vec::new();
     let mut tombstones: Vec<(String, DateTime<Utc>)> = Vec::new();
@@ -133,6 +139,17 @@ pub async fn write_events(
             }
             None => continue,
         };
+
+        // Google names the series on each instance. The id is only unique
+        // within its calendar.
+        let series_id = event
+            .get("recurringEventId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{calendar_id}:{s}"));
+        if virtues_helpers::calendar::is_beyond_horizon(series_id.as_deref(), start_time, now) {
+            continue;
+        }
 
         let external_url = event.get("htmlLink").and_then(|v| v.as_str()).map(String::from);
 
@@ -188,6 +205,7 @@ pub async fn write_events(
                 .and_then(|o| o.get("email").or_else(|| o.get("displayName")))
                 .and_then(|v| v.as_str())
                 .map(String::from),
+            series_id,
         ));
 
         if pending.len() >= BATCH_SIZE {
@@ -284,6 +302,7 @@ async fn flush(db: &PgPool, records: &[EventRow]) -> Result<Vec<String>> {
             "response_status",
             "attendee_identifiers",
             "organizer_identifier",
+            "series_id",
         ],
         "source_stream_id",
         &[
@@ -308,6 +327,7 @@ async fn flush(db: &PgPool, records: &[EventRow]) -> Result<Vec<String>> {
             "response_status",
             "attendee_identifiers",
             "organizer_identifier",
+            "series_id",
         ],
         records.len(),
     );
@@ -334,7 +354,8 @@ async fn flush(db: &PgPool, records: &[EventRow]) -> Result<Vec<String>> {
             .bind(&r.14)
             .bind(&r.15)
             .bind(&r.16)
-            .bind(&r.17);
+            .bind(&r.17)
+            .bind(&r.18);
     }
     // The upsert builder appends RETURNING, so drain the rows. This is
     // ON CONFLICT DO UPDATE, so every record sent is written — the returned
@@ -392,5 +413,39 @@ mod tests {
         assert_eq!(*started_at, "2026-09-29T15:00:00Z".parse::<DateTime<Utc>>().unwrap());
         assert_eq!(*deleted_at, Some("2026-10-01T09:00:00Z".parse().unwrap()));
         assert_eq!(status, "cancelled");
+    }
+
+    /// An instance of a series is stored when it is near and left out when it
+    /// is far ahead. An event that happens once is stored however far ahead.
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn far_instances_of_a_series_are_not_stored(pool: PgPool) {
+        let at = |days: i64| (Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+        let event = |id: &str, title: &str, days: i64, series: Option<&str>| {
+            json!({"id": id, "status": "confirmed", "summary": title, "recurringEventId": series,
+                "start": {"dateTime": at(days)}, "end": {"dateTime": at(days)}})
+        };
+        let events = [
+            event("standup_near", "Standup", 7, Some("standup")),
+            event("standup_far", "Standup", 400, Some("standup")),
+            event("standup_past", "Standup", -30, Some("standup")),
+            event("wedding", "Nick's wedding", 400, None),
+        ];
+        let written = write_events(&pool, "cal@example.com", Some("owner"), &events).await.unwrap();
+        assert_eq!(written.len(), 3);
+
+        let stored: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT external_id, series_id FROM data_calendar_event ORDER BY external_id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let series = Some("cal@example.com:standup".to_string());
+        assert_eq!(
+            stored,
+            vec![
+                ("standup_near".to_string(), series.clone()),
+                ("standup_past".to_string(), series),
+                ("wedding".to_string(), None),
+            ]
+        );
     }
 }

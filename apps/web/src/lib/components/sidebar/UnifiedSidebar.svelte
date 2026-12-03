@@ -257,7 +257,14 @@
 	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
 	let sidebarMoving = false;
 	const SIDEBAR_SETTLE_MS = 320;
-	const railBottom = $derived(railContentEnd > 0 ? railContentEnd + RAIL_END_PX : 0);
+	/** The Feedback icon stands this far under the rail's last row (SidebarFooter). */
+	const RAIL_FEEDBACK_GAP_PX = 8;
+	/** The rail's rows and the Feedback icon's height, measured with them. */
+	let railFeedbackTop = $state(0);
+	let railFeedbackHeight = 0;
+	const railBottom = $derived(
+		railContentEnd > 0 ? railContentEnd + RAIL_FEEDBACK_GAP_PX + railFeedbackHeight + RAIL_END_PX : 0,
+	);
 	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
 	function measureRail() {
 		const column = columnEl;
@@ -272,6 +279,8 @@
 		const head = end.querySelector(".group-head");
 		const label = head ? head.getBoundingClientRect().height : 0;
 		railContentEnd = Math.round(end.getBoundingClientRect().bottom - label);
+		railFeedbackHeight = Math.round(column?.querySelector(".feedback-row")?.getBoundingClientRect().height ?? 0);
+		railFeedbackTop = railContentEnd - Math.round(column?.getBoundingClientRect().top ?? 0) + RAIL_FEEDBACK_GAP_PX;
 	}
 	// While the sidebar opens or closes, the group heads fold on every frame
 	// and the observers below fire with them. The target is taken as the move
@@ -558,7 +567,7 @@
 			{/if}
 		</nav>
 
-		<SidebarFooter collapsed={isCollapsed} />
+		<SidebarFooter collapsed={isCollapsed} railTop={railContentEnd > 0 ? railFeedbackTop : 0} />
 	</div>
 
 	{#if !isCollapsed}

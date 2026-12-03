@@ -1,7 +1,7 @@
 ---
 title: Backgrounds
 description: Choose the picture behind home in Virtues - a style that changes each day, one collection, one picture, one of your sites, or none - and what your server downloads when you pick a style.
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 The picture behind home is a setting. It follows you to every device, and
@@ -10,17 +10,23 @@ each picture has a version for Light and one for Dark.
 1. Open **Settings › Appearance › Background**.
 2. Pick **Plain** for no picture, or a style. Until you pick one, home shows
    Watercolors, a different painting each day.
-3. Under the style, pick **Changes daily** or one collection. Under a
-   collection, pick **Changes daily** or one picture.
+3. Under the style, pick **Each day** or one collection. When a collection
+   has more than one picture, pick **Each day** or one picture under it.
+
+Under **Plain**, **No tint** leaves the window bare. **Dawn**, **Sage**,
+**Slate** and **Dusk** put a soft tint along the bottom of the window.
 
 A choice that stops above one picture shows a different picture each day.
 It changes at midnight and does not repeat until every picture in it has
 shown.
 
 **Dots** and **ASCII** are drawn by the app itself, so they need no
-download. Dots drift, swell or fall slowly. ASCII draws a scene in
-characters: sharks or a whale swimming past, or a turning moon. Both use
-the color of your text and stay still when Reduce motion is on.
+download. Both draw the same five scenes along the bottom of the window:
+Mountains, Sea, Fields, Dunes and City. ASCII draws a scene in characters,
+and Dots draws it as dots of different sizes. The scenes move slowly: the
+mountains drift past, the waves roll, the grass leans in the wind and the
+city's windows light up. Both use the color of your text and stay still
+when Reduce motion is on.
 
 One picture from each **Watercolors** collection comes with Virtues too, in
 Light and Dark, so you can pick Watercolors during setup, before your server
@@ -85,4 +91,4 @@ server the first time you pick it, and the card shows its size before you do.
 A downloaded style stays on your server until you delete its folder, and
 keeps showing while a newer version downloads. A server with no Virtues
 subscription cannot download styles; it keeps the ones it has and offers
-Plain, Dots, ASCII and the Watercolors that come with Virtues.
+Plain and its tints, Dots, ASCII and the Watercolors that come with Virtues.

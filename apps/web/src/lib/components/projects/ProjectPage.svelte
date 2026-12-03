@@ -3,9 +3,13 @@
 	 * A project's page, wherever it is shown: in its own tab (`ProjectView`) and
 	 * beside the Inbox's list (`ProjectPreview`, `embedded`). A short cover
 	 * across the top when the project has one, the header (tile, name, and
-	 * the property table: Goal, Description, Links), then what it holds
+	 * the property table: Goal and Links), then what it holds
 	 * (`ProjectList`): kind pills with search, its tasks, and every page,
 	 * file, link, chat and record.
+	 *
+	 * A project's story, when it has one, gives the header its abstract and
+	 * the list its Story pill (`$lib/api/projectStory`, API 23). More has
+	 * Write its story for a project with records and no story.
 	 *
 	 * A project with a goal has the Virtues Tracking rail beside the list
 	 * (`ProjectTracking`). In a narrow column (a phone, one side of a split,
@@ -37,7 +41,6 @@
 	import ProjectTracking from '$lib/components/projects/ProjectTracking.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
@@ -45,12 +48,13 @@
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
+	import { parseStory } from '$lib/projects/story';
+	import { getProjectStory, writeProjectStory, type ProjectStory } from '$lib/api/projectStory';
+	import { boxApiVersion } from '$lib/boxApi';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
-	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph, startSmartFolder } from '$lib/api/client';
-	import { boxApiVersion } from '$lib/boxApi';
-	import ProjectSmartFolder from '$lib/components/projects/ProjectSmartFolder.svelte';
+	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph } from '$lib/api/client';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
@@ -122,48 +126,79 @@
 	/** The Virtues Tracking rail is for a project with a goal. */
 	const hasRail = $derived(!!detail?.goal);
 
-	// ── Smart folder's setup ─────────────────────────────────────────────
-	// Setting it up by example came with API 19.
-	let boxApi = $state(0);
+	// ── the story ────────────────────────────────────────────────────────
+	/** A project's story came with API 23. */
+	const STORY_MIN_API = 23;
+	let canStory = $state(false);
+	let story = $state<ProjectStory | null>(null);
+	let writingStory = $state(false);
 	$effect(() => {
-		void boxApiVersion().then((v) => (boxApi = v ?? 0));
-	});
-	/** The setup panel is open. It closes when you move to another project. */
-	let setup = $state(false);
-	$effect(() => {
-		void projectId;
-		setup = false;
-	});
-	const canSetUp = $derived(boxApi >= 19 && !embedded && !archived);
-	// A project made in the dialog with Smart folder on and only a name opens
-	// its setup here, once. Written after the reset above, so it runs after it.
-	$effect(() => {
-		if (!projectId || !canSetUp || newProjectDialog.setUpSmartFolderFor !== projectId) return;
-		newProjectDialog.setUpSmartFolderFor = null;
-		setup = true;
-	});
-	/** A goal turned Smart folder on and nobody has said how far back to look, so the page offers it once. */
-	const offersLookBack = $derived(canSetUp && !!detail?.is_adding_automatic && detail.look_back == null);
-	/** A look back is running: its records arrive as your server finds them. */
-	const lookingBack = $derived(!!detail?.is_adding_automatic && !!detail.look_back && detail.look_back !== 'today' && !detail.looked_back_at);
-	$effect(() => {
-		if (!lookingBack || !projectId) return;
 		const id = projectId;
-		// A look back takes about five seconds on a real server, so the page asks often while one runs.
-		const timer = setInterval(() => void projectStore.get(id, { force: true }).catch(() => {}), 2000);
-		return () => clearInterval(timer);
+		story = null;
+		if (!id) return;
+		let stale = false;
+		boxApiVersion()
+			.then((v) => {
+				canStory = (v ?? 0) >= STORY_MIN_API;
+				return canStory ? getProjectStory(id) : null;
+			})
+			.then((found) => {
+				if (!stale) story = found;
+			})
+			// The page stands without its story; the pill and the abstract stay away.
+			.catch((e) => console.error('[ProjectPage] reading the story failed:', e));
+		return () => {
+			stale = true;
+		};
 	});
-	/** "Not now" to the offer: nothing from before today, said once, so the offer does not come back. */
-	async function declineLookBack() {
-		if (!detail) return;
+	const parsedStory = $derived(story ? parseStory(story.text) : null);
+	/** The story rests on records, so a project with none is not offered one. */
+	const hasRecords = $derived(!!detail?.items.some((i) => /^\/(record|conversation|browsing)\//.test(i.url)));
+	async function writeStory() {
+		const id = projectId;
+		if (!id || writingStory) return;
+		writingStory = true;
 		try {
-			await startSmartFolder(detail.id, { back: 'today' });
-			await projectStore.get(detail.id, { force: true });
+			const answer = await writeProjectStory(id);
+			if (id !== projectId) return;
+			story = answer.story;
+			if (answer.outcome === 'nothing') {
+				toast('Nothing to write yet', { description: "This project's records show no step, decision or booking so far." });
+			} else if (answer.outcome === 'no_records') {
+				toast('Nothing to write yet', { description: 'No records are in this project.' });
+			}
 		} catch (e) {
-			console.error('[ProjectPage] declining the look back failed:', e);
-			toast.error("Your server couldn't save that", { description: 'Nothing changed. Try again' });
+			console.error('[ProjectPage] writing the story failed:', e);
+			toast.error("Your server couldn't write the story", { description: 'Nothing changed. Try again in a moment' });
+		} finally {
+			writingStory = false;
 		}
 	}
+
+	// ── the look back ────────────────────────────────────────────────────
+	/**
+	 * Your server is reading earlier records for this project, and files the
+	 * ones that fit as it finds them. The page asks again while that runs, so
+	 * they appear without a reload.
+	 */
+	const lookingBack = $derived(!!detail?.look_back && detail.look_back !== 'today' && !detail.looked_back_at && !archived);
+	/** How long the page keeps asking. A look back that never reports its end must not be asked about forever. */
+	const LOOK_BACK_WATCH_MS = 3 * 60 * 1000;
+	let watching = $state(true);
+	$effect(() => {
+		void projectId;
+		watching = true;
+	});
+	$effect(() => {
+		if (!lookingBack || !watching || !projectId) return;
+		const id = projectId;
+		const timer = setInterval(() => void projectStore.get(id, { force: true }).catch(() => {}), 2000);
+		const stop = setTimeout(() => (watching = false), LOOK_BACK_WATCH_MS);
+		return () => {
+			clearInterval(timer);
+			clearTimeout(stop);
+		};
+	});
 
 	// Notes about the project. The task list loads and refreshes its own tasks.
 	onMount(() => {
@@ -397,22 +432,13 @@
 			onNewPage={() => newPage()}
 			onUpload={() => fileInput?.click()}
 			onPick={(e) => openPicker(e)}
-			onSetUpSmartFolder={canSetUp ? () => (setup = true) : undefined}
-			settingUp={setup && canSetUp}
-			onCancelSetUp={() => (setup = false)}
+			abstract={parsedStory?.abstract ?? []}
+			abstractAt={story?.updated_at}
+			onWriteStory={canStory && !embedded && !archived && !story && hasRecords ? () => void writeStory() : undefined}
+			{writingStory}
 		/>
-		{#if setup && canSetUp}
-			<ProjectSmartFolder project={detail} already={!!detail.is_adding_automatic} onOpen={openUrl} onClose={() => (setup = false)} />
-		{:else if offersLookBack}
-			<p class="sf-line">
-				Smart folder adds what fits as it arrives. It can also look back for what you already have.
-				<span class="sf-acts">
-					<TextAction inline onclick={() => (setup = true)}>Look back</TextAction>
-					<TextAction inline quiet onclick={() => void declineLookBack()}>Not now</TextAction>
-				</span>
-			</p>
-		{:else if lookingBack}
-			<p class="sf-line"><Icon icon="mynaui:spinner" width="14" class="spin" />Smart folder is looking back. Records show up here as it finds them.</p>
+		{#if lookingBack && watching}
+			<p class="looking"><Icon icon="mynaui:spinner" width="14" class="spin" />Your server is reading your earlier records. The ones that fit show up here as it finds them.</p>
 		{/if}
 		{#if hasRail}
 			<div class="rail-fold" class:always={embedded}><ProjectTracking project={detail} {notes} {pastNotes} folded /></div>
@@ -434,6 +460,8 @@
 			readonly={archived}
 			{active}
 			{changes}
+			story={parsedStory}
+			storyAt={story?.updated_at}
 			onAcceptChange={(c) => void acceptChange(c)}
 			onSetAsideChange={(c) => void suggestionsStore.setAside(c)}
 			onOpen={openUrl}
@@ -525,23 +553,15 @@
 	/* The rail beside the list, and its folded row for a narrow column.
 	   The frame is the container: it stacks its columns at 900px, and there
 	   the rail folds instead of going under the list. */
-	/* One line under the properties about Smart folder: its offer to look
-	   back, or that a look back is running. */
-	.sf-line {
+	/* While your server reads earlier records for the project. */
+	.looking {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px 12px;
+		gap: 8px;
 		margin: 16px 0 0;
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
-	}
-	/* The two answers stay together when the line wraps. */
-	.sf-acts {
-		display: inline-flex;
-		gap: 12px;
-		white-space: nowrap;
 	}
 	.rail-fold {
 		display: none;

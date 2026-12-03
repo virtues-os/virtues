@@ -1,21 +1,13 @@
 <script lang="ts">
 	/**
 	 * New project: a full dialog in two panes. The left builds the project:
-	 * its glyph and name, then Goal, Description and Links, the same three
-	 * fields as the page's property table. The right says what your server
-	 * will do, under the two titles the page uses, each with its switch.
+	 * its glyph and name, then Goal and Links, the same two fields as the
+	 * page's property table. The right says what Virtues Tracking will do,
+	 * under the title the page uses, with its switch.
 	 *
-	 * A project needs only a name. A goal turns Virtues Tracking and Smart
-	 * folder on, and either can be turned off here before the project is
-	 * made. With no goal tracking is off, since it needs one. Smart folder
-	 * can still be turned on: the project is made, and its page opens Smart
-	 * folder's setup, where your server shows what it would add and you
-	 * correct it (`ProjectSmartFolder`). That needs a project to search for,
-	 * so it cannot happen in the dialog. A server below API 19 has no setup,
-	 * and there Smart folder needs a goal.
-	 *
-	 * From API 19 your server can draft the description from the name, the
-	 * goal and the main link ("Draft one"), into the field for you to edit.
+	 * A project needs only a name. A goal turns Virtues Tracking on, and it
+	 * can be turned off here before the project is made. With no goal
+	 * tracking is off, since it needs one.
 	 *
 	 * When the name is one a person, place, organization or object already
 	 * has, a line under the name offers to link the project to it. The first
@@ -33,8 +25,7 @@
 	import ShapeChart from '$lib/components/projects/ShapeChart.svelte';
 	import { looksForText, tasksShape } from '$lib/projects/shape';
 	import Switch from '$lib/components/settings/Switch.svelte';
-	import { Button, IconButton, TextAction } from '$lib';
-	import { boxApiVersion } from '$lib/boxApi';
+	import { Button, IconButton } from '$lib';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -45,7 +36,7 @@
 	import { memberIcon } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
-	import { addProjectItem, draftProjectDescription, matchSubjectName, type SubjectMatch } from '$lib/api/client';
+	import { addProjectItem, matchSubjectName, type SubjectMatch } from '$lib/api/client';
 
 	interface Link {
 		url: string;
@@ -54,21 +45,19 @@
 	interface Draft {
 		name: string;
 		goal: string;
-		description: string;
 		icon: string | null;
 		color: string | null;
 		/** Who and what it is about. The first is the main link. */
 		links: Link[];
-		/** Each switch as you last set it; unset, it follows the goal. */
+		/** The switch as you last set it; unset, it follows the goal. */
 		tracking: boolean | null;
-		smart: boolean | null;
 	}
 
 	/** An empty draft, linked to the subject at `url` when the opener gave one. */
 	function blank(url: string | null): Draft {
 		const object = url?.startsWith('/object/') ? thingsStore.byId(url.slice('/object/'.length)) : undefined;
 		const links = url ? [{ url, name: object?.title ?? 'this page' }] : [];
-		return { name: '', goal: '', description: '', icon: null, color: null, links, tracking: null, smart: null };
+		return { name: '', goal: '', icon: null, color: null, links, tracking: null };
 	}
 
 	const KIND_WORD: Record<SubjectMatch['kind'], string> = {
@@ -81,35 +70,8 @@
 	let draft = $state<Draft>(blank(null));
 	const hasGoal = $derived(!!draft.goal.trim());
 
-	// Drafting a description and setting Smart folder up by example came with API 19.
-	let boxApi = $state(0);
-	$effect(() => {
-		if (newProjectDialog.isOpen) void boxApiVersion().then((v) => (boxApi = v ?? 0));
-	});
-	const canSetUp = $derived(boxApi >= 19);
-
-	// A goal turns both on. With only a name Smart folder is yours to turn on,
-	// where your server can set it up. Smart folder off takes tracking with it,
-	// as on the page.
-	const smart = $derived(hasGoal ? (draft.smart ?? true) : canSetUp && draft.smart === true);
-	const tracking = $derived(hasGoal && smart && (draft.tracking ?? true));
-
-	let drafting = $state(false);
-	/** Your server drafts the description from what the dialog has so far. It goes in the field, yours to edit. */
-	async function draftDescription() {
-		const name = draft.name.trim();
-		if (!name || drafting) return;
-		drafting = true;
-		try {
-			const { text } = await draftProjectDescription({ name, goal: draft.goal.trim() || null, main_subject_url: draft.links[0]?.url ?? null });
-			// What you typed while it was drafting stays.
-			if (!draft.description.trim()) draft.description = text;
-		} catch (e) {
-			toast.error("Your server couldn't draft a description", { description: e instanceof Error ? e.message : 'Write one yourself, or try again' });
-		} finally {
-			drafting = false;
-		}
-	}
+	// A goal turns tracking on, and you can turn it off before the project is made.
+	const tracking = $derived(hasGoal && (draft.tracking ?? true));
 
 	// The hint: a subject you already have under the name typed. It is asked
 	// a moment after typing stops, and an answer for an older name is dropped.
@@ -145,7 +107,7 @@
 	$effect(() => {
 		if (!newProjectDialog.isOpen) return;
 		untrack(() => {
-			if (!draft.name.trim() && !draft.goal.trim() && !draft.description.trim()) draft = blank(newProjectDialog.under);
+			if (!draft.name.trim() && !draft.goal.trim()) draft = blank(newProjectDialog.under);
 		});
 		requestAnimationFrame(() => nameEl?.focus());
 	});
@@ -176,23 +138,17 @@
 				accent_color: draft.color,
 				main_subject_url: main?.url ?? null,
 				goal: draft.goal.trim() || null,
-				instructions: draft.description.trim() || null,
 			});
-			// The rest is the project's to keep once it exists: its other links
-			// and a switch you turned off. One that fails says so; the project
-			// is made either way.
+			// The rest is the project's to keep once it exists: its other links,
+			// and tracking if you turned it off. One that fails says so; the
+			// project is made either way.
 			try {
-				const patch: { is_adding_automatic?: boolean; is_tracking?: boolean } = {};
-				if (hasGoal && !smart && made.is_adding_automatic) patch.is_adding_automatic = false;
-				else if (hasGoal && !tracking && made.is_tracking) patch.is_tracking = false;
-				if (Object.keys(patch).length > 0) await projectStore.update(made.id, patch);
+				if (hasGoal && !tracking && made.is_tracking) await projectStore.update(made.id, { is_tracking: false });
 				for (const link of rest) await addProjectItem(made.id, link.url);
 			} catch (e) {
 				console.error('[NewProjectDialog] finishing the new project failed:', e);
-				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: 'Check its links and switches on its page' });
+				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: 'Check its links and tracking on its page' });
 			}
-			// Smart folder on with only a name: its page sets it up by example.
-			if (smart && !hasGoal) newProjectDialog.setUpSmartFolderFor = made.id;
 			await newProjectDialog.onMade?.(made);
 			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
@@ -279,17 +235,6 @@
 				<textarea bind:value={draft.goal} class="box" rows="1" placeholder="What do you want done?"></textarea>
 			</label>
 			<div class="field">
-				<div class="field-head">
-					<label class="field-label" for="new-project-description">Description</label>
-					{#if drafting}
-						<span class="field-note">Drafting</span>
-					{:else if canSetUp && draft.name.trim() && !draft.description.trim()}
-						<TextAction inline quiet onclick={() => void draftDescription()}>Draft one</TextAction>
-					{/if}
-				</div>
-				<textarea id="new-project-description" bind:value={draft.description} class="box" rows="2" placeholder="What is this project for?" disabled={drafting}></textarea>
-			</div>
-			<div class="field">
 				<span class="field-label">Links</span>
 				<div class="links">
 					{#each draft.links as link, i (link.url)}
@@ -316,12 +261,10 @@
 			<section aria-label="Virtues Tracking">
 				<div class="head">
 					<h3 class:off={!tracking}>Virtues Tracking</h3>
-					<Switch small checked={tracking} label="Virtues Tracking" disabled={!smart} onchange={(next) => (draft.tracking = next)} />
+					<Switch small checked={tracking} label="Virtues Tracking" disabled={!hasGoal} onchange={(next) => (draft.tracking = next)} />
 				</div>
 				{#if !hasGoal}
 					<p class="line">Needs a goal. It turns on when you add one.</p>
-				{:else if !smart}
-					<p class="line">Off. It needs Smart folder on.</p>
 				{:else if !tracking}
 					<p class="line">Off. Your server does not follow this goal.</p>
 				{:else}
@@ -331,24 +274,6 @@
 				{/if}
 			</section>
 
-			<section aria-label="Smart folder">
-				<div class="head">
-					<h3 class:off={!smart}>Smart folder</h3>
-					<span data-tip={hasGoal || canSetUp ? undefined : 'Smart folder needs a goal'}>
-						<Switch small checked={smart} label="Smart folder" disabled={!hasGoal && !canSetUp} onchange={(next) => (draft.smart = next)} />
-					</span>
-				</div>
-				{#if smart && hasGoal}
-					<p class="line">
-						Adds the records and conversations that fit the goal and the description, as they arrive. On the project's page you can have it look back for what
-						you already have.
-					</p>
-				{:else if smart}
-					<p class="line">When you create the project, your server shows what it would add. You correct it, and nothing is added until you start.</p>
-				{:else}
-					<p class="line">Off. Your server adds nothing to this project.</p>
-				{/if}
-			</section>
 		</div>
 
 		<!-- Inside the dialog, so it opens over the veil and its presses are the dialog's. -->
@@ -370,7 +295,8 @@
 <style>
 	.frame {
 		display: flex;
-		min-height: 520px;
+		/* Tall enough for the tracking example, so adding a goal does not resize the dialog. */
+		min-height: 400px;
 	}
 	.build {
 		display: flex;
@@ -479,18 +405,10 @@
 		gap: 8px;
 		margin-top: 20px;
 	}
-	.field-label,
-	.field-note {
+	.field-label {
 		font-size: var(--text-small);
 		line-height: 20px;
 		color: var(--color-foreground-muted);
-	}
-	.field-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		font-size: var(--text-small);
 	}
 	.box {
 		width: 100%;

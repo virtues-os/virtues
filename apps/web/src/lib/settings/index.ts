@@ -118,6 +118,7 @@ export const SETTINGS: readonly Setting[] = [
 	{ id: 'keys', title: 'Keys', section: 'data', kind: 'page', words: ['api key', 'secrets', 'tokens', 'credentials'], route: '/virtues/data/keys' },
 
 	// Appearance
+	{ id: 'looks', title: 'Looks', section: 'appearance', kind: 'control', words: ['look', 'preset', 'style', 'import', 'export', 'save', 'terminal', 'reading room', 'personalize'], route: '/virtues/appearance' },
 	{ id: 'theme', title: 'Theme', section: 'appearance', kind: 'control', words: ['dark', 'light', 'mode', 'color', 'colour', 'appearance', 'look', 'night', 'sunset', 'sunrise'], route: '/virtues/appearance' },
 	{ id: 'background', title: 'Background', section: 'appearance', kind: 'control', words: ['background', 'picture', 'painting', 'watercolor', 'wallpaper', 'image', 'home', 'plain'], route: '/virtues/appearance' },
 	{ id: 'accent', title: 'Accent', section: 'appearance', kind: 'control', words: ['accent', 'color', 'colour', 'tint', 'highlight', 'brand', 'personalize'], route: '/virtues/appearance' },

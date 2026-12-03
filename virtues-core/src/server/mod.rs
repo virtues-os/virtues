@@ -290,7 +290,7 @@ fn spawn_background(client: &Virtues, yjs_state: &yjs::YjsState) {
     // Suggestions: every few minutes, withdraw the ones life has settled
     // (you did it yourself, the project ended, the moment passed).
     crate::api::suggestions::spawn(pool.clone());
-    crate::api::smart_folder::spawn(pool.clone());
+    crate::api::project_records::spawn(pool.clone());
 
     // The setup pass, if it started and did not finish: it carries on where
     // its rows say it stopped. See `api::setup_pass`.
@@ -750,6 +750,7 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .merge(api::wiki::routes())
         .merge(api::chat::routes())
         .merge(api::drive::routes())
+        .merge(api::feedback::routes())
         .merge(api::pages::routes())
         .merge(api::tasks::routes())
         .merge(api::suggestions::routes())

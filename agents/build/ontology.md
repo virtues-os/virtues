@@ -36,16 +36,17 @@ this page said earlier that day.
 | **Project** | A folder you make for something in your life: a remodel, a race, a class or an interest. It needs only a name. It keeps your chats, pages, tasks, files and records about that thing together. A goal is optional. A project has no state and no status, and you archive one you are done with (owner, 2026-12-02). A project cannot hold a project. | `app_projects`. The request field `threadId` and the response field `threads` still say thread. Archiving is `archived_at`, set and cleared by `POST /api/projects/:id/archive` and `/unarchive`. There is no state or status column (migration 0156). |
 | **Priority** | The order of your projects, which you set by dragging. A project higher in the list matters more to you than the ones below it. It is a loose signal kept for later: your server may use it when two projects pull against each other, and nothing reads it yet (owner, 2026-12-02). The sidebar shows the first seven in this order. | `app_projects.sort_order`, which orders the list today. Nothing on the server reads it as priority. The sidebar shows seven (`SIDEBAR_PROJECTS`). |
 | **Goal** | What a project aims for, in your own sentence. A project needs one only for Virtues Tracking. An end date is optional (owner, 2026-12-02). A goal can be judged once, or each day, week or month. | `app_projects.goal`. The date is `target_on`, and `target_span` widens it to the week, month or season it falls in. A period that repeats is not built. |
-| **Description** | A few lines on what a project is about. Your server drafts it from the project's name, main link and goal when the project is made or Smart folder is turned on. After that it is yours: your server never rewrites it, and suggests an update when the goal or the main link changes. It shows on the project's page, where you can edit it. Smart folder works from it, and a chat in the project is given it with the goal (owner, 2026-12-02). Nobody has to write one. | `app_projects.instructions`, which every chat in the project is given. A project made in the app without one gets a draft shortly after, written once from the name, the goal and the main link, and kept only if the field is still empty (`api::smart_folder::draft_for`). Smart folder's setup drafts one too when there is none, and that draft is also shown the titles of records a search matched. Nothing rewrites it later without you: a `description` suggestion offers a new one after a few similar removals, and you accept it or not. The suggestion to update it when the goal or the main link changes is not built. |
+| **Description** | Retired on 2026-12-03. The owner: "I think we should remove the description entirely. Keep the goal." A project shows its goal, its story's abstract and its story. What your server keeps to judge which records belong is a note no page shows. Do not bring back a description field. | `app_projects.instructions` is that note. Your server drafts it once when the project is made, from the name, the goal and the main link (`api::project_records::draft_for`). A chat in the project is still given it with the goal. Saying yes to the Inbox's question after a few similar removals rewrites it. The web has no field for it, and text typed there before 2026-12-03 is kept. |
 | **Shape** | The three choices that make a goal trackable: what is counted (a total that adds up, or a reading such as a weight or a time of day), the line (at least, at most, or between two values), and the end. The end is optional: a date, a day, week or month the goal is judged in, both, or neither. Your server reads the shape from the goal, and the person can change any part (owner, 2026-12-02). | Not built. A goal is free text with one date. The design is in [project-shaping-plan.md](../plan/project-shaping-plan.md). |
-| **Virtues Tracking** | A switch on a project that has a goal. On, your server shows progress and insights toward the goal. It measures and does not gather: adding records to a project is Smart folder, which is a different switch. It is off for a new project and turns on by itself when the project is given a goal. Turning it on turns Smart folder on, because tracking cannot run while Smart folder is off (owner, 2026-12-02). | `app_projects.is_tracking`. The server and a check on the table keep it on only with a goal and with Smart folder on: turning it on turns Smart folder on, turning Smart folder off turns it off, and it turns on by itself when a project is given a goal (`api::projects::switches`). Nothing reads the switch yet, and progress and insights are not built. |
-| **Smart folder** | A switch on a project, called Magnet until 2026-12-02. On, your server adds the records and conversations that fit the project's description, and the first time it is turned on it looks back over earlier records. Off, your server adds nothing and suggests nothing. There is no setting between the two. It is off for a new project and turns on by itself when the project is given a goal. Turned on for a project with only a name, it first shows the description your server drafted and a sample of what fits, and adds nothing until you accept the description or fix it (owner, 2026-12-02). The setup is a short exchange (owner, 2026-12-03): your server shows a few records it would add and a few it is not sure of, you move a record or type a correction and it rewrites the description, one question asks how far back to look, and nothing earlier is added until you start it. | `app_projects.is_adding_automatic`. The read of a finished conversation is shown only the projects that have it on, so with it off nothing is added or suggested. It turns on by itself when a project is given a goal. The setup is `api::smart_folder`: `preview` answers the description, a few records that would be added and a few your server is not sure of, a rough count and how far back it proposes, and adds nothing; `start` saves the description, turns the switch on and looks back (`look_back`, `look_back_asked_at`, `looked_back_at`, migration 0160). The look back covers conversations, calendar events, transactions, saved links, documents and photo favorites. Search on your server finds the candidates, the Lite slot judges them, and only a close match is added, with its reason. The server refuses the switch alone for a project with no goal that was never set up. After setup the `semantic-resolution` skill keeps it filled: its read of a finished conversation files the conversation, and a second step shows the Lite slot the projects with Smart folder on and the single records indexed since its last run, and adds each record to the projects it is clearly about (`api::smart_folder::file_new_records`). When you have taken three or more of the records it added out of a project, it asks the Lite slot whether they have something in common, and if they do it asks once in the Inbox whether to stop adding records like them (`ask_about_removals`); accepting writes the description it proposed. |
+| **Virtues Tracking** | A switch on a project that has a goal. On, your server shows progress and insights toward the goal. It is off for a new project and turns on by itself when the project is given a goal. The owner decided on 2026-12-03 that it counts by a rule and keeps notes of its own, with only a headline shown; neither is built. | `app_projects.is_tracking`. The server and a check on the table keep it on only with a goal (`api::projects::tracking`, migration 0162). The web draws a chart from the project's tasks. Nothing on the server reads the switch yet. |
+| **Smart folder** | Retired on 2026-12-03, with its switch and its setup by example. It was called Magnet until 2026-12-02. The owner: "There should be no more quasi weirdness of a smart folder." Your server files the records that are clearly about a project into every project that is not archived, with nothing to turn on. Do not bring back a switch, a setup step or the name. | `api::project_records`. The `semantic-resolution` skill files what arrives: its read of a finished conversation, and `file_new_records` for calendar events, transactions, saved links, documents and photo favorites. A new project looks back once over the last year (`start_for_new`, `look_back`, `looked_back_at`). Each record is a link to the project in `wiki_refs` (type `project`, role `about`) with a reason and who made it, kept the way a link to a person's page is (migration 0164). It can be taken out, and one taken out stays out (`wiki_ref_removals`). After a few similar removals the Inbox asks once whether to stop adding records like them (`ask_about_removals`). The `is_adding_automatic` column was dropped by migration 0162. |
+| **Story** | The written account of a project, which your server writes from the records gathered for it, as it writes the wiki's articles. It has an abstract of a few sentences and dated sections, each sentence opens the record it rests on, and the records behind it are listed as a timeline. Your server adds a section only when enough that is new has come in to matter (owner, 2026-12-03). | Not built. The plan is [project-story-plan.md](../plan/project-story-plan.md). |
 | **Progress** | What Virtues Tracking shows. For a goal with a date, it is what is done and what is left. For a goal judged each period, it is how many recent periods met the line. It never shows a run of days. | Not built. |
 | **Link** | A task, a project or a record points at a subject or a project. It can have none or several. | `app_project_items`, `app_task_links`, `wiki_refs`, and `object_id` on a task |
 | **Main link** | The one link where something belongs and counts once. For a project the app picks it: you, the only link, or the first one added. For a task it is the project or subject it sits under. | `main_subject_url` for a project: the server reads back the one you chose, or else the first subject linked. The home columns on `app_tasks` for a task. |
 | **Task** | One step. Its main link is a project or a subject, or you when it has neither. Tasks are in the Inbox, and there is no Tasks page. Your server checks a task off only when a record plainly shows it was done; the row then says Checked off by Virtues, links to the record and offers Undo. A task Virtues suggested stays marked as suggested by Virtues for as long as it exists (owner, 2026-12-02). | `app_tasks`. `origin` says who made it: `owner`, `chat` or `assistant`. The `/tasks` page still exists, nothing checks a task off for you, and no row shows the mark. |
 | **Record** | One row from a source: something that happened, or something planned such as a calendar entry. A record or a session belongs in a project when one fits. Signal never does. | `data_*` |
-| **Suggestion** | A change your server proposes, which you answer with one tap. A task is the usual one. Your server never suggests adding a record to a project: Smart folder adds it, or nothing does. It never suggests archiving a project either: only you archive one (owner, 2026-12-02). | `app_suggestions`, with the kinds `task`, `who` and `description` (migration 0161): a new description for a project, offered after you took a few similar records out of it, which accepting writes. The `archive` kind is gone (migration 0157), and so is `file` (migration 0158). A filing you took out of a project is a row in `app_project_removals`, so Smart folder does not put it back. |
+| **Suggestion** | A change your server proposes, which you answer with one tap. A task is the usual one. Your server never suggests adding a record to a project: Smart folder adds it, or nothing does. It never suggests archiving a project either: only you archive one (owner, 2026-12-02). | `app_suggestions`, with the kinds `task`, `who` and `description` (migration 0161): a new description for a project, offered after you took a few similar records out of it, which accepting writes. The `archive` kind is gone (migration 0157), and so is `file` (migration 0158). A record you took out of a project is a row in `wiki_ref_removals`, so your server does not put it back. |
 | **Insight** | A sentence your server tells you, with its evidence. | Two SQL rules in `api/notes.rs`. The rest is planned in [thread-agent-plan.md](../plan/thread-agent-plan.md). |
 | **Page** | A document. Your own pages are in Pages, and a subject's or a day's page is in the Wiki. | `app_pages` for your own, `wiki_articles` for the Wiki's |
 | **Chat** | An exchange of messages between you and your assistant. | `app_chats` |
@@ -316,8 +317,8 @@ A **project** is a folder the person makes for something in their life
 interest such as model trains. There is one kind, and it needs only a name.
 It keeps together the tasks, records, pages, chats and files about that
 thing. The person makes a project, or says yes when the server suggests one.
-It is not a subject: it has no place on the timeline and gets no article of
-its own yet.
+It is not a subject and has no place on the timeline. It gets a story of
+its own (owner, 2026-12-03), which is not built.
 
 These nine statements replace what this page said before the second round of
 decisions on 2026-12-02, and each is the owner's.
@@ -401,12 +402,11 @@ project cannot contain a project. The HTTP API is `/api/projects`, and the
 routes are `/projects` and `/project/{id}`. A project's links are the subjects
 among its `app_project_items`, and `main_subject_url` stores the main link the
 person chose; the server reads back that one, or else the first subject
-linked. The goal is `goal`,
-`instructions` is the description, and the target is `target_on`
-with `target_span`. The order is `sort_order`, Smart folder is
-`is_adding_automatic` and Virtues Tracking is `is_tracking`. Archiving is
-`archived_at`, and there is no state or status column. Your server drafts the
-description once for a project made without one (`api::smart_folder`). A
+linked. The goal is `goal`, and the target is `target_on`
+with `target_span`. The order is `sort_order` and Virtues Tracking is
+`is_tracking`. Archiving is `archived_at`, and there is no state or status
+column. `instructions` is the note of what belongs in the project, which
+your server drafts once (`api::project_records`). A
 message or email conversation is `conversation_id`, which is unrelated. The
 unit was called **notebook**, then **project** from 2026-09-21, then
 **thread** from 2026-11-17 to 2026-12-01, so an older commit message or
@@ -421,6 +421,93 @@ person finishes it, so one occurrence is open at a time and a missed one
 never piles up. What recurs on fixed dates is a recurring calendar event.
 Tasks are the person's own list; work the server does on a schedule is a
 skill.
+
+### Decided on 2026-12-03, and not built
+
+The owner questioned Smart folder as a feature of its own ("is this just a
+useless recreation of 'chat / agent lookup JIT at runtime?'") and chose a
+different use for the gathered records. These statements are his. They
+replace statements 4 to 7 above once they are built, and until then the
+app works as those say. The plan is
+[project-story-plan.md](../plan/project-story-plan.md).
+
+1. **A project has a story.** His words: "take the aesthetic of the wiki
+   articles and pages and instead have a long prose about the project
+   similar to a Wikipedia article instead of the plethora of disparate
+   records", so that "the user's focus is on the story of the project and
+   not the random array of records".
+2. **The records behind the story are a timeline.** "Similar to the event
+   timeline is to the day page, we could have a record timeline on that
+   article record as well."
+3. **Your server writes a section only when there is enough to say.** "We
+   follow a similar paradigm to that of the user's wiki and the articles
+   and resolution processes that happen therein, where notes come in, and
+   only if enough new information that is change pointy or relevant,
+   significant, serendipitous, then does the agent create a section for it
+   in the timeline's story."
+4. **The story is on for every project, with no switch on the page.** It
+   shows only once the project has enough to write about, and one item in
+   the project's More menu turns it off. He answered "yes" to this on
+   2026-12-03.
+5. **The abstract is always in the heading, and Story and Records are
+   pills.** The pills are All, Tasks, Pages, Chats, Records and Story. All
+   lists only what the person made, Records is the timeline, and Story is
+   the dated sections. He answered "yes".
+6. **The description goes entirely.** "The idea is that a user doesn't
+   want to read the description anymore now that we have the long prose
+   story content. And they already have the goal. So goal, story, the
+   abstract, and the gather step, and the story. That's just way too much
+   text for them. I think we should remove the description entirely. Keep
+   the goal." It is not in the heading and not in More. He had first
+   answered "yes" to moving it to More as "What this project is about",
+   and this replaces that answer.
+7. **Virtues Tracking counts by a rule.** "Virtues tracking needs a more
+   specific and refined set of records that largely even could be
+   deterministic through SQL queries. So maybe we start there, then work on
+   the timeline." The first version counts things the person does
+   (sessions, events, tasks); readings and money come later ("Counts
+   first").
+8. **Every resolution step files records to projects.** "In the resolution
+   processes for all the records in the app, such as semantic resolution,
+   which I would take here to be the most critical for the story, but also
+   the aggregation of the sessionized heart rates, for example, that
+   wouldn't have semantic content. The idea is that that has a list of all
+   of the projects in the app and can flag them as needing to be added to
+   the records of that project." Records with words are filed this way
+   today, for projects with Smart folder on. How a record without words is
+   matched to a project is not decided.
+9. **There is no Smart folder, and records still come in on their own.**
+   Asked whether a new record reaches a project by itself after setup:
+   "But they do, and this is my frustration with this is, do the records
+   get added at the points of ELT on their own, being at the semantic
+   resolution or other process? We could have a micro project resolution
+   process with or skill within semantic resolution or entity resolution,
+   or similar, I think, to the entity pages themselves." And: "There
+   should be no more quasi weirdness of a smart folder." What your server
+   keeps to judge fit is not a description: "something specific to a
+   gathering note". Earlier that day he said gathering happens "on init
+   when the user first sets up the project, and they can refine the gather
+   a little bit more like our mockups show". Whether that step at setup
+   stays is open.
+10. **After setup, a chat can add to a project and change its story.**
+    "Through chat, maybe there's a tool to add things to it as needed, or
+    update the story or edit the story."
+11. **Virtues Tracking keeps its own notes, and shows only a headline.**
+    "For the progress of virtues tracking itself with a defined goal, that
+    should have its own back and memory.md type of description/file, and
+    not something visible to the user except for the headline about it. So
+    if the gather is needed for the virtues tracking, it should be a part
+    of virtues tracking and not really centered in the main UI view."
+12. **A project's story is a wiki article, and a project is resolved like
+    any other subject.** Asked where a story is kept, he answered "Yes, a
+    wiki article". Then: "the semantic resolution process / the project
+    resolution process / the wiki article resolution process on the
+    pipeline's ingestion of the ELT data is all the same if the project's
+    wiki articles is considered the same as the people, places, orgs,
+    objects. But perhaps in that list, we prioritize with projects at the
+    top." A record your server files in a project is to be kept the same
+    way as a link to a person's page ("Yes, one way"), and what you add
+    yourself stays the project's own.
 
 Three decisions of 2026-12-02 change where a task is and who touches it.
 

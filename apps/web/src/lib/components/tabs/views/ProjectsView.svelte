@@ -67,7 +67,7 @@
 	/**
 	 * What a project's row says under its name: the newest thing your server
 	 * noticed about it, else its next task and that task's day. A project with
-	 * neither shows its description, if it has one.
+	 * neither has no second line.
 	 */
 	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
 		const note = notesStore.about(`/project/${p.id}`)[0];
@@ -79,7 +79,7 @@
 			const when = taskWhen(next);
 			return { insight: false, text: when ? `${next.title}, ${when}` : next.title };
 		}
-		return p.instructions ? { insight: false, text: p.instructions } : null;
+		return null;
 	}
 
 	const firstLoad = $derived(!projectStore.loaded && projectStore.loading);

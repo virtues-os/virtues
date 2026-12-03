@@ -2610,10 +2610,11 @@ mod skill_stderr_tests {
     }
 
     /// The semantic-resolution gate also passes when a single record arrived
-    /// lately and a project has Smart folder on, so the skill's second step
-    /// can file it. With no Smart folder on, or no record lately, it does not.
+    /// lately and there is a project that is not archived, so the skill's
+    /// second step can file it. With no such project, or no record lately,
+    /// it does not.
     #[sqlx::test]
-    async fn the_gate_passes_for_a_new_record_only_with_a_smart_folder_on(pool: PgPool) {
+    async fn the_gate_passes_for_a_new_record_only_with_an_open_project(pool: PgPool) {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
@@ -2626,13 +2627,13 @@ mod skill_stderr_tests {
         .execute(&pool)
         .await
         .unwrap();
-        assert!(!passes().await, "a new record with no Smart folder on starts nothing");
+        assert!(!passes().await, "a new record with no project starts nothing");
 
-        sqlx::query("INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('nb_kitchen', 'Kitchen remodel', true)")
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_kitchen', 'Kitchen remodel')")
             .execute(&pool)
             .await
             .unwrap();
-        assert!(passes().await, "a new record and a Smart folder on");
+        assert!(passes().await, "a new record and a project");
 
         sqlx::query("UPDATE data_calendar_event SET created_at = now() - interval '2 hours'").execute(&pool).await.unwrap();
         assert!(!passes().await, "nothing arrived lately");

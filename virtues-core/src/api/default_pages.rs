@@ -99,7 +99,7 @@ pub async fn ensure_these(pool: &PgPool, pages: &[DefaultPage]) -> Result<Vec<&'
     let project_id = if made_before.is_empty() && !missing.is_empty() {
         match crate::api::projects::create_project(
             pool,
-            crate::api::projects::CreateProjectRequest { name: GETTING_STARTED_PROJECT.into(), icon: None, accent_color: None, main_subject_url: None, goal: None, description: None },
+            crate::api::projects::CreateProjectRequest { name: GETTING_STARTED_PROJECT.into(), icon: None, accent_color: None, main_subject_url: None, goal: None },
         )
         .await
         {

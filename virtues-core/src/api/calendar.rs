@@ -15,6 +15,54 @@ use super::sky::{week_monday, DayClock};
 use super::timeline::{calendar_between, CalendarEvent};
 use crate::error::Result;
 
+/// Instances removed per transaction.
+const TRIM_BATCH: i64 = 1_000;
+
+/// Remove the stored instances of repeating events that start after the
+/// series horizon (`virtues_helpers::calendar`), with their search index rows
+/// and their links. Returns how many went.
+///
+/// No tombstone is written (`api::deletions` writes one so that a sync cannot
+/// bring a record back): each instance is stored again once it is near.
+pub async fn trim_series(pool: &PgPool) -> Result<u64> {
+    let horizon = virtues_helpers::calendar::series_horizon(chrono::Utc::now());
+    let mut removed = 0;
+    loop {
+        let mut tx = pool.begin().await?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM data_calendar_event WHERE id IN (                  SELECT id FROM data_calendar_event                  WHERE series_id IS NOT NULL AND started_at > $1 LIMIT $2)              RETURNING id",
+        )
+        .bind(horizon)
+        .bind(TRIM_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        if ids.is_empty() {
+            return Ok(removed);
+        }
+        crate::search::evict::evict_records(&mut tx, &["calendar_event"], &ids).await?;
+        sqlx::query("DELETE FROM wiki_refs WHERE source_table = 'data_calendar_event' AND source_id = ANY($1)")
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        removed += ids.len() as u64;
+    }
+}
+
+/// Name the series of the phone's repeating events. The phone sends each
+/// instance with the event's EventKit identifier and its start, joined by an
+/// underscore, and does not say whether the event repeats. So an event is in
+/// a series when another stored event has the same identifier.
+pub async fn mark_ios_series(pool: &PgPool) -> Result<u64> {
+    let marked = sqlx::query(
+        "WITH repeating AS (              SELECT regexp_replace(external_id, '_[^_]*$', '') AS base              FROM data_calendar_event              WHERE source_table = $1 AND external_id IS NOT NULL              GROUP BY 1 HAVING count(*) > 1)          UPDATE data_calendar_event e SET series_id = 'ios:' || r.base          FROM repeating r          WHERE e.source_table = $1 AND e.series_id IS NULL            AND regexp_replace(e.external_id, '_[^_]*$', '') = r.base",
+    )
+    .bind(virtues_helpers::ios::EVENTKIT_STREAM_TABLE)
+    .execute(pool)
+    .await?;
+    Ok(marked.rows_affected())
+}
+
 /// The Monday-to-Sunday week holding a day.
 #[derive(Debug, Serialize)]
 pub struct CalendarWeek {
@@ -145,7 +193,8 @@ async fn projects_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, St
              WHERE r.source_table = 'data_calendar_event' AND r.entity_type = 'person' AND r.source_id = ANY($1) \
                AND r.entity_id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1) \
          ) x \
-         JOIN app_project_items i ON i.url = x.url \
+         JOIN (SELECT project_id, url FROM app_project_items \
+               UNION ALL SELECT project_id, url FROM wiki_project_records) i ON i.url = x.url \
          JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL AND t.archived_at IS NULL \
          ORDER BY x.event_id, x.rank, t.sort_order, t.id",
     )
@@ -232,5 +281,68 @@ mod tests {
         let es = [event("e", utc(10, 9), utc(10, 10), false)];
         let projects = HashMap::from([("e".to_string(), "th1".to_string())]);
         assert_eq!(entries_on(&day(10, "UTC"), &es, &projects)[0].project_id.as_deref(), Some("th1"));
+    }
+
+    async fn stored(pool: &PgPool, id: &str, source_table: &str, external_id: &str, series: Option<&str>, starts: &str) {
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider, external_id, series_id) \
+             VALUES ($1, 'Standup', now() + $5::interval, now() + $5::interval, $1, $2, 'test', $3, $4)",
+        )
+        .bind(id)
+        .bind(source_table)
+        .bind(external_id)
+        .bind(series)
+        .bind(starts)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    async fn event_ids(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM data_calendar_event ORDER BY id").fetch_all(pool).await.unwrap()
+    }
+
+    /// The trim removes instances of a series beyond the horizon, with their
+    /// index rows and links, and writes no tombstone, so the same instance
+    /// can be stored again when it is near. Past instances, near ones and
+    /// events that happen once stay.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn far_instances_of_a_series_are_trimmed_and_can_return(pool: PgPool) {
+        stored(&pool, "ev_far", "google_calendar", "far", Some("cal:standup"), "400 days").await;
+        stored(&pool, "ev_near", "google_calendar", "near", Some("cal:standup"), "7 days").await;
+        stored(&pool, "ev_past", "google_calendar", "past", Some("cal:standup"), "-400 days").await;
+        stored(&pool, "ev_wedding", "google_calendar", "wedding", None, "400 days").await;
+        sqlx::query(
+            "INSERT INTO search_embeddings (id, record_type, record_id, model, chunk_index, title) \
+             VALUES ('calendar_event:ev_far:0', 'calendar_event', 'ev_far', 'test', 0, 'Standup')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(trim_series(&pool).await.unwrap(), 1);
+        assert_eq!(event_ids(&pool).await, ["ev_near", "ev_past", "ev_wedding"]);
+        let indexed: i64 = sqlx::query_scalar("SELECT count(*) FROM search_embeddings").fetch_one(&pool).await.unwrap();
+        assert_eq!(indexed, 0);
+        assert_eq!(trim_series(&pool).await.unwrap(), 0);
+
+        stored(&pool, "ev_far", "google_calendar", "far", Some("cal:standup"), "30 days").await;
+        assert_eq!(event_ids(&pool).await.len(), 4, "a trimmed instance is stored again once it is near");
+    }
+
+    /// Phone events that share an EventKit identifier are one series. An
+    /// event whose identifier no other event has is left as it is.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn phone_events_with_one_identifier_are_a_series(pool: PgPool) {
+        let table = virtues_helpers::ios::EVENTKIT_STREAM_TABLE;
+        stored(&pool, "a", table, "AB12:CD_34_2026-12-07T15:00:00Z", None, "4 days").await;
+        stored(&pool, "b", table, "AB12:CD_34_2026-12-14T15:00:00Z", None, "11 days").await;
+        stored(&pool, "c", table, "EF56_2027-05-01T18:00:00Z", None, "150 days").await;
+
+        assert_eq!(mark_ios_series(&pool).await.unwrap(), 2);
+        let series: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, series_id FROM data_calendar_event ORDER BY id").fetch_all(&pool).await.unwrap();
+        let standup = Some("ios:AB12:CD_34".to_string());
+        assert_eq!(series, [("a".to_string(), standup.clone()), ("b".to_string(), standup), ("c".to_string(), None)]);
+        assert_eq!(mark_ios_series(&pool).await.unwrap(), 0);
     }
 }

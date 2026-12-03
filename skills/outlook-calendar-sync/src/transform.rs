@@ -71,6 +71,8 @@ pub struct EventRow {
     pub response_status: Option<&'static str>,
     pub attendee_identifiers: Value,
     pub organizer_identifier: Option<String>,
+    /// The series this is an instance of. None for an event that happens once.
+    pub series_id: Option<String>,
 }
 
 /// What became of one Graph event.
@@ -94,12 +96,16 @@ pub struct Written {
     pub unknown_zone: usize,
 }
 
-/// Upsert one page of a calendar's events.
+/// Upsert one page of a calendar's events. An instance of a repeating event
+/// that starts after the series horizon (`virtues_helpers::calendar`) is not
+/// stored. The window moves a day each day, so a later run stores it.
 pub async fn write_events(db: &PgPool, cal: &Calendar, events: &[Value]) -> Result<Written> {
+    let now = Utc::now();
     let mut written = Written::default();
     let mut rows: Vec<EventRow> = Vec::new();
     for event in events {
         match shape_event(event, cal) {
+            Shaped::Row(row) if virtues_helpers::calendar::is_beyond_horizon(row.series_id.as_deref(), row.started_at, now) => {}
             Shaped::Row(row) => rows.push(*row),
             Shaped::UnknownZone => {
                 written.unknown_zone += 1;
@@ -191,6 +197,12 @@ pub fn shape_event(event: &Value, cal: &Calendar) -> Shaped {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(String::from),
+        // Graph names the series master on each instance.
+        series_id: event
+            .get("seriesMasterId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{}:{s}", cal.id)),
     }))
 }
 
@@ -301,6 +313,7 @@ async fn flush(db: &PgPool, rows: &[&EventRow]) -> Result<usize> {
             "response_status",
             "attendee_identifiers",
             "organizer_identifier",
+            "series_id",
         ],
         "source_stream_id",
         &[
@@ -319,6 +332,7 @@ async fn flush(db: &PgPool, rows: &[&EventRow]) -> Result<usize> {
             "response_status",
             "attendee_identifiers",
             "organizer_identifier",
+            "series_id",
         ],
         rows.len(),
     );
@@ -344,7 +358,8 @@ async fn flush(db: &PgPool, rows: &[&EventRow]) -> Result<usize> {
             .bind(r.calendar_access_role)
             .bind(r.response_status)
             .bind(&r.attendee_identifiers)
-            .bind(&r.organizer_identifier);
+            .bind(&r.organizer_identifier)
+            .bind(&r.series_id);
     }
     Ok(q.fetch_all(db).await?.len())
 }

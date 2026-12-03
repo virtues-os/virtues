@@ -16,6 +16,14 @@ window, searching), the New project dialog in three states, and three Inbox
 boards (what waits on you, nothing waiting and all tasks, a question from
 Virtues). Every name on the canvas is invented.
 
+**The page's direction changed on 2026-12-03.** The owner chose a written
+story for each project, with a record timeline behind it, over the list of
+gathered records. The Smart folder switch is to be removed, the description
+goes entirely, your server files records into every project with no switch,
+and the pills gain Records as a timeline and Story. That work is planned in
+[project-story-plan.md](project-story-plan.md). This page still describes
+what is built.
+
 Build from the boards. This page says what the owner decided, what is the
 designer's choice and not yet confirmed, what the code has today, and the
 order to build in. The model these screens draw is in the
@@ -279,7 +287,11 @@ Delete this page when the work ships.
    whether to stop adding records like them, and accepting rewrites the
    description. Not built: the suggestion to update a description when
    the goal or main link changes. The screens
-   below read all of it.
+   below read all of it. On 2026-12-03 the Smart folder switch, its setup
+   and the description were removed again, on the web and on the server
+   (`api::project_records`, migration 0162, API 22): your server files
+   records into every project, and
+   [project-story-plan.md](project-story-plan.md) says what they are for.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on
    2026-12-03.

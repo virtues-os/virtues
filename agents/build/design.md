@@ -326,8 +326,9 @@ swapped text reads as large as what it replaced. 'EB Garamond Text' answers
 every weight with its one cut.
 
 Text size (small, medium, large) is for reading text: pages, chat replies
-and wiki articles. Labels and menus keep their size. A sample under the
-three settings shows the choice on the Settings page.
+and wiki articles. Labels and menus keep their size. The preview on the
+Appearance page (`LabPreview`) shows the fonts and the size on a chat reply,
+a page and a day's article.
 
 #### The Avenir license is unresolved
 
@@ -588,7 +589,8 @@ From left to right:
   New menu. At the row's end stand two
   icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
   is the sidebar glyph, and it only shows the sidebar (⌘B). The rail ends
-  under its last project and has no Settings row: Settings is in the top
+  under the Feedback icon, which stands below its last project, and has no
+  Settings row: Settings is in the top
   row's menu and on ⌘,. In the Mac app,
   where the window's buttons take the start of the row, the open row is the
   ∴ alone as a square before those icons, and the closed glyph stands
@@ -639,6 +641,11 @@ The sidebar is one list (`HomePanel`):
 
 Every group folds from its label and the fold is remembered. A group with
 nothing in it is not drawn.
+
+Under the list, at the sidebar's bottom, stands **Feedback**
+(`SidebarFooter`): a row with the word Beta at its end, which opens the
+Feedback dialog. In the rail it is one icon under the last project, inside
+the rail's glass. It is not a door: it cannot be hidden or reordered.
 
 **The sidebar is quieter than the pane.** No borders, no fills of its own, no
 badges, no rules. Type and spacing make the structure. Nothing in the sidebar
@@ -899,10 +906,12 @@ lines above and below.
   show the hover fill and no pointing hand, as in Claude, ChatGPT and the
   macOS sidebar. The text cursor stays on rename fields and the resize
   cursor on the sidebar's edge. Since the fill is then the only sign of the
-  target, the open sidebar's rows share one fill that glides to the row
-  under the pointer (`hoverGlide.ts`); coming from outside the list it
-  fades up in place. The top row takes the same fill, drawn at the height
-  of Search and Hide so it clears the glass's top edge.
+  target, the sidebar's rows share one fill that glides to the row under
+  the pointer (`hoverGlide.ts`); coming from outside the list it fades up
+  in place. The top row takes the same fill, drawn at the height of Search
+  and Hide so it clears the glass's top edge. In the closed rail the fill
+  is a circle behind the glyph, on the rows and on the sidebar glyph at the
+  top.
 - **A control's glyph previews its action under the pointer.** The sidebar
   glyph's divider slides left on Hide and right on Show (`PanelGlyph`).
   It runs once per hover and never loops. The ∴ itself stays still under the pointer.
@@ -1022,7 +1031,10 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   read as a second mark.
 - **A pointer-following glow in the sidebar, and a hover fill in the rail.**
   The icon filling in replaced both. The open sidebar's rows took a hover
-  fill again on 2026-12-02.
+  fill again on 2026-12-02. The rail took one again on 2026-12-03, as a
+  circle: the fill that went was a rounded square, which looked boxy behind
+  a lone icon, and with the arrow cursor the icon filling in was the only
+  sign of the target.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.

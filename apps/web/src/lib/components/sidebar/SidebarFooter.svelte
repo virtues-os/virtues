@@ -12,15 +12,21 @@
 	import { request } from "$lib/api/client";
 	import { onBoxBuildChanged } from "$lib/build";
 	import { reloadApp, uploadsHold } from "$lib/reload";
+	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from "$lib/components/sidebar/AtlasIcon.svelte";
+	import { feedbackDialog } from "$lib/stores/feedback.svelte";
 
 	interface Props {
 		collapsed?: boolean;
 		animationDelay?: number;
+		/** Where the rail's Feedback icon stands, in px from the column's top:
+		 *  just under the rail's last row. 0 until the rail has measured. */
+		railTop?: number;
 	}
 
 	let {
 		collapsed = false,
 		animationDelay = 0,
+		railTop = 0,
 	}: Props = $props();
 
 	// A staged app update, waiting for a relaunch. The shell stages silently
@@ -129,7 +135,8 @@
 <div
 	class="footer"
 	class:collapsed
-	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms"
+	class:unplaced={collapsed && railTop === 0}
+	style="animation-delay: {animationDelay}ms; --stagger-delay: {animationDelay}ms; --rail-feedback-top: {railTop}px"
 >
 	<!-- TWO tracks, and each gets its own chip when it has something to say.
 	     This was one chip with the app update winning outright, on the argument
@@ -168,7 +175,21 @@
 		</button>
 	{/if}
 
-
+	<!-- Feedback: the sidebar's last row, and the rail's last icon. It opens
+	     the dialog that sends a note to the Virtues team. It carries the
+	     rows' class so the arrow keys reach it and the rail narrows it to
+	     its glyph (UnifiedSidebar). -->
+	<button
+		type="button"
+		class="panel-row feedback-row"
+		onclick={() => feedbackDialog.open()}
+		data-tip={collapsed ? "Send feedback" : undefined}
+		data-tip-side="right"
+	>
+		<AtlasIcon name="feedback" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
+		<span class="panel-row-text">Feedback</span>
+		<span class="door-meta beta">Beta</span>
+	</button>
 </div>
 
 <style>
@@ -188,10 +209,62 @@
 			transform var(--motion-enter) var(--ease-premium) var(--stagger-delay, 0ms);
 	}
 
-	/* With no chip to show, the footer takes no room, so the last row above
-	   it sits right over Settings instead of 24px above it. */
-	.footer:not(:has(> *)) {
-		padding-block: 0;
+	/* TODO(2026-12-03): migrate the row's base style out of HomePanel's
+	   scoped `.panel-row` into sidebar.css, so this copy of it can go. */
+	.feedback-row {
+		display: flex;
+		align-items: center;
+		gap: var(--sidebar-interactive-gap);
+		height: var(--sidebar-interactive-height);
+		flex-shrink: 0;
+		padding: 0 8px;
+		border: none;
+		border-radius: var(--sidebar-interactive-radius);
+		background: none;
+		text-align: left;
+		font-size: var(--chrome-label-font-size);
+		color: var(--sidebar-ink);
+		user-select: none;
+		-webkit-user-select: none;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	/* Open, the row stands 4px in from the glass on both sides, as the rows
+	   above it do. The footer's own inset is 8px, for the chips. */
+	.footer:not(.collapsed) .feedback-row {
+		width: 100%;
+		margin-left: -4px;
+	}
+
+	.feedback-row:hover {
+		background: var(--hover-bg);
+		color: var(--sidebar-ink-strong);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.feedback-row:active {
+		background: var(--lq-row-selected);
+		transition-duration: var(--motion-press);
+	}
+
+	.feedback-row:hover :global(.glyph-solid) {
+		opacity: 1;
+	}
+
+	.feedback-row:hover :global(.glyph-outline) {
+		opacity: 0;
+	}
+
+	.feedback-row .panel-row-text {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.beta {
+		color: var(--color-foreground-subtle);
+		font-size: var(--text-caption);
 	}
 
 	/* The update chip: a standing offer, not an alarm. Info tokens (note-this),
@@ -229,13 +302,19 @@
 		border-color: var(--color-info);
 	}
 
+	/* Closed, the footer leaves the column's bottom and stands under the
+	   rail's last row, inside the rail's glass (UnifiedSidebar measures
+	   where). The chips are not drawn in the rail, so it holds one icon. */
 	.footer.collapsed {
-		@apply items-center;
-		padding-left: 4px;
-		padding-right: 4px;
-		opacity: 0;
-		transition:
-			opacity var(--motion-state) var(--ease-premium),
-			transform var(--motion-state) var(--ease-premium);
+		position: absolute;
+		top: var(--rail-feedback-top);
+		left: 0;
+		margin-top: 0;
+		padding: 0 4px;
+	}
+
+	/* Until the rail has measured its rows there is no place to stand. */
+	.footer.unplaced {
+		visibility: hidden;
 	}
 </style>

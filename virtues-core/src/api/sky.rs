@@ -992,7 +992,10 @@ async fn threads_for(pool: &PgPool, days: &[SkyDay], key: impl Fn(&SkyDay, &Mome
     if !by_url.is_empty() {
         let urls: Vec<&String> = by_url.keys().collect();
         let rows = sqlx::query(
-            "SELECT i.url, p.id, p.name FROM app_project_items i JOIN app_projects p ON p.id = i.project_id \
+            "SELECT i.url, p.id, p.name \
+             FROM (SELECT project_id, url FROM app_project_items \
+                   UNION ALL SELECT project_id, url FROM wiki_project_records) i \
+             JOIN app_projects p ON p.id = i.project_id \
              WHERE i.url = ANY($1) AND p.deleted_at IS NULL AND p.archived_at IS NULL",
         )
         .bind(&urls)

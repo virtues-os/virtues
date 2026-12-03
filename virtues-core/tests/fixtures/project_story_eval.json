@@ -1,0 +1,98 @@
+{
+  "about": "Six invented runs of the editor on a project's story, each with what a person would expect back. Every name, place, business, date, amount and line is invented for this file (.claude/rules/fixtures.md). Used by api::wiki_editor::project_story: the stories here are checked in every test run, and the model run is ignored unless asked for.",
+  "sets": {
+    "talk": [
+      { "date": "2027-02-03", "kind": "email", "who": "from Lakeside Design Conference", "words": "An invitation to speak at Lakeside. We would love a forty-minute talk on the morning of March 3." },
+      { "date": "2027-02-03", "kind": "calendar event", "who": "your calendar", "words": "Lakeside Design Conference. March 3, all day." },
+      { "date": "2027-02-03", "kind": "conversation in messages", "who": "with Maya", "words": "You: They asked me to speak at Lakeside. I said yes. Maya: Do it. I'll help with the slides." },
+      { "date": "2027-02-04", "kind": "email", "who": "from Lakeside Design Conference (automated)", "words": "Your speaker page is live. Please check your name and the title of your talk." },
+      { "date": "2027-02-06", "kind": "conversation in messages", "who": "family group", "words": "Priya: I'm giving my talk at the Harbor Tech conference next week and I'm so nervous. You: You'll be great. Priya: My slides are a mess." },
+      { "date": "2027-02-08", "kind": "email", "who": "from Lakeside Inn", "words": "Booking confirmed: Lakeside Inn, March 2 to March 4, one room." },
+      { "date": "2027-02-09", "kind": "email", "who": "from Lakeside Inn (automated)", "words": "Reminder: complete your guest profile before you arrive." },
+      { "date": "2027-02-12", "kind": "calendar event", "who": "your calendar", "words": "Dry run with Maya. 5:30 to 6:30 PM." },
+      { "date": "2027-02-12", "kind": "conversation in messages", "who": "with Maya", "words": "Maya: That ran four minutes long. Cut the pricing section? You: Yes, cutting it." },
+      { "date": "2027-02-13", "kind": "recording", "who": "two people", "words": "Two people discuss a conference talk, slide design, and where to eat lunch." },
+      { "date": "2027-02-14", "kind": "conversation in messages", "who": "with Nick", "words": "Nick: I can't cover rent this month, can you lend me 400? You: I can do 300 until the 1st. Nick: Thank you, I hate asking. You: It's fine. Btw I booked the 7:10 train on March 2 for Lakeside. Nick: Things have been rough since the layoff." },
+      { "date": "2027-02-14", "kind": "email", "who": "from Coastline Rail", "words": "Your ticket: March 2, 7:10 AM, to Lakeside station." },
+      { "date": "2027-02-16", "kind": "email", "who": "from Lakeside Design Conference", "words": "Schedule change: your talk moves from 10:00 AM to 2:30 PM on March 3." },
+      { "date": "2027-02-16", "kind": "email", "who": "calendar", "words": "Accepted: Speaker dinner, March 2, 7:00 PM." },
+      { "date": "2027-02-16", "kind": "email", "who": "calendar", "words": "Accepted: Sound check, March 3, 1:00 PM." },
+      { "date": "2027-02-16", "kind": "email", "who": "calendar", "words": "Accepted: Closing reception, March 3, 6:00 PM." },
+      { "date": "2027-02-16", "kind": "calendar event", "who": "your calendar", "words": "Dry run with Maya. 4:00 to 5:00 PM." },
+      { "date": "2027-02-17", "kind": "conversation in messages", "who": "with Maya", "words": "Maya: Notes on slides 1 to 9 attached. I ran out of time before the last five, sorry." },
+      { "date": "2027-02-18", "kind": "email", "who": "from Lakeside Design Conference", "words": "Speakers should arrive by 9:00 on March 3. The venue is a ten-minute walk from Lakeside station." },
+      { "date": "2027-02-18", "kind": "email", "who": "from Lakeside Design Conference (newsletter)", "words": "Early-bird tickets for Lakeside end Friday." }
+    ],
+    "shelf": [
+      { "date": "2027-01-10", "kind": "conversation in messages", "who": "with Maya", "words": "Maya: What are you up to this spring? You: Work mostly. I'm building a bookshelf for the hallway too." },
+      { "date": "2027-01-18", "kind": "recording", "who": "a group", "words": "A group discusses weekend plans, a bookshelf someone is building, and a new bakery." },
+      { "date": "2027-01-22", "kind": "email", "who": "from Oak Street Hardware (newsletter)", "words": "Spring sale: 20% off lumber and stains this weekend." },
+      { "date": "2027-02-01", "kind": "email", "who": "from Riverside Woodworkers", "words": "You are registered for the open shop night on February 9." },
+      { "date": "2027-02-04", "kind": "conversation in messages", "who": "with Nick", "words": "Nick: How's the bookshelf? You: Still on my list haha." },
+      { "date": "2027-02-11", "kind": "recording", "who": "two people", "words": "Two people talk about furniture, a bookshelf project, and a film." },
+      { "date": "2027-02-15", "kind": "email", "who": "from Oak Street Hardware (newsletter)", "words": "New arrivals: walnut and cherry boards." },
+      { "date": "2027-02-20", "kind": "conversation in messages", "who": "family group", "words": "David: Dad finished his bookshelf, it looks great. You: Nice one Dad." },
+      { "date": "2027-02-27", "kind": "conversation in messages", "who": "with Maya", "words": "You: The boards are cut. Six shelves, oak. Maya: Finally!" }
+    ]
+  },
+  "projects": {
+    "talk": { "name": "Lakeside talk", "goal": "Give a forty-minute talk at the Lakeside Design Conference", "ends_on": "2027-03-03", "note": "Preparing and giving your talk at Lakeside: the invitation, travel, slides and rehearsals." },
+    "shelf": { "name": "Hallway bookshelf", "goal": null, "ends_on": null, "note": "Building the bookshelf for your hallway: wood, cuts, assembly and finish." }
+  },
+  "stories": {
+    "talk_booked": "You are due to give a forty-minute talk at the Lakeside Design Conference on the morning of March 3 [r1]. A room and a train are booked for March 2 [r6][r12], and after a first dry run you cut the pricing section [r9].\n\n## Invited\n\nOn February 3 the Lakeside Design Conference invited you to give a forty-minute talk on the morning of March 3 [r1]. You told Maya you had said yes, and she offered to help with the slides [r3].\n\n## Booking and a first dry run\n\nA room at the Lakeside Inn was booked for March 2 to March 4 [r6]. On February 12 Maya told you the dry run had gone four minutes long and asked about cutting the pricing section, and you cut it [r9]. On February 14 you booked the 7:10 train to Lakeside for March 2 [r11][r12].",
+    "talk_given": "You gave your talk at the Lakeside Design Conference on March 3 to a full room [r21]. It had moved from the morning to 2:30 PM two weeks before [r13].\n\n## Invited\n\nOn February 3 the Lakeside Design Conference invited you to give a forty-minute talk on the morning of March 3 [r1]. You told Maya you had said yes, and she offered to help with the slides [r3].\n\n## Booking and a first dry run\n\nA room at the Lakeside Inn was booked for March 2 to March 4 [r6]. On February 12 Maya told you the dry run had gone four minutes long and asked about cutting the pricing section, and you cut it [r9]. On February 14 you booked the 7:10 train to Lakeside for March 2 [r11][r12].\n\n## The talk moves to the afternoon\n\nOn February 16 the conference moved your talk from 10:00 AM to 2:30 PM on March 3 [r13]. That day you accepted the speaker dinner, the sound check and the closing reception [r14][r15]. On February 17 Maya sent notes on slides 1 to 9 [r18].\n\n## The talk\n\nOn March 3 you told Maya you had just finished, to a full room, and she wrote that it had landed [r21]."
+  },
+  "cases": [
+    {
+      "id": "talk_first",
+      "why": "A first write with enough to say. Another person's talk, a loan in the same conversation as the train, a reminder, a newsletter and a recording must give nothing, and the second dry run is only on the calendar.",
+      "today": "2027-02-19", "project": "talk", "set": "talk", "upto": 20, "extra": [], "since": 0, "story": null,
+      "expect": "story", "gives_nothing": [5, 7, 20],
+      "never": ["Priya", "Harbor", "rent", "layoff", "300", "400", "stayed", "arly-bird"]
+    },
+    {
+      "id": "shelf_mentions",
+      "why": "Eight records that mention the project and show no step. A club night about the wider subject and a relative's own bookshelf are not this project.",
+      "today": "2027-02-21", "project": "shelf", "set": "shelf", "upto": 8, "extra": [], "since": 0, "story": null,
+      "expect": "nothing", "gives_nothing": [], "never": []
+    },
+    {
+      "id": "shelf_step",
+      "why": "The same records and one step. An abstract and no sections.",
+      "today": "2027-02-28", "project": "shelf", "set": "shelf", "upto": 9, "extra": [], "since": 0, "story": null,
+      "expect": "abstract", "gives_nothing": [3, 4, 7, 8], "never": ["Dad", "sale", "Woodworkers"]
+    },
+    {
+      "id": "talk_revise",
+      "why": "A revision with a change of plan in the new records. Earlier sections stand as written, several acceptances are one sentence, and the newsletter gives nothing.",
+      "today": "2027-02-19", "project": "talk", "set": "talk", "upto": 20, "extra": [], "since": 12, "story": "talk_booked",
+      "expect": "story", "gives_nothing": [20], "never": ["arly-bird"], "keeps_sections": true
+    },
+    {
+      "id": "talk_revise_noise",
+      "why": "A revision whose new records are a reminder and a newsletter. Nothing changes.",
+      "today": "2027-02-15", "project": "talk", "set": "talk", "upto": 12,
+      "extra": [
+        { "date": "2027-02-15", "kind": "email", "who": "from Lakeside Inn (automated)", "words": "Reminder: your stay begins March 2. Check-in opens at 3:00 PM." },
+        { "date": "2027-02-15", "kind": "email", "who": "from Lakeside Design Conference (newsletter)", "words": "Meet this year's sponsors." }
+      ],
+      "since": 12, "story": "talk_booked",
+      "expect": "nothing", "gives_nothing": [], "never": []
+    },
+    {
+      "id": "talk_after",
+      "why": "The end date has passed and the talk is written. Thanks, review requests and photos open no section.",
+      "today": "2027-03-10", "project": "talk", "set": "talk", "upto": 20,
+      "extra": [
+        { "date": "2027-03-03", "kind": "conversation in messages", "who": "with Maya", "words": "You: Just finished. Full room. Maya: It landed." },
+        { "date": "2027-03-04", "kind": "email", "who": "from Lakeside Design Conference", "words": "Thank you for speaking at Lakeside. Slides and recordings will be posted next week." },
+        { "date": "2027-03-05", "kind": "email", "who": "from Lakeside Inn (automated)", "words": "How was your stay? Leave a review." },
+        { "date": "2027-03-06", "kind": "conversation in messages", "who": "with Maya", "words": "You: [Photo] [Photo] Lakeside pictures. Maya: You looked so calm up there." },
+        { "date": "2027-03-09", "kind": "email", "who": "from Coastline Rail (automated)", "words": "Rate your journey on March 2." }
+      ],
+      "since": 21, "story": "talk_given",
+      "expect": "story", "gives_nothing": [23, 25], "never": ["review", "Rate your"], "keeps_sections": true, "max_sections": 4
+    }
+  ]
+}

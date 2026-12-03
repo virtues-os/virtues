@@ -14,7 +14,7 @@ file     = picture × appearance (Light or Dark)
 ```
 
 - **Style**: one renderer and one art direction. Its manifest names the
-  renderer (`image`, `dots`, `ascii`) and lists its collections.
+  renderer (`image`, `dots`, `ascii`, `wash`) and lists its collections.
 - **Collection**: a curated set inside a style.
 - **Picture**: one entry in a collection. An image style's picture is a file
   set per appearance; a drawn style's picture is parameters.
@@ -31,6 +31,12 @@ the same picture. `''` shows Watercolors, changing daily (`DEFAULT_STYLE` in
 the server before a choice is made. The default is also the fallback when a
 chosen style is missing or no longer offered (`resolved` in the store).
 
+A setting that names a picture or a collection its style no longer has
+falls back to the nearest part that still names pictures: the collection,
+then the style (`widen` in `lib/backgrounds/resolve.ts`). The stored
+setting is left as it is. So a style's pictures can be redrawn without
+sending anyone back to the default.
+
 A setting that stops above one picture rotates daily (`pickForDay` in
 `lib/backgrounds/resolve.ts`): it changes at local midnight, shows every
 picture once per cycle in a seeded shuffle, and never shows one picture two
@@ -38,14 +44,14 @@ days running. The arrows choose another picture for the rest of the day
 (`ui_preferences.background_today`).
 
 Ids are `[a-z0-9-]{1,64}`, because they are part of a stored setting.
-Renaming a style or a collection after release breaks every setting that
-names it.
+Renaming a style after release breaks every setting that names it. Renaming
+a collection or a picture sends those settings up to the style.
 
 ## Where a style comes from
 
 | Kind | Where it lives | Offered now |
 |---|---|---|
-| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII |
+| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII, the washes |
 | Starter | a part of a downloaded style: manifest in `lib/backgrounds/<style>-starter.json`, files in `static/backgrounds/<style>/` | Watercolors |
 | Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors |
 
@@ -96,9 +102,20 @@ launch:
 
 | Where | What |
 |---|---|
-| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`) |
+| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`, `AsciiParams`, `WashParams`) |
 | `lib/backgrounds/renderers.ts` | the loader for its component; `Background.svelte` loads it the first time a setting needs it |
 | `lib/backgrounds/controls.ts` | its thumbnail in `drawnThumbnail`, which loads with the pickers |
+
+Dots and ASCII draw the same scenes, which live in
+`lib/backgrounds/scenes.ts`: a scene is layers from far to near, each a
+skyline, and a sky. ASCII outlines each skyline in characters and leaves
+the ground mostly open; Dots draws the scene as halftone, where a dot's
+size is how dark the scene is at its place. A new scene goes in `SCENES`
+and in `SCENE_TITLES` in `builtin.ts`, and both styles gain it.
+
+The washes (`wash`) are a gradient in a theme color (`--wash-<tint>` in
+`themes.css`) and never move, so `WashField.svelte` is a plain element and
+does not use `DrawnField`. The picker lists them under Plain.
 
 A renderer must:
 
@@ -118,8 +135,10 @@ A renderer must:
 
 ## Where a picture goes
 
-The window shows a picture only along its bottom edge, fading up into the
-desk under `--window-scene-mask`. A picture whose manifest says `fade: top`
+The window shows a picture only along its bottom edge, 44% of its height
+(`--strip-height` on `.window-scene`), fading up into the desk under
+`--window-scene-mask`. The fade is the top third of the strip and the rest
+is the picture in full. A picture whose manifest says `fade: top`
 (Watercolors, painted with the top unpainted) and every drawn style stand
 there (`isStrip` in the store). A new style must be painted or cropped for
 the bottom edge, or it is not offered (`isOffered`).
@@ -179,6 +198,6 @@ motion.
 - **No mark of where a style comes from in the pickers.** A card may say its
   size and its download progress; where it comes from is in the manual.
 - **Plain stays first.** Someone who wants nothing behind a chart can have
-  nothing.
+  nothing, and No tint is the first card under it.
 - **The apps load pictures from the server only.** A catalog preview must be
   a `data:image/` URL; the server drops anything else.

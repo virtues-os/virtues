@@ -46,6 +46,13 @@ and has not run on a real server. The rest is not built. On the same day the own
 a new goal field over reusing the description, and said breaking changes are
 fine while there are no users, with every schema change still a migration.
 
+On 2026-12-03 the owner changed what the gathered records are for: a
+project gets a written story with a record timeline behind it, Smart folder
+stops being a switch the person sees, and Virtues Tracking counts by a
+rule. His words are in the [ontology](../build/ontology.md#decided-on-2026-12-03-and-not-built)
+and the plan is [project-story-plan.md](project-story-plan.md). None of it
+is built, so what follows still describes the app.
+
 ### What was decided
 
 - **Threads are gone, and projects take their place.** A project is what a
@@ -229,51 +236,32 @@ line and a Tasks door, all of which are gone.
   (`link_urls`), and an object's page lists the projects that link it.
   Nothing on the server reads the main link to count or to scope an answer,
   and the pages of people, places and organizations list no projects.
-- `app_projects.is_tracking` is Virtues Tracking and `is_adding_automatic`
-  is Smart folder. Both are off for a new project, and both turn on when a
-  project is given a goal, at creation or later, unless the request sets
-  them (`api::projects::switches`). Tracking needs a goal and no date:
-  asking for it without a goal is refused, and taking the goal away turns
-  it off. Turning tracking on turns Smart folder on, turning Smart folder
-  off turns tracking off, and Smart folder can be on with no goal. A check
-  on the table refuses tracking without a goal or with Smart folder off.
-  The project's settings menu has both switches, and it offers to turn
-  Smart folder on only for a project with a goal. The server refuses the
-  switch alone for a project with no goal that was never set up. Nothing reads tracking:
-  the morning pass, whose gate did, was removed on 2026-12-02
-  ([thread-agent-plan.md](thread-agent-plan.md)). Progress is not built.
-- The read of a finished conversation is shown only the projects with Smart
-  folder on that are not archived, and it adds the conversation to the ones
-  it fits. With Smart folder off nothing is added and nothing is suggested.
-  `api::suggestions::propose` reads no per-project switch, so a task
-  suggestion from semantic resolution can name any project that is not
-  archived. The `file` and `archive` kinds of suggestion are gone
-  (migrations 0158 and 0157). A filing the person took out of a project is
-  a row in `app_project_removals`, which follows its session through a
-  merge, so Smart folder does not put it back.
-- Smart folder's setup is on the server (`api::smart_folder`, 2026-12-03,
-  migration 0160) and no screen runs it yet.
-  `POST /api/projects/:id/smart-folder/preview` drafts a description when
-  the project has none, rewrites it from the person's corrections when
-  asked, and answers a few records that would be added, a few your server
-  is not sure of, a rough count and how far back it proposes. It adds
-  nothing. `POST /api/projects/:id/smart-folder/start` saves the
-  description, turns Smart folder on and looks back in the background over
-  conversations, calendar events, transactions, saved links, documents and
-  photo favorites. Search on your server finds up to 300 candidates and the
-  Lite slot judges them 25 to a call. Only a close match is added, with its
-  reason. A look back the server lost is started again by a loop. A
-  project made in the app without a description gets one drafted shortly
-  after. After setup, the `semantic-resolution` skill's second step adds the
-  single records that arrive (`file_new_records`): it shows the Lite slot
-  the projects with Smart folder on and the records indexed since its last
-  run, 25 to a call, and adds each to the projects it is clearly about.
-  When the person has taken three or more of the records it added out of a
-  project, `ask_about_removals` asks the Lite slot whether they have
-  something in common, and if they do, puts one `description` suggestion
-  in the Inbox (migration 0161, API 20): "You took a few records out of
-  Kitchen remodel. Stop adding transactions from Elm Street Hardware?"
-  Accepting writes the description the model proposed.
+- `app_projects.is_tracking` is Virtues Tracking. It is off for a new
+  project and turns on when the project is given a goal, at creation or
+  later, unless the request sets it (`api::projects::tracking`). It needs
+  a goal and no date: asking for it without a goal is refused, taking the
+  goal away turns it off, and a check on the table refuses it without a
+  goal. Nothing on the server reads it: the morning pass, whose gate did,
+  was removed on 2026-12-02 ([thread-agent-plan.md](thread-agent-plan.md)).
+  Progress is not built.
+- Your server files the records that are clearly about a project into
+  every project that is not archived, with no switch
+  (`api::project_records`, migration 0162, API 22). The read of a finished
+  conversation files it, the `semantic-resolution` skill's second step
+  files single records (`file_new_records`), and a new project looks back
+  once over the last year. Each record is a link to the project in
+  `wiki_refs` (type `project`, role `about`) with a reason and who made
+  it, as a link to a person's page is (migration 0164). One the person
+  takes out is a row in `wiki_ref_removals`, which follows its session
+  through a merge, so it is not put back. After three or more similar
+  removals `ask_about_removals` puts one question in the Inbox: "You took
+  a few records out of Kitchen remodel. Stop adding transactions from Elm
+  Street Hardware?" Saying yes rewrites the project's note of what
+  belongs. `api::suggestions::propose` reads no per-project switch, so a
+  task suggestion can name any project that is not archived. The `file`
+  and `archive` kinds of suggestion are gone (migrations 0158 and 0157).
+  The plan for what these records are for is
+  [project-story-plan.md](project-story-plan.md).
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
   is on screen in six places, and the new-thread dialog says "Not under a
   thing".
@@ -663,7 +651,6 @@ One table came with the page, `app_thread_time` (`thread_id`, `device_id`,
 | `answers_from` | 0 (only this thread) to 1 (everything, no boost), default 0.5 |
 | `last_looked_at` | when the morning pass last read the thread. The pass was removed on 2026-12-02 and nothing writes it. |
 | `target_on`, `target_span`, `cover_url`, `main_subject_url` | migrations 0117, 0114 and 0119 |
-| `is_adding_automatic` | Adding, default Manual. Only the filing of conversations reads it, and the web app has no control for it. |
 | `thing_id` | the object a thread sits under |
 | `dirty_at`, `centroid` | unused |
 | `months`, `is_listed`, `is_backlog`, `outcome` | dropped (0113 and 0118). The API still sends `outcome` and `is_backlog`, worked out from `state`, for older apps. |

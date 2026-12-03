@@ -42,7 +42,10 @@ yet. Your iPhone sends more than any account.
 - **Mac:** messages, the apps you use and your browsing, collected by the
   Virtues desktop app. What it may read depends on the permissions you grant
   in System Settings on that Mac.
-- **Google:** your mail and calendar.
+- **Google:** your mail and calendar. A repeating event is stored up to 60
+  days ahead, and each later time it happens is stored as it comes near. An
+  event that happens once is stored however far ahead it is. Outlook's and
+  the iPhone's calendars follow the same rule.
 - **Notion:** your pages and databases.
 - **Strava:** your runs, rides and swims.
 - **Banks:** spending, balances and investments, through Plaid.
@@ -97,8 +100,8 @@ Your server groups what you read and write into units you can open:
   its pages in order or by site.
 
 When a conversation from the last two weeks has been quiet for an hour, a
-model provider reads its words and the names in it, the names and
-descriptions of your projects that have Smart folder on, and your objects'
+model provider reads its words and the names in it, the names of your
+projects with a short note of what belongs in each, and your objects'
 names with the sentence you wrote about each. It writes a title and a short
 summary, which your server keeps, and says which of those projects the
 conversation belongs in, and your server adds it to them. It also says which of the people, places, organizations and objects
@@ -117,20 +120,28 @@ done, if it has two or more voices; a recording with one voice, such as a
 memo, is never sent. A recorded conversation opens on its day's page. Deleting a
 message, an email or a chat removes what was written from it.
 
-A project with Smart folder on also gets the single records that fit it.
-Every 15 minutes, when a calendar event, a transaction, a saved link, a
-document or a favorite photo is new, a model provider reads the names and
-descriptions of your projects that have Smart folder on and each new
-record's kind, date, title and first words. It says which project a record
+A project also gets the single records that are clearly about it. Every 15
+minutes, when a calendar event, a transaction, a saved link, a document or
+a favorite photo is new, a model provider reads the names of your projects
+with the note of what belongs in each, and each new record's kind, date,
+title and first words. It says which project a record
 is clearly about, and your server adds it there with the reason. Most
-records belong to no project and are added nowhere. If you remove one from
+records belong to no project and are added nowhere. A repeating calendar
+event is read once. If it goes into a project, each later time it happens
+is added to that project too. If you remove one from
 a project, your server won't add it there again. When you have removed
-three or more, a model provider reads the project's name, goal and
-description and the kinds and titles of the records you removed, and says
-whether they have something in common. If they do, your Inbox asks once
-whether to stop adding records like them, and saying yes rewrites the
-project's description. With Smart folder off on every project, nothing is
-sent.
+three or more, a model provider reads the project's name, goal and note
+and the kinds and titles of the records you removed, and says whether they
+have something in common. If they do, your Inbox asks once whether to stop
+adding records like them, and saying yes rewrites the note.
+
+When you make a project, a model provider drafts that note from the
+project's name, goal and main link. Your server then looks back once over
+the last year: it searches your records itself, and a model provider reads
+the kind, date, title and first words of up to 300 it found, with the
+project's name, goal and note, and says which are clearly about the
+project. Those are added with the reason. An archived project gets nothing,
+and with no project nothing is sent.
 
 No model titles or summarizes your browsing, and your assistant's search
 leaves it out. Your own search finds it.

@@ -6,13 +6,25 @@
 	 *
 	 * All lists, in order: the tasks your server suggests for the project,
 	 * its open tasks, everything you made or added (pages, chats, files,
-	 * links), then the latest few records Smart folder gathered. The rest of
+	 * links), then the latest few records your server filed here. The rest of
 	 * those are under Records. The people, places and organizations a project
 	 * links are not rows here: the Links property names them.
 	 *
+	 * Records is a timeline (`timeGroups`): what is still ahead, then this
+	 * week, last week and each earlier month, newest first. Each record has
+	 * its date in the margin, its name and a line of its own words. It looks
+	 * like the day page's event timeline. It has one form and one order, so
+	 * the options button is hidden there and nothing is dragged into place.
+	 *
+	 * Story shows when the project's story has sections (`story`, from
+	 * `$lib/projects/story`). Each section has its heading, the dates of the
+	 * records it rests on, and its paragraphs. A sentence that rests on
+	 * records is pressed to show them under its paragraph, and each one
+	 * opens. The abstract is in the page's heading, not here.
+	 *
 	 * A suggested task (`changes`) is a row with "Suggested by Virtues",
 	 * which opens what it rests on, then Add and Not now. Nothing changes
-	 * until you accept. A row Smart folder added carries the star, with why
+	 * until you accept. A row your server filed carries the star, with why
 	 * it was added in its hover, and Remove.
 	 *
 	 * How it is shown comes from the options button after search
@@ -57,6 +69,8 @@
 	import { dueLabel } from '$lib/tasks/due';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
+	import { timeGroups } from '$lib/projects/timeline';
+	import type { ParsedStory, StorySection, StorySentence } from '$lib/projects/story';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
@@ -66,6 +80,8 @@
 		readonly = false,
 		active = false,
 		changes = [],
+		story = null,
+		storyAt,
 		onAcceptChange,
 		onSetAsideChange,
 		tasks,
@@ -78,6 +94,10 @@
 		active?: boolean;
 		/** The changes your server suggests for this project. */
 		changes?: Suggestion[];
+		/** The project's story, when it has one. */
+		story?: ParsedStory | null;
+		/** When the story was last written. */
+		storyAt?: string;
 		onAcceptChange?: (change: Suggestion) => void;
 		onSetAsideChange?: (change: Suggestion) => void;
 		/** The project's task list, given the text being looked for. */
@@ -89,6 +109,8 @@
 
 	interface Row {
 		url: string;
+		/** Where it opens. A recorded conversation opens on its day's page, since it has no page of its own. */
+		open: string;
 		title: string;
 		kind: string;
 		group: string;
@@ -99,9 +121,9 @@
 		status?: string;
 		/** Has a row in `app_project_items`, so it takes part in the order. */
 		ordered: boolean;
-		/** Smart folder added it, rather than you. */
+		/** Your server filed it here, rather than you. */
 		gathered: boolean;
-		/** Why Smart folder added it, when it says. */
+		/** Why your server filed it here, when it says. */
 		filedBecause?: string;
 	}
 
@@ -141,6 +163,7 @@
 		files: ['Files'],
 		links: ['Links'],
 		records: [...RECORDS],
+		story: [],
 	};
 	const PILLS: { id: ShowKind; label: string }[] = [
 		{ id: 'all', label: 'All' },
@@ -150,8 +173,9 @@
 		{ id: 'files', label: 'Files' },
 		{ id: 'links', label: 'Links' },
 		{ id: 'records', label: 'Records' },
+		{ id: 'story', label: 'Story' },
 	];
-	/** How many of the records Smart folder gathered All shows, newest first. */
+	/** How many of the records your server filed All shows, newest first. */
 	const GATHERED_IN_ALL = 3;
 
 	/** Which kinds are listed. It starts at All each time the page opens. */
@@ -172,6 +196,7 @@
 				const [kind, group] = kindOf(i.url);
 				return {
 					url: i.url,
+					open: i.open_url ?? i.url,
 					title: chat ? chat.title || 'Untitled chat' : memberName(i),
 					kind,
 					group,
@@ -189,6 +214,7 @@
 			.filter((c) => !listed.has(`/chat/${c.id}`))
 			.map((c): Row => ({
 				url: `/chat/${c.id}`,
+				open: `/chat/${c.id}`,
 				title: c.title || 'Untitled chat',
 				kind: 'Chat',
 				group: 'Chats',
@@ -264,11 +290,16 @@
 
 	// ── what is listed, and in what order ──────────────────────────────────
 	const arrange = $derived(projectViewPrefs.arrange);
-	/** Records Smart folder gathered. All keeps only the newest few, after what you made. */
+	/** Records your server filed. All keeps only the newest few, after what you made. */
 	const isGathered = (r: Row) => r.gathered && RECORDS.has(r.group);
-	const shown = $derived.by(() => {
+	const kept = $derived.by(() => {
 		const groups = SHOWN[show];
-		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+		return rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
+	});
+	/** Records, grouped by when they happened. Null under every other pill. */
+	const timeline = $derived(show === 'records' ? timeGroups(kept) : null);
+	const shown = $derived.by(() => {
+		if (timeline) return timeline.flatMap((g) => g.rows);
 		const sorted = arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
 		if (show !== 'all' || q) return sorted;
 		const latest = sorted
@@ -293,9 +324,53 @@
 	const taskHit = $derived(
 		!!q && showTasks && tasksStore.open.some((t) => t.project_id === project.id && t.title.toLowerCase().includes(q)),
 	);
+	// ── the story ──────────────────────────────────────────────────────────
+	const hasStory = $derived((story?.sections.length ?? 0) > 0);
+	$effect(() => {
+		// The story is read, not searched or listed: a search goes to All, and
+		// a story that has gone takes its pill with it.
+		if (show === 'story' && (q || !hasStory)) show = 'all';
+	});
+	/** A record's row by its page, whatever exchange of a conversation the project's link names. */
+	const rowBySource = $derived(new Map(allRows.map((r) => [r.url.split('?')[0], r])));
+	/** The dates of the records a section rests on: "Feb 9", or "Feb 9 to Feb 15". */
+	function spanOf(section: StorySection): string | null {
+		const days = section.paragraphs
+			.flat()
+			.flatMap((s) => s.sources)
+			.map((url) => rowBySource.get(url)?.at)
+			.filter((at): at is string => !!at)
+			.sort();
+		if (days.length === 0) return null;
+		const first = day(days[0]);
+		const last = day(days[days.length - 1]);
+		if (first === last) return first;
+		// Two days of one year say the year once: "Feb 3 to Feb 8, 2027".
+		const sameYear = new Date(days[0]).getFullYear() === new Date(days[days.length - 1]).getFullYear();
+		return `${sameYear ? monthDay(days[0]) : first} to ${last}`;
+	}
+	/** The sentence whose records are shown, as "section.paragraph.sentence". */
+	let picked = $state<string | null>(null);
+	$effect(() => {
+		if (show !== 'story') picked = null;
+	});
+	function pick(key: string) {
+		picked = picked === key ? null : key;
+	}
+	function sentenceKey(e: KeyboardEvent, key: string) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			pick(key);
+		} else if (e.key === 'Escape' && picked === key) {
+			e.preventDefault();
+			picked = null;
+		}
+	}
+
 	/** A pill shows only when the project has something of its kind. */
 	const pills = $derived(
 		PILLS.filter((p) => {
+			if (p.id === 'story') return hasStory;
 			if (p.id === 'all' || p.id === show) return true;
 			if (p.id === 'tasks') return hasTasks;
 			const groups = SHOWN[p.id] ?? [];
@@ -309,12 +384,25 @@
 		const sameYear = d.getFullYear() === new Date().getFullYear();
 		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
 	}
+	/** A date for the timeline's margin, which has no room for a year. The group's name gives the year of an earlier one. */
+	function monthDay(iso: string): string {
+		return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+	}
 	/** What is said after a name, quietly: a draft, or how reading a file is going. */
 	function aside(r: Row): string | null {
 		if (r.role === 'manuscript') return 'Your draft';
 		if (r.status === 'pending' || r.status === 'extracting') return 'Reading…';
 		if (r.status === 'no_text') return 'No text layer';
 		return null;
+	}
+
+	/** A record's own words on one line: the line the search matched, or its first words. */
+	function wordsOf(r: Row): string | null {
+		const snippet = whereOf(r)?.snippet;
+		if (snippet) return snippet;
+		const p = previews[r.url];
+		const text = (p?.text || p?.question || '').replace(/\s+/g, ' ').trim();
+		return text && text !== r.title ? text.slice(0, 200) : null;
 	}
 
 	/** A file that is a picture shows itself, as it does on a desktop. */
@@ -352,7 +440,7 @@
 	function menu(r: Row, e: MouseEvent) {
 		e.preventDefault();
 		const items: ContextMenuItem[] = [
-			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.url) },
+			{ id: 'open', label: 'Open', icon: 'mynaui:external-link', action: () => onOpen(r.open) },
 			{ id: 'peek', label: 'Peek', icon: 'mynaui:eye', action: () => (peeking = r.url) },
 		];
 		if (r.url.startsWith('/page/') && !readonly) {
@@ -405,7 +493,7 @@
 	let settleUntil = 0;
 	const SETTLE_MS = 120;
 	const icons = $derived(projectViewPrefs.showAs === 'icons');
-	const canOrder = $derived(!readonly && !q && arrange !== 'recent');
+	const canOrder = $derived(!readonly && !q && arrange !== 'recent' && show !== 'records');
 
 	async function saveOrder(urls: string[]) {
 		try {
@@ -510,9 +598,13 @@
 	}
 
 	function rowKey(e: KeyboardEvent, r: Row, peers: Row[]) {
+		// While the peek is open its keys are the window's, wherever focus is.
+		if (peeking) return;
 		if (e.key === ' ') {
-			// A button's own Space would open the row; here it peeks.
+			// A button's own Space would open the row; here it peeks. The window's
+			// handler skips a key that was already taken, so the peek opens here.
 			e.preventDefault();
+			peeking = r.url;
 			return;
 		}
 		const i = peers.findIndex((x) => x.url === r.url);
@@ -547,7 +639,7 @@
 				focusRow(back);
 			} else if (e.key === 'Enter') {
 				e.preventDefault();
-				const url = peeking;
+				const url = peekRow?.open ?? peeking;
 				peeking = null;
 				onOpen(url);
 			} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -602,9 +694,11 @@
 				}}
 			/>
 		</div>
+		<!-- Records has one form and one order. The button keeps its place, so search does not move. -->
+		<span class="options" class:gone={show === 'records' || show === 'story'}>
 		<Popover placement="bottom-end" offset={4}>
 			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" onclick={toggle} />
+				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" disabled={show === 'records' || show === 'story'} onclick={toggle} />
 			{/snippet}
 			{#snippet children()}
 				<div class="menu" role="menu" aria-label="List options">
@@ -627,6 +721,7 @@
 				</div>
 			{/snippet}
 		</Popover>
+		</span>
 	</div>
 
 	{#if showTasks}
@@ -638,7 +733,21 @@
 		</section>
 	{/if}
 
-	{#if show === 'tasks'}
+	{#if show === 'story' && story}
+		<article class="story" aria-label="Story">
+			{#each story.sections as section, si (si)}
+				{@const span = spanOf(section)}
+				<section>
+					{#if span}<div class="span">{span}</div>{/if}
+					<h3 class="story-h">{section.heading}</h3>
+					{#each section.paragraphs as paragraph, pi (pi)}
+						{@render storyParagraph(paragraph, `${si}.${pi}`)}
+					{/each}
+				</section>
+			{/each}
+			{#if storyAt}<p class="story-foot">Last added to on {day(storyAt)}.</p>{/if}
+		</article>
+	{:else if show === 'tasks'}
 		<!-- Only the tasks were asked for. -->
 	{:else if rows.length === 0 && !q}
 		{#if !readonly && !hasTasks}
@@ -646,6 +755,19 @@
 		{/if}
 	{:else if shown.length === 0 && !taskHit}
 		<p class="empty">{q ? `Nothing in this project matches “${query.trim()}”.` : 'Nothing of that kind is in this project.'}</p>
+	{:else if timeline}
+		<div class="timeline">
+			{#each timeline as g (g.label)}
+				<section aria-label={g.label}>
+					<h3 class="when">{g.label}</h3>
+					<ul class="entries">
+						{#each g.rows as r (r.url)}
+							<li>{@render entry(r, shown)}</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
+		</div>
 	{:else if icons}
 		<ul class="icons" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
@@ -666,7 +788,7 @@
 						ondrop={onDrop}
 						onmouseenter={() => (hovered = r.url)}
 						onmouseleave={() => (hovered = null)}
-						onclick={() => onOpen(r.url)}
+						onclick={() => onOpen(r.open)}
 						oncontextmenu={(e) => menu(r, e)}
 						onkeydown={(e) => rowKey(e, r, shown)}
 						onkeyup={rowKeyUp}
@@ -761,7 +883,7 @@
 		ondrop={onDrop}
 		onmouseenter={() => (hovered = r.url)}
 		onmouseleave={() => (hovered = null)}
-		onclick={() => onOpen(r.url)}
+		onclick={() => onOpen(r.open)}
 		oncontextmenu={(e) => menu(r, e)}
 		onkeydown={(e) => rowKey(e, r, peers)}
 		onkeyup={rowKeyUp}
@@ -790,6 +912,76 @@
 	<span class="m">{day(r.at)}</span>
 {/snippet}
 
+<!-- A paragraph of the story. A sentence that rests on records is pressed
+     to show them under the paragraph, where each one opens. -->
+{#snippet storyParagraph(paragraph: StorySentence[], key: string)}
+	{@const open = paragraph.findIndex((_, i) => picked === `${key}.${i}`)}
+	<p class="story-p">
+		{#each paragraph as sentence, i (i)}
+			{#if sentence.sources.length > 0}
+				<span
+					class="sentence"
+					class:picked={open === i}
+					role="button"
+					tabindex="0"
+					aria-expanded={open === i}
+					onclick={() => pick(`${key}.${i}`)}
+					onkeydown={(e) => sentenceKey(e, `${key}.${i}`)}>{sentence.text}</span
+				>{' '}
+			{:else}
+				{sentence.text}{' '}
+			{/if}
+		{/each}
+	</p>
+	{#if open >= 0}
+		<div class="sources" role="group" aria-label="The records this sentence rests on">
+			{#each paragraph[open].sources as url (url)}
+				{@const r = rowBySource.get(url)}
+				<button type="button" class="source" onclick={() => onOpen(r?.open ?? url)}>
+					<Icon icon={r?.icon ?? memberIcon(url)} width="14" />
+					<span class="source-name">{r?.title ?? 'A record no longer in this project'}</span>
+					{#if r}<span class="source-day">{day(r.at)}</span>{/if}
+				</button>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
+<!-- A record on the timeline: its date in the margin, a ring on the line,
+     then its name over a line of its own words. -->
+{#snippet entry(r: Row, peers: Row[])}
+	{@const words = wordsOf(r)}
+	<span class="date" title={day(r.at)}>{monthDay(r.at)}</span>
+	<span class="rail" aria-hidden="true"><span class="dot"></span></span>
+	<div class="body">
+		<button
+			type="button"
+			class="row entry"
+			data-url={r.url}
+			draggable="true"
+			ondragstart={(e) => onDragStart(e, r)}
+			ondragend={endDrag}
+			onmouseenter={() => (hovered = r.url)}
+			onmouseleave={() => (hovered = null)}
+			onclick={() => onOpen(r.open)}
+			oncontextmenu={(e) => menu(r, e)}
+			onkeydown={(e) => rowKey(e, r, peers)}
+			onkeyup={rowKeyUp}
+		>
+			<Icon icon={r.icon} width="16" />
+			<span class="t"
+				><span class="name">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+				>{#if words}<span class="snip"
+						>{#each marked(words) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+					>{/if}</span
+			>
+		</button>
+		{#if r.gathered && !readonly}
+			<span class="remove"><TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span>
+		{/if}
+	</div>
+{/snippet}
+
 {#if peekRow}
 	{@const p = previews[peekRow.url]}
 	{@const picture = pictureOf(peekRow)}
@@ -804,7 +996,7 @@
 					type="button"
 					class="open"
 					onclick={() => {
-						const url = peekRow.url;
+						const url = peekRow.open;
 						peeking = null;
 						onOpen(url);
 					}}>Open</button
@@ -827,6 +1019,9 @@
 								: 'Open it to see what is inside.'}
 						</p>
 					{/if}
+				{/if}
+				{#if peekRow.gathered}
+					<p class="because">Added by Virtues{peekRow.filedBecause ? `: ${peekRow.filedBecause}` : ''}.</p>
 				{/if}
 			</div>
 		</div>
@@ -880,9 +1075,13 @@
 		flex: 0 1 216px;
 		min-width: 0;
 	}
+	.options,
 	.bar :global(.popover-trigger) {
 		display: inline-flex;
 		flex: none;
+	}
+	.options.gone {
+		visibility: hidden;
 	}
 	.menu {
 		display: flex;
@@ -902,6 +1101,10 @@
 		}
 		.search {
 			flex: 1 1 160px;
+		}
+		/* Search has its own row here, so the hidden button gives its place back. */
+		.options.gone {
+			display: none;
 		}
 	}
 	.empty {
@@ -1004,7 +1207,7 @@
 	.rows li.snippet .row > :global(svg) {
 		margin-top: 4px;
 	}
-	/* The star on a row Smart folder added; Remove waits until you point at the row. */
+	/* The star on a row your server filed; Remove waits until you point at the row. */
 	.star {
 		display: inline-flex;
 		flex: none;
@@ -1017,6 +1220,195 @@
 	.rows li:hover .remove,
 	.rows li:focus-within .remove {
 		display: inline-flex;
+	}
+	/* Records as a timeline: the date in the margin and one line down the
+	   column with a ring at each record, as the day page's events have. */
+	.timeline section + section {
+		margin-top: 24px;
+	}
+	.when {
+		/* Over the names: the date column, the line's column, the row's inset. */
+		margin: 8px 0 4px 88px;
+		font-family: var(--font-sans);
+		font-weight: 400;
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+	}
+	.entries {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.entries li {
+		display: flex;
+		align-items: stretch;
+	}
+	.date {
+		flex: 0 0 52px;
+		padding-top: 8px;
+		text-align: right;
+		white-space: nowrap;
+		font-size: var(--text-small);
+		line-height: 24px;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-muted);
+	}
+	/* The line runs through each ring, and stops at a group's first and last. */
+	.rail {
+		display: flex;
+		flex: 0 0 24px;
+		flex-direction: column;
+		align-items: center;
+	}
+	.rail::before,
+	.rail::after {
+		content: '';
+		width: 1px;
+		background: var(--color-border);
+	}
+	.rail::before {
+		flex: 0 0 16px;
+	}
+	.rail::after {
+		flex: 1 1 auto;
+	}
+	.entries li:first-child .rail::before,
+	.entries li:last-child .rail::after {
+		background: transparent;
+	}
+	.dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		box-sizing: border-box;
+		border: 1.5px solid var(--color-foreground-subtle);
+		border-radius: var(--radius-full);
+	}
+	.body {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		flex: 1 1 auto;
+		min-width: 0;
+		padding-right: 12px;
+		border-radius: var(--radius-md);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.body:hover,
+	.body:has(.row:focus-visible) {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.row.entry {
+		align-items: flex-start;
+		height: auto;
+		padding: 8px 0 8px 12px;
+	}
+	.row.entry > :global(svg) {
+		margin-top: 4px;
+	}
+	.entry .snip {
+		line-height: 20px;
+	}
+	.body .remove {
+		margin-top: 8px;
+		line-height: 24px;
+	}
+	.body:hover .remove,
+	.body:focus-within .remove {
+		display: inline-flex;
+	}
+	/* The story: sections of prose, each under its heading and the dates of
+	   the records it rests on. */
+	.story section + section {
+		margin-top: 32px;
+	}
+	.story section:first-child {
+		margin-top: 12px;
+	}
+	.span {
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+	}
+	.story-h {
+		margin: 4px 0 0;
+		font-family: var(--font-heading);
+		font-weight: 400;
+		font-size: var(--text-heading);
+		line-height: 32px;
+		color: var(--color-foreground);
+	}
+	.story-p {
+		margin: 12px 0 0;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: var(--text-lead);
+		line-height: 28px;
+		color: var(--color-foreground);
+	}
+	/* A sentence with records behind it takes a tint when pointed at, and
+	   keeps it while its records are shown. */
+	.sentence {
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.sentence:hover,
+	.sentence:focus-visible {
+		background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+		transition-duration: var(--motion-hover-in);
+	}
+	.sentence.picked {
+		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+	}
+	.sources {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 8px 0 0;
+	}
+	.source {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		max-width: 100%;
+		height: 28px;
+		padding: 0 12px 0 8px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.source:hover,
+	.source:focus-visible {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.source :global(svg) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+	.source-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.source-day {
+		flex: none;
+		color: var(--color-foreground-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.story-foot {
+		margin: 32px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
 	}
 	.sub {
 		margin-left: 8px;
@@ -1339,6 +1731,14 @@
 		max-width: 100%;
 		border-radius: var(--radius-sm);
 	}
+	/* Why your server added it, under its words. */
+	.sheet-body .because {
+		margin: 16px 0 0;
+		font-family: var(--font-sans);
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
 
 	/* Narrow (a phone, or one side of a split): rows take a thumb. */
 	@container (max-width: 700px) {
@@ -1369,6 +1769,9 @@
 	@media (prefers-reduced-motion: reduce) {
 		.row,
 		.cell,
+		.body,
+		.sentence,
+		.source,
 		.rows li,
 		.icons li {
 			transition: none;

@@ -71,6 +71,11 @@ has to match the code.
   is stored (`services/virtues-api/src/routes/vendor.rs`, `plaid.rs`).
 - **Web search, Places, Unsplash, map downloads and background styles** go
   through virtues-api.
+- **Feedback notes pass through it.** `POST /v1/feedback` takes a note the
+  owner sent from the Feedback dialog, adds the account's id and forwards
+  it to the team's tracker (`INTRANET_URL`, `FEEDBACK_TOKEN`). It stores
+  nothing and answers 503 while the token is unset
+  (`services/virtues-api/src/routes/feedback.rs`).
 - **Everything else stays on your server.** Collection, indexing, search and
   the day pages run there, and embeddings never leave it.
 

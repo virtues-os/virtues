@@ -609,7 +609,12 @@ pub async fn apply(
         links.push((c, m.exchange.and_then(|n| exchange_ids.get(n.wrapping_sub(1))), m.reason.as_str()));
     }
     let keep: Vec<String> = links.iter().map(|(c, _, _)| c.id.clone()).collect();
-    sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = $2 AND role = $3 AND NOT (entity_id = ANY($4))")
+    // A project's links to the conversation have the same role and are not
+    // this read's to replace (`api::project_records`).
+    sqlx::query(
+        "DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = $2 AND role = $3 \
+           AND entity_type <> 'project' AND NOT (entity_id = ANY($4))",
+    )
         .bind(table)
         .bind(session_id)
         .bind(ROLE)
@@ -618,8 +623,8 @@ pub async fn apply(
         .await?;
     for (c, exchange, reason) in &links {
         sqlx::query(
-            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, occurred_at, reason, exchange_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, occurred_at, reason, exchange_id, made_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'model') \
              ON CONFLICT (entity_id, source_table, source_id, role) DO UPDATE \
                SET reason = EXCLUDED.reason, exchange_id = EXCLUDED.exchange_id",
         )

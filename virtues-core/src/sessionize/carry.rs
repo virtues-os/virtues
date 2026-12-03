@@ -166,8 +166,8 @@ pub fn mint(prefix: &str, parent: &str) -> String {
     crate::ids::generate_id(prefix, &[parent, &uuid::Uuid::new_v4().to_string()])
 }
 
-/// The page a session kind opens on, which is how a project item names it.
-/// None for a kind with no page (audio), which no project item names.
+/// The page a session kind opens on, which is how a suggestion's evidence
+/// names it. None for a kind with no page of its own (audio).
 pub fn page_base(record_type: &str) -> Option<&'static str> {
     match record_type {
         "message_session" | "email_session" | "ai_chat_session" => Some("/conversation"),
@@ -176,57 +176,53 @@ pub fn page_base(record_type: &str) -> Option<&'static str> {
     }
 }
 
-/// A project item names a session by its page (`/conversation/<id>`, with
-/// `?exchange=<id>` for one exchange, or `/browsing/<id>`). When a re-cut
-/// merges the id away the item moves to the session that now holds it; when
-/// the id is gone with nothing holding it, the item goes, as a deleted
-/// record's item does. An item that would land where the project already has
-/// one is dropped.
-async fn move_project_items(tx: &mut PgConnection, base: &str, old_id: &str, to: Option<&str>) -> Result<()> {
-    let old = format!("{base}/{old_id}");
-    let matches = "(a.url = $1 OR a.url LIKE $1 || '?%')";
-    match to {
-        Some(to) => {
-            let new = format!("{base}/{to}");
-            let moved = "($2 || substr(a.url, length($1) + 1))";
-            sqlx::query(&format!(
-                "DELETE FROM app_project_items a WHERE {matches} \
-                 AND EXISTS (SELECT 1 FROM app_project_items b WHERE b.project_id = a.project_id AND b.url = {moved})"
-            ))
-            .bind(&old)
-            .bind(&new)
+/// A project's link to a session, and a link the person took out, name the
+/// session by its table and id (`api::project_records`). When a re-cut merges
+/// the id away, both move to the session that now holds it; when the id is
+/// gone with nothing holding it, they go, as a deleted record's links do. One
+/// that would land where the project already has one is dropped.
+async fn move_project_records(tx: &mut PgConnection, table: &str, old_id: &str, to: Option<&str>) -> Result<()> {
+    if let Some(to) = to {
+        sqlx::query(
+            "DELETE FROM wiki_refs a WHERE a.entity_type = 'project' AND a.source_table = $1 AND a.source_id = $2 \
+               AND EXISTS (SELECT 1 FROM wiki_refs b WHERE b.entity_id = a.entity_id AND b.source_table = $1 \
+                             AND b.source_id = $3 AND b.role IS NOT DISTINCT FROM a.role)",
+        )
+        .bind(table)
+        .bind(old_id)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE wiki_refs SET source_id = $3 WHERE entity_type = 'project' AND source_table = $1 AND source_id = $2")
+            .bind(table)
+            .bind(old_id)
+            .bind(to)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(&format!("UPDATE app_project_items a SET url = {moved} WHERE {matches}"))
-                .bind(&old)
-                .bind(&new)
-                .execute(&mut *tx)
-                .await?;
-            // A filing you took out follows the session too, so the model does
-            // not file the merged session where you took it out. One that
-            // would land where the project already has one is dropped.
-            sqlx::query(&format!(
-                "DELETE FROM app_project_removals a WHERE {matches} \
-                 AND EXISTS (SELECT 1 FROM app_project_removals b WHERE b.project_id = a.project_id AND b.url = {moved})"
-            ))
-            .bind(&old)
-            .bind(&new)
+        // A record you took out follows the session too, so your server does
+        // not file the merged session where you took it out.
+        let projects = "a.entity_id IN (SELECT id FROM app_projects)";
+        sqlx::query(&format!(
+            "DELETE FROM wiki_ref_removals a WHERE {projects} AND a.source_table = $1 AND a.source_id = $2 \
+               AND EXISTS (SELECT 1 FROM wiki_ref_removals b WHERE b.entity_id = a.entity_id AND b.source_table = $1 AND b.source_id = $3)"
+        ))
+        .bind(table)
+        .bind(old_id)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(&format!("UPDATE wiki_ref_removals a SET source_id = $3 WHERE {projects} AND a.source_table = $1 AND a.source_id = $2"))
+            .bind(table)
+            .bind(old_id)
+            .bind(to)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(&format!("UPDATE app_project_removals a SET url = {moved} WHERE {matches}"))
-                .bind(&old)
-                .bind(&new)
-                .execute(&mut *tx)
-                .await?;
-        }
-        None => {
-            for table in ["app_project_items", "app_project_removals"] {
-                sqlx::query(&format!("DELETE FROM {table} a WHERE {matches}"))
-                    .bind(&old)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+    } else {
+        sqlx::query("DELETE FROM wiki_refs WHERE entity_type = 'project' AND source_table = $1 AND source_id = $2")
+            .bind(table)
+            .bind(old_id)
+            .execute(&mut *tx)
+            .await?;
     }
     Ok(())
 }
@@ -244,8 +240,9 @@ async fn move_project_items(tx: &mut PgConnection, base: &str, old_id: &str, to:
 /// - A session that is gone, or lost members, leaves the search index at once;
 ///   the indexer embeds a changed one again from its new text. Text a model
 ///   wrote about it elsewhere goes too ([`forget_model_text`]).
-/// - A project item that named an old id moves with it, or goes with it
-///   ([`move_project_items`]).
+/// - A project's link to an old id moves with it, or goes with it
+///   ([`move_project_records`]). One to a session that lost members stays,
+///   without its reason.
 ///
 /// `old_ids` and `shared` are indexed as [`overlaps`] indexed them; `new_ids`
 /// holds the new sessions' ids in cut order.
@@ -269,9 +266,7 @@ pub async fn settle(
             .filter_map(|(n, m)| m.get(&o).map(|k| (*k, n)))
             .max()
             .map(|(_, n)| new_ids[n].clone());
-        if let Some(base) = page_base(record_type) {
-            move_project_items(tx, base, old_id, heir.as_deref()).await?;
-        }
+        move_project_records(tx, &format!("data_{record_type}"), old_id, heir.as_deref()).await?;
         match heir {
             Some(to) => {
                 sqlx::query("UPDATE wiki_session_redirects SET to_id = $3 WHERE from_record_type = $1 AND to_id = $2")
@@ -329,12 +324,25 @@ pub async fn settle(
     // you made goes only with its session.
     let table = format!("data_{record_type}");
     let out_of_search: Vec<String> = gone.iter().chain(lost_ids).cloned().collect();
-    sqlx::query("DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2) AND role = $3")
-        .bind(&table)
-        .bind(&out_of_search)
-        .bind(crate::sessionize::about::ROLE)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM wiki_refs WHERE source_table = $1 AND source_id = ANY($2) AND role = $3 AND entity_type <> 'project'",
+    )
+    .bind(&table)
+    .bind(&out_of_search)
+    .bind(crate::sessionize::about::ROLE)
+    .execute(&mut *tx)
+    .await?;
+    // A project keeps a session that only lost members. The reason your
+    // server gave was written from its words, so that goes.
+    sqlx::query(
+        "UPDATE wiki_refs SET reason = NULL \
+         WHERE entity_type = 'project' AND made_by = 'model' AND reason IS NOT NULL \
+           AND source_table = $1 AND source_id = ANY($2)",
+    )
+    .bind(&table)
+    .bind(lost_ids)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM wiki_ref_removals WHERE source_table = $1 AND source_id = ANY($2)")
         .bind(&table)
         .bind(&gone)
@@ -345,29 +353,18 @@ pub async fn settle(
     // from what is left, which it does because its text changed.
     crate::search::evict::evict_records(&mut *tx, &[record_type], &out_of_search).await?;
     if let Some(base) = page_base(record_type) {
-        forget_model_text(tx, base, &out_of_search, lost_ids).await?;
+        forget_model_text(tx, base, &out_of_search).await?;
     }
     Ok(gone)
 }
 
-/// What a model wrote about a session outside its own row goes with the
-/// words it was written from: the reason on a project item it filed, and an
-/// open story-arc suggestion that names the session. For a session that only
-/// lost members, the item stays, without its reason.
-async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lost_ids: &[String]) -> Result<()> {
+/// An open story-arc suggestion that names a session goes with the words it
+/// was written from.
+async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
     let routes: Vec<String> = ids.iter().map(|id| format!("{base}/{id}")).collect();
-    let lost_routes: Vec<String> = lost_ids.iter().map(|id| format!("{base}/{id}")).collect();
-    sqlx::query(
-        "UPDATE app_project_items i SET reason = NULL \
-         FROM unnest($1::text[]) r(url) \
-         WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
-    )
-    .bind(&lost_routes)
-    .execute(&mut *tx)
-    .await?;
     sqlx::query(
         "DELETE FROM app_project_suggestions s \
          WHERE s.status = 'open' AND s.source = 'arc' \
@@ -414,32 +411,57 @@ mod tests {
         assert!(lost_words("Them: Sure", "David Okafor: Sure", false));
     }
 
-    /// A filing you took out follows its session through a merge, so the
-    /// merged session is not filed back where you took it out. One that
-    /// would land on another is dropped, and one whose session is gone goes.
+    /// A project's link, and a record you took out of a project, follow their
+    /// session through a merge, so the merged session stays in the project or
+    /// is not filed back where you took it out. One that would land on another
+    /// is dropped, and a link whose session is gone goes.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_removal_follows_its_session(pool: sqlx::PgPool) {
+    async fn a_projects_link_and_a_removal_follow_their_session(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_a', 'Dinners'), ('nb_b', 'Trips')")
             .execute(&pool)
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO app_project_removals (project_id, url) VALUES \
-             ('nb_a', '/conversation/ms_old'), ('nb_b', '/conversation/ms_old'), ('nb_b', '/conversation/ms_new'), \
-             ('nb_a', '/conversation/ms_gone')",
+            "INSERT INTO wiki_ref_removals (entity_id, source_table, source_id) VALUES \
+             ('nb_a', 'data_message_session', 'ms_old'), ('nb_b', 'data_message_session', 'ms_old'), \
+             ('nb_b', 'data_message_session', 'ms_new'), ('person_nick', 'data_message_session', 'ms_old')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, made_by) VALUES \
+             ('r1', 'project', 'nb_a', 'data_message_session', 'ms_kept', 'about', 'model'), \
+             ('r2', 'project', 'nb_b', 'data_message_session', 'ms_kept', 'about', 'you'), \
+             ('r3', 'project', 'nb_b', 'data_message_session', 'ms_heir', 'about', 'model'), \
+             ('r4', 'project', 'nb_a', 'data_message_session', 'ms_gone', 'about', 'model'), \
+             ('r5', 'person', 'person_nick', 'data_message_session', 'ms_gone', 'about', 'model')",
         )
         .execute(&pool)
         .await
         .unwrap();
         let mut conn = pool.acquire().await.unwrap();
-        move_project_items(&mut conn, "/conversation", "ms_old", Some("ms_new")).await.unwrap();
-        move_project_items(&mut conn, "/conversation", "ms_gone", None).await.unwrap();
+        move_project_records(&mut conn, "data_message_session", "ms_old", Some("ms_new")).await.unwrap();
+        move_project_records(&mut conn, "data_message_session", "ms_kept", Some("ms_heir")).await.unwrap();
+        move_project_records(&mut conn, "data_message_session", "ms_gone", None).await.unwrap();
 
-        let left: Vec<(String, String)> =
-            sqlx::query_as("SELECT project_id, url FROM app_project_removals ORDER BY project_id, url").fetch_all(&pool).await.unwrap();
+        let removed: Vec<(String, String)> =
+            sqlx::query_as("SELECT entity_id, source_id FROM wiki_ref_removals ORDER BY entity_id, source_id").fetch_all(&pool).await.unwrap();
         assert_eq!(
-            left,
-            vec![("nb_a".into(), "/conversation/ms_new".into()), ("nb_b".into(), "/conversation/ms_new".into())]
+            removed,
+            vec![("nb_a".into(), "ms_new".into()), ("nb_b".into(), "ms_new".into()), ("person_nick".into(), "ms_old".into())],
+            "a project's removals move, and a subject's are left to the settling"
+        );
+        let linked: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT id, entity_id, source_id FROM wiki_refs ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            linked,
+            vec![
+                ("r1".into(), "nb_a".into(), "ms_heir".into()),
+                ("r3".into(), "nb_b".into(), "ms_heir".into()),
+                ("r5".into(), "person_nick".into(), "ms_gone".into()),
+            ],
+            "a link moves to the heir, one that would land on another is dropped, and one with no heir goes"
         );
     }
 }

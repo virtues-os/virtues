@@ -566,7 +566,7 @@
 		if (it.waiting) return it.waiting.open_url ? 'Open' : null;
 		if (it.question) return 'Answer';
 		if (it.suggestion) return 'Start';
-		if (it.change) return it.change.kind === 'who' ? null : it.change.kind === 'description' ? 'Update' : 'Add';
+		if (it.change) return it.change.kind === 'who' ? null : it.change.kind === 'description' ? 'Stop' : 'Add';
 		if (it.attention) return 'Open';
 		return null;
 	}
@@ -603,7 +603,7 @@
 			);
 		} else if (it.change) {
 			const c = it.change;
-			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Update description' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
 			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);

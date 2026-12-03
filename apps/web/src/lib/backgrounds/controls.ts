@@ -7,10 +7,11 @@
  */
 import { request } from '$lib/api/client';
 import { background, fileUrl } from '$lib/stores/background.svelte';
-import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type AsciiParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
+import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type AsciiParams, type WashParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
 import { narrowest, stepFrom } from './browse';
 import { asciiPreview } from './ascii';
 import { dotsPreview } from './dots';
+import { washPreview } from './wash';
 
 /** Whether the setting changes picture each day. */
 export function isRotating(): boolean {
@@ -91,6 +92,8 @@ function drawnThumbnail(style: string, id: string, params: unknown): string {
 			return dotsPreview(`${style}/${id}`, params as DotsParams, dark);
 		case 'ascii':
 			return asciiPreview(`${style}/${id}`, params as AsciiParams, dark);
+		case 'wash':
+			return washPreview(`${style}/${id}`, params as WashParams, dark);
 		default:
 			return '';
 	}

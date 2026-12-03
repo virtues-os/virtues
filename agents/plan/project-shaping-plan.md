@@ -63,6 +63,25 @@ The second round, which replaces what disagrees with it:
   goal, the description, the two switches and the links are in the same
   dialog, with what your server will do shown beside them.
 
+Decided on 2026-12-03:
+
+- **Virtues Tracking counts by a rule.** The owner: "virtues tracking needs
+  a more specific and refined set of records that largely even could be
+  deterministic through SQL queries". Your server proposes what counts once,
+  from the goal, and after that the count is a query, with no model call
+  for each record. The rule's form is not designed.
+- **Counts first.** The first version counts things the person does:
+  sessions, events and tasks. A reading such as a weight or a bedtime, and
+  a sum of money, come later. The shape's `kind: "reading"` waits with
+  them.
+- **Smart folder stops being a switch the person sees.** The gathered
+  records become the sources of the project's story
+  ([project-story-plan.md](project-story-plan.md)), so the lines above
+  about two switches describe what is built today and will change.
+
+The web already draws from a shape (`apps/web/src/lib/projects/shape.ts`,
+`ShapeChart.svelte`). The only shape that exists is a project's tasks.
+
 From the first round, still standing:
 
 - **The help never advises against tracking.** The owner: "dont suggest

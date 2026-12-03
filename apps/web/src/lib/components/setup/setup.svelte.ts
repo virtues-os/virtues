@@ -166,7 +166,7 @@ export interface Sent {
 export const SENDS: Record<'mac' | 'phone', Sent[]> = {
 	mac: [
 		{ streams: ['communication_message'], name: 'Messages', words: 'your messages' },
-		{ streams: ['activity_web_browsing'], name: 'Browser history', words: 'the pages you read' },
+		{ streams: ['activity_web_browsing'], name: 'Browser history', words: 'the sites you visit' },
 		{ streams: ['activity_app_session'], name: 'Apps', words: 'the apps you use' },
 	],
 	phone: [
@@ -518,12 +518,14 @@ class SetupStore {
 	}
 
 	/** What a device has started sending, as one sentence, or null. It names
-	 *  what is arriving and never how much: setup shows no counts. */
-	arrived(device: 'mac' | 'phone'): string | null {
+	 *  what is arriving and never how much: setup shows no counts. `stopped`
+	 *  is for a device known to have stopped sending: the sentence then says
+	 *  what the server has received. */
+	arrived(device: 'mac' | 'phone', stopped = false): string | null {
 		const said = SENDS[device].filter((k) => this.receiving(...k.streams)).map((k) => k.words);
 		if (!said.length) return null;
 		const list = said.length === 1 ? said[0] : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`;
-		return `Your server is receiving ${list}.`;
+		return `Your server ${stopped ? 'has received' : 'is receiving'} ${list}.`;
 	}
 
 	/** The computer's collector and the phone, once paired. */
