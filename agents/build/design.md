@@ -899,10 +899,12 @@ lines above and below.
   show the hover fill and no pointing hand, as in Claude, ChatGPT and the
   macOS sidebar. The text cursor stays on rename fields and the resize
   cursor on the sidebar's edge. Since the fill is then the only sign of the
-  target, the open sidebar's rows share one fill that glides to the row
-  under the pointer (`hoverGlide.ts`); coming from outside the list it
-  fades up in place. The top row takes the same fill, drawn at the height
-  of Search and Hide so it clears the glass's top edge.
+  target, the sidebar's rows share one fill that glides to the row under
+  the pointer (`hoverGlide.ts`); coming from outside the list it fades up
+  in place. The top row takes the same fill, drawn at the height of Search
+  and Hide so it clears the glass's top edge. In the closed rail the fill
+  is a circle behind the glyph, on the rows and on the sidebar glyph at the
+  top.
 - **A control's glyph previews its action under the pointer.** The sidebar
   glyph's divider slides left on Hide and right on Show (`PanelGlyph`).
   It runs once per hover and never loops. The ∴ itself stays still under the pointer.
@@ -1022,7 +1024,10 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
   read as a second mark.
 - **A pointer-following glow in the sidebar, and a hover fill in the rail.**
   The icon filling in replaced both. The open sidebar's rows took a hover
-  fill again on 2026-12-02.
+  fill again on 2026-12-02. The rail took one again on 2026-12-03, as a
+  circle: the fill that went was a rounded square, which looked boxy behind
+  a lone icon, and with the arrow cursor the icon filling in was the only
+  sign of the target.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.

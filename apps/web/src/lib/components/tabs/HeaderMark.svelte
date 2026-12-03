@@ -262,7 +262,7 @@
 	   so a fill on the row itself would touch that edge. The fill is drawn
 	   inset to the height of Search and Hide beside it (WindowHeader's
 	   `--tool-size`), on their line, and keeps a row's corner. */
-	.header-mark.menu::before {
+	.header-mark:not(.standalone)::before {
 		content: "";
 		position: absolute;
 		inset: calc((var(--chrome-tab-h) - var(--tool-size, 28px)) / 2) 0;
@@ -273,10 +273,17 @@
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.header-mark.menu:hover::before,
+	.header-mark:not(.standalone):hover::before,
 	.header-mark.menu-open::before {
 		opacity: 1;
 		transition-duration: var(--motion-hover-in);
+	}
+
+	/* At the top of the closed rail the fill is the rail rows' circle
+	   (hoverGlide's `.in-rail`): as wide as the button and as tall. */
+	.header-mark:not(.menu):not(.standalone)::before {
+		inset: calc((var(--chrome-tab-h) - var(--sidebar-interactive-height)) / 2) 0;
+		border-radius: 50%;
 	}
 
 	.sidebar-shown .mark-label {
