@@ -418,7 +418,7 @@ export function estimateHeight(b: BookmarkApi, columnWidth: number): number {
 	if (s.site) h += 28;
 	if (s.picture) h += s.kind === 'post' ? columnWidth : columnWidth * 0.55;
 	if (s.headline) h += Math.min(3, Math.ceil(s.headline.length / charsPerLine)) * 24 + 12;
-	if (s.summary) h += Math.min(3, Math.ceil(s.summary.length / charsPerLine)) * 20 + 12;
+	if (s.summary) h += Math.min(2, Math.ceil(s.summary.length / charsPerLine)) * 20 + 12;
 	if (s.note) h += Math.ceil(s.note.length / charsPerLine) * 20 + 28;
 	return h;
 }

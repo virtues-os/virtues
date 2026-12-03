@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The frame New task and New project share, so both open the same way:
+	 * The frame New task opens on:
 	 * where it will go, a large title, a description that grows as you
 	 * write, a row of property chips, then one button. It opens over a
 	 * veil, as ⌘K's search does.

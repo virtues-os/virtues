@@ -195,16 +195,18 @@
 	// the keys. What it takes from the bottom of a view is published on the
 	// root as --shell-dock-inset, because the composer's menus
 	// render outside this element. --drawer-sliver is there for the same
-	// reason: the menu's add button draws on the body.
+	// reason: the menu's add button draws on the body. --shell-dock-height is
+	// the bar's height whether or not it shows, for things that must stay put
+	// on the screen while the keyboard comes and goes (home's painting).
+	const DOCK_HEIGHT = "calc(60px + max(12px, env(safe-area-inset-bottom) - 12px))";
 	const docked = $derived(!keyboard.open);
 	$effect(() => {
 		const root = document.documentElement;
-		root.style.setProperty(
-			"--shell-dock-inset",
-			docked ? "calc(60px + max(12px, env(safe-area-inset-bottom) - 12px))" : "0px",
-		);
+		root.style.setProperty("--shell-dock-height", DOCK_HEIGHT);
+		root.style.setProperty("--shell-dock-inset", docked ? DOCK_HEIGHT : "0px");
 		root.style.setProperty("--drawer-sliver", `${SLIVER_PX}px`);
 		return () => {
+			root.style.removeProperty("--shell-dock-height");
 			root.style.removeProperty("--shell-dock-inset");
 			root.style.removeProperty("--drawer-sliver");
 		};

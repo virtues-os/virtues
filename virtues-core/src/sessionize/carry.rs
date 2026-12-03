@@ -202,24 +202,30 @@ async fn move_project_items(tx: &mut PgConnection, base: &str, old_id: &str, to:
                 .bind(&new)
                 .execute(&mut *tx)
                 .await?;
-            // A filing you set aside, or a suggestion you already decided,
-            // follows the session too, so the model does not file the merged
-            // session where you took it out. Open suggestions are left for
-            // `forget_model_text`.
-            sqlx::query(
-                "UPDATE app_suggestions SET payload = jsonb_set(payload, '{route}', to_jsonb($2 || substr(payload->>'route', length($1) + 1))) \
-                 WHERE kind = 'file' AND status <> 'open' AND (payload->>'route' = $1 OR payload->>'route' LIKE $1 || '?%')",
-            )
+            // A filing you took out follows the session too, so the model does
+            // not file the merged session where you took it out. One that
+            // would land where the project already has one is dropped.
+            sqlx::query(&format!(
+                "DELETE FROM app_project_removals a WHERE {matches} \
+                 AND EXISTS (SELECT 1 FROM app_project_removals b WHERE b.project_id = a.project_id AND b.url = {moved})"
+            ))
             .bind(&old)
             .bind(&new)
             .execute(&mut *tx)
             .await?;
-        }
-        None => {
-            sqlx::query(&format!("DELETE FROM app_project_items a WHERE {matches}"))
+            sqlx::query(&format!("UPDATE app_project_removals a SET url = {moved} WHERE {matches}"))
                 .bind(&old)
+                .bind(&new)
                 .execute(&mut *tx)
                 .await?;
+        }
+        None => {
+            for table in ["app_project_items", "app_project_removals"] {
+                sqlx::query(&format!("DELETE FROM {table} a WHERE {matches}"))
+                    .bind(&old)
+                    .execute(&mut *tx)
+                    .await?;
+            }
         }
     }
     Ok(())
@@ -346,8 +352,8 @@ pub async fn settle(
 
 /// What a model wrote about a session outside its own row goes with the
 /// words it was written from: the reason on a project item it filed, and an
-/// open `file` or story-arc suggestion that names the session. For a session
-/// that only lost members, the item stays, without its reason.
+/// open story-arc suggestion that names the session. For a session that only
+/// lost members, the item stays, without its reason.
 async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lost_ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -360,14 +366,6 @@ async fn forget_model_text(tx: &mut PgConnection, base: &str, ids: &[String], lo
          WHERE i.added_by = 'model' AND i.reason IS NOT NULL AND (i.url = r.url OR i.url LIKE r.url || '?%')",
     )
     .bind(&lost_routes)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "DELETE FROM app_suggestions s USING unnest($1::text[]) r(url) \
-         WHERE s.status = 'open' AND s.kind = 'file' \
-           AND (s.payload->>'route' = r.url OR s.payload->>'route' LIKE r.url || '?%')",
-    )
-    .bind(&routes)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -414,5 +412,34 @@ mod tests {
         // compared whole.
         assert!(!lost_words("Them: Sure", "David Okafor: Sure", true));
         assert!(lost_words("Them: Sure", "David Okafor: Sure", false));
+    }
+
+    /// A filing you took out follows its session through a merge, so the
+    /// merged session is not filed back where you took it out. One that
+    /// would land on another is dropped, and one whose session is gone goes.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_removal_follows_its_session(pool: sqlx::PgPool) {
+        sqlx::query("INSERT INTO app_projects (id, name) VALUES ('nb_a', 'Dinners'), ('nb_b', 'Trips')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO app_project_removals (project_id, url) VALUES \
+             ('nb_a', '/conversation/ms_old'), ('nb_b', '/conversation/ms_old'), ('nb_b', '/conversation/ms_new'), \
+             ('nb_a', '/conversation/ms_gone')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        move_project_items(&mut conn, "/conversation", "ms_old", Some("ms_new")).await.unwrap();
+        move_project_items(&mut conn, "/conversation", "ms_gone", None).await.unwrap();
+
+        let left: Vec<(String, String)> =
+            sqlx::query_as("SELECT project_id, url FROM app_project_removals ORDER BY project_id, url").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            left,
+            vec![("nb_a".into(), "/conversation/ms_new".into()), ("nb_b".into(), "/conversation/ms_new".into())]
+        );
     }
 }

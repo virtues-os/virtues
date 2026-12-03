@@ -223,6 +223,10 @@ pub struct GatewayPricing {
     pub input: Option<String>,
     #[serde(default)]
     pub output: Option<String>,
+    /// USD per second of audio, for a transcription model billed by
+    /// duration. The gateway lists none for some of them.
+    #[serde(default)]
+    pub transcription_duration_cost_per_second: Option<String>,
 }
 
 impl GatewayPricing {
@@ -551,6 +555,7 @@ mod tests {
         let p = GatewayPricing {
             input: Some("0.00000007".to_string()), // $0.07 / M  (glm-4.7-flash)
             output: Some("0.0000004".to_string()), // $0.40 / M
+            transcription_duration_cost_per_second: None,
         };
         let (i, o) = p.per_1k().unwrap();
         assert!((i - 0.00007).abs() < 1e-12, "input per-1k: {i}");
@@ -563,6 +568,7 @@ mod tests {
         let p = GatewayPricing {
             input: None,
             output: None,
+            transcription_duration_cost_per_second: None,
         };
         assert!(p.per_1k().is_none());
     }
@@ -578,6 +584,7 @@ mod tests {
             pricing: Some(GatewayPricing {
                 input: Some(input.to_string()),
                 output: Some("0.000002".to_string()),
+                transcription_duration_cost_per_second: None,
             }),
             tags: tags.iter().map(|s| s.to_string()).collect(),
             modalities: Some(GatewayModalities {

@@ -160,7 +160,6 @@
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { untitled, renameRef } from "$lib/refs/identity.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
-	import { chatEssay } from "$lib/stores/chatEssay.svelte";
 	import EssayTitle, { type CarryFrom } from "$lib/components/chat/EssayTitle.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { REVEAL_MESSAGE, type RevealMessageDetail } from "$lib/components/chat/about/InThisChat.svelte";
@@ -663,6 +662,9 @@
 	const inInterview = $derived(
 		currentChatConversationId === INTERVIEW_CHAT_ID || inRoom,
 	);
+	// Every chat is set as an essay (replies in the article serif under the
+	// chat's name); the rooms keep their own chrome.
+	const essay = $derived(!inInterview);
 
 	// Get or create chat instance for the current conversationId
 	function ensureChatInstance() {
@@ -1377,7 +1379,7 @@
 	// title can fly from it. Cleared when the flight ends.
 	let carryFrom = $state<CarryFrom | null>(null);
 	function measureHomeHeadline() {
-		if (!isEmpty || !chatEssay.on || inRoom || inInterview || isGhost) return;
+		if (!isEmpty || !essay || isGhost) return;
 		const h = scrollContainer?.closest(".page-container")?.querySelector<HTMLElement>(".init-hero .headline");
 		if (!h) return;
 		const r = h.getBoundingClientRect();
@@ -1540,14 +1542,6 @@
 				},
 			});
 		}
-		items.push({
-			id: "essay",
-			label: "Essay layout",
-			description: "Replies set like a written page",
-			icon: "mynaui:book-open",
-			checked: chatEssay.on,
-			action: () => chatEssay.toggle(),
-		});
 		if (canManageChat) {
 			items.push({
 				id: "delete",
@@ -2136,7 +2130,7 @@
 						<GettingStartedDoor />
 					{/if}
 				</div>
-				<div class="page-container" class:is-empty={isEmpty} class:home={showsHome} class:intro class:essay={chatEssay.on && !inRoom && !inInterview} class:carrying={carryFrom !== null} style:--composer-card-height={isEmpty && composerCardHeight ? `${composerCardHeight}px` : null} bind:clientWidth={pageWidth}>
+				<div class="page-container" class:is-empty={isEmpty} class:home={showsHome} class:intro class:essay class:carrying={carryFrom !== null} style:--composer-card-height={isEmpty && composerCardHeight ? `${composerCardHeight}px` : null} bind:clientWidth={pageWidth}>
 					<!-- Messages area -->
 					<div
 						bind:this={scrollContainer}
@@ -2157,7 +2151,7 @@
 								     stacked. -->
 								<RoomCover />
 							{/if}
-							{#if chatEssay.on && !inRoom && !inInterview && !isGhost && uniqueMessages.length > 0}
+							{#if essay && !isGhost && uniqueMessages.length > 0}
 								<!-- The essay layout's head: the chat's name as the page's
 								     one title, and a details line under it. -->
 								<header class="essay-head">
@@ -2190,9 +2184,6 @@
 									</p>
 								</header>
 							{/if}
-							{#if !chatEssay.on && suggestedProject && !inRoom && !inInterview && !isGhost && uniqueMessages.length > 0}
-								<p class="suggestion-line">{@render projectSuggestion(suggestedProject.name)}</p>
-							{/if}
 							{#if undrawn > 0}
 								<div class="earlier-edge" bind:this={earlierEdge}>
 									<button type="button" class="earlier-button" onclick={() => void drawEarlier()}>
@@ -2214,7 +2205,7 @@
 									<div
 										class="message-wrapper"
 										class:bleeds={message.id === INTERVIEW_OPENING_ID || message.id === GS_INTERVIEW_OPENING_ID}
-										class:prose--essay={message.role === "assistant" && chatEssay.on && !inRoom && !inInterview}
+										class:prose--essay={message.role === "assistant" && essay}
 										class:settled={isSettledLine(message)}
 										class:user-has-attachment={isUserMessage &&
 											message.parts.some((p: any) => p.type === "file")}
@@ -2305,7 +2296,7 @@
 																isStreaming={isStreaming || shown.arriving}
 																animate={isStreaming || shown.arriving || liveReplies.has(message.id)}
 																citations={citationContext}
-																refVariant={chatEssay.on && !inRoom && !inInterview ? "quiet" : "link"}
+																refVariant={essay ? "quiet" : "link"}
 															/>
 														{/if}
 														{#if (message.id === INTERVIEW_OPENING_ID && partIndex === 0) || (message.id === GS_INTERVIEW_OPENING_ID && reveal.plateReady)}
@@ -2623,7 +2614,7 @@
 								     compacts. The block inside the reply takes over from
 								     the same clock, so the count does not restart. -->
 								<div class="flex justify-start">
-									<div class="message-wrapper" class:prose--essay={chatEssay.on && !inRoom && !inInterview} data-role="assistant">
+									<div class="message-wrapper" class:prose--essay={essay} data-role="assistant">
 										<ThinkingBlock
 											isThinking={true}
 											startedAt={turnPhase.startedAt}
@@ -3338,10 +3329,14 @@
 		.home-nav {
 			display: none;
 		}
+		/* The painting stays put on the screen when the keyboard opens. The
+		   keyboard shrinks main from the bottom (--keyboard-inset) and the
+		   door bar leaves, so both terms are added back: the keys cover the
+		   painting's foot instead of pushing it up. */
 		.home-scene {
 			top: auto;
-			bottom: calc(var(--shell-dock-inset, 0px) + 40px);
-			height: 48%;
+			bottom: calc(var(--shell-dock-height, 0px) + 40px - var(--keyboard-inset, 0px));
+			height: calc((100% + var(--keyboard-inset, 0px)) * 0.48);
 			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 		}
@@ -3500,16 +3495,18 @@
 
 
 
-	/* ── Essay layout (the default; stores/chatEssay.svelte.ts) ──
-	   The reply is set like the Labs essay pages: the article serif a step
-	   up, the chat's name as one title with a details line, and figures,
+	/* ── Essay layout (every chat but the rooms) ──
+	   The reply is set like the Labs essay pages: the article serif at the
+	   article's size (17px at Medium), which Settings, Text size moves for
+	   chat replies, pages and the wiki together (stores/pageDisplay.svelte.ts),
+	   the chat's name as one title with a details line, and figures,
 	   tables and page cards in the card-in-card frame. Your turns keep their
 	   bubble, in the serif. Only type and frames change here; the column,
 	   rail and composer stay where they are. */
 	.page-container.essay {
 		--md-body-family: var(--md-article-family);
-		--md-body-size: 1.125rem;
-		--md-body-lh: 1.65;
+		--md-body-size: var(--md-article-size);
+		--md-body-lh: var(--md-article-lh);
 	}
 	.page-container.essay .essay-head {
 		display: grid;
@@ -3541,18 +3538,8 @@
 		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
-	/* The project suggestion, in either layout. In the default one it is its
-	   own line above the first message; in the essay one it sits in the
-	   details line, which sets its size and color. */
-	.suggestion-line {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.375rem;
-		margin: 0 0 0.5rem;
-		font-size: 0.875rem;
-		color: var(--color-foreground-muted);
-	}
+	/* The project suggestion sits in the essay head's details line, which
+	   sets its size and color. */
 	.suggestion-words {
 		margin-right: 0.25rem;
 	}
@@ -3592,10 +3579,12 @@
 	}
 	/* A reply's bold and its tables are prose.css's, under `.prose--essay`,
 	   which the reply's wrapper carries in this layout. */
-	/* Your turn reads in the same serif as the reply, in its bubble. */
+	/* Your turn reads in the same serif and size as the reply, in its bubble,
+	   so a name you mention is the same size as the reply's mention of it.
+	   The size follows Settings, Text size. */
 	.page-container.essay .message-wrapper[data-role="user"] :global(.user-message-content) {
 		font-family: var(--font-serif);
-		font-size: 1.125rem;
+		font-size: var(--md-article-size);
 		line-height: 1.45;
 	}
 	/* The created page card closes the turn, under the answer, so the page

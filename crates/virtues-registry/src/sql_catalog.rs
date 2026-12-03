@@ -454,9 +454,9 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // a chat's columns (`server/faces.rs`), so key_columns stays inside
     // that grant, and a test checks every key column against it.
     m.insert("app_projects", TableMetadata {
-        description: "The owner's projects: things happening in their life that they follow. A project holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; current_status is one to three sentences on where it stands, written by the owner or the server (current_status_by you or server). state is backlog (not started), active, finished or archived (put away without finishing); archived_at is when an ended one ended, finished or archived. months holds the server's paragraph per closed month, keyed YYYY-MM. app_project_time holds spans of time spent in the app on the project",
+        description: "The owner's projects: a folder for something in their life, such as a remodel, a race, a class or an interest. A project holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; goal is what it aims for, optional, with an optional target date (target_on). A project has no state: archived_at is when the owner archived it, and an archived project is out of the working lists. is_adding_automatic is Smart folder (the server adds the conversations that fit); is_tracking is Virtues Tracking, on only with a goal and Smart folder. app_project_time holds spans of time spent in the app on the project",
         category: "projects",
-        key_columns: &["name", "instructions", "current_status", "current_status_by", "state", "archived_at"],
+        key_columns: &["name", "instructions", "goal", "archived_at"],
         join_hint: Some("its items: app_project_items WHERE project_id = app_projects.id; its tasks: app_tasks.project_id; its chats: app_chats.project_id"),
         note: Some("open: archived_at IS NULL AND deleted_at IS NULL"),
     });

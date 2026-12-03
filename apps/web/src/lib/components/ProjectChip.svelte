@@ -10,10 +10,9 @@
 	 */
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import type { ProjectSummary } from '$lib/api/client';
-	import { outcomeLabel } from '$lib/utils/projectActions';
 
 	interface Props {
-		project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'accent_color' | 'archived_at' | 'outcome'>;
+		project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'accent_color' | 'archived_at'>;
 		onclick: (e: MouseEvent) => void;
 		oncontextmenu?: (e: MouseEvent) => void;
 		/** A title-bar chip: centered, a touch larger, for the phone. */
@@ -35,7 +34,7 @@
 	<ProjectGlyph {project} size={bar ? 15 : 14} />
 	<span class="name">{project.name}</span>
 	{#if project.archived_at}
-		<span class="note">{outcomeLabel(project)}</span>
+		<span class="note">Archived</span>
 	{/if}
 </button>
 

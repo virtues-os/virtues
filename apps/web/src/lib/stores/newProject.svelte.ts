@@ -18,6 +18,11 @@ class NewProjectStore {
 	onOpen: Open | null = null;
 	/** What to do with the project once it is made. */
 	onMade: Made | null = null;
+	/**
+	 * The project just made with Smart folder on and only a name. Its page
+	 * opens Smart folder's setup once, then clears this.
+	 */
+	setUpSmartFolderFor = $state<string | null>(null);
 
 	open(opts: { under?: string | null; onOpen?: Open; onMade?: Made } = {}) {
 		this.under = opts.under ?? null;

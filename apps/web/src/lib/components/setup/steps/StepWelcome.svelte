@@ -52,7 +52,7 @@
 	/** The opening plays until Welcome is passed on this device. */
 	const intro = !setup.passed("welcome") && !reduced;
 	/** When the note under the question arrives, in seconds. */
-	const T = intro ? 3.05 : 0;
+	const T = intro ? 3.55 : 0;
 
 	let pick = $state<StartWith | null>(setup.startWith);
 	let prev = $state<StartWith | null>(null);
@@ -118,7 +118,7 @@
 					{ opacity: 1, transform: at(0), offset: 0.7 / 1.4, easing: ARRIVE },
 					{ opacity: 1, transform: "translate(0px, 0px)" },
 				],
-				{ duration: 1400, delay: 1750, fill: "backwards" },
+				{ duration: 1400, delay: 2250, fill: "backwards" },
 			);
 			// Leaving mid-opening cancels it, which rejects `finished`.
 			anim.finished?.catch(() => {});
@@ -295,7 +295,7 @@
 		line-height: 56px;
 		animation:
 			rise 0.8s var(--ease-premium) 0.1s both,
-			liftout 0.35s var(--ease-exit) 1.3s forwards;
+			liftout 0.35s var(--ease-exit) 1.8s forwards;
 	}
 
 	.rise5 {

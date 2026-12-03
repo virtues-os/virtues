@@ -116,8 +116,8 @@
 	.card {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
-		padding: 16px;
+		gap: 10px;
+		padding: 14px;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
 		background: var(--color-surface);
@@ -236,11 +236,18 @@
 		overflow: hidden;
 	}
 
+	/* Titles and summaries stop at a set number of lines, so cards without
+	   a picture come out close to one height and sit evenly in the wall. */
 	.title {
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: var(--text-lead);
 		line-height: 1.25;
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 
 	.address {
@@ -253,8 +260,8 @@
 		line-height: 1.5;
 		color: var(--color-foreground-muted);
 		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}

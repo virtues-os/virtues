@@ -5,10 +5,14 @@
 	 * units), in place of a menu that hides them.
 	 *
 	 * Arrow keys move the choice, as in a radio group. An option may carry a
-	 * `style` so it shows what it picks (a font, a size). When `value` is none
-	 * of the options (a saved theme Setup doesn't offer, say), the first
-	 * option is the tab stop, and the arrows start from the first or last.
+	 * `style` so it shows what it picks (a font, a size), or an `icon`, which
+	 * then stands in for the label (the label stays its accessible name).
+	 * When `value` is none of the options (a saved theme Setup doesn't offer,
+	 * say), the first option is the tab stop, and the arrows start from the
+	 * first or last.
 	 */
+	import Icon from '$lib/components/Icon.svelte';
+
 	let {
 		value,
 		options,
@@ -18,7 +22,7 @@
 		onchange,
 	}: {
 		value: T;
-		options: readonly { value: T; label: string; style?: string }[];
+		options: readonly { value: T; label: string; style?: string; icon?: string }[];
 		/** The group's accessible name. */
 		label: string;
 		id?: string;
@@ -51,9 +55,12 @@
 			class:picked
 			{disabled}
 			style={option.style}
+			class:icon={!!option.icon}
+			aria-label={option.icon ? option.label : undefined}
+			title={option.icon ? option.label : undefined}
 			onclick={() => !picked && onchange(option.value)}
 		>
-			{option.label}
+			{#if option.icon}<Icon icon={option.icon} width={16} />{:else}{option.label}{/if}
 		</button>
 	{/each}
 </div>
@@ -77,6 +84,13 @@
 		color: var(--color-foreground-muted);
 		cursor: pointer;
 		transition: background var(--motion-hover-out) var(--ease-premium);
+	}
+
+	button.icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0 8px;
 	}
 
 	button:hover:not(.picked):not(:disabled) {

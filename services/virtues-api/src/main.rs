@@ -183,6 +183,8 @@ async fn main() -> Result<()> {
         // charge fires from a callback once the upstream usage is known.
         .merge(routes::places::router())
         .merge(routes::search::router())
+        // Live dictation: mints the gateway token a browser streams on.
+        .merge(routes::dictation::router())
         .merge(routes::unsplash::router())
         // Plaid bank-data proxy (/v1/services/plaid/*): keeps the master Plaid
         // secret server-side; the box sends only per-user access_tokens.

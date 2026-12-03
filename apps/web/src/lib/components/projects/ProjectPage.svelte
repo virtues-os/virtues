@@ -1,29 +1,31 @@
 <script lang="ts">
 	/**
 	 * A project's page, wherever it is shown: in its own tab (`ProjectView`) and
-	 * beside the Inbox's list (`ProjectPreview`, `embedded`). One column: a
-	 * short cover across the top when the project has one, the header (tile,
-	 * name, the description, and a line of badges for status, target date and
-	 * what the project links), a box to ask about the project, then one table of
-	 * what it holds (`ProjectList`): its insights, its open tasks, and every
-	 * page, file, link and chat.
+	 * beside the Inbox's list (`ProjectPreview`, `embedded`). A short cover
+	 * across the top when the project has one, the header (tile, name, and
+	 * the property table: Goal, Description, Links), then what it holds
+	 * (`ProjectList`): kind pills with search, its tasks, and every page,
+	 * file, link, chat and record.
+	 *
+	 * A project with a goal has the Virtues Tracking rail beside the list
+	 * (`ProjectTracking`). In a narrow column (a phone, one side of a split,
+	 * the Inbox's preview) the rail folds into one row under the properties.
+	 * A project with no goal has no rail, and its one column is centered at
+	 * 48rem until you widen it from the page bar.
 	 *
 	 * Anything dropped on the page joins the project, and so does anything
 	 * pasted while you are not typing: files are uploaded, a web address
 	 * becomes a link, and other text becomes a page.
 	 *
 	 * A chat about the project opens beside it, never on this page
-	 * (agents/plan/threads-plan.md, "The thread page and sidebar"). The ask
-	 * box starts one with what you typed. It sits under the badges, and on
-	 * the phone it is pinned under the list, above the door bar, where a
-	 * thumb reaches it.
+	 * (agents/plan/threads-plan.md, "The thread page and sidebar"): Ask in
+	 * the page bar starts one.
 	 *
 	 * In its own tab the page scrolls itself, sits in the page frame at the
 	 * tab's width, and takes the keys and a paste. `embedded` is the page
 	 * inside another view's column: that view scrolls and sets the width, the
 	 * cover is a band inside the column, and the page takes no keys and no
-	 * paste, which belong to the view around it. It has no ask box there,
-	 * since the Inbox has its own field for asking about the project.
+	 * paste, which belong to the view around it.
 	 */
 	import type { Note, ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
@@ -32,21 +34,23 @@
 	import TaskList from '$lib/components/tasks/TaskList.svelte';
 	import ProjectHeader from '$lib/components/projects/ProjectHeader.svelte';
 	import ProjectList from '$lib/components/projects/ProjectList.svelte';
+	import ProjectTracking from '$lib/components/projects/ProjectTracking.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
+	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { notesStore } from '$lib/stores/notes.svelte';
-	import { askVirtues } from '$lib/stores/pendingPrompt.svelte';
 	import { suggestionsStore } from '$lib/stores/suggestions.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
+	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
-	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph } from '$lib/api/client';
+	import { ApiError, uploadDriveFile, addProjectItem, createPage, getNotes, getProjectGraph, startSmartFolder } from '$lib/api/client';
+	import { boxApiVersion } from '$lib/boxApi';
+	import ProjectSmartFolder from '$lib/components/projects/ProjectSmartFolder.svelte';
 	import { backendUrl } from '$lib/config/backend';
 	import { dropZone, hasFiles } from '$lib/actions/dropZone';
 	import { droppedRefUrl, fileIntoProject, projectMemberUrl, REF_DRAG_TYPE } from '$lib/utils/projectActions';
@@ -108,7 +112,58 @@
 		if (projectId) load();
 	});
 
+	// Opening the page is the look that clears the project's sidebar dot. A
+	// tab restored behind others has not been looked at.
+	$effect(() => {
+		if (projectId && active && !embedded) void projectStore.markSeen(projectId);
+	});
+
 	const archived = $derived(!!detail?.archived_at);
+	/** The Virtues Tracking rail is for a project with a goal. */
+	const hasRail = $derived(!!detail?.goal);
+
+	// ── Smart folder's setup ─────────────────────────────────────────────
+	// Setting it up by example came with API 19.
+	let boxApi = $state(0);
+	$effect(() => {
+		void boxApiVersion().then((v) => (boxApi = v ?? 0));
+	});
+	/** The setup panel is open. It closes when you move to another project. */
+	let setup = $state(false);
+	$effect(() => {
+		void projectId;
+		setup = false;
+	});
+	const canSetUp = $derived(boxApi >= 19 && !embedded && !archived);
+	// A project made in the dialog with Smart folder on and only a name opens
+	// its setup here, once. Written after the reset above, so it runs after it.
+	$effect(() => {
+		if (!projectId || !canSetUp || newProjectDialog.setUpSmartFolderFor !== projectId) return;
+		newProjectDialog.setUpSmartFolderFor = null;
+		setup = true;
+	});
+	/** A goal turned Smart folder on and nobody has said how far back to look, so the page offers it once. */
+	const offersLookBack = $derived(canSetUp && !!detail?.is_adding_automatic && detail.look_back == null);
+	/** A look back is running: its records arrive as your server finds them. */
+	const lookingBack = $derived(!!detail?.is_adding_automatic && !!detail.look_back && detail.look_back !== 'today' && !detail.looked_back_at);
+	$effect(() => {
+		if (!lookingBack || !projectId) return;
+		const id = projectId;
+		// A look back takes about five seconds on a real server, so the page asks often while one runs.
+		const timer = setInterval(() => void projectStore.get(id, { force: true }).catch(() => {}), 2000);
+		return () => clearInterval(timer);
+	});
+	/** "Not now" to the offer: nothing from before today, said once, so the offer does not come back. */
+	async function declineLookBack() {
+		if (!detail) return;
+		try {
+			await startSmartFolder(detail.id, { back: 'today' });
+			await projectStore.get(detail.id, { force: true });
+		} catch (e) {
+			console.error('[ProjectPage] declining the look back failed:', e);
+			toast.error("Your server couldn't save that", { description: 'Nothing changed. Try again' });
+		}
+	}
 
 	// Notes about the project. The task list loads and refreshes its own tasks.
 	onMount(() => {
@@ -142,13 +197,12 @@
 		};
 	});
 
-	// What your server suggests for this project. Accepting does it, so
-	// the table then reads what changed: the new task, or the record filed.
+	// What your server suggests for this project. Accepting a task adds
+	// it, so the task list is read again.
 	const changes = $derived(projectId ? suggestionsStore.items.filter((s) => s.project_id === projectId) : []);
 	async function acceptChange(change: Suggestion) {
 		await suggestionsStore.accept(change);
 		if (change.kind === 'task') void tasksStore.refresh();
-		else if (change.kind === 'file') void load(true);
 	}
 
 	// The people, places and organizations its items name or link, from the
@@ -235,7 +289,11 @@
 	let pickerLinks = $state(false);
 	function openPicker(e: MouseEvent, linksOnly = false) {
 		pickerLinks = linksOnly;
-		pickerPos = { x: e.clientX, y: e.clientY };
+		// Add a link opens its picker under the button, so it covers neither
+		// the button nor the row. The Add menu's row has closed by then, so
+		// that picker opens where you pressed.
+		const box = linksOnly ? (e.currentTarget as HTMLElement | null)?.getBoundingClientRect() : null;
+		pickerPos = box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY };
 	}
 	const LINKABLE = /^\/(person|place|org|object)\//;
 	async function addMember(entity: { url: string }) {
@@ -247,9 +305,6 @@
 	}
 
 	// ── the header's controls ─────────────────────────────────────────────
-	/** Which kinds the list shows. It starts at everything each time the page opens. */
-	let show = $state<ShowKind>('all');
-	let finding = $state(false);
 	let fileInput: HTMLInputElement | undefined = $state();
 
 	/** A new page in the project, opened beside it so the project stays in reach. */
@@ -266,18 +321,6 @@
 			console.error('[ProjectPage] creating a page failed:', e);
 			toast.error("Your server couldn't create the page", { description: 'Nothing was added. Try again' });
 		}
-	}
-
-	// ── the ask box ───────────────────────────────────────────────────────
-	/** A project you can still add to, in its own tab, takes a question. */
-	const canAsk = $derived(!embedded && !archived);
-	let askText = $state('');
-	function ask() {
-		const id = projectId;
-		const text = askText.trim();
-		if (!id || !text) return;
-		askText = '';
-		askVirtues(text, id, { beside: true });
 	}
 
 	// ── paste anywhere ────────────────────────────────────────────────────
@@ -333,7 +376,7 @@
 		{#if embedded}
 			<div class="embed">{@render body(detail)}</div>
 		{:else}
-			<DetailFrame single flush={!!detail.cover_url}>{@render body(detail)}</DetailFrame>
+			<DetailFrame single={!hasRail} measure="48rem" flush={!!detail.cover_url}>{@render body(detail)}</DetailFrame>
 		{/if}
 	{:else}
 		<div class="state">Project not found.</div>
@@ -341,96 +384,87 @@
 </div>
 
 {#snippet body(detail: ProjectDetail)}
-			<main class="main">
-				<ProjectHeader
-					project={detail}
-					inBar={!embedded}
-					{finding}
-					extra={headerExtra}
-					links={linksFor === detail.id ? links : []}
-					{show}
-					onShow={(kind) => (show = kind)}
-					onFind={() => (finding = !finding)}
-					linksReady={linksFor === detail.id}
-					onOpenLink={openUrl}
-					onAddLink={(e) => openPicker(e, true)}
-					onNewTask={() => newTaskDialog.open({ home: { kind: 'project', id: detail.id } })}
-					onNewPage={() => newPage()}
-					onUpload={() => fileInput?.click()}
-					onPick={(e) => openPicker(e)}
-				/>
-				{#if canAsk && !mobileLayout.isMobile}{@render askBox(detail.name)}{/if}
-				<input
-					bind:this={fileInput}
-					type="file"
-					multiple
-					hidden
-					onchange={(e) => {
-						const picked = [...(e.currentTarget.files ?? [])];
-						e.currentTarget.value = '';
-						void upload(picked);
-					}}
-				/>
+	<main class="main">
+		<ProjectHeader
+			project={detail}
+			inBar={!embedded}
+			extra={headerExtra}
+			links={linksFor === detail.id ? links : []}
+			linksReady={linksFor === detail.id}
+			onOpenLink={openUrl}
+			onAddLink={(e) => openPicker(e, true)}
+			onNewTask={() => newTaskDialog.open({ home: { kind: 'project', id: detail.id } })}
+			onNewPage={() => newPage()}
+			onUpload={() => fileInput?.click()}
+			onPick={(e) => openPicker(e)}
+			onSetUpSmartFolder={canSetUp ? () => (setup = true) : undefined}
+			settingUp={setup && canSetUp}
+			onCancelSetUp={() => (setup = false)}
+		/>
+		{#if setup && canSetUp}
+			<ProjectSmartFolder project={detail} already={!!detail.is_adding_automatic} onOpen={openUrl} onClose={() => (setup = false)} />
+		{:else if offersLookBack}
+			<p class="sf-line">
+				Smart folder adds what fits as it arrives. It can also look back for what you already have.
+				<span class="sf-acts">
+					<TextAction inline onclick={() => (setup = true)}>Look back</TextAction>
+					<TextAction inline quiet onclick={() => void declineLookBack()}>Not now</TextAction>
+				</span>
+			</p>
+		{:else if lookingBack}
+			<p class="sf-line"><Icon icon="mynaui:spinner" width="14" class="spin" />Smart folder is looking back. Records show up here as it finds them.</p>
+		{/if}
+		{#if hasRail}
+			<div class="rail-fold" class:always={embedded}><ProjectTracking project={detail} {notes} {pastNotes} folded /></div>
+		{/if}
+		<input
+			bind:this={fileInput}
+			type="file"
+			multiple
+			hidden
+			onchange={(e) => {
+				const picked = [...(e.currentTarget.files ?? [])];
+				e.currentTarget.value = '';
+				void upload(picked);
+			}}
+		/>
 
-				<ProjectList
-					project={detail}
-					readonly={archived}
+		<ProjectList
+			project={detail}
+			readonly={archived}
+			{active}
+			{changes}
+			onAcceptChange={(c) => void acceptChange(c)}
+			onSetAsideChange={(c) => void suggestionsStore.setAside(c)}
+			onOpen={openUrl}
+			onReorderDrag={(on) => (reordering = on)}
+		>
+			{#snippet tasks(find: string)}
+				<TaskList
 					{active}
-					{show}
-					bind:finding
-					{notes}
-					{pastNotes}
-					{changes}
-					onAcceptChange={(c) => void acceptChange(c)}
-					onSetAsideChange={(c) => void suggestionsStore.setAside(c)}
-					onOpen={openUrl}
-					onReorderDrag={(on) => (reordering = on)}
-				>
-					{#snippet tasks(find: string)}
-						<TaskList
-							{active}
-							route={route ?? `/project/${detail.id}`}
-							projectId={detail.id}
-							onPick={onPickTask}
-							readonly={archived}
-							hideNew
-							serif
-							{find}
-							finished={projectViewPrefs.finished ? 'shown' : 'hidden'}
-							emptyText={null}
-						/>
-					{/snippet}
-				</ProjectList>
-			</main>
+					route={route ?? `/project/${detail.id}`}
+					projectId={detail.id}
+					onPick={onPickTask}
+					readonly={archived}
+					hideNew
+					serif
+					{find}
+					finished={projectViewPrefs.finished ? 'shown' : 'hidden'}
+					emptyText={null}
+				/>
+			{/snippet}
+		</ProjectList>
+	</main>
 
-			{#if dropActive}
-				<div class="drop-over" aria-hidden="true">
-					<span class="drop-card"><Icon icon="mynaui:upload" width="16" />Drop to add it to {detail.name}</span>
-				</div>
-			{/if}
-{/snippet}
+	{#if hasRail && !embedded}
+		<div class="rail-side"><ProjectTracking project={detail} {notes} {pastNotes} /></div>
+	{/if}
 
-<!-- On the phone the ask box is pinned under the page. The tab's body is a
-     column, so the page above gives up the room and its last row ends above
-     the box. -->
-{#if canAsk && mobileLayout.isMobile && detail && !error}
-	<div class="ask-dock">{@render askBox(detail.name)}</div>
-{/if}
-
-{#snippet askBox(name: string)}
-	<textarea
-		class="ask"
-		bind:value={askText}
-		rows="1"
-		placeholder={`Ask about ${name || 'this project'}`}
-		aria-label={mobileLayout.isMobile ? 'Ask about this project. A chat opens.' : 'Ask about this project. A chat opens beside the page.'}
-		onkeydown={(e) => {
-			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-				e.preventDefault();
-				ask();
-			}
-		}}
-	></textarea>
+	{#if dropActive}
+		<div class="drop-over" aria-hidden="true">
+			<span class="drop-card"><Icon icon="mynaui:upload" width="16" />Drop to add it to {detail.name}</span>
+		</div>
+	{/if}
 {/snippet}
 
 {#if pickerPos && detail}
@@ -488,69 +522,46 @@
 		padding: 48px 32px;
 		color: var(--color-foreground-muted);
 	}
-	/* Ask about the project: a box across the page, under the line. */
-	.ask {
+	/* The rail beside the list, and its folded row for a narrow column.
+	   The frame is the container: it stacks its columns at 900px, and there
+	   the rail folds instead of going under the list. */
+	/* One line under the properties about Smart folder: its offer to look
+	   back, or that a look back is running. */
+	.sf-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 12px;
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	/* The two answers stay together when the line wraps. */
+	.sf-acts {
+		display: inline-flex;
+		gap: 12px;
+		white-space: nowrap;
+	}
+	.rail-fold {
+		display: none;
+	}
+	.rail-fold.always {
 		display: block;
-		width: 100%;
-		min-height: 44px;
-		margin-top: 16px;
-		padding: 10px 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		background: var(--color-page);
-		resize: none;
-		field-sizing: content;
-		font: inherit;
-		font-size: var(--text-label);
-		line-height: 22px;
-		color: var(--color-foreground);
-		outline: none;
-		transition: border-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.ask::placeholder {
-		color: var(--color-foreground-subtle);
+	/* The frame's gutter is 64px; the rail's rule sits 48px from the list,
+	   with 32px inside it, so the rule reads as the rail's own edge. */
+	.rail-side {
+		min-width: 0;
+		margin-left: -16px;
 	}
-	.ask:hover,
-	.ask:focus {
-		border-color: var(--color-foreground-subtle);
-		transition-duration: var(--motion-hover-in);
-	}
-	/* The phone's ask box, under the page and above the door bar. The page
-	   ends 8px above the bar already. With the keyboard up the bar is gone
-	   and the page ends at the keys, so the dock keeps that 8px itself, and
-	   the home indicator's room when no keyboard covers it. */
-	.ask-dock {
-		position: relative;
-		z-index: 1;
-		flex: none;
-		padding: 0 16px;
-		padding-bottom: max(
-			0px,
-			8px + max(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px), 0px) - var(--shell-dock-inset, 0px)
-		);
-		background: var(--color-page);
-	}
-	/* The list fades out as it reaches the box. */
-	.ask-dock::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 100%;
-		height: 24px;
-		background: linear-gradient(to top, var(--color-page), transparent);
-		pointer-events: none;
-	}
-	/* 48px tall, and type at 16px, the size below which a phone zooms the
-	   page when a field takes focus. */
-	.ask-dock .ask {
-		min-height: 48px;
-		max-height: 144px;
-		margin-top: 0;
-		padding: 12px 16px;
-		border-radius: var(--radius-xl);
-		font-size: var(--text-body);
-		overflow-y: auto;
+	@container (max-width: 900px) {
+		.rail-fold {
+			display: block;
+		}
+		.rail-side {
+			display: none;
+		}
 	}
 	/* Anything dragged over the page lands in the project. */
 	.drop-over {
@@ -584,9 +595,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.drop-over {
 			animation: none;
-		}
-		.ask {
-			transition: none;
 		}
 	}
 </style>

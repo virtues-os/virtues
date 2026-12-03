@@ -43,7 +43,9 @@ pub struct LocalSearchRequest {
     /// is a scope, not a ranking change — `SearchFilters` already carries the
     /// field; nothing had ever passed it here.
     #[serde(default)]
-    #[serde(rename = "record_types")]
+    // The wire name stays `ontologies`: released apps send it. A request
+    // that says `record_types` is read too.
+    #[serde(rename = "ontologies", alias = "record_types")]
     pub record_types: Option<Vec<String>>,
 }
 
@@ -106,4 +108,21 @@ pub async fn search_local(
     crate::search::query::normalize_scores(&mut hits);
 
     Ok(LocalSearchResponse { hits, query })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Released apps scope a search with `ontologies`. `record_types` is read
+    /// as well, for a client written against the newer word.
+    #[test]
+    fn a_request_reads_its_scope_under_either_name() {
+        let old: LocalSearchRequest =
+            serde_json::from_value(serde_json::json!({ "q": "maps", "ontologies": ["wiki_article"] })).unwrap();
+        assert_eq!(old.record_types.as_deref(), Some(&["wiki_article".to_string()][..]));
+        let new: LocalSearchRequest =
+            serde_json::from_value(serde_json::json!({ "q": "maps", "record_types": ["wiki_article"] })).unwrap();
+        assert_eq!(new.record_types.as_deref(), Some(&["wiki_article".to_string()][..]));
+    }
 }

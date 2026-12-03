@@ -29,7 +29,6 @@
 	   400 is also what a native sidebar sets. */
 	font-weight: 400;
 	border: none;
-	cursor: pointer;
 	width: 100%;
 	text-align: left;
 	transition:
@@ -261,7 +260,6 @@
 	border: none;
 	background: transparent;
 	color: var(--color-foreground-subtle);
-	cursor: pointer;
 	padding: 0;
 	transition:
 		background-color var(--motion-hover-out) var(--ease-premium),
@@ -288,4 +286,39 @@
 	border-radius: 50%;
 	background: var(--dot-color);
 	pointer-events: none;
+}
+/* The open sidebar's hover fill (lib/components/sidebar/hoverGlide.ts):
+   one fill behind the rows that glides to the row under the pointer. It
+   comes up fast and goes off slow, like every hover here. Arriving from
+   outside the list it lands in place (`.instant`) and only fades up. */
+.hover-glide {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: -1;
+	border-radius: var(--sidebar-interactive-radius);
+	background: var(--hover-bg);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--motion-hover-out) var(--ease-premium);
+}
+
+.hover-glide.on {
+	opacity: 1;
+	transition:
+		opacity var(--motion-hover-in) var(--ease-premium),
+		transform var(--motion-state) var(--ease-premium),
+		width var(--motion-state) var(--ease-premium),
+		height var(--motion-state) var(--ease-premium);
+}
+
+.hover-glide.on.instant {
+	transition: opacity var(--motion-hover-in) var(--ease-premium);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.hover-glide,
+	.hover-glide.on {
+		transition: opacity var(--motion-hover-in) linear;
+	}
 }

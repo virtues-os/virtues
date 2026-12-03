@@ -204,23 +204,25 @@ export function taskDay(t: { due_on: string | null; planned_at?: string | null }
  * deadline when that is another day ("Tuesday 3:00 PM, due Fri"); else its
  * due day; else nothing.
  */
-export function taskWhen(t: { due_on: string | null; planned_at?: string | null }, now: Date = new Date()): string {
-	if (!t.planned_at) return t.due_on ? dueLabel(t.due_on, null, now) : '';
-	const planned = dueLabel(plannedDay(t.planned_at), t.planned_at, now);
+export function taskWhen(t: { due_on: string | null; planned_at?: string | null }, now: Date = new Date(), short = false): string {
+	if (!t.planned_at) return t.due_on ? dueLabel(t.due_on, null, now, short) : '';
+	const planned = dueLabel(plannedDay(t.planned_at), t.planned_at, now, short);
 	if (!t.due_on || t.due_on === plannedDay(t.planned_at)) return planned;
-	return `${planned}, due ${dueLabel(t.due_on, null, now)}`;
+	return `${planned}, due ${dueLabel(t.due_on, null, now, short)}`;
 }
 
 /**
  * How a day reads on a row: "Today", "Tomorrow", a weekday inside the
  * coming week, else a short date (a day gone by included), with the time
- * of `at` when one is given.
+ * of `at` when one is given. `short` leaves the weekday and the time off
+ * that date ("Nov 17"), for a list whose other rows are dated that way.
  */
-export function dueLabel(due_on: string, at: string | null, now: Date = new Date()): string {
+export function dueLabel(due_on: string, at: string | null, now: Date = new Date(), short = false): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 	const day = fromIsoDay(due_on);
 	const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
 	let label: string;
+	const far = diff < 0 || diff >= 7;
 	// A day gone by reads as its date, never as a count of days since: a
 	// count reads as an alarm, and someone in recovery reads these pages too.
 	if (diff === 0) label = 'Today';
@@ -228,12 +230,12 @@ export function dueLabel(due_on: string, at: string | null, now: Date = new Date
 	else if (diff > 1 && diff < 7) label = day.toLocaleDateString('en-US', { weekday: 'long' });
 	else
 		label = day.toLocaleDateString('en-US', {
-			weekday: 'short',
+			weekday: short ? undefined : 'short',
 			month: 'short',
 			day: 'numeric',
 			year: day.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
 		});
-	if (at) {
+	if (at && !(short && far)) {
 		label += ` ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
 	}
 	return label;

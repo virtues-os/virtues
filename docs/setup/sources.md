@@ -98,10 +98,10 @@ Your server groups what you read and write into units you can open:
 
 When a conversation from the last two weeks has been quiet for an hour, a
 model provider reads its words and the names in it, the names and
-descriptions of your active projects, and your objects' names with the
-sentence you wrote about each. It writes a title and a short summary,
-which your server keeps, and says which projects the conversation belongs
-in. It also says which of the people, places, organizations and objects
+descriptions of your projects that have Smart folder on, and your objects'
+names with the sentence you wrote about each. It writes a title and a short
+summary, which your server keeps, and says which of those projects the
+conversation belongs in, and your server adds it to them. It also says which of the people, places, organizations and objects
 named in it the conversation is about. Their pages list the conversation
 with the reason, and if you remove one there, your server won't link it
 again. When a first name could mean more than one person you know, your
@@ -116,6 +116,21 @@ your phone recorded is read the same way from its transcript once its day is
 done, if it has two or more voices; a recording with one voice, such as a
 memo, is never sent. A recorded conversation opens on its day's page. Deleting a
 message, an email or a chat removes what was written from it.
+
+A project with Smart folder on also gets the single records that fit it.
+Every 15 minutes, when a calendar event, a transaction, a saved link, a
+document or a favorite photo is new, a model provider reads the names and
+descriptions of your projects that have Smart folder on and each new
+record's kind, date, title and first words. It says which project a record
+is clearly about, and your server adds it there with the reason. Most
+records belong to no project and are added nowhere. If you remove one from
+a project, your server won't add it there again. When you have removed
+three or more, a model provider reads the project's name, goal and
+description and the kinds and titles of the records you removed, and says
+whether they have something in common. If they do, your Inbox asks once
+whether to stop adding records like them, and saying yes rewrites the
+project's description. With Smart folder off on every project, nothing is
+sent.
 
 No model titles or summarizes your browsing, and your assistant's search
 leaves it out. Your own search finds it.

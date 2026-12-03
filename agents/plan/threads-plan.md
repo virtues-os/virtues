@@ -40,7 +40,9 @@ three and removed states. The items below give the second round's decisions, and
 statements. The screens are designed in
 [project-page-plan.md](project-page-plan.md). Slices
 24 to 29 are built on `wave` and have not
-run on a real server; the rest is not built. On the same day the owner chose
+run on a real server. Step 1 of that page's build order, the server's
+project model of the second round, is built on `wave` too (migration 0156)
+and has not run on a real server. The rest is not built. On the same day the owner chose
 a new goal field over reusing the description, and said breaking changes are
 fine while there are no users, with every schema change still a migration.
 
@@ -57,9 +59,8 @@ fine while there are no users, with every schema change still a migration.
 - **A goal is optional, and so is its end date (2026-12-02, second round).** The
   owner: "end dates for projects is not a strict requirement". A goal is
   needed for one thing, which is Virtues Tracking. A goal is judged once, or
-  each day, week or month, with or without an end date. Not built: the
-  server refuses tracking without a date, and a period that repeats has no
-  column.
+  each day, week or month, with or without an end date. Not built: a
+  period that repeats has no column.
 - **Virtues Tracking and Smart folder are two switches (2026-12-02,
   second round).** They were merged in the first round and are apart again. Virtues
   Tracking shows progress and insights toward the goal, and needs a goal.
@@ -74,11 +75,16 @@ fine while there are no users, with every schema change still a migration.
   second round).** In the first round the owner removed the description
   ("rm it entirely imo, even from the projects page later on"). With a goal
   now optional he asked what Smart folder reads, and chose a note your
-  server writes, to be called Description. Your server writes a few lines
-  from the name, the main link, the goal and what the person added by hand,
-  updates them each night, and shows them on the page, where the person can
-  edit them. A chat in the project is given the description and the goal.
-  Not built: `instructions` is still text the person typed.
+  server writes, to be called Description. Later that day he was unsure
+  about a nightly rewrite ("im not 100% sure on the model writing the
+  projects desc overnight tbh") and chose "Written once, then yours": your
+  server drafts a few lines from the name, the main link and the goal when
+  the project is made or Smart folder is turned on, never rewrites them,
+  and suggests an update when the goal or the main link changes. The
+  description shows on the page, where the person can edit it. A chat in
+  the project is given the description and the goal. Built on
+  2026-12-03 for a project made in the app and for Smart folder's setup
+  (`api::smart_folder`). The suggestion to update it is not built.
 - **Smart folder needs direction before it adds anything (2026-12-02,
   second round).** The owner, about a project that has only a name, such
   as "Model trains": "There needs to be some direction correct?" Without
@@ -87,8 +93,10 @@ fine while there are no users, with every schema change still a migration.
   folder starts by itself. Turned on for a project with only a name, your
   server first shows the description it drafted and a sample of what fits,
   and adds nothing until the person accepts the description or fixes it.
-  It asks this once, and again only when the description would match a
-  very large share of the person's records.
+  The first sync asks how far back, with an answer proposed by your server,
+  and says roughly how many records would come in. On 2026-12-03 the owner
+  replaced the choice of how close with examples the person corrects
+  ([project-page-plan.md](project-page-plan.md#open) has both rounds).
 - **Both switches are off for a new project and turn on by themselves when
   it is given a goal (2026-12-02, second round).** The owner: "smart folder
   and tracking off, but auto on if has goal". The person can turn either
@@ -105,9 +113,10 @@ fine while there are no users, with every schema change still a migration.
   projects pull against each other.
 - **In the sidebar a project opens in place and lists its chats and pages
   (2026-12-02, second round).** Its tasks, records and files are on its page.
-  The sidebar shows the first seven projects in the person's order, and a
-  row named All projects opens the Projects page with the rest. There is no
-  limit on how many projects a person has. This confirms a choice that
+  The sidebar shows the first seven projects in the person's order, and the
+  Projects section row opens the Projects page with the rest. The owner, to
+  the sidebar session: "yes but no all projects row, user can hit projects
+  to get there". There is no limit on how many projects a person has. This confirms a choice that
   [sidebar-new-chat-plan.md](sidebar-new-chat-plan.md) lists as the
   designer's, and it removes that page's "Only active projects are listed".
 - **Two words name every connection: main link and link.** The main link is
@@ -127,9 +136,9 @@ fine while there are no users, with every schema change still a migration.
   are gone, and so is the status line. This replaces the four states of
   2026-12-01. The person archives a project they are done with: it leaves
   the sidebar, Smart folder stops adding to it, nothing shows a state, and
-  it can be brought back from the Projects page. Not built: `state` and
-  `current_status` are still columns, and the page still offers four
-  states. `archived_at` already stores the archiving.
+  it can be brought back from the Projects page. Built on 2026-12-02:
+  migration 0156 drops `state` and `current_status`, and `archived_at`
+  stores the archiving.
 - **Tracking only gates what your server says about that project.** Your
   server still raises things that belong to no tracked project, for example
   the tasks and notes semantic resolution makes from something said aloud.
@@ -196,7 +205,7 @@ Adding is Smart folder, on or off. The page and sidebar designs in the
 older sections below are from before 2026-12-02 and show states, a status
 line and a Tasks door, all of which are gone.
 
-### What the code has on 2026-12-01
+### What the code has on 2026-12-02
 
 - The table is `app_projects`, the API is `/api/projects`, the routes are
   `/projects` and `/project/{id}`, and the screen says Project and Projects.
@@ -205,10 +214,13 @@ line and a Tasks door, all of which are gone.
   (`instructions`) and an optional target (`target_on`, `target_span`). The
   page shows the goal under the description, and the New project dialog asks
   for a name and an optional goal.
-- `state` allows `backlog`, `active`, `finished` and `archived`, and the
-  page's state menu offers all four. The server refuses `finished` for a
-  project with no goal. Lists still show a backlog project among the active
-  ones.
+- A project has no state and no status (migration 0156): `state`,
+  `current_status` and the columns that said who wrote it are gone.
+  `archived_at` says a project is archived. `POST /api/projects/:id/archive`
+  and `/unarchive` set and clear it, and the project's settings menu, its
+  row menu and the banner on an archived project offer Archive project and
+  Unarchive. Every list that showed active projects shows the ones that are
+  not archived.
 - One column says what a project is mainly about (migration 0148).
   `main_subject_url` stores the main link the person chose. The server reads
   back the chosen one, or else the first subject linked, and nothing for a
@@ -217,14 +229,51 @@ line and a Tasks door, all of which are gone.
   (`link_urls`), and an object's page lists the projects that link it.
   Nothing on the server reads the main link to count or to scope an answer,
   and the pages of people, places and organizations list no projects.
-- `app_projects.is_tracking` (default off) is Virtues Tracking. The server
-  turns it on when a project first has both a goal and a target, turns it
-  off when either goes, and refuses it without both. Nothing reads it: the
-  morning pass, whose gate did, was removed on 2026-12-02
-  ([thread-agent-plan.md](thread-agent-plan.md)).
-  `api::suggestions::propose` reads no per-project switch, so a
-  suggestion from semantic resolution or from filing a conversation can name
-  any open project. Progress is not built.
+- `app_projects.is_tracking` is Virtues Tracking and `is_adding_automatic`
+  is Smart folder. Both are off for a new project, and both turn on when a
+  project is given a goal, at creation or later, unless the request sets
+  them (`api::projects::switches`). Tracking needs a goal and no date:
+  asking for it without a goal is refused, and taking the goal away turns
+  it off. Turning tracking on turns Smart folder on, turning Smart folder
+  off turns tracking off, and Smart folder can be on with no goal. A check
+  on the table refuses tracking without a goal or with Smart folder off.
+  The project's settings menu has both switches, and it offers to turn
+  Smart folder on only for a project with a goal. The server refuses the
+  switch alone for a project with no goal that was never set up. Nothing reads tracking:
+  the morning pass, whose gate did, was removed on 2026-12-02
+  ([thread-agent-plan.md](thread-agent-plan.md)). Progress is not built.
+- The read of a finished conversation is shown only the projects with Smart
+  folder on that are not archived, and it adds the conversation to the ones
+  it fits. With Smart folder off nothing is added and nothing is suggested.
+  `api::suggestions::propose` reads no per-project switch, so a task
+  suggestion from semantic resolution can name any project that is not
+  archived. The `file` and `archive` kinds of suggestion are gone
+  (migrations 0158 and 0157). A filing the person took out of a project is
+  a row in `app_project_removals`, which follows its session through a
+  merge, so Smart folder does not put it back.
+- Smart folder's setup is on the server (`api::smart_folder`, 2026-12-03,
+  migration 0160) and no screen runs it yet.
+  `POST /api/projects/:id/smart-folder/preview` drafts a description when
+  the project has none, rewrites it from the person's corrections when
+  asked, and answers a few records that would be added, a few your server
+  is not sure of, a rough count and how far back it proposes. It adds
+  nothing. `POST /api/projects/:id/smart-folder/start` saves the
+  description, turns Smart folder on and looks back in the background over
+  conversations, calendar events, transactions, saved links, documents and
+  photo favorites. Search on your server finds up to 300 candidates and the
+  Lite slot judges them 25 to a call. Only a close match is added, with its
+  reason. A look back the server lost is started again by a loop. A
+  project made in the app without a description gets one drafted shortly
+  after. After setup, the `semantic-resolution` skill's second step adds the
+  single records that arrive (`file_new_records`): it shows the Lite slot
+  the projects with Smart folder on and the records indexed since its last
+  run, 25 to a call, and adds each to the projects it is clearly about.
+  When the person has taken three or more of the records it added out of a
+  project, `ask_about_removals` asks the Lite slot whether they have
+  something in common, and if they do, puts one `description` suggestion
+  in the Inbox (migration 0161, API 20): "You took a few records out of
+  Kitchen remodel. Stop adding transactions from Elm Street Hardware?"
+  Accepting writes the description the model proposed.
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
   is on screen in six places, and the new-thread dialog says "Not under a
   thing".
@@ -333,11 +382,13 @@ Still open after those answers:
     pressing Create accepts them. Its layout is not settled and is on the
     design canvas named in
     [project-shaping-plan.md](project-shaping-plan.md).
-15. **Whose words win in a description.** Your server rewrites it each
-    night and the person can edit it. What happens to the person's edit at
-    the next rewrite is not decided.
-16. **What the `archive` kind of suggestion becomes,** now that archiving
-    is an action with no state.
+15. **Whose words win in a description. Settled 2026-12-02:** the
+    person's. Your server drafts the description once and never rewrites
+    it.
+16. **What the `archive` kind of suggestion becomes. Settled 2026-12-02:**
+    it goes. The owner: "Drop it". Your server never suggests archiving a
+    project, and archiving is only an action the person takes. Migration
+    0157 removes the kind and its rows.
 
 ### What each persona gets from this model
 

@@ -1,6 +1,13 @@
 # The project page, the New project dialog, and tasks in the Inbox
 
-**Status:** designed on 2026-12-02, not built. The design is the Claude
+**Status:** designed on 2026-12-02. Step 1 of the build order, part of the
+server model, is built (221cdf73c). Step 2, the project page, is built on
+2026-12-03 (ac035e11f), with Smart folder's setup panel added the same
+day; the panel has not run against a server whose search is ready. Step 4,
+the Inbox, is
+built on 2026-12-03 except "Checked off by Virtues". Step 3, the New
+project dialog, is built on 2026-12-03.
+The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
 project page, five states of it (no goal and tracking off, a goal with no
@@ -68,16 +75,18 @@ Delete this page when the work ships.
 - **The list has no section headers, rules or group labels, and the
   description has no "Written by Virtues".** He removed each of these on
   the board by hand.
+- **"All" shows the tasks and what the person made, then the latest few
+  records Smart folder gathered.** The rest are under the Records pill. He
+  chose "Latest few in All".
 
 ### The designer's choices, not confirmed
 
 - An Ask button in the page bar takes the place of the ask box.
 - Insights are a sentence in EB Garamond with a small source line, two at
   most in the rail.
-- "All" lists open tasks, then what the person made, then what Smart folder
-  added, each added row marked with a star. A suggested task is a row with
-  Add and Not now. There is no "Show all": the list is the main column and
-  scrolls.
+- Each row Smart folder added is marked with a star. A suggested task is a
+  row with Add and Not now. There is no "Show all": the list is the main
+  column and scrolls.
 - A kind pill hides when there is nothing of that kind.
 - A task Virtues checked off shows the star and Undo, and its source is in
   the hover.
@@ -169,53 +178,181 @@ Delete this page when the work ships.
 
 ## What the code has today
 
-- `ProjectPage.svelte` is one column: an optional cover; the header
-  (`ProjectHeader.svelte`), with the tile, the name, the description on
-  one line and a line of facts that holds the state menu (Active, Finished,
-  Archived), the target date and the links, main one first; an ask box;
-  then one table (`ProjectList.svelte`) of insights, open tasks and every
-  page, file, link and chat. The Virtues Tracking switch is in the header,
-  and View, Arrange, Filter, Find, Add and the settings menu sit in the
-  page bar.
-- `NewProjectDialog.svelte` asks for a glyph and color, a name and an
-  optional goal, has a chip for the linked subject, and offers a second
-  chip when the name matches a subject. It shares its frame with New task.
-- `InboxView.svelte` is the split page. Its List shows Triage first, then
-  your things arranged by time, projects, people or places, then "Your
-  server". The Inbox also has Table, Calendar and Map, and `TasksView`
-  still exists.
-- Nothing draws kind pills, the Waiting, Later, All tasks and Done filter,
-  the rail, a "Suggested by Virtues" mark on a task, or a "Checked off by
-  Virtues" row.
+- **The project page is built** (`ProjectPage.svelte`, `ProjectHeader.svelte`,
+  `ProjectList.svelte`, `ProjectTracking.svelte`). It has the property
+  table, the page bar with the Smart folder switch, Ask, Add and More, the
+  kind pills with search, the rail with its switch, chart, where you stand
+  and two insights, the rail folded into one row below 900px and in the
+  Inbox's preview, the star and Remove on rows Smart folder added, the
+  suggested task row with Add and Not now, and "Suggested by Virtues" on a
+  task your server suggested that you added (`origin` `assistant`).
+- **Built differently from the boards, until the owner says otherwise:**
+  - The end date follows the goal's words in the Goal row, as "By Dec 21"
+    or a quiet "End date". The goal field asks "What do you want done?",
+    since the date is its own control.
+  - Until your server reads a goal into what it counts
+    ([project-shaping-plan.md](project-shaping-plan.md)), the rail counts
+    the project's tasks: a burn-up against an even pace to the end date,
+    or with no end date a bar for each of the last eight weeks. The
+    sentence says "Your server looks for 6 tasks done by Dec 21." Its
+    parts cannot be tapped yet.
+  - An insight's source line is when it matters and its one action, since
+    a note does not name the record it came from.
+  - How the list is shown (as lines or icons, your order or newest first,
+    finished tasks) is an options button after search, on the owner's word
+    (2026-12-03). "By kind" is gone: the pills do that.
+  - Search is the app's shared search field. "Answers from" is one check
+    in More, "Answer only from this project", and no longer a slider
+    (owner, 2026-12-03).
+- **Smart folder's setup panel is built** (`ProjectSmartFolder.svelte`,
+  from API 19). Turning the switch on for a project with only a name
+  opens it under the properties. It shows the description your server
+  judges against, the records it would add with why, the ones it is not
+  sure of, a field to type a correction, how far back to look with
+  roughly how many records that adds, then Cancel and Start adding. A
+  project whose goal turned Smart folder on gets one line offering the
+  look back, and the page says so while a look back runs. On a server
+  below API 19 the switch still needs a goal.
+- **Not built yet:**
+  - "Checked off by Virtues" with Undo: no task records who closed it.
+  - A line saying what a look back added once it finishes.
+- **The New project dialog is built** (`NewProjectDialog.svelte`), in two
+  panes on a 960px modal. The left has the glyph and name, a line offering
+  to link a subject that has the name (Link to it, Not now), then Goal,
+  Description and Links in boxes, with Cancel and Create project. The
+  right has Virtues Tracking and Smart folder, each with its switch and one
+  line. A goal turns both on, and either can be turned off before the
+  project is made. The owner had the Projects crumb, the ⌘Return hint and
+  the link chip removed (2026-12-03); ⌘Return still creates.
+- **The dialog, built differently from the board until the owner says
+  otherwise:**
+  - With tracking on, the right pane says your server counts the tasks you
+    finish and shows "Example of your chart" with made-up bars. It does not
+    read the goal back as a sentence, which waits on
+    [project-shaping-plan.md](project-shaping-plan.md).
+  - With Smart folder on and a goal, it says each conversation that fits
+    is added as it finishes, and that the look back is offered on the
+    project's page.
+  - Smart folder can be turned on with only a name (from API 19). The
+    project is made, and its page opens Smart folder's setup. The examples
+    are not in the dialog, because your server needs a project to search
+    for.
+  - "Draft one" beside Description has your server draft it from the name,
+    the goal and the main link, into the field for you to edit. It does
+    not draft as you type, so each draft is one you asked for.
+- **The Inbox is built** (`InboxView.svelte`, `InboxList.svelte`,
+  `ChangeDetail.svelte`, `lib/inbox/items.ts`). Its List has the filter
+  (Waiting, Later, All tasks, Done) at its top, kept in the route
+  (`/inbox?filter=tasks`). Waiting has the kind pills (All, Tasks, Messages,
+  Email, Invites, Virtues). All tasks and Done name each task's project
+  before its day. A task your server suggested keeps the star. A suggested
+  task's page and a question's page follow the boards. `TasksView` is gone:
+  `/tasks` opens All tasks, and its views open the Inbox's.
+- **The Inbox, built differently from the boards until the owner says
+  otherwise:**
+  - An empty Waiting keeps the background painting, with "Nothing is
+    waiting on you." and "What you set for later is under Later."
+  - Rows keep the marks they had (a plus for a suggested task, a question
+    mark for a question) instead of the dashed ring and the star.
+  - A row shows one answer beside Later, such as Add for a suggested task;
+    Not now is on its page.
+  - The pills show over Waiting once it holds two kinds, and a pill with
+    nothing in it hides.
+  - Later lists the tasks you set for later. A message or an email set for
+    later leaves the list until it comes back.
+- **Not built in the Inbox:** "Checked off by Virtues" with Undo, for the
+  same reason as on the project page.
 
 ## Build order
 
 1. **The server model,** from
-   [threads-plan.md](threads-plan.md#the-model-from-2026-12-01): no state
-   or status but an Archive action, both switches off until a goal and on
-   with one, tracking turning Smart folder on, no "add this record?"
-   suggestion, and the description your server writes each night. The
-   screens below read all of it.
+   [threads-plan.md](threads-plan.md#the-model-from-2026-12-01). Built in
+   221cdf73c: no state or status but an Archive action, both switches off
+   until a goal and on with one, tracking turning Smart folder on, and no
+   "add this record?" or "archive this project?" suggestion (the removals
+   Smart folder must respect have their own table). The description your
+   server drafts once and Smart folder's setup are built on the server
+   too (`api::smart_folder`, migration 0160, API 19): a draft, a preview
+   that adds nothing, and a start that looks back in the background. Single records
+   that arrive after setup are added by the `semantic-resolution` skill.
+   After the person takes a few similar records out, the Inbox asks once
+   whether to stop adding records like them, and accepting rewrites the
+   description. Not built: the suggestion to update a description when
+   the goal or main link changes. The screens
+   below read all of it.
 2. **The project page:** the property table, the list with its pills and
-   search, the rail and its states, and the Smart folder panel.
+   search, the rail and its states, and the Smart folder panel. Built on
+   2026-12-03.
 3. **The New project dialog,** which reuses the page's fields and the
-   rail's two sections.
+   rail's two sections. Built on 2026-12-03.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and
-   question pages, then removing `TasksView`.
+   question pages, then removing `TasksView`. Built on 2026-12-03 except
+   the "Checked off by Virtues" mark.
 
 ## Open
 
-- Whose words win when your server rewrites a description the person
-  edited, how broad a description can be before your server shows it again
-  before adding, and what the old archive suggestion becomes. They are
-  items 15 and 16 in
-  [threads-plan.md](threads-plan.md#open-after-2026-12-01) and item 2 in
-  [project-shaping-plan.md](project-shaping-plan.md#open).
-- Whether "All" includes the records Smart folder gathered, or keeps them
-  under the Records pill with only the latest few in "All".
 - The copy marked as the designer's choice above.
+
+Settled on 2026-12-02, in the owner's answers:
+
+- Your server never suggests archiving a project ("Drop it").
+- "All" keeps only the latest few gathered records ("Latest few in All").
+- **The description is written once, then it is the person's.** He was
+  unsure about a nightly rewrite ("im not 100% sure on the model writing
+  the projects desc overnight tbh") and asked whether it was a status, a
+  description, a memory like memory.md, or only Smart folder's input. He
+  chose "Written once, then yours": your server drafts it when the project
+  is made or Smart folder turns on, never rewrites it after that, and
+  suggests an update in the Inbox when the goal or the main link changes.
+  Smart folder and chats in the project read it. A memory of the project
+  is a separate idea and not decided.
+- **Smart folder's first sync asks how far back and how close.** He asked
+  for a sync people can shape ("maybe a user wants a ton of records, maybe
+  only a few, maybe just in last x months, maybe throughout all time") and
+  chose "How far back and how close": from today, the last 3 months, the
+  last year or all time, and only close matches or anything related. Your
+  server proposes both from the goal and from when matching records start,
+  and the sample changes as either does.
+- **The check says roughly how many records would come in,** in one line
+  such as "About 140 records, from October on". He chose "Yes, roughly".
+  The number appears only in that check.
+
+Settled on 2026-12-03:
+
+- **Smart folder is set up in a short exchange.** The owner asked what the
+  experience is, whether people understand a filter, and whether your
+  server should work out with them what belongs. He set the slider aside
+  ("that was just an idea") and answered "Yes, examples" to a setup by
+  example. Your server says what it thinks the project is about and shows
+  a few real records in two groups, the ones it would add and the ones it
+  is not sure of. The person moves a record between the groups or types a
+  correction such as "also the appliance orders", and your server rewrites
+  the draft description and shows the records again. One question asks how
+  far back, with a proposed answer. Nothing is added before Start adding.
+  This replaces "how close", and there is no slider.
+- **Only close matches are added.** A record your server is not sure of is
+  added only when the person moves it. A record they move out is never
+  added.
+- **The look back covers every kind of record search finds** ("def not
+  just conversations"): conversations, calendar events, transactions,
+  saved links, documents and photo favorites.
+- **A goal given to an existing project does not look back by itself.**
+  New records that fit come in from then on. The page offers the look
+  back once, and nothing earlier is added until the person starts it
+  ("Ask first").
+- **The Lite slot judges which records fit, many to a call.** He found 5
+  cents for a first sync too much. A test on 603 pairs the same day put a
+  300-record look back near 1 cent.
+- **New single records are filed by the resolution skill, with nothing
+  for the person to do.** The owner asked for a resolution process that
+  "has all of the active projects and their descriptions" and links
+  "innately without the user needing to". The `semantic-resolution` skill
+  does it in a second step after its conversation reads.
 
 ## Not drawn
 
 Dark, the phone, a project with hundreds of records, the full rail opened
 from the narrow strip, an insight's own page, and archiving a project.
+The Smart folder board and the dialog show the first sync with two
+choices and a size line. The two groups of examples and the field for a
+correction, which replaced how close on 2026-12-03, are not drawn.

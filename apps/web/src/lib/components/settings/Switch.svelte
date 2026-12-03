@@ -3,17 +3,20 @@
 	 * The on/off switch settings use: a track that fills with the accent, the
 	 * color that means "now" (design.md), with a knob that slides across.
 	 * `label` names it for screen readers when the row's words are not its
-	 * label.
+	 * label. `small` is the switch that sits in a line of text or a page
+	 * bar, 28 by 16.
 	 */
 	let {
 		checked,
 		label,
 		disabled = false,
+		small = false,
 		onchange,
 	}: {
 		checked: boolean;
 		label: string;
 		disabled?: boolean;
+		small?: boolean;
 		onchange: (next: boolean) => void;
 	} = $props();
 </script>
@@ -21,6 +24,7 @@
 <button
 	type="button"
 	class="switch"
+	class:small
 	class:on={checked}
 	role="switch"
 	aria-checked={checked}
@@ -62,6 +66,22 @@
 
 	.switch.on::after {
 		transform: translateX(18px);
+	}
+
+	.switch.small {
+		width: 28px;
+		height: 16px;
+	}
+
+	.switch.small::after {
+		top: 2px;
+		left: 2px;
+		width: 12px;
+		height: 12px;
+	}
+
+	.switch.small.on::after {
+		transform: translateX(12px);
 	}
 
 	.switch:disabled {

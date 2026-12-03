@@ -296,6 +296,10 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
             ModelSlot::Standard => None,
             ModelSlot::Omni => return Err(anyhow!(byo_slot_unset("audio and photos", "Audio"))),
             ModelSlot::Image => return Err(anyhow!(byo_slot_unset("pictures", "Pictures"))),
+            // Dictation never posts a chat body: the browser streams to the
+            // gateway on a token (`api::dictation`), which a BYO endpoint
+            // cannot mint. Nothing to re-address.
+            ModelSlot::Dictation => None,
         },
     };
     if let Some(theirs) = theirs {

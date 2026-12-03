@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
+	import { hoverGlide } from "./hoverGlide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -15,7 +16,6 @@
 	import { search } from "$lib/stores/search.svelte";
 	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
-	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from "./AtlasIcon.svelte";
 	import HomePanel from "./panels/HomePanel.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { newPage, newTask } from "$lib/utils/newActions";
@@ -165,13 +165,6 @@
 		void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true });
 	}
 
-	// Settings lights while the focused pane shows a Settings page.
-	const inSettings = $derived.by(() => {
-		const pane = windowShellStore.activePane;
-		const path = pane?.tabs.find((t) => t.id === pane.activeTabId)?.route?.split("?")[0];
-		return path === "/virtues" || !!path?.startsWith("/virtues/");
-	});
-
 	function handleWikiOverview() {
 		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki", focusExisting: true });
 	}
@@ -219,7 +212,8 @@
 
 	// ── Resizing the seam ─────────────────────────────────────
 	// The aside is the window's air, the glass and the gap to the pane.
-	// Closed, it is the rail; the ∴ (⌘B) opens the full sidebar again.
+	// Closed, it is the rail; the sidebar glyph at its top (⌘B) opens the
+	// full sidebar again (HeaderMark).
 	const panelWidth = $derived(sidebarState.width);
 
 	// Each word's place in the column, so they come back top to bottom.
@@ -251,24 +245,19 @@
 	//
 	// In the Mac app the window's buttons sit in the header row while the
 	// window is not full screen. The rail is too narrow to hold them, so
-	// with the sidebar closed the glass starts below the header and the ∴
-	// stands beside the buttons on its own glass (HeaderMark).
+	// with the sidebar closed the glass starts below the header and the
+	// sidebar glyph stands beside the buttons on its own glass (HeaderMark).
 	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
 	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
-	/** Air below the rail's last glyph: Settings' row inset. */
+	/** Air below the rail's last glyph: a row's inset. */
 	const RAIL_END_PX = 4;
-	/** Air between the last project and Settings, with a short rule in it. */
-	const RAIL_SETTINGS_GAP_PX = 16;
-	/** A rail row: a 32px square. */
-	const RAIL_ROW_PX = RAIL_GLASS_PX - 8;
 	/** Where the rail's rows end (the doors, then the projects), in px from
-	 *  the window's top. Settings stands below them, inside the rail. */
+	 *  the window's top. The rail's glass ends just under them. */
 	let railContentEnd = $state(0);
 	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
 	let sidebarMoving = false;
 	const SIDEBAR_SETTLE_MS = 320;
-	const railSettingsTop = $derived(railContentEnd + RAIL_SETTINGS_GAP_PX);
-	const railBottom = $derived(railContentEnd > 0 ? railSettingsTop + RAIL_ROW_PX + RAIL_END_PX : 0);
+	const railBottom = $derived(railContentEnd > 0 ? railContentEnd + RAIL_END_PX : 0);
 	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
 	function measureRail() {
 		const column = columnEl;
@@ -563,44 +552,14 @@
 				     a page, and a page that has sections carries their list
 				     itself (the Wiki's index, Sources' tabs, Setup's
 				     step strip). -->
-				<div class="panel-body">
+				<div class="panel-body" use:hoverGlide>
 					<HomePanel />
 				</div>
 			{/if}
 		</nav>
 
 		<SidebarFooter collapsed={isCollapsed} />
-		<!-- Room at the column's foot for Settings, which stands there. -->
-		<div class="settings-room" aria-hidden="true"></div>
 	</div>
-
-	<!-- Settings is the sidebar's last row. Open, it stands at the window's
-	     bottom left; closed, it rises to stand under the projects, the rail's
-	     last group, inside the rail's glass. It is fixed to the window, like
-	     the glass, and its bottom edge eases between the two places. The
-	     window's air caps it, as max-height caps the glass. -->
-	<button
-		type="button"
-		class="sidebar-settings"
-		class:railed={isCollapsed}
-		class:unmeasured={isCollapsed && railBottom === 0}
-		class:selected={inSettings}
-		class:resizing={resizing || !glassSettled}
-		style:left="{SIDEBAR_INSET + 4}px"
-		style:width="{isCollapsed ? RAIL_ROW_PX : panelWidth - 8}px"
-		style:bottom={isCollapsed && railBottom > 0
-			? `max(calc(var(--window-air) + ${RAIL_END_PX}px), calc(100vh - ${railSettingsTop + RAIL_ROW_PX}px))`
-			: undefined}
-		onclick={openSettings}
-		aria-label="Settings"
-		aria-current={inSettings ? "page" : undefined}
-		data-tip={isCollapsed ? "Settings" : undefined}
-		data-tip-key={isCollapsed ? "mod+," : undefined}
-		data-tip-side="right"
-	>
-		<AtlasIcon name="settings" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
-		<span class="settings-row-label">Settings</span>
-	</button>
 
 	{#if !isCollapsed}
 		<!-- The seam is the handle: the gap between the sidebar and the
@@ -837,13 +796,13 @@
 		pointer-events: none;
 	}
 
-	/* In the rail a project is its tile: what is in it stays out of the way. */
+	/* In the rail a project is its glyph: what is in it stays out of the way. */
 	.railed :global(:is(.project-kids, .project-chev)) {
 		display: none;
 	}
 
-	/* A group's label takes no room in the rail, so the projects stand the
-	   same 16px below the doors as the doors stand below the ∴. Closing,
+	/* A group's label takes no room in the rail, so the projects stand
+	   16px below the doors, the air above a group. Closing,
 	   the label goes first and its space closes after it; opening, the
 	   space opens at once, ready for the label. */
 	.sidebar-column :global(.group-head) {
@@ -891,123 +850,6 @@
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
-	}
-
-	/* Settings' row, its 4px inset from the glass's bottom, and 4px of air
-	   above it. */
-	.settings-room {
-		flex: none;
-		height: calc(var(--sidebar-interactive-height) + 8px);
-	}
-
-	/* Laid out as a sidebar row (HomePanel's .panel-row): the glyph 8px in,
-	   then the label. Closed, it is a rail row, a 32px square with the
-	   glyph in the middle. */
-	.sidebar-settings {
-		position: fixed;
-		bottom: calc(var(--window-air) + 4px);
-		z-index: 2;
-		display: flex;
-		align-items: center;
-		gap: var(--sidebar-interactive-gap);
-		height: var(--sidebar-interactive-height);
-		padding: 0 8px;
-		overflow: hidden;
-		border: none;
-		border-radius: var(--sidebar-interactive-radius);
-		background: transparent;
-		color: var(--sidebar-ink);
-		font-size: var(--chrome-label-font-size);
-		white-space: nowrap;
-		text-align: left;
-		cursor: pointer;
-		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			bottom var(--motion-sidebar) var(--ease-sidebar),
-			opacity var(--motion-hover-out) var(--ease-premium),
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.sidebar-settings.unmeasured {
-		opacity: 0;
-	}
-
-	/* The short rule above Settings in the rail, in the middle of the 16px
-	   between it and the last project. */
-	.sidebar-settings::before {
-		content: "";
-		position: absolute;
-		top: -8px;
-		left: 8px;
-		width: 16px;
-		height: 1px;
-		background: var(--sidebar-rule);
-		opacity: 0;
-		transition: opacity 100ms ease-in;
-	}
-
-	.sidebar-settings.railed {
-		overflow: visible;
-	}
-
-	.sidebar-settings.railed::before {
-		opacity: 1;
-		transition: opacity 200ms var(--ease-premium) 160ms;
-	}
-
-	.sidebar-settings :global(.atlas-icon) {
-		flex: none;
-	}
-
-	.sidebar-settings:hover,
-	.sidebar-settings.selected {
-		color: var(--sidebar-ink-strong);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
-	}
-
-	.sidebar-settings:not(.railed):hover {
-		background: var(--hover-bg);
-	}
-
-	/* Where you are, and a press: the rows' flat tint, open or closed. */
-	.sidebar-settings.selected,
-	.sidebar-settings:active {
-		background: var(--lq-row-selected);
-	}
-
-	.sidebar-settings :global(.glyph-solid) {
-		opacity: 0;
-	}
-
-	.sidebar-settings:is(:hover, .selected) :global(.glyph-solid) {
-		opacity: 1;
-	}
-
-	.sidebar-settings:is(:hover, .selected) :global(.glyph-outline) {
-		opacity: 0;
-	}
-
-	.sidebar-settings.resizing {
-		transition: none;
-	}
-
-	/* The label comes and goes with the sidebar's words. Its own class name:
-	   the settings pages style a global `.settings-label`. */
-	.settings-row-label {
-		opacity: 1;
-		transform: none;
-		transition:
-			opacity 240ms var(--ease-premium) 130ms,
-			transform 280ms var(--ease-premium) 130ms;
-	}
-
-	.railed .settings-row-label {
-		opacity: 0;
-		transform: translateX(-4px);
-		transition:
-			opacity 100ms ease-in,
-			transform 100ms ease-in;
 	}
 
 	/* Rows stand 4px apart, open or closed. */
@@ -1063,19 +905,24 @@
 	}
 
 	/* Inside the glass: the rows stand 4px in from its sides, then each
-	   row's 10px, so icons start 14px in, open as in the rail, and no
+	   row's 8px, so icons start 12px in, open as in the rail, and no
 	   glyph moves sideways as the sidebar opens or closes. The ∴ above
 	   them stands on the same column (HeaderMark), 9px under the glass's
-	   top. The first door stands 16px below the ∴'s row, the air above a
-	   group (HomePanel's group head). The ∴'s row ends a control's height
-	   below the header's top air, and this column starts below the
-	   header. */
+	   top. The first door stands as close under the ∴'s row as the rows
+	   stand to each other, so the top row reads as the first of them. The
+	   ∴'s row ends a control's height below the header's top air, and this
+	   column starts below the header, which clips it, so where the header
+	   row is taller than that the gap grows instead. */
 	.panel-body {
+		/* The hover fill (hoverGlide) is placed in this box and drawn
+		   behind its rows. */
+		position: relative;
+		isolation: isolate;
 		height: 100%;
 		min-height: 0;
 		/* No scrolling: Recent shows only the rows that fit (HomePanel). */
 		overflow: hidden;
-		padding: calc(var(--chrome-control-top) + var(--chrome-tab-h) + 16px - var(--chrome-row-h)) 4px 12px;
+		padding: max(0px, calc(var(--chrome-control-top) + var(--chrome-tab-h) + 4px - var(--chrome-row-h))) 4px 12px;
 		transition: padding var(--motion-sidebar) var(--ease-sidebar);
 	}
 

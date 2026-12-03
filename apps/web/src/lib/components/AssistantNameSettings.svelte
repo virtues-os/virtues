@@ -4,6 +4,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import Input from '$lib/components/Input.svelte';
 	import { updateAssistantProfile } from '$lib/api/client';
+	import { assistantName } from '$lib/stores/assistantName.svelte';
 
 	/** The server's own fallback (`assistant_profile::get_assistant_name`). */
 	const DEFAULT_NAME = DEFAULT_ASSISTANT_NAME;
@@ -49,6 +50,7 @@
 		try {
 			await updateAssistantProfile({ assistant_name: next });
 			name = next;
+			assistantName.set(next);
 			error = null;
 		} catch (e) {
 			error = `Your server couldn't save the name. It kept ${previous}.`;

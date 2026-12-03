@@ -1295,6 +1295,26 @@ export function getWaiting(): Promise<Waiting[]> {
 	return apiGet<Waiting[]>('/inbox/waiting');
 }
 
+/** Your server's Inbox items that were showing at your last look. */
+export interface InboxSeen {
+	keys: string[];
+	seen_at: string;
+}
+
+/**
+ * GET /api/inbox/seen — your last look at the Inbox, null if you have not
+ * opened it since your server began keeping it. A server below API 17 has
+ * no route and answers 404.
+ */
+export function getInboxSeen(): Promise<InboxSeen | null> {
+	return apiGet<InboxSeen | null>('/inbox/seen');
+}
+
+/** PUT /api/inbox/seen — you opened the Inbox, and these keys showed. */
+export function putInboxSeen(keys: string[]): Promise<void> {
+	return apiSend<void>('PUT', '/inbox/seen', { keys });
+}
+
 /** Done: you answered it somewhere your server cannot see. */
 export function markWaitingDone(key: string): Promise<void> {
 	return apiSend<void>('POST', `/inbox/waiting/${encodeURIComponent(key)}/done`);
@@ -2301,53 +2321,28 @@ export interface Project {
 	/** The main link: the subject the project is mainly about, as its ref url. It is the one you chose, or else the first subject linked; absent on a project with no links. Absent from a server below API 11. */
 	main_subject_url?: string | null;
 	sort_order: number;
-	/** When the project ended: kept, out of the working view. Not the trash. */
+	/** When you archived the project: kept, out of the working view. Not the trash. A project has no other state. */
 	archived_at: string | null;
-	/** `backlog`, `active`, `finished` or `archived` (`dropped` from a box at API 6; `background` from a box below API 13). Absent from a box below API 6; read it through `projectState`. */
-	state?: ProjectState;
-	/** How it ended, set with `archived_at`. Sent for older apps; read `projectState` instead. */
-	outcome?: 'finished' | 'dropped' | null;
-	/** Where it stands, in one to three sentences, and when that was written. */
-	current_status?: string | null;
-	current_status_at?: string | null;
-	/** Who wrote the status. */
-	current_status_by?: 'you' | 'server' | null;
-	/** The refs the status cites, in order. */
-	current_status_refs?: string[];
 	/** How far a chat in the project reaches: 0 only its items, 1 everything, 0.5 everything with its items first. */
 	answers_from?: number;
 	/** What the project aims for, in your words. Absent from a server below API 13. */
 	goal?: string | null;
-	/** Virtues Tracking. On only with a goal and a target. Nothing on the server reads it yet. */
+	/** Virtues Tracking. On only with a goal and with Smart folder on (from API 16; below it, a goal and a target). Nothing on the server reads it yet. */
 	is_tracking?: boolean;
-	/** Sent for older apps: true when `state` is backlog. Read `projectState` instead. */
-	is_backlog?: boolean;
-	/** Adding is automatic: your server also files what it is sure belongs. */
+	/** Smart folder: your server adds the records and conversations that fit. Off, it adds nothing and suggests nothing. */
 	is_adding_automatic?: boolean;
+	/** How far back you had your server look when you set Smart folder up. Null is a project whose Smart folder was never set up. Absent from a server below API 19. */
+	look_back?: SmartFolderBack | null;
+	/** When you chose `look_back`. */
+	look_back_asked_at?: string | null;
+	/** When the look back finished. Null with `look_back` set is a look back still running. */
+	looked_back_at?: string | null;
 	created_at: string;
 	updated_at: string;
 }
 
-/** How a project ended: finished, or archived (put away without finishing). */
-export type ProjectOutcome = 'finished' | 'archived';
-
-/** A project's lifecycle. */
-export type ProjectState = 'backlog' | 'active' | 'finished' | 'archived';
-
 /** The span a project's target covers (`$lib/projects/target`). */
 export type ProjectTargetSpan = 'day' | 'week' | 'month' | 'season';
-
-/**
- * A project's state, from `state`, or worked out from the fields a box below
- * API 6 sends instead. `dropped` is the word for archived on a box below API 7.
- */
-export function projectState(t: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): ProjectState {
-	if ((t.state as string) === 'dropped') return 'archived';
-	if ((t.state as string) === 'background') return 'backlog';
-	if (t.state) return t.state;
-	if (t.archived_at) return t.outcome === 'dropped' ? 'archived' : 'finished';
-	return t.is_backlog ? 'backlog' : 'active';
-}
 
 /** List-view summary — adds member and chat counts. */
 export interface ProjectSummary extends Project {
@@ -2355,6 +2350,8 @@ export interface ProjectSummary extends Project {
 	chat_count: number;
 	/** Every subject linked, as ref urls in the order added. Absent from a server below API 14. */
 	link_urls?: string[];
+	/** Tracking is on and your server filed something in after you last opened the page. Absent below API 17. */
+	has_unseen?: boolean;
 }
 
 /** A subject whose whole name a new project's name matches. */
@@ -2488,20 +2485,19 @@ export async function reorderProjects(ids: string[]): Promise<void> {
 }
 
 /**
- * POST /api/projects/:id/archive — end a project as finished or archived.
- * Reversible; no confirm needed. Sent again for an ended project, it changes
- * only how it ended.
- *
- * Archived goes over the wire as `dropped`, the word every box takes.
- * TODO(2026-11-28): send `archived` once MIN_BOX_API is 7 or more.
+ * POST /api/projects/:id/archive — archive a project. Reversible; no confirm
+ * needed. With no body, every box archives it.
  */
-export function archiveProject(id: string, outcome: ProjectOutcome): Promise<void> {
-	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/archive`, {
-		outcome: outcome === 'archived' ? 'dropped' : outcome,
-	});
+export function archiveProject(id: string): Promise<void> {
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/archive`);
 }
 
-/** POST /api/projects/:id/unarchive — reopen it. */
+/** POST /api/projects/:id/seen — you opened the project's page. Below API 17 the route is missing. */
+export function markProjectSeen(id: string): Promise<void> {
+	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/seen`);
+}
+
+/** POST /api/projects/:id/unarchive — unarchive it. */
 export function unarchiveProject(id: string): Promise<void> {
 	return apiSend<void>('POST', `/projects/${encodeURIComponent(id)}/unarchive`);
 }
@@ -2521,8 +2517,90 @@ export function createProject(body: {
 	main_subject_url?: string | null;
 	/** What it aims for. */
 	goal?: string | null;
+	/** What it is about. Left out, your server drafts one shortly after (from API 19). */
+	description?: string | null;
 }): Promise<Project> {
 	return apiSend<Project>('POST', '/projects', body);
+}
+
+/** How far back Smart folder looks: nothing earlier, the last 3 months, the last year, or everything. */
+export type SmartFolderBack = 'today' | 'months_3' | 'year' | 'all';
+
+/** One record in Smart folder's preview. */
+export interface SmartFolderExample {
+	/** `/conversation/{id}` or `/record/{type}/{id}`. */
+	url: string;
+	title: string;
+	/** The record type, such as `message_session` or `calendar_event`. */
+	kind: string;
+	occurred_at: string | null;
+	/** Why it fits, in a short phrase. Null for a record you chose. */
+	why: string | null;
+}
+
+/** What Smart folder would do for a project, before it does anything. */
+export interface SmartFolderPreview {
+	/** The description the records were judged against: the one sent, the project's, a draft, or a rewrite. */
+	description: string;
+	/** How far back your server proposes, from when the records that fit start. */
+	proposed_back: SmartFolderBack;
+	/** How far back `count` and the examples cover. */
+	back: SmartFolderBack;
+	/** Records that would be added: the ones you chose first, then close matches. */
+	add: SmartFolderExample[];
+	/** Records your server is not sure of. They are not added unless you move them. */
+	unsure: SmartFolderExample[];
+	/** Roughly how many earlier records the look back would add. Zero when looking back from today. */
+	count: number;
+	/** The day of the earliest record that fits, `YYYY-MM-DD`. */
+	starts_on: string | null;
+}
+
+/** POST /api/projects/description-draft — a description for a project being made, from its name, goal and main link. Nothing is stored. One model call. From API 19. */
+export function draftProjectDescription(body: {
+	name: string;
+	goal?: string | null;
+	main_subject_url?: string | null;
+}): Promise<{ text: string }> {
+	return apiSend<{ text: string }>('POST', '/projects/description-draft', body);
+}
+
+/**
+ * POST /api/projects/:id/smart-folder/preview — what Smart folder would add,
+ * and nothing is added. With an empty body your server uses the project's
+ * description, or drafts one, and proposes how far back. Send `revise` with
+ * the records you moved (`add`, `leave`) or a `note` to have the description
+ * rewritten first. Each call asks a model, so call it when a choice changes,
+ * not on every keystroke. From API 19.
+ */
+export function previewSmartFolder(
+	id: string,
+	body: {
+		description?: string;
+		back?: SmartFolderBack;
+		/** Records you said belong, by url. */
+		add?: string[];
+		/** Records you said do not belong. */
+		leave?: string[];
+		/** A correction in your words. */
+		note?: string;
+		revise?: boolean;
+	} = {}
+): Promise<SmartFolderPreview> {
+	return apiSend<SmartFolderPreview>('POST', `/projects/${encodeURIComponent(id)}/smart-folder/preview`, body);
+}
+
+/**
+ * POST /api/projects/:id/smart-folder/start — turn Smart folder on with the
+ * description you accepted and look back in the background. `add` is added as
+ * yours, and `leave` is never added. `back: 'today'` adds nothing earlier and
+ * is finished at once. From API 19.
+ */
+export function startSmartFolder(
+	id: string,
+	body: { description?: string; back: SmartFolderBack; add?: string[]; leave?: string[] }
+): Promise<Project> {
+	return apiSend<Project>('POST', `/projects/${encodeURIComponent(id)}/smart-folder/start`, body);
 }
 
 /**
@@ -2543,12 +2621,12 @@ export function updateProject(
 		target_span?: ProjectTargetSpan;
 		main_subject_url?: string | null;
 		sort_order?: number;
-		current_status?: string | null;
-		state?: ProjectState;
+		/** Smart folder. False also turns tracking off. */
 		is_adding_automatic?: boolean;
 		answers_from?: number;
-		/** null removes the goal, which also turns tracking off. */
+		/** null removes the goal, which also turns tracking off. A goal on a project that had none turns both switches on. */
 		goal?: string | null;
+		/** Virtues Tracking. True needs a goal and turns Smart folder on. */
 		is_tracking?: boolean;
 	}
 ): Promise<Project> {
@@ -4073,13 +4151,14 @@ export function dismissProjectSuggestion(id: string): Promise<Record<string, nev
 }
 
 /**
- * A change your server offers: add a task, file a record into a project, or
- * archive a project that has gone quiet. Accepting does it.
+ * Something your server raises for you: a task it would add, which accepting
+ * adds, or a question. It never suggests filing a record in a project or
+ * archiving one.
  */
 export interface Suggestion {
 	id: string;
-	/** `who` is a question: who a first name several people share means. It is answered with a choice. */
-	kind: 'task' | 'file' | 'archive' | 'who';
+	/** `who` is a question: who a first name several people share means. It is answered with a choice. `description` (from API 20) offers a new description for a project after you took a few similar records out of it; accepting writes it. */
+	kind: 'task' | 'who' | 'description';
 	/** The project it is about. A task your server was unsure you asked for has none. */
 	project_id: string | null;
 	project_name: string | null;
@@ -4093,6 +4172,8 @@ export interface Suggestion {
 		word?: string;
 		/** For `who`: the people who have it, each with their strongest tie to the person the conversation was with. */
 		options?: { person_id: string; name: string; why: string }[];
+		/** For `description`: the description accepting writes. `title` says what the removed records have in common. */
+		description?: string;
 	};
 	/** When it stops mattering, if it does. */
 	until: string | null;

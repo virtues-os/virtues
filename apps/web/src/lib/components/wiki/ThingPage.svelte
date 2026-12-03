@@ -21,7 +21,7 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
 	import WikiCrumbs from "./WikiCrumbs.svelte";
-	import { newProject, openProject, outcomeLabel } from "$lib/utils/projectActions";
+	import { newProject, openProject } from "$lib/utils/projectActions";
 	import { toast } from "svelte-sonner";
 
 	interface Props {
@@ -256,7 +256,7 @@
 						{#each endedProjects as p (p.id)}
 							<li class="row ended">
 								<button type="button" class="row-title" onclick={() => openProject(p)}>{p.name}</button>
-								<span class="row-facts">{outcomeLabel(p)} {endedOn(p.archived_at)}</span>
+								<span class="row-facts">Archived {endedOn(p.archived_at)}</span>
 							</li>
 						{/each}
 					</ul>

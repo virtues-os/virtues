@@ -27,7 +27,6 @@
 		fileIntoProject,
 		newProject,
 		openProject,
-		outcomeLabel,
 		projectRowMenuItems,
 		REF_DRAG_TYPE,
 	} from '$lib/utils/projectActions';
@@ -68,7 +67,7 @@
 	/**
 	 * What a project's row says under its name: the newest thing your server
 	 * noticed about it, else its next task and that task's day. A project with
-	 * neither says where it stands, if you wrote that.
+	 * neither shows its description, if it has one.
 	 */
 	function rowLine(p: ProjectSummary): { insight: boolean; text: string } | null {
 		const note = notesStore.about(`/project/${p.id}`)[0];
@@ -80,8 +79,7 @@
 			const when = taskWhen(next);
 			return { insight: false, text: when ? `${next.title}, ${when}` : next.title };
 		}
-		const said = p.current_status || p.instructions;
-		return said ? { insight: false, text: said } : null;
+		return p.instructions ? { insight: false, text: p.instructions } : null;
 	}
 
 	const firstLoad = $derived(!projectStore.loaded && projectStore.loading);
@@ -282,7 +280,7 @@
 						{/if}
 					</span>
 					<span class="when">
-						{p.archived_at ? `${outcomeLabel(p)} ${dayOf(p.archived_at)}` : formatRelativeTimestamp(p.updated_at)}
+						{p.archived_at ? `Archived ${dayOf(p.archived_at)}` : formatRelativeTimestamp(p.updated_at)}
 					</span>
 				</div>
 			{/each}

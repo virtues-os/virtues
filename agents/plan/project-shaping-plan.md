@@ -29,11 +29,25 @@ The second round, which replaces what disagrees with it:
   dialog has no "Add to Backlog" button and no project "starts Active".
 - **A general interest is a project with no goal.** The folder in Pinned
   from the first round is not needed.
-- **Smart folder works from a description your server writes.** It writes
-  a few lines from the name, the main link, the goal and what the person
-  added by hand, updates them each night, and shows them on the page under
-  the word Description, where the person can edit them. A chat in the
-  project is given the description and the goal.
+- **Smart folder works from the project's description, which is written
+  once and then belongs to the person.** Your server drafts a few lines
+  from the name, the main link and the goal when the project is made or
+  Smart folder is turned on. After that it never rewrites them. When the
+  goal or the main link changes, it suggests an update in the Inbox. The
+  description shows on the page under the word Description, where the
+  person can edit it, and a chat in the project is given it with the goal.
+  An earlier answer had your server rewrite it each night; the owner was
+  not sure of that and chose this instead.
+- **Smart folder's first sync asks how far back and how close.** How far
+  back: from today, the last 3 months, the last year, or all time. How
+  close: only close matches, or anything related. Your server proposes
+  both from the goal and from when matching records start, the sample
+  changes as either does, and one line says roughly how many records would
+  come in, such as "About 140 records, from October on".
+  On 2026-12-03 he replaced how close with examples: your server shows
+  the records it would add and the ones it is not sure of, and the person
+  moves one or types a correction
+  ([project-page-plan.md](project-page-plan.md#open)).
 - **A goal is enough direction for Smart folder to start.** For a project
   with only a name, your server shows the description it drafted and a
   sample of what fits, and adds nothing until the person accepts the
@@ -248,11 +262,12 @@ Return only this JSON.
 
 ## Open
 
-1. Whose words win in a description: your server rewrites it each night
-   and the person can edit it. Item 15 under
-   [Open after 2026-12-01](threads-plan.md#open-after-2026-12-01).
-2. How large "a very large share of your records" is, which is when your
-   server shows the description again before adding.
+1. Settled 2026-12-02: the person's words win, because your server never
+   rewrites a description after drafting it.
+2. Settled 2026-12-02 and changed 2026-12-03: the first sync asks how far
+   back and says roughly how many records would come in. Examples the
+   person corrects took the place of how close. There is no threshold to
+   set.
 3. Whether the dialog and the project's page share one component for
    their fields, so the two do not drift apart. The layout of both is in
    [project-page-plan.md](project-page-plan.md).

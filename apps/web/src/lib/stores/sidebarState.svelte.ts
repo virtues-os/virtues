@@ -60,6 +60,9 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 // lines its tab strips up with the cards below, and it drops its width
 // transition while this is on so the strips follow the pointer.
 let resizing = $state(false);
+// True while the top row's menu is open (HeaderMark). Not persisted. The
+// sidebar's list steps back behind the menu while it is on (HomePanel).
+let headMenuOpen = $state(false);
 
 // Initialize from localStorage (safe for SSR — guarded)
 if (typeof localStorage !== "undefined") {
@@ -118,6 +121,13 @@ export const sidebarState = {
 	},
 	set resizing(val: boolean) {
 		resizing = val;
+	},
+
+	get headMenuOpen() {
+		return headMenuOpen;
+	},
+	set headMenuOpen(val: boolean) {
+		headMenuOpen = val;
 	},
 
 	/**

@@ -3,7 +3,7 @@
 	import { motion } from "$lib/stores/motion.svelte";
 	import { onDestroy, onMount } from "svelte";
 	import { Spring } from "svelte/motion";
-	import { fade, fly } from "$lib/utils/transitions";
+	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
 	import ContextPanel from "$lib/components/chat/ContextPanel.svelte";
 	import SkillsPanel from "$lib/components/chat/SkillsPanel.svelte";
@@ -273,6 +273,24 @@
 	});
 	// A dictation session in progress, the phone's or a browser tab's.
 	let listening = $state(false);
+
+	/**
+	 * The listening bars open their room at the start of the line as they
+	 * come in, so the caret and the text slide over to make way rather than
+	 * jump, and close it as they go. The row's gap is folded in, so nothing
+	 * moves before the bars do.
+	 */
+	function barsRoom(node: HTMLElement) {
+		const width = node.offsetWidth;
+		const margin = parseFloat(getComputedStyle(node).marginRight) || 0;
+		const gap = node.parentElement ? parseFloat(getComputedStyle(node.parentElement).columnGap) || 0 : 0;
+		return {
+			duration: motion.reduced ? 0 : 240,
+			easing: quintOut,
+			css: (t: number) =>
+				`overflow:hidden;width:${t * width}px;margin-right:${t * (margin + gap) - gap}px;opacity:${t}`,
+		};
+	}
 	const placeholder = $derived(
 		listening && !mobileLayout.isMobile
 			? "Listening"
@@ -427,8 +445,9 @@
 	// The Mac app's mic: Apple's dictation, into this field, on a Mac shell
 	// new enough to start it. The phone app has its own mic below.
 	let showMic = $state(false);
-	// A browser tab's mic: the browser's own speech recognition, where it
-	// has one. It runs as a session, like the phone's.
+	// A browser tab's mic: the tab records and streams to live transcription
+	// (`$lib/dictation/browser`), where the browser can record. It runs as a
+	// session, like the phone's.
 	let browserMic = $state(false);
 	// On a computer the last button is the mic while the field is empty, and
 	// becomes send once there is something to send. It is one button, so the
@@ -627,7 +646,7 @@
 
 			<div class="field-row" style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
 				{#if listening && !phone}
-					<span class="bars" aria-hidden="true" transition:fade={{ duration: 120 }}><span></span><span></span><span></span><span></span></span>
+					<span class="bars" aria-hidden="true" transition:barsRoom><span></span><span></span><span></span><span></span></span>
 				{/if}
 				{#if skill}
 					<span class="skill-chip" title={skill.description} bind:offsetWidth={skillChipWidth}>
@@ -846,8 +865,13 @@
 	   essay layout, whose serif is for the assistant's replies. */
 	.chat-input-wrapper {
 		--prose-family: var(--font-body);
-		/* One size over the sidebar's rows. The essay layout's larger body
-		   size is for the transcript. */
+		/* The sidebar rows' size, so what you type sits with the rest of the
+		   interface. The essay layout's larger body size is for the
+		   transcript. */
+		--prose-size: var(--text-label);
+	}
+	/* A phone keeps 16px: iOS zooms the page into a field set smaller. */
+	.chat-input-wrapper.phone {
 		--prose-size: var(--text-body);
 	}
 

@@ -41,10 +41,9 @@ export function inNewTab(paneId?: 'left' | 'right'): Opener {
 	};
 }
 
-/** The places the menu's Go to lists. Tasks, Pages and Bookmarks have no door in the sidebar. */
+/** The places the menu's Go to lists. Pages and Bookmarks have no door in the sidebar. */
 const GO_TO: { id: string; label: string; glyph: string; route: string }[] = [
 	{ id: 'inbox', label: 'Inbox', glyph: 'inbox', route: '/inbox' },
-	{ id: 'tasks', label: 'Tasks', glyph: 'tasks', route: '/tasks' },
 	{ id: 'pages', label: 'Pages', glyph: 'pages', route: '/page' },
 	{ id: 'wiki', label: 'Wiki', glyph: 'wiki', route: '/wiki' },
 	{ id: 'bookmarks', label: 'Bookmarks', glyph: 'bookmarks', route: '/bookmarks' },

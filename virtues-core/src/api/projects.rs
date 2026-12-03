@@ -1,17 +1,25 @@
-//! Projects: something happening in the person's life that they are following.
+//! Projects: a folder the person makes for something in their life, such as a
+//! remodel, a race, a class or an interest.
 //!
-//! A project unfolds and is not settled: raising a round, getting back to the
-//! gym, a birthday dinner, health. Some finish and some never do. The person
-//! makes it; the server never makes one on its own. Its `state` is backlog
-//! (not started), active, finished or archived (put away without finishing);
-//! `archived_at` says when it ended, finished or archived, and a check keeps
-//! the two in step.
+//! A project needs only a name. The person makes it; the server never makes
+//! one on its own. It has no state and no status. A project the person is
+//! done with is archived (`archived_at`): it leaves the working lists, Smart
+//! folder stops adding to it, and it can be unarchived.
 //!
 //! A project's `goal` is what it aims for, in the person's words, and is
-//! optional. Only a project with a goal can be finished. `is_tracking` is
-//! Virtues Tracking. It needs a goal and a target, turns on by itself when
-//! a project first has both, and turns off when it loses either. Nothing
-//! reads it yet: progress and insights are not built. One step is a task.
+//! optional, as is its end date. It carries two switches, and both are off
+//! for a new project ([`switches`] has the rules):
+//!
+//! - `is_adding_automatic` is Smart folder: on, your server adds the
+//!   conversations that fit the project; off, it adds nothing and suggests
+//!   nothing.
+//! - `is_tracking` is Virtues Tracking. It needs a goal, and it needs Smart
+//!   folder on, so turning it on turns Smart folder on and turning Smart
+//!   folder off turns it off. Nothing reads it yet: progress and insights
+//!   are not built.
+//!
+//! Both turn on by themselves when a project is given a goal. One step is a
+//! task.
 //!
 //! A project's links are the subjects among its members: people, places,
 //! organizations and objects. One of them is its main link, the subject it is
@@ -22,11 +30,6 @@
 //! A project gathers chats, pages, files and subjects as URL-native members
 //! (`app_project_items`) and carries an icon, a color and a brief
 //! (`instructions`), the sentence that says what belongs in it.
-//!
-//! Its status (`current_status`, with `current_status_at`) is one to three
-//! sentences on where it stands. `current_status_by` says who wrote it, the
-//! owner or the server, and `current_status_refs` what it cites. A status the
-//! owner wrote is never rewritten by the server.
 //!
 //! A project can aim for a day, a week, a month or a season: `target_on` is the
 //! first day of that span and `target_span` says which ([`target_start`]).
@@ -98,54 +101,40 @@ pub struct Project {
     #[serde(default)]
     pub main_subject_url: Option<String>,
     pub sort_order: i32,
-    /// When the project ended: kept, out of the working view. Distinct from
-    /// `deleted_at` (the trash): an ended project is one the owner closed, a
-    /// trashed one is one they removed. Ended projects leave the Home panel,
-    /// the projects list and the "Add to project" submenu; their chats and
-    /// pages stay filed in them, and the project reopens from the projects
+    /// When the person archived the project. Distinct from `deleted_at` (the
+    /// trash): an archived project is one they are done with, a trashed one
+    /// is one they removed. Archived projects leave the Home panel, the
+    /// projects list and the "Add to project" submenu; their chats and pages
+    /// stay filed in them, and the project is unarchived from the projects
     /// page.
     pub archived_at: Option<Timestamp>,
-    /// `active`, `finished` or `archived`. The last two are set with
-    /// `archived_at`.
-    pub state: String,
-    /// Worked out from `state` for apps older than API version 6, which read
-    /// `outcome` and `is_backlog`. `outcome` says `dropped` for an archived
-    /// project, the word those apps know. The API only grows (`crate::api_version`).
-    #[serde(default)]
-    pub outcome: Option<String>,
-    #[serde(default)]
-    pub is_backlog: bool,
-    /// Where it stands, in one to three sentences, and when that was last
-    /// written.
-    #[serde(default)]
-    pub current_status: Option<String>,
-    #[serde(default)]
-    pub current_status_at: Option<Timestamp>,
-    /// Who wrote the status: `you` or `server`.
-    #[serde(default)]
-    pub current_status_by: Option<String>,
-    /// The refs the status cites (`/page/…`, `/chat/…`), in order.
-    #[serde(default)]
-    pub current_status_refs: serde_json::Value,
     /// How far a chat in this project reaches, 0 to 1 (see the module doc).
     #[serde(default)]
     pub answers_from: f32,
     /// What the project aims for, in the person's words. None is a project
-    /// that keeps things together and never finishes.
+    /// that keeps things together.
     #[serde(default)]
     pub goal: Option<String>,
-    /// Virtues Tracking. It is on only for a project with a goal and a
-    /// target, and nothing reads it yet.
+    /// Virtues Tracking. It is on only for a project with a goal and with
+    /// Smart folder on, and nothing reads it yet.
     #[serde(default)]
     pub is_tracking: bool,
-    /// Nothing writes this.
-    /// TODO(2026-12-02): drop `last_looked_at` in the next projects migration.
-    #[serde(default)]
-    pub last_looked_at: Option<Timestamp>,
-    /// Adding is automatic: your server also files what it is sure belongs.
-    /// False is manual, where only what the owner adds is filed.
+    /// Smart folder: your server adds the conversations that fit. False adds
+    /// nothing, and only what the owner adds is filed.
     #[serde(default)]
     pub is_adding_automatic: bool,
+    /// How far back the person had your server look when they set Smart
+    /// folder up: one of [`crate::api::smart_folder::Back`]'s names. None is
+    /// a project whose Smart folder was never set up.
+    #[serde(default)]
+    pub look_back: Option<String>,
+    /// When the person chose `look_back`.
+    #[serde(default)]
+    pub look_back_asked_at: Option<Timestamp>,
+    /// When the look back finished. None with `look_back` set is a look back
+    /// still running.
+    #[serde(default)]
+    pub looked_back_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -165,12 +154,6 @@ pub struct ProjectSummary {
     pub item_count: i64,
     pub chat_count: i64,
     pub archived_at: Option<Timestamp>,
-    pub state: String,
-    /// Worked out from `state` for apps older than API version 6.
-    #[serde(default)]
-    pub outcome: Option<String>,
-    #[serde(default)]
-    pub is_backlog: bool,
     /// The main link, as [`Project::main_subject_url`] reads it.
     #[serde(default)]
     pub main_subject_url: Option<String>,
@@ -179,17 +162,15 @@ pub struct ProjectSummary {
     #[serde(default)]
     pub link_urls: Vec<String>,
     #[serde(default)]
-    pub current_status: Option<String>,
-    #[serde(default)]
-    pub current_status_at: Option<Timestamp>,
-    #[serde(default)]
-    pub current_status_by: Option<String>,
-    #[serde(default)]
     pub goal: Option<String>,
     #[serde(default)]
     pub is_tracking: bool,
     #[serde(default)]
     pub is_adding_automatic: bool,
+    /// Tracking is on and your server filed something into the project
+    /// after you last opened its page: the sidebar's dot.
+    #[serde(default)]
+    pub has_unseen: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -204,7 +185,7 @@ pub struct ProjectItem {
     pub role: String,
     pub added_at: Timestamp,
     /// `user` (you filed it), `magnet`, or `model` (the Lite slot filed a
-    /// conversation into a project set to Adding: Automatic).
+    /// conversation into a project with Smart folder on).
     pub added_by: String,
     /// Why the model filed it, one line, shown beside it. None for yours.
     pub reason: Option<String>,
@@ -275,32 +256,69 @@ pub struct CreateProjectRequest {
     /// What it aims for. Blank is no goal.
     #[serde(default)]
     pub goal: Option<String>,
+    /// What it is about, when the person wrote or accepted one as they made
+    /// the project. Blank is none.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
-/// How a project ended. An app from before API version 7 sends `dropped` for
-/// archived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Outcome {
-    Finished,
-    #[serde(alias = "dropped")]
-    Archived,
+/// What a request to turn tracking on for a project with no goal is told.
+const TRACKING_NEEDS_A_GOAL: &str = "Virtues Tracking needs a goal. Add one, then turn it on.";
+
+/// What a request to turn Smart folder on is told when the project has no
+/// goal and was never set up. A goal is enough direction for Smart folder to
+/// start; a project with only a name gets its direction in the setup
+/// (`api::smart_folder::start`), where the person sees what would come in.
+const SMART_FOLDER_NEEDS_SETUP: &str =
+    "Smart folder needs to know what belongs in this project. Turn it on from the project's page.";
+
+/// What a request that turns tracking on and Smart folder off at once is told.
+const TRACKING_NEEDS_SMART_FOLDER: &str =
+    "Virtues Tracking needs Smart folder on. Turn tracking off too, or leave Smart folder on.";
+
+/// A project's two switches after a change: Virtues Tracking
+/// (`is_tracking`) and Smart folder (`is_adding_automatic`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Switches {
+    pub is_tracking: bool,
+    pub is_adding_automatic: bool,
 }
 
-impl Outcome {
-    fn as_str(self) -> &'static str {
-        match self {
-            Outcome::Finished => "finished",
-            Outcome::Archived => "archived",
-        }
+/// Work out a project's switches from what they were, the goal before and
+/// after the change, and what the request asked for (`None` is left alone).
+///
+/// - A project given a goal, where it had none, turns both on.
+/// - Tracking needs a goal: asking for it without one is refused, and
+///   taking the goal away turns it off. Smart folder can stay on.
+/// - Turning tracking on turns Smart folder on.
+/// - Turning Smart folder off turns tracking off. Asking for tracking on and
+///   Smart folder off in one request is refused.
+///
+/// A new project starts with both off, as if it had no goal before.
+pub fn switches(
+    before: Switches,
+    had_goal: bool,
+    has_goal: bool,
+    want_tracking: Option<bool>,
+    want_smart_folder: Option<bool>,
+) -> Result<Switches> {
+    if want_tracking == Some(true) && !has_goal {
+        return Err(Error::InvalidInput(TRACKING_NEEDS_A_GOAL.into()));
     }
+    if want_tracking == Some(true) && want_smart_folder == Some(false) {
+        return Err(Error::InvalidInput(TRACKING_NEEDS_SMART_FOLDER.into()));
+    }
+    let given_goal = has_goal && !had_goal;
+    let mut smart_folder = want_smart_folder.unwrap_or(before.is_adding_automatic || given_goal);
+    let mut tracking = has_goal && want_tracking.unwrap_or(before.is_tracking || given_goal);
+    if want_smart_folder == Some(false) {
+        tracking = false;
+    }
+    if tracking {
+        smart_folder = true;
+    }
+    Ok(Switches { is_tracking: tracking, is_adding_automatic: smart_folder })
 }
-
-/// The four values of `app_projects.state`.
-pub const STATES: [&str; 4] = ["backlog", "active", "finished", "archived"];
-
-/// What a request to finish a project without a goal is told.
-const NO_GOAL_TO_FINISH: &str = "This project has no goal, so it can be archived. Add a goal to finish it.";
 
 /// The four values of `app_projects.target_span`.
 pub const TARGET_SPANS: [&str; 4] = ["day", "week", "month", "season"];
@@ -372,23 +390,17 @@ pub struct UpdateProjectRequest {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub main_subject_url: Option<Option<String>>,
     pub sort_order: Option<i32>,
-    /// Where it stands, as the owner writes it. `null` or blank clears it.
-    /// Writing it here marks it as the owner's and clears its refs.
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub current_status: Option<Option<String>>,
-    /// One of [`STATES`]. Moving to finished or archived stamps `archived_at`
-    /// (kept if it was already ended); moving back to active or backlog
-    /// clears it. Finished needs a goal.
-    pub state: Option<String>,
+    /// Smart folder. False also turns tracking off. Left out, the server
+    /// turns it on when the project is given a goal or tracking is turned on.
     pub is_adding_automatic: Option<bool>,
     pub answers_from: Option<f32>,
     /// What it aims for. `null` or blank removes the goal, which also turns
-    /// tracking off.
+    /// tracking off. A goal on a project that had none turns both switches
+    /// on, unless the request sets them.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub goal: Option<Option<String>>,
-    /// Virtues Tracking. Left out, the server sets it: on when the project
-    /// first has a goal and a target, off when it loses either. True is
-    /// refused for a project without both.
+    /// Virtues Tracking. True is refused for a project without a goal, and
+    /// it turns Smart folder on. See [`switches`].
     pub is_tracking: Option<bool>,
 }
 
@@ -452,16 +464,12 @@ const PROJECT_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instruct
      COALESCE(main_subject_url, (SELECT i.url FROM app_project_items i \
          WHERE i.project_id = app_projects.id AND i.url ~ '^/(person|place|org|object)/' \
          ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url, \
-     sort_order, archived_at, state, \
-     CASE state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome, \
-     (state = 'backlog') AS is_backlog, \
-     current_status, current_status_at, current_status_by, current_status_refs, \
-     answers_from, goal, is_tracking, last_looked_at, is_adding_automatic, \
-     created_at, updated_at";
+     sort_order, archived_at, answers_from, goal, is_tracking, is_adding_automatic, \
+     look_back, look_back_asked_at, looked_back_at, created_at, updated_at";
 
 /// List Projects, most-recently-active first, with member and chat counts.
 /// Open ones only unless `include_archived` — the projects page asks for both
-/// and folds the ended ones; every other reader (Home panel, ⌘K, the
+/// and folds the archived ones; every other reader (Home panel, ⌘K, the
 /// "Add to project" submenu) wants the working set.
 ///
 /// A trashed member keeps its membership row so a restore is whole (see
@@ -480,9 +488,7 @@ pub async fn list_projects(
         r#"
         SELECT
             s.id, s.name, s.icon, s.accent_color,
-            s.instructions, s.sort_order, s.archived_at, s.state,
-            CASE s.state WHEN 'finished' THEN 'finished' WHEN 'archived' THEN 'dropped' END AS outcome,
-            (s.state = 'backlog') AS is_backlog, s.goal, s.is_tracking,
+            s.instructions, s.sort_order, s.archived_at, s.goal, s.is_tracking,
             COALESCE(s.main_subject_url, (SELECT i.url FROM app_project_items i
                 WHERE i.project_id = s.id AND i.url ~ '^/(person|place|org|object)/'
                 ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url,
@@ -494,8 +500,15 @@ pub async fn list_projects(
               AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE project_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
-            s.current_status, s.current_status_at, s.current_status_by,
-            s.is_adding_automatic, s.created_at, s.updated_at
+            s.is_adding_automatic,
+            (s.is_tracking AND EXISTS (
+                SELECT 1 FROM app_project_items i
+                 WHERE i.project_id = s.id AND i.added_by <> 'user'
+                   AND i.added_at > COALESCE(
+                       (SELECT ps.seen_at FROM app_project_seen ps WHERE ps.project_id = s.id),
+                       s.created_at)
+            )) AS has_unseen,
+            s.created_at, s.updated_at
         FROM app_projects s
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
@@ -581,17 +594,24 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
 
     let timestamp = chrono::Utc::now().to_rfc3339();
     let id = generate_id(PROJECT_PREFIX, &[name, &timestamp]);
+    let goal = req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
+    let description = req.description.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let off = Switches { is_tracking: false, is_adding_automatic: false };
+    let on = switches(off, false, goal.is_some(), None, None)?;
 
     let project = sqlx::query_as::<_, Project>(&format!(
-        "INSERT INTO app_projects (id, name, icon, accent_color, goal) \
-         VALUES ($1, $2, $3, $4, $5) \
+        "INSERT INTO app_projects (id, name, icon, accent_color, goal, is_tracking, is_adding_automatic, instructions) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
          RETURNING {PROJECT_COLUMNS}"
     ))
     .bind(&id)
     .bind(name)
     .bind(&req.icon)
     .bind(&req.accent_color)
-    .bind(req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()))
+    .bind(goal)
+    .bind(on.is_tracking)
+    .bind(on.is_adding_automatic)
+    .bind(description)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to create project: {}", e)))?;
@@ -636,27 +656,24 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
         Some(val) => val,
         None => existing.instructions,
     };
-    let state = req.state.unwrap_or_else(|| existing.state.clone());
-    if !STATES.contains(&state.as_str()) {
-        return Err(Error::InvalidInput(format!("A project's state is one of {}", STATES.join(", "))));
-    }
     let goal = match req.goal {
         Some(val) => val.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()),
         None => existing.goal.clone(),
     };
-    // Refused when a project becomes finished without a goal, and when a
-    // finished project's goal is taken away.
-    if state == "finished" && goal.is_none() && (existing.state != "finished" || existing.goal.is_some()) {
-        return Err(Error::InvalidInput(NO_GOAL_TO_FINISH.into()));
+    let switched = switches(
+        Switches { is_tracking: existing.is_tracking, is_adding_automatic: existing.is_adding_automatic },
+        existing.goal.is_some(),
+        goal.is_some(),
+        req.is_tracking,
+        req.is_adding_automatic,
+    )?;
+    if switched.is_adding_automatic && !existing.is_adding_automatic && goal.is_none() && existing.look_back.is_none() {
+        return Err(Error::InvalidInput(SMART_FOLDER_NEEDS_SETUP.into()));
     }
     let answers_from = req.answers_from.unwrap_or(existing.answers_from);
     if !(0.0..=1.0).contains(&answers_from) {
         return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
     }
-    let status = match req.current_status {
-        Some(value) => Some(value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())),
-        None => None,
-    };
     if let Some(span) = req.target_span.as_deref().filter(|s| !TARGET_SPANS.contains(s)) {
         return Err(Error::InvalidInput(format!(
             "A target is one of {}, not {span}",
@@ -696,36 +713,14 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
         let span = req.target_span.or(existing.target_span).unwrap_or_else(|| "day".to_string());
         (target_start(day, &span), span)
     });
-    let has_end = goal.is_some() && target.is_some();
-    let had_end = existing.goal.is_some() && existing.target_on.is_some();
-    let is_tracking = match req.is_tracking {
-        Some(true) if !has_end => {
-            return Err(Error::InvalidInput(
-                "Virtues Tracking needs a goal and a date. Add both, then turn it on.".into(),
-            ));
-        }
-        Some(on) => on,
-        None => has_end && (existing.is_tracking || !had_end),
-    };
 
     let project = sqlx::query_as::<_, Project>(&format!(
         "UPDATE app_projects \
          SET name = $2, icon = $3, accent_color = $4, sort_order = $5, \
-             instructions = $6, is_adding_automatic = $9, \
-             state = $8, \
-             archived_at = CASE WHEN $8 IN ('finished', 'archived') THEN COALESCE(archived_at, now()) \
-                                ELSE NULL END, \
-             answers_from = $11, is_tracking = $12, cover_url = $14, \
-             target_on = $15, target_span = $16, goal = $18, \
-             main_subject_url = CASE WHEN $7 THEN $17 ELSE main_subject_url END, \
-             current_status = CASE WHEN $13 THEN $10 ELSE current_status END, \
-             current_status_at = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 THEN now() \
-                                      ELSE current_status_at END, \
-             current_status_by = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 \
-                                      THEN CASE WHEN $10 IS NULL THEN NULL ELSE 'you' END \
-                                      ELSE current_status_by END, \
-             current_status_refs = CASE WHEN $13 AND current_status IS DISTINCT FROM $10 \
-                                        THEN '[]'::jsonb ELSE current_status_refs END \
+             instructions = $6, is_adding_automatic = $8, \
+             answers_from = $9, is_tracking = $10, cover_url = $11, \
+             target_on = $12, target_span = $13, goal = $15, \
+             main_subject_url = CASE WHEN $7 THEN $14 ELSE main_subject_url END \
          WHERE id = $1 \
          RETURNING {PROJECT_COLUMNS}"
     ))
@@ -736,12 +731,9 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
     .bind(sort_order)
     .bind(&instructions)
     .bind(main_choice.is_some())
-    .bind(&state)
-    .bind(req.is_adding_automatic.unwrap_or(existing.is_adding_automatic))
-    .bind(status.clone().flatten())
+    .bind(switched.is_adding_automatic)
     .bind(answers_from)
-    .bind(is_tracking)
-    .bind(status.is_some())
+    .bind(switched.is_tracking)
     .bind(&cover_url)
     .bind(target.as_ref().map(|(day, _)| *day))
     .bind(target.as_ref().map(|(_, span)| span.as_str()))
@@ -754,44 +746,47 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
     Ok(project)
 }
 
-/// End a project as finished or archived: it leaves the working surfaces and
-/// keeps everything. Ending an ended project again changes only how it ended
-/// and keeps the day it ended, so "finished" can be corrected to "archived"
-/// without reopening it.
-pub async fn archive_project(pool: &PgPool, id: &str, outcome: Outcome) -> Result<()> {
-    if outcome == Outcome::Finished {
-        let has_goal: Option<bool> =
-            sqlx::query_scalar("SELECT goal IS NOT NULL FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
-                .bind(id)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| Error::Database(format!("Failed to read project {id}: {e}")))?;
-        if has_goal == Some(false) {
-            return Err(Error::InvalidInput(NO_GOAL_TO_FINISH.into()));
-        }
-    }
+/// Archive a project: it leaves the working surfaces, Smart folder stops
+/// adding to it, and everything in it is kept. Archiving an archived project
+/// keeps the day it was first archived.
+pub async fn archive_project(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_projects SET archived_at = COALESCE(archived_at, now()), state = $2 \
+        "UPDATE app_projects SET archived_at = COALESCE(archived_at, now()) \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
-    .bind(outcome.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to end project {id}: {e}")))?;
+    .map_err(|e| Error::Database(format!("Failed to archive project {id}: {e}")))?;
     hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
 }
 
-/// Reopen an ended project.
+/// You opened the project's page: what your server filed into it so far is
+/// seen, and its sidebar dot clears.
+pub async fn mark_project_seen(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_project_seen (project_id, seen_at) \
+         SELECT id, now() FROM app_projects WHERE id = $1 AND deleted_at IS NULL \
+         ON CONFLICT (project_id) DO UPDATE SET seen_at = now()",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to mark project {id} seen: {e}")))?;
+    Ok(())
+}
+
+/// Unarchive a project: it is back in the working lists, with its switches as
+/// they were.
 pub async fn unarchive_project(pool: &PgPool, id: &str) -> Result<()> {
     let hit: Option<String> = sqlx::query_scalar(
-        "UPDATE app_projects SET archived_at = NULL, state = 'active' \
+        "UPDATE app_projects SET archived_at = NULL \
          WHERE id = $1 AND deleted_at IS NULL RETURNING id",
     )
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to reopen project {id}: {e}")))?;
+    .map_err(|e| Error::Database(format!("Failed to unarchive project {id}: {e}")))?;
     hit.map(|_| ()).ok_or_else(|| Error::NotFound(format!("Project not found: {id}")))
 }
 
@@ -817,17 +812,50 @@ pub async fn touch_project(pool: &PgPool, id: &str) -> Result<()> {
 // Membership
 // ============================================================================
 
-/// Add a member URL to a Project. Idempotent on (project_id, url).
+/// The page a filing names, without the part of it (`?exchange=`): taking
+/// one exchange of a conversation out of a project takes the conversation out.
+fn filed_page(route: &str) -> &str {
+    let route = route.trim();
+    route.split_once('?').map_or(route, |(page, _)| page)
+}
+
+/// Remember that you took a filing out of a project, so Smart folder does not
+/// put it back, for the whole page or any part of it (`app_project_removals`).
+/// It follows the session through a merge (`sessionize::carry`).
+pub(crate) async fn remember_removal(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
+    sqlx::query("INSERT INTO app_project_removals (project_id, url) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(project_id)
+        .bind(filed_page(route))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether you took any part of `route`'s page out of this project before.
+async fn was_removed(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_removals WHERE project_id = $1 AND url = $2)")
+        .bind(project_id)
+        .bind(filed_page(route))
+        .fetch_one(conn)
+        .await?)
+}
+
+/// The lock that makes taking a filing out of a project and the model filing
+/// into it take turns, so a filing removed while the model files cannot come
+/// back.
+async fn lock_filing(conn: &mut sqlx::PgConnection, project_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "project_filing", project_id).await
+}
+
 /// File a conversation (or one exchange of it) into a project as the Lite slot
 /// read it: `added_by = 'model'`, with the model's one-line reason. Only into
-/// an active project set to Adding: Automatic, and never over something
+/// an unarchived project with Smart folder on, and never over something
 /// already there, yours or the model's. Returns whether it was filed.
 pub async fn file_by_model(pool: &PgPool, project_id: &str, url: &str, reason: &str) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    crate::api::suggestions::lock_filing(&mut tx, project_id).await?;
-    // You took it out of this project before, or a suggestion to file it was
-    // already made: the model does not put it back.
-    if crate::api::suggestions::filing_seen(&mut tx, project_id, url).await? {
+    lock_filing(&mut tx, project_id).await?;
+    // You took it out of this project before: the model does not put it back.
+    if was_removed(&mut tx, project_id, url).await? {
         return Ok(false);
     }
     let filed = sqlx::query(
@@ -853,6 +881,7 @@ pub async fn file_by_model(pool: &PgPool, project_id: &str, url: &str, reason: &
     Ok(true)
 }
 
+/// Add a member URL to a Project. Idempotent on (project_id, url).
 pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectItemRequest) -> Result<ProjectItem> {
     let url = req.url.trim();
     if url.is_empty() {
@@ -877,9 +906,9 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
     let Some(archived_at) = found else {
         return Err(Error::NotFound(format!("Project not found: {}", project_id)));
     };
-    // An ended project does not take new members; reopen it first.
+    // An archived project does not take new members; unarchive it first.
     if archived_at.is_some() {
-        return Err(Error::InvalidInput("this project has ended".into()));
+        return Err(Error::InvalidInput("This project is archived. Unarchive it to add to it.".into()));
     }
 
     // A chat is filed by its own `project_id`, not by a member row: the
@@ -1000,7 +1029,7 @@ pub async fn remove_project_item(pool: &PgPool, project_id: &str, url: &str) -> 
     // Removing and setting aside commit together, under the lock the model's
     // filing takes.
     let mut tx = pool.begin().await?;
-    crate::api::suggestions::lock_filing(&mut tx, project_id).await?;
+    lock_filing(&mut tx, project_id).await?;
     let removed: Option<String> =
         sqlx::query_scalar(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2 RETURNING added_by"#)
             .bind(project_id)
@@ -1015,10 +1044,10 @@ pub async fn remove_project_item(pool: &PgPool, project_id: &str, url: &str) -> 
             project_id, url
         )));
     };
-    // A conversation the model filed is titled again after a re-cut, and that
-    // call would file it here again. Setting the filing aside stops it.
+    // A conversation the model filed is read again after a re-cut, and that
+    // call would file it here again. Remembering the removal stops it.
     if added_by == "model" {
-        crate::api::suggestions::set_aside_filing(&mut tx, project_id, url).await?;
+        remember_removal(&mut tx, project_id, url).await?;
     }
     // A subject no longer linked cannot stay the chosen main link.
     sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE id = $1 AND main_subject_url = $2")
@@ -1582,7 +1611,64 @@ mod tests {
     }
 
     fn named(name: &str) -> CreateProjectRequest {
-        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
+        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None, description: None }
+    }
+
+    async fn unseen(pool: &PgPool, id: &str) -> bool {
+        let list = list_projects(pool, false, None).await.expect("list");
+        list.projects.into_iter().find(|p| p.id == id).expect("listed").has_unseen
+    }
+
+    async fn filed_by_server(pool: &PgPool, project: &str, url: &str) {
+        sqlx::query(
+            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
+             VALUES ($1, $2, 0, 'library', 'model', now() - interval '1 minute')",
+        )
+        .bind(project)
+        .bind(url)
+        .execute(pool)
+        .await
+        .expect("file");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_tracked_project_shows_unseen_until_its_page_is_opened(pool: PgPool) {
+        let tracked = create_project(&pool, named("Half marathon")).await.expect("create");
+        // Made an hour ago, so what is filed a minute ago comes after it.
+        sqlx::query(
+            "UPDATE app_projects SET goal = 'Run 21 km', is_adding_automatic = true, is_tracking = true, \
+             created_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(&tracked.id)
+            .execute(&pool)
+            .await
+            .expect("track");
+        let plain = create_project(&pool, named("Garden plan")).await.expect("create plain");
+        sqlx::query("UPDATE app_projects SET created_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(&plain.id)
+            .execute(&pool)
+            .await
+            .expect("age plain");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        filed_by_server(&pool, &tracked.id, "/conversation/conv_run").await;
+        filed_by_server(&pool, &plain.id, "/conversation/conv_soil").await;
+        assert!(unseen(&pool, &tracked.id).await, "your server filed into a tracked project");
+        assert!(!unseen(&pool, &plain.id).await, "a project without tracking never shows one");
+
+        mark_project_seen(&pool, &tracked.id).await.expect("seen");
+        assert!(!unseen(&pool, &tracked.id).await);
+
+        // What you file yourself is not news.
+        sqlx::query(
+            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
+             VALUES ($1, '/page/page_plan', 0, 'library', 'user', now())",
+        )
+        .bind(&tracked.id)
+        .execute(&pool)
+        .await
+        .expect("add yours");
+        assert!(!unseen(&pool, &tracked.id).await);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1768,118 +1854,147 @@ mod tests {
         assert_eq!(after.projects.iter().find(|t| t.id == garden.id).unwrap().sort_order, 0);
     }
 
-    /// The status the owner writes: writing it stamps when and marks it as
-    /// theirs, a blank clears it, and leaving it out of an edit keeps it. The
-    /// state is kept the same way.
+    /// A new project has a name and nothing else: no goal, both switches
+    /// off, nothing archived. A request that still sends a state or a status
+    /// changes nothing, since a project has neither.
     #[sqlx::test(migrations = "./migrations")]
-    async fn the_status_and_state_are_kept(pool: PgPool) {
-        let p = create_project(&pool, named("Repaint the hallway")).await.unwrap();
-        assert!(p.current_status.is_none() && p.state == "active" && !p.is_adding_automatic);
-        assert!(!p.is_tracking && p.goal.is_none() && (p.answers_from - 0.5).abs() < f32::EPSILON);
+    async fn a_new_project_is_a_folder_with_both_switches_off(pool: PgPool) {
+        let p = create_project(&pool, named("Model trains")).await.unwrap();
+        assert!(p.goal.is_none() && p.archived_at.is_none());
+        assert!(!p.is_tracking && !p.is_adding_automatic, "both switches start off");
+        assert!((p.answers_from - 0.5).abs() < f32::EPSILON);
 
-        // Backlog is a project not started. It is open, so it has no end day.
-        let set = UpdateProjectRequest {
-            current_status: Some(Some("  Waiting on the paint samples. ".into())),
-            state: Some("backlog".into()),
-            ..Default::default()
-        };
-        let t = update_project(&pool, &p.id, set).await.unwrap();
-        assert_eq!(t.current_status.as_deref(), Some("Waiting on the paint samples."));
-        assert_eq!(t.current_status_by.as_deref(), Some("you"));
-        assert!(t.current_status_at.is_some() && t.state == "backlog" && t.is_backlog && t.archived_at.is_none());
-        let start = UpdateProjectRequest { state: Some("active".into()), ..Default::default() };
-        assert_eq!(update_project(&pool, &p.id, start).await.unwrap().state, "active");
+        let old: UpdateProjectRequest =
+            serde_json::from_str(r#"{"state": "finished", "current_status": "Waiting on parts."}"#).unwrap();
+        let kept = update_project(&pool, &p.id, old).await.unwrap();
+        assert!(kept.archived_at.is_none() && !kept.is_tracking && !kept.is_adding_automatic);
 
-        let rename = UpdateProjectRequest { name: Some("Repaint the hall".into()), ..Default::default() };
-        let kept = update_project(&pool, &p.id, rename).await.unwrap();
-        assert_eq!(kept.current_status, t.current_status);
-        assert_eq!(kept.current_status_at, t.current_status_at);
-        assert_eq!(kept.state, "active");
-
-        let clear = UpdateProjectRequest { current_status: Some(Some(" ".into())), ..Default::default() };
-        let cleared = update_project(&pool, &p.id, clear).await.unwrap();
-        assert!(cleared.current_status.is_none() && cleared.current_status_by.is_none());
-
-        let bad = UpdateProjectRequest { state: Some("background".into()), ..Default::default() };
-        assert!(update_project(&pool, &p.id, bad).await.is_err());
         let far = UpdateProjectRequest { answers_from: Some(1.5), ..Default::default() };
         assert!(update_project(&pool, &p.id, far).await.is_err());
     }
 
-    /// Virtues Tracking starts off, turns on by itself when a project first
-    /// has both a goal and a target, stays off once the person turns it off,
-    /// and turns off when the goal or the target goes.
+    /// The rules for the two switches, on their own.
+    #[test]
+    fn the_switches_follow_the_goal_and_each_other() {
+        let s = |is_tracking, is_adding_automatic| Switches { is_tracking, is_adding_automatic };
+        // A goal given where there was none turns both on, with no date.
+        assert_eq!(switches(s(false, false), false, true, None, None).unwrap(), s(true, true));
+        // A goal that only changes its words leaves them as they were.
+        assert_eq!(switches(s(false, false), true, true, None, None).unwrap(), s(false, false));
+        // The request wins over the goal's turning them on.
+        assert_eq!(switches(s(false, false), false, true, Some(false), None).unwrap(), s(false, true));
+        assert_eq!(switches(s(false, false), false, true, None, Some(false)).unwrap(), s(false, false));
+        // Tracking needs a goal; Smart folder does not.
+        assert!(switches(s(false, false), false, false, Some(true), None).is_err());
+        assert_eq!(switches(s(false, false), false, false, None, Some(true)).unwrap(), s(false, true));
+        // Taking the goal away turns tracking off and leaves Smart folder on.
+        assert_eq!(switches(s(true, true), true, false, None, None).unwrap(), s(false, true));
+        // Turning tracking on turns Smart folder on.
+        assert_eq!(switches(s(false, false), true, true, Some(true), None).unwrap(), s(true, true));
+        // Turning Smart folder off turns tracking off.
+        assert_eq!(switches(s(true, true), true, true, None, Some(false)).unwrap(), s(false, false));
+        // Turning tracking off leaves Smart folder on.
+        assert_eq!(switches(s(true, true), true, true, Some(false), None).unwrap(), s(false, true));
+        // Both at once, pulling apart, is refused.
+        assert!(switches(s(false, true), true, true, Some(true), Some(false)).is_err());
+    }
+
+    /// A goal turns both switches on, at creation or later, and needs no end
+    /// date. The person can turn either off. Taking the goal away turns
+    /// tracking off and leaves Smart folder as it was.
     #[sqlx::test(migrations = "./migrations")]
-    async fn tracking_follows_the_goal_and_the_target(pool: PgPool) {
+    async fn a_goal_turns_both_switches_on(pool: PgPool) {
         let made = CreateProjectRequest { goal: Some("  Hold a ten minute conversation  ".into()), ..named("Spanish lessons") };
         let p = create_project(&pool, made).await.unwrap();
         assert_eq!(p.goal.as_deref(), Some("Hold a ten minute conversation"));
-        assert!(!p.is_tracking, "a goal with no end is not tracked");
+        assert!(p.target_on.is_none() && p.is_tracking && p.is_adding_automatic, "a goal with no date turns both on");
 
-        let on = || UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
-        assert!(update_project(&pool, &p.id, on()).await.is_err(), "tracking needs an end");
-
-        let day = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
-        let end = UpdateProjectRequest { target_on: Some(Some(day)), target_span: Some("month".into()), ..Default::default() };
-        assert!(update_project(&pool, &p.id, end).await.unwrap().is_tracking, "the end turns it on");
+        let later = create_project(&pool, named("Repaint the hallway")).await.unwrap();
+        let goal = UpdateProjectRequest { goal: Some(Some("Both coats on before the guests come".into())), ..Default::default() };
+        let t = update_project(&pool, &later.id, goal).await.unwrap();
+        assert!(t.is_tracking && t.is_adding_automatic, "a goal given later turns both on");
 
         let off = UpdateProjectRequest { is_tracking: Some(false), ..Default::default() };
-        assert!(!update_project(&pool, &p.id, off).await.unwrap().is_tracking);
-        let rename = UpdateProjectRequest { name: Some("Spanish".into()), ..Default::default() };
-        assert!(!update_project(&pool, &p.id, rename).await.unwrap().is_tracking, "an edit leaves it off");
-        assert!(update_project(&pool, &p.id, on()).await.unwrap().is_tracking);
+        let t = update_project(&pool, &later.id, off).await.unwrap();
+        assert!(!t.is_tracking && t.is_adding_automatic, "tracking off leaves Smart folder on");
+        let reworded = UpdateProjectRequest { goal: Some(Some("Two coats on before the guests come".into())), ..Default::default() };
+        assert!(!update_project(&pool, &later.id, reworded).await.unwrap().is_tracking, "rewording the goal leaves it off");
 
+        let on = UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &later.id, on).await.unwrap().is_tracking);
         let no_goal = UpdateProjectRequest { goal: Some(None), ..Default::default() };
-        let t = update_project(&pool, &p.id, no_goal).await.unwrap();
-        assert!(t.goal.is_none() && !t.is_tracking, "no goal, no tracking");
+        let t = update_project(&pool, &later.id, no_goal).await.unwrap();
+        assert!(t.goal.is_none() && !t.is_tracking && t.is_adding_automatic, "no goal, no tracking; Smart folder stays");
     }
 
-    /// Setting the state to finished or archived through an edit ends the
-    /// project and stamps when; setting it open again reopens it.
+    /// Tracking needs a goal and Smart folder: turning it on turns Smart
+    /// folder on, and turning Smart folder off turns it off. Smart folder
+    /// runs with no goal. The table refuses tracking without both too.
     #[sqlx::test(migrations = "./migrations")]
-    async fn the_state_pill_ends_and_reopens(pool: PgPool) {
-        let p = create_project(&pool, named("Repaint the hallway")).await.unwrap();
-        let end = || UpdateProjectRequest { state: Some("finished".into()), ..Default::default() };
-        assert!(update_project(&pool, &p.id, end()).await.is_err(), "a project with no goal cannot finish");
-        let goal = UpdateProjectRequest { goal: Some(Some("Both coats on before the guests come".into())), ..Default::default() };
-        update_project(&pool, &p.id, goal).await.unwrap();
-        let ended = update_project(&pool, &p.id, end()).await.unwrap();
-        assert!(ended.archived_at.is_some() && ended.state == "finished");
-        let back = UpdateProjectRequest { state: Some("active".into()), ..Default::default() };
-        let open = update_project(&pool, &p.id, back).await.unwrap();
-        assert!(open.archived_at.is_none() && open.state == "active");
+    async fn tracking_needs_a_goal_and_smart_folder(pool: PgPool) {
+        let p = create_project(&pool, named("Model trains")).await.unwrap();
+        let track = || UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &p.id, track()).await.is_err(), "tracking needs a goal");
+        // Smart folder runs with no goal once it has been set up
+        // (`smart_folder::start`). Until then the switch alone is refused.
+        let smart = || UpdateProjectRequest { is_adding_automatic: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &p.id, smart()).await.is_err(), "a project with only a name is set up first");
+        let setup = crate::api::smart_folder::StartRequest {
+            description: Some("Your layout and the club's running days.".into()),
+            back: crate::api::smart_folder::Back::Today,
+            add: Vec::new(),
+            leave: Vec::new(),
+        };
+        let t = crate::api::smart_folder::start(&pool, &p.id, setup).await.unwrap();
+        assert!(t.is_adding_automatic && !t.is_tracking, "Smart folder runs with no goal");
+
+        let both_off = UpdateProjectRequest {
+            goal: Some(Some("Run the loop for an hour".into())),
+            is_tracking: Some(false),
+            is_adding_automatic: Some(false),
+            ..Default::default()
+        };
+        let t = update_project(&pool, &p.id, both_off).await.unwrap();
+        assert!(t.goal.is_some() && !t.is_tracking && !t.is_adding_automatic, "the request can keep both off");
+        let t = update_project(&pool, &p.id, track()).await.unwrap();
+        assert!(t.is_tracking && t.is_adding_automatic, "tracking on turns Smart folder on");
+
+        let smart_off = UpdateProjectRequest { is_adding_automatic: Some(false), ..Default::default() };
+        let t = update_project(&pool, &p.id, smart_off).await.unwrap();
+        assert!(!t.is_tracking && !t.is_adding_automatic, "Smart folder off turns tracking off");
+
+        let apart = UpdateProjectRequest { is_tracking: Some(true), is_adding_automatic: Some(false), ..Default::default() };
+        assert!(update_project(&pool, &p.id, apart).await.is_err());
+        let raw = sqlx::query("UPDATE app_projects SET is_tracking = true WHERE id = $1").bind(&p.id).execute(&pool).await;
+        let refused = raw.expect_err("the table refuses tracking with Smart folder off").to_string();
+        assert!(refused.contains("app_projects_tracking_check"), "{refused}");
     }
 
-    /// A project ends finished or archived and leaves the working list. An app
-    /// from before the rename still sends and reads `dropped`.
-    /// Correcting how it ended keeps the day it ended, and reopening clears
-    /// both.
+    /// A project is archived and unarchived. Archived, it leaves the working
+    /// list and takes nothing new; archiving again keeps the first day, and
+    /// its switches are as they were when it is unarchived.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_project_ends_finished_or_archived(pool: PgPool) {
-        let p = create_project(&pool, named("Repaint the hallway")).await.unwrap();
-        assert!(p.archived_at.is_none() && p.state == "active");
+    async fn a_project_is_archived_and_unarchived(pool: PgPool) {
+        let made = CreateProjectRequest { goal: Some("Both coats on".into()), ..named("Repaint the hallway") };
+        let p = create_project(&pool, made).await.unwrap();
+        assert!(p.archived_at.is_none());
 
-        assert!(archive_project(&pool, &p.id, Outcome::Finished).await.is_err(), "no goal, so it cannot finish");
-        sqlx::query("UPDATE app_projects SET goal = 'Both coats on' WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
-        archive_project(&pool, &p.id, Outcome::Finished).await.unwrap();
-        let ended = get_project(&pool, &p.id).await.unwrap().project;
-        assert_eq!(ended.state, "finished");
-        let ended_at = ended.archived_at.expect("an ended project says when");
+        archive_project(&pool, &p.id).await.unwrap();
+        let archived = get_project(&pool, &p.id).await.unwrap().project;
+        let on = archived.archived_at.expect("an archived project says when");
         assert!(list_projects(&pool, false, None).await.unwrap().projects.is_empty());
-        assert_eq!(list_projects(&pool, true, None).await.unwrap().projects[0].state, "finished");
+        assert_eq!(list_projects(&pool, true, None).await.unwrap().projects.len(), 1);
+        let add = AddProjectItemRequest { url: "/page/page_hall".into() };
+        assert!(add_project_item(&pool, &p.id, add).await.is_err(), "an archived project takes nothing new");
 
-        let sent_by_an_older_app: Outcome = serde_json::from_str("\"dropped\"").unwrap();
-        assert_eq!(sent_by_an_older_app, Outcome::Archived);
-        archive_project(&pool, &p.id, Outcome::Archived).await.unwrap();
-        let corrected = get_project(&pool, &p.id).await.unwrap().project;
-        assert_eq!(corrected.state, "archived");
-        assert_eq!(corrected.outcome.as_deref(), Some("dropped"), "older apps read the old word");
-        assert_eq!(corrected.archived_at, Some(ended_at), "correcting how it ended keeps when");
+        archive_project(&pool, &p.id).await.unwrap();
+        assert_eq!(get_project(&pool, &p.id).await.unwrap().project.archived_at, Some(on), "archiving again keeps the day");
 
         unarchive_project(&pool, &p.id).await.unwrap();
         let open = get_project(&pool, &p.id).await.unwrap().project;
-        assert!(open.archived_at.is_none() && open.state == "active");
-        assert!(archive_project(&pool, "nb_missing", Outcome::Finished).await.is_err());
+        assert!(open.archived_at.is_none() && open.is_tracking && open.is_adding_automatic);
+        assert!(archive_project(&pool, "nb_missing").await.is_err());
+        assert!(unarchive_project(&pool, "nb_missing").await.is_err());
     }
 
     /// A cover is set and removed through an edit, and a page in the project

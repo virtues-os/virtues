@@ -3,6 +3,7 @@
 
 	The context menu on the phone: the same items the store holds, shown in a
 	bottom sheet instead of a floating menu. Rows are full width and 52px,
+	typed like the drawer's rows (16px label, 12px hint, 18px icon),
 	grouped into cards where the menu draws its dividers, and a destructive
 	row stands in a card of its own. A row with a submenu opens it in place,
 	with a way back at the top. A light haptic tap marks each pick.
@@ -66,7 +67,7 @@
 						onclick={() => pick(item)}
 					>
 						{#if item.icon}
-							<span class="icon" style:color={item.iconColor}><Icon icon={item.icon} width={20} /></span>
+							<span class="icon" style:color={item.iconColor}><Icon icon={item.icon} width={18} /></span>
 						{/if}
 						<span class="text">
 							<span class="label">{item.label}</span>
@@ -119,14 +120,14 @@
 	.row {
 		display: flex;
 		align-items: center;
-		gap: 16px;
+		gap: 12px;
 		min-height: 52px;
 		padding: 8px 16px;
 		border: 0;
 		background: transparent;
 		color: var(--color-foreground);
 		font: inherit;
-		font-size: 1.0625rem;
+		font-size: 1rem;
 		text-align: left;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
@@ -161,7 +162,7 @@
 		white-space: nowrap;
 	}
 	.description {
-		font-size: 0.8125rem;
+		font-size: 0.75rem;
 		color: var(--color-foreground-muted);
 	}
 	.check {

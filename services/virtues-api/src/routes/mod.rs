@@ -9,6 +9,7 @@
 //! Routes:
 //! - /v1/ai/*            - LLM chat / completions / models
 //! - /v1/ai/search       - Web search (gateway-executed)
+//! - /v1/dictation/token - A single-use token for live dictation (dictation.rs)
 //! - /v1/places/*        - Location autocomplete
 //! - /v1/unsplash/*      - Image search
 //! - /v1/services/plaid/* - Bank data (keeps the master Plaid secret off the box)
@@ -26,6 +27,7 @@ pub mod backgrounds;
 pub mod bearer_test;
 pub mod byo;
 pub mod connections;
+pub mod dictation;
 pub mod search;
 pub mod vendor;
 pub mod health;

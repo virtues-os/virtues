@@ -1,37 +1,88 @@
 <script lang="ts">
 	/**
-	 * The ∴ at the left of the window header: the app's mark, and the button
-	 * that shows and hides the sidebar (⌘B).
+	 * The left end of the window header, over the sidebar. It has one job
+	 * in each state.
 	 *
-	 * It sits on the sidebar's glass, which reaches up into the header
-	 * (UnifiedSidebar). Closed, it is the top of the rail. Open, it widens
-	 * into the sidebar's first row: the ∴ on the column the rows' icons
-	 * stand on, and Virtues where their labels start. The window header
-	 * places it and gives it its width. In the Mac app, where the window's
-	 * buttons take the start of that row, it is a square with no name: at
-	 * the row's end when open, on its own glass beside the buttons when
-	 * closed.
+	 * Open, it is the sidebar's first row: the ∴ on the column the rows'
+	 * icons stand on, and your assistant's name where their labels start. It
+	 * opens the server menu (serverMenu.ts). The icons at the
+	 * row's end search and hide the sidebar (WindowHeader).
 	 *
-	 * Pointing at it turns the mark into its own sidebar glyph: the three
-	 * dots line up as a column, the list, and a hairline draws down beside
-	 * them, the edge of the panel the list lives in. No dot crosses another
-	 * on the way.
+	 * Closed, it is the top of the rail and shows the sidebar glyph, the
+	 * same icon that hid the sidebar, and shows the sidebar again (⌘B). The
+	 * server menu waits for the open sidebar. The rail has no Settings row;
+	 * ⌘, opens Settings from anywhere.
 	 *
-	 * The mark never lights up or moves on its own. The app's opening scales the dots
-	 * (`.header-mark .mark-dot`, routes/(app)/+layout.svelte); the hover
-	 * moves the groups around them, so the two never fight over a transform.
+	 * In the Mac app, where the window's buttons take the start of the row,
+	 * the open sidebar shows the ∴ alone as a square before the row's icons,
+	 * opening the same menu. Closed, the sidebar glyph stands beside the
+	 * buttons on its own glass.
+	 *
+	 * The window header places it and gives it its width. The app's opening
+	 * scales the dots (`.header-mark .mark-dot`, routes/(app)/+layout.svelte).
 	 */
-	import { sidebarState } from '$lib/stores/sidebarState.svelte';
+	import { sidebarState, SIDEBAR_INSET } from '$lib/stores/sidebarState.svelte';
+	import { contextMenu } from '$lib/stores/contextMenu.svelte';
+	import { onMount } from 'svelte';
+	import PanelGlyph from './PanelGlyph.svelte';
+	import { assistantName } from '$lib/stores/assistantName.svelte';
+	import { serverMenuItems } from './serverMenu';
 
 	let {
 		width,
 		standalone = false,
 		named = true,
-	}: { width: number; standalone?: boolean; named?: boolean } = $props();
+		menu = false,
+	}: {
+		width: number;
+		standalone?: boolean;
+		named?: boolean;
+		/** Opens the server menu (serverMenu.ts) instead of showing the
+		 *  sidebar. True while the sidebar is open. */
+		menu?: boolean;
+	} = $props();
 
 	const open = $derived(!sidebarState.collapsed);
 	/** Laid out as a row (∴ then the name) only when it shows the name. */
 	const asRow = $derived(open && named);
+	/** A sidebar row's own inset (HomePanel `.panel-row`), so the ∴ stands on
+	 *  the column of the rows' icons and the name on the column of their labels. */
+	const ROW_INSET = 8;
+
+	const name = $derived(assistantName.name);
+	onMount(() => void assistantName.load());
+
+	/** How far a sidebar row stands in from the glass's edge (UnifiedSidebar). */
+	const GLASS_INSET = 4;
+
+	let menuOpen = $state(false);
+	$effect(() => {
+		if (!contextMenu.visible) menuOpen = false;
+	});
+	// The sidebar's list steps back while the menu is up, as it does behind
+	// the New menu (HomePanel).
+	$effect(() => {
+		sidebarState.headMenuOpen = menuOpen;
+		return () => (sidebarState.headMenuOpen = false);
+	});
+
+	async function openMenu(el: HTMLElement) {
+		if (menuOpen) {
+			contextMenu.hide();
+			return;
+		}
+		const items = await serverMenuItems();
+		const r = el.getBoundingClientRect();
+		// As wide as the sidebar's rows and standing where they stand, like
+		// the New menu, wherever in the row the ∴ is.
+		const left = SIDEBAR_INSET + GLASS_INSET;
+		contextMenu.show({ x: left, y: r.bottom }, items, {
+			anchor: { x: left, y: r.top, width: sidebarState.width - 2 * GLASS_INSET, height: r.height },
+			placement: 'bottom-start',
+			fitAnchor: true,
+		});
+		menuOpen = true;
+	}
 </script>
 
 <button
@@ -40,31 +91,40 @@
 	class:standalone
 	class:sidebar-shown={asRow}
 	class:resizing={sidebarState.resizing}
+	class:menu
+	class:menu-open={menuOpen}
 	style:width="{width}px"
-	onclick={() => sidebarState.toggle()}
-	aria-label={open ? 'Hide the sidebar' : 'Show the sidebar'}
-	aria-expanded={open}
-	data-tip={asRow ? undefined : open ? 'Hide the sidebar' : 'Show the sidebar'}
-	data-tip-key={asRow ? undefined : 'mod+b'}
-	style:padding-left="{asRow ? 10 : (width - 16) / 2}px"
+	onclick={(e) => (menu ? void openMenu(e.currentTarget) : sidebarState.toggle())}
+	aria-label={menu ? name : open ? 'Hide the sidebar' : 'Show the sidebar'}
+	aria-haspopup={menu ? 'menu' : undefined}
+	aria-expanded={menu ? menuOpen : open}
+	data-tip={asRow || menu ? undefined : open ? 'Hide the sidebar' : 'Show the sidebar'}
+	data-tip-key={asRow || menu ? undefined : 'mod+b'}
+	style:padding-left="{asRow ? ROW_INSET : (width - 16) / 2}px"
 >
-	<!-- The dots are drawn, not typed: the app icon's geometry (equilateral,
-	     side 15, r 3, on the 24-unit box `virtues:logo` uses in icons.ts), so
-	     the header, the chat and the Dock show one mark. -->
 	<!-- Its own glass, beside the Mac app's window buttons. It is a layer
 	     rather than a class on the button so it can fade while the
-	     sidebar's glass rises around the ∴ or draws away from it. -->
+	     sidebar's glass rises around the glyph or draws away from it. -->
 	<span class="mark-glass lq" aria-hidden="true"></span>
 	<span class="mark-slot">
-	<svg class="mark" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-		<path class="edge" d="M16 3.5V20.5" pathLength="1" />
-		<g class="move apex"><circle class="mark-dot apex" cx="12" cy="5" r="3" /></g>
-		<g class="move left"><circle class="mark-dot left" cx="4.5" cy="18" r="3" /></g>
-		<g class="move right"><circle class="mark-dot right" cx="19.5" cy="18" r="3" /></g>
-	</svg>
+	{#if menu}
+		<!-- The dots are drawn, not typed: the app icon's triangle on the
+		     24-unit box `virtues:logo` uses in icons.ts, so the header, the
+		     chat and the Dock show one mark. It is drawn at 14px in the 16px
+		     icon slot, on the same centre as the icon's triangle but 1px
+		     tighter (side 13.3, not 15), with 3.5px dots (r 3), set by eye
+		     against the outline icons under it. -->
+		<svg class="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+			<circle class="mark-dot apex" cx="12" cy="6" r="3" />
+			<circle class="mark-dot left" cx="5.36" cy="17.5" r="3" />
+			<circle class="mark-dot right" cx="18.64" cy="17.5" r="3" />
+		</svg>
+	{:else}
+		<PanelGlyph dir="show" />
+	{/if}
 	</span>
 	{#if named}
-		<span class="mark-label" aria-hidden="true">Virtues</span>
+		<span class="mark-label" aria-hidden="true">{name}</span>
 	{/if}
 </button>
 
@@ -84,16 +144,22 @@
 		overflow: hidden;
 		border: none;
 		border-radius: var(--radius-lg);
-		color: var(--color-foreground);
+		/* The sidebar rows' grey, so the solid ∴ weighs no more than the
+		   outline icons under it. The pointer brings it up, as it does a row. */
+		color: var(--sidebar-ink);
 		white-space: nowrap;
-		cursor: pointer;
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
 			padding-left var(--motion-sidebar) var(--ease-sidebar),
 			border-radius var(--motion-sidebar) var(--ease-sidebar),
 			background-color var(--motion-hover-out) var(--ease-premium),
 			box-shadow var(--motion-hover-out) var(--ease-premium),
+			color var(--motion-hover-out) var(--ease-premium),
 			transform var(--motion-release) var(--ease-glass);
+	}
+
+	.header-mark:is(:hover, :focus-visible) {
+		color: var(--sidebar-ink-strong);
 	}
 
 	.header-mark {
@@ -172,19 +238,45 @@
 		place-items: center;
 	}
 
-	/* The name, in the serif the app writes its titles in. It comes and
-	   goes with the sidebar's words (UnifiedSidebar): in after the sidebar
-	   is partly open, out before its edge reaches it. */
+	/* Your assistant's name, set as a row's label (HomePanel .panel-row). It
+	   comes and goes with the sidebar's words
+	   (UnifiedSidebar): in after the sidebar is partly open, out before its
+	   edge reaches it. */
 	.mark-label {
-		font-family: var(--font-serif);
-		font-size: 16px;
-		line-height: 1;
-		letter-spacing: -0.005em;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-family: var(--font-sans);
+		font-size: var(--chrome-label-font-size);
+		line-height: 18px;
 		opacity: 0;
 		transform: translateX(-4px);
 		transition:
 			opacity 100ms ease-in,
 			transform 100ms ease-in;
+	}
+
+	/* The open row takes the rows' hover fill under the pointer, coming up
+	   fast and going off slow as theirs does, and holds it while its menu
+	   is open. The row is as tall as a tab and starts at the glass's top,
+	   so a fill on the row itself would touch that edge. The fill is drawn
+	   inset to the height of Search and Hide beside it (WindowHeader's
+	   `--tool-size`), on their line, and keeps a row's corner. */
+	.header-mark.menu::before {
+		content: "";
+		position: absolute;
+		inset: calc((var(--chrome-tab-h) - var(--tool-size, 28px)) / 2) 0;
+		border-radius: var(--sidebar-interactive-radius);
+		background: var(--hover-bg);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.header-mark.menu:hover::before,
+	.header-mark.menu-open::before {
+		opacity: 1;
+		transition-duration: var(--motion-hover-in);
 	}
 
 	.sidebar-shown .mark-label {
@@ -207,61 +299,10 @@
 		transform-origin: center;
 	}
 
-	/* ── the morph ─────────────────────────────────────────────────────
-	   The column stands at x 7.5 on the triangle's own rows (y 5, 11.5,
-	   18), and the edge at x 16, so the glyph sits near the button's centre.
-	   The apex slides straight left to the top row, the bottom-left dot
-	   straight right to the bottom row, and the bottom-right dot rises into
-	   the middle row. Each shrinks to r 2 so the column has air. */
-	.move {
-		transform-box: fill-box;
-		transform-origin: center;
-		transition: transform var(--motion-layout) var(--ease-premium);
-	}
-
-	.header-mark:is(:hover, :focus-visible) .move.apex {
-		transform: translate(-4.5px, 0) scale(0.667);
-	}
-
-	.header-mark:is(:hover, :focus-visible) .move.left {
-		transform: translate(3px, 0) scale(0.667);
-		transition-delay: 20ms;
-	}
-
-	.header-mark:is(:hover, :focus-visible) .move.right {
-		transform: translate(-12px, -6.5px) scale(0.667);
-		transition-delay: 40ms;
-	}
-
-	/* The edge draws down once the moving dot has crossed its line, and on
-	   the way back it lifts first, so the dot never passes through it. */
-	.edge {
-		fill: none;
-		stroke: var(--color-foreground-muted);
-		/* 1.25px of ink on a 16px glyph: 1.25 × 24 / 16. */
-		stroke-width: 1.875;
-		stroke-linecap: round;
-		stroke-dasharray: 1;
-		stroke-dashoffset: 1;
-		opacity: 0;
-		transition:
-			stroke-dashoffset var(--motion-state) var(--ease-premium),
-			opacity var(--motion-state) var(--ease-premium);
-	}
-
-	.header-mark:is(:hover, :focus-visible) .edge {
-		stroke-dashoffset: 0;
-		opacity: 1;
-		transition-duration: 220ms, 80ms;
-		transition-delay: 110ms;
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.header-mark,
 		.mark-glass,
-		.mark-label,
-		.move,
-		.edge {
+		.mark-label {
 			transition: none !important;
 		}
 

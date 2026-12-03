@@ -1,7 +1,7 @@
 # Sidebar, New menu and new chat
 
-**Status:** designed on 2026-12-02. Steps 1 to 6 are built and step 7 is
-not. The design is one board, the master copy, on a Claude Design canvas:
+**Status:** designed on 2026-12-02. Steps 1 to 6 and the top row are built
+and step 7 is not. The design is one board, the master copy, on a Claude Design canvas:
 <https://claude.ai/artifact/74YrNN5wPDWwKhhRURgH5L#artboard-NewChat>. The
 canvas is private to the owner. Press Play on the board and it works: the
 sidebar folds, the New menu opens, the composer takes a message and dictation.
@@ -31,18 +31,28 @@ around projects.
 ## Decided by the owner, 2026-12-02
 
 Sidebar
-- The doors are New, Search, Inbox and Wiki. Tasks, Pages and Bookmarks leave
+- The doors are New, Inbox and Wiki. Tasks, Pages and Bookmarks leave
   the sidebar ("rm tasks", "rm pages too", "rm bookmarks (its navvable from
   wiki)").
 - "New" replaces "Create".
-- Search is a row that opens the search palette the app has today, unchanged.
+- Search is an icon in the sidebar's top row, left of the icon that hides
+  the sidebar, "so it doesnt take up room in the sidebar vertical list". It
+  opens the search palette the app has today. This replaced the Search row
+  decided earlier the same day.
+- The top row is the ∴ and your assistant's name, with no chevron, and
+  opens a menu: your server's name and version first, then Settings,
+  Sources, Devices and Help (canvas option "A with B inside it"; the row's
+  name changed to the assistant's on 2026-12-03). The menu is as wide as
+  the sidebar's rows and the list steps back behind it, like the New menu
+  (owner, 2026-12-03). Settings has no row in the sidebar, open or
+  closed: the owner removed the rail's Settings glyph on 2026-12-03 ("it
+  just lives in the menu dropdown"). The closed rail's top is the sidebar
+  glyph, which only shows the sidebar.
 - Projects and Recents are section rows with the same height, corner and
   hover fill as an item row. The label is "Recents".
 - There is no Pinned section ("no more pinned in sidebar, pinned things go
   to the top of 'recents' with a pin icon mark filled in on the right").
   This replaced the Pinned section row decided earlier the same day.
-- The search glass at the top right of the sidebar is gone, since Search is
-  a row.
 - The sidebar lists the first seven active projects, in your order, and
   nothing in it scrolls on its own. There is no "All projects" row ("no all
   projects row, user can hit projects to get there"). ⌘1 to ⌘7 open them.
@@ -51,8 +61,13 @@ Sidebar
 - Projects is a section row like Recents, and its projects are not
   indented. A door that also folds was drawn and rejected.
 - The Recents row opens all recents, and its chevron folds the list.
-- Settings is a row at the foot.
-- Inbox shows a dot when something is waiting.
+- Inbox shows a dot when something is waiting. It means your server raised
+  something since you last opened the Inbox, and opening the Inbox clears it
+  (owner, 2026-12-03, chosen from options: "When you open the Inbox").
+- A project shows a dot when your server filed something into it since you
+  last opened its page. Only a tracked project can show one, and opening its
+  page clears it (owner, 2026-12-03, chosen from options: "Tracked only,
+  clears on open").
 - People cannot add sections. A drop at the bottom of the list that made a
   section, and then one that made a project, were both drawn and removed.
 - Drag and drop works across the lists: a row to the pins and back, a row
@@ -81,9 +96,6 @@ New chat
 - The last button in the composer is a microphone while the field is empty
   and send once it has words. The owner asked for dictation here and has not
   ruled on this form.
-- A dot on a project, with one meaning: your server has something here you
-  have not seen. It clears when the project is opened. Only a tracked project
-  can show one. The owner floated the dot and has not ruled on the rule.
 - The plus in the New row stays still when the menu opens.
 - Recents stays in time order, so dragging inside it does not reorder it.
 - A project in the sidebar lists only its chats and pages.
@@ -126,7 +138,6 @@ headline.
 - The model is chosen in the composer's + menu (`components/chat/modelMenu.ts`).
 - Table, Calendar and Map exist only behind the Tasks door. The Inbox draws
   the List alone (`components/tabs/views/InboxView.svelte`).
-- Nothing records whether a person has seen what the server raised.
 - The app's own transition from a new chat into a conversation exists. Keep
   it. The one on the board is a stand-in.
 
@@ -186,8 +197,27 @@ headline.
    it. With no pins the first one is made from a row's menu. The collapsed
    sidebar does not show pins, since it does not show Recents. The drags
    were run with scripted drag events in a browser, not by hand.
-7. **Dots.** Needs a record of what a person has seen, which is new state on
-   the server and a migration.
+**Top row. Built 2026-12-02.** The ∴, "Virtues" and a chevron open the
+   server menu: the owner's first name and "server", with the server's
+   version under it (it opens Updates), then Settings, Sources, Devices and
+   Help. Search and Hide the sidebar are icons at the row's end. The ∴ and
+   the name are in the rows' grey, the dots are r 2.5 rather than the app
+   icon's 3, and the ∴ stands on the icons' column. Search left the doors.
+   The Settings row is gone from the open sidebar and from the rail. In
+   the Mac app the ∴ is a square before the two icons, which was not run.
+7. **Dots. Built 2026-12-03.** Migration 0159 adds `app_project_seen` and
+   `app_inbox_seen`. A project summary carries `has_unseen`: tracking is on
+   and something not filed by you came in after you last opened the page,
+   which `POST /api/projects/:id/seen` records. The Inbox dot is worked out
+   in the app (`stores/inboxDot.svelte.ts`) from your server's items, by the
+   Inbox's own keys: notes, questions, suggested projects and changes, and
+   messages waiting on you. Your own tasks and what your server needs to
+   keep running do not count. Opening the Inbox sends the keys showing
+   (`PUT /api/inbox/seen`); before the first look, what shows is taken as
+   seen. The sidebar reads the lists again every five minutes while the
+   window is in front. Both dots also show in the rail. The server's rules
+   have tests; the dots were seen in a browser with their data forced on,
+   not against a server running the new migration.
 
 ## Not drawn
 

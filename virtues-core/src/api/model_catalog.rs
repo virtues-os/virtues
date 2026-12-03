@@ -264,6 +264,9 @@ pub fn model_for_slot(slot: virtues_registry::models::ModelSlot) -> String {
         // user-overridable — it must stay audio-capable — so it resolves from
         // the compiled registry floor rather than the cloud SlotMap.
         ModelSlot::Omni => default_model_for_slot(ModelSlot::Omni).to_string(),
+        // Dictation is fixed the same way: it must stay a streaming
+        // transcription model with zero retention on every route.
+        ModelSlot::Dictation => default_model_for_slot(ModelSlot::Dictation).to_string(),
     }
 }
 

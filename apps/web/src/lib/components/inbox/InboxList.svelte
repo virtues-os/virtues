@@ -83,6 +83,7 @@
 	import { motionMs } from '$lib/utils/motion';
 	import { setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
+	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
 
 	let {
 		sections,
@@ -110,6 +111,7 @@
 		lit = null,
 		onLink,
 		minutes,
+		projectNames = false,
 	}: {
 		/** The sections to draw, already capped. */
 		sections: ListSection[];
@@ -165,6 +167,8 @@
 		onLink?: (id: string | null) => void;
 		/** A project's time on the calendar beside, in minutes, shown at the end of its heading. */
 		minutes?: ReadonlyMap<string, number>;
+		/** Name each task's project at the end of its row, before its day: All tasks and Done, where every task is listed. */
+		projectNames?: boolean;
 	} = $props();
 
 
@@ -312,6 +316,8 @@
 	 * says "Result ready".
 	 */
 	function whenOf(it: InboxItem, section: string): string {
+		// A finished task says the day it was finished.
+		if (it.done) return it.meta;
 		if (it.reminded) return it.reminded.label;
 		const now = new Date();
 		if (it.cameBackAt && it.cameBackFrom && sameDay(it.cameBackAt, now)) return backLabel(it.cameBackFrom, now);
@@ -549,7 +555,7 @@
 						{@const mine = it.kind === 'task' && it.task}
 						{@const when = whenOf(it, s.name)}
 						{@const openUnder = !!under && !!(it.question || it.suggestion || it.change || it.waiting) && it.key === picked}
-						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded}
+						{@const canLater = !!onLater && (!!it.task || !!it.waiting) && !it.reminded && !it.done}
 						{@const answer = !phone && answerOf ? answerOf(it) : null}
 						{@const ghost = preview?.key === it.key && laterOpen(it.key) ? remindLabel(preview.when, new Date()) : null}
 						{@const pulled = swipe?.key === it.key ? swipe : null}
@@ -563,6 +569,7 @@
 							class:on={it.key === picked}
 							class:lifted={drag?.kind === 'task' && drag.key === it.key}
 							class:reminded={!!it.reminded}
+							class:done={!!it.done}
 							class:offers={canLater}
 							class:answers={!!answer}
 							class:later-open={laterOpen(it.key)}
@@ -595,7 +602,10 @@
 							{/if}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<span class="mk" class:swap={mine && !phone} class:tick={mine && phone} style:--ring={color} onclick={(e) => mine && e.stopPropagation()}>
-								{#if mine && phone}
+								{#if mine && it.done}
+									<!-- A finished task's check reopens it. -->
+									<TaskCheck done label={`Reopen ${it.title}`} glyph onclick={() => finish(it)} />
+								{:else if mine && phone}
 									<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
 								{:else if mine}
 									<span class="dot" style:background={color}></span>
@@ -617,6 +627,9 @@
 								{#if it.waiting}<span class="who">{it.waiting.who}</span>{/if}
 								{it.title}
 							</button>
+							<!-- A task your server suggested keeps saying so after you added it. -->
+							{#if it.task?.origin === 'assistant'}<span class="by-virtues"><VirtuesMark label="Suggested by Virtues" /></span>{/if}
+							{#if projectNames && project && !phone}<span class="proj">{project.name || 'Untitled project'}</span>{/if}
 							{#if answer}
 								<button
 									type="button"
@@ -706,6 +719,7 @@
 	.list.dragging :global(*) {
 		cursor: grabbing !important;
 		user-select: none;
+		-webkit-user-select: none;
 	}
 	section.lifted .open,
 	.row.lifted {
@@ -718,6 +732,11 @@
 		align-items: center;
 		gap: 4px;
 		margin: 0 0 4px;
+		/* A group's heading is dragged to reorder, and a press that moves
+		   before the drag begins would select its name as text instead,
+		   which WebKit tries first. */
+		user-select: none;
+		-webkit-user-select: none;
 		font-family: var(--font-serif);
 		font-size: var(--text-lead);
 		font-weight: 400;
@@ -1012,6 +1031,30 @@
 	}
 	.more {
 		margin: 4px 0 0 32px;
+	}
+	/* The star on a task your server suggested, after its title. */
+	.by-virtues {
+		display: inline-flex;
+		flex: none;
+	}
+	/* Under All tasks and Done, each task names its project before its day. */
+	.proj {
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 40%;
+		margin-left: auto;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-caption);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.proj ~ .when {
+		margin-left: 12px;
+	}
+	.row.done .title {
+		color: var(--color-foreground-muted);
 	}
 	.when {
 		flex: none;

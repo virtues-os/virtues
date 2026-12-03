@@ -180,9 +180,9 @@ export function notifyEnded(id: string, name: string | null | undefined): void {
 			label: 'Undo',
 			onClick: () => {
 				void projectStore.unarchive(id).catch((e) => {
-					console.error('[toasts] reopen failed:', e);
-					toast.error(`Your server couldn't reopen ${quoted(name)}`, {
-						description: 'Try Reopen under Archived in the Projects door',
+					console.error('[toasts] unarchive failed:', e);
+					toast.error(`Your server couldn't unarchive ${quoted(name)}`, {
+						description: 'Try Unarchive under Archived in the Projects door',
 					});
 				});
 			},

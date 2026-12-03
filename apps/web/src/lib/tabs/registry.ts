@@ -42,7 +42,17 @@ const SettingsView: ViewLoader = () => import('$lib/components/tabs/views/Settin
 const StorageView: ViewLoader = () => import('$lib/components/tabs/views/StorageView.svelte');
 const DesignView: ViewLoader = () => import('$lib/components/tabs/views/DesignView.svelte');
 const InboxView: ViewLoader = () => import('$lib/components/tabs/views/InboxView.svelte');
-const TasksView: ViewLoader = () => import('$lib/components/tabs/views/TasksView.svelte');
+
+/**
+ * The Inbox's address for a view and a filter, each left out at its
+ * default: the List, and Waiting. A filter belongs to the List, so another
+ * view drops it.
+ */
+function inboxRoute(view: string | null | undefined, filter: string | null | undefined): string {
+	const v = view && ['table', 'calendar', 'map'].includes(view) ? view : null;
+	const f = !v && filter && ['later', 'tasks', 'done'].includes(filter) ? filter : null;
+	return v ? `/inbox?view=${v}` : f ? `/inbox?filter=${f}` : '/inbox';
+}
 const AssetView: ViewLoader = () => import('$lib/components/tabs/views/AssetView.svelte');
 const PagesView: ViewLoader = () => import('$lib/components/tabs/views/PagesView.svelte');
 const PageDetailView: ViewLoader = () => import('$lib/components/tabs/views/PageDetailView.svelte');
@@ -540,7 +550,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// chats, pages, files and records.
 	//
 	// `/projects` is the list of every project, and `/projects?view=graph` its
-	// Graph. Tasks live at `/tasks`.
+	// Graph. Tasks live in the Inbox.
 	// ========================================================================
 	project: {
 		match: (path) =>
@@ -594,7 +604,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASK: /task/{id}, one task's page. It sits under the Tasks door.
+	// TASK: /task/{id}, one task's page. It sits under the Inbox's All tasks.
 	// ========================================================================
 	task: {
 		match: (path) => /^\/task\/[^/]+$/.test(path),
@@ -608,7 +618,7 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 		// `task_task_…`, and the type prefix comes off whole.
 		serialize: (id) => (id ? `task_${id}` : 'task'),
 		deserialize: (serialized) =>
-			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/tasks',
+			serialized.startsWith('task_') && serialized.length > 5 ? `/task/${serialized.slice(5)}` : '/inbox?filter=tasks',
 		icon: 'atlas:tasks',
 		defaultLabel: 'Task',
 		component: TaskView,
@@ -1004,15 +1014,17 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	// ========================================================================
 	// INBOX: /inbox. What waits on you, with the chosen one whole beside the
 	// list. The sidebar's Inbox row opens it. It also has the Table, Calendar
-	// and Map (`?view=table`).
+	// and Map (`?view=table`), and its List has four filters (`?filter=later`,
+	// `tasks`, `done`; Waiting is the default).
 	// ========================================================================
 	inbox: {
 		match: (path) => path === '/inbox',
-		parse: (_path, params) => {
-			const view = params?.get('view');
-			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
-			return { type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: `/inbox${query}` };
-		},
+		parse: (_path, params) => ({
+			type: 'inbox',
+			label: 'Inbox',
+			icon: 'mynaui:inbox',
+			normalizedRoute: inboxRoute(params?.get('view'), params?.get('filter')),
+		}),
 		serialize: () => 'inbox',
 		deserialize: () => '/inbox',
 		icon: 'mynaui:inbox',
@@ -1021,26 +1033,18 @@ export const tabRegistry: Record<TabType, TabDefinition> = {
 	},
 
 	// ========================================================================
-	// TASKS: /tasks. Every open task, in List, Table, Calendar or Map
-	// (`?view=map`). The sidebar's Tasks row opens it. The day on a map is
-	// its Map view, so the address the Timeline page had (`/timeline`, and
-	// `/timeline/YYYY-MM-DD` from an old link or pin) opens that view.
+	// TIMELINE: the address the Timeline page had (`/timeline`,
+	// `/timeline/YYYY-MM-DD`) opens the Inbox's Map. A tab saved as Tasks
+	// comes back as the Inbox's All tasks.
 	// ========================================================================
 	tasks: {
-		match: (path) =>
-			/^\/tasks(\/(assistant|all))?$/.test(path) || path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
-		parse: (path, params) => {
-			// An old link to the week view opens the Calendar, which replaced it.
-			const asked = path.startsWith('/timeline') ? 'map' : params?.get('view');
-			const view = asked === 'week' ? 'calendar' : asked;
-			const query = view && ['list', 'table', 'calendar', 'map'].includes(view) ? `?view=${view}` : '';
-			return { type: 'tasks', label: 'Tasks', icon: 'atlas:tasks', normalizedRoute: `/tasks${query}` };
-		},
-		serialize: () => 'tasks',
-		deserialize: () => '/tasks',
-		icon: 'atlas:tasks',
-		defaultLabel: 'Tasks',
-		component: TasksView,
+		match: (path) => path === '/timeline' || /^\/timeline\/\d{4}-\d{2}-\d{2}$/.test(path),
+		parse: () => ({ type: 'inbox', label: 'Inbox', icon: 'mynaui:inbox', normalizedRoute: inboxRoute('map', null) }),
+		serialize: () => 'inbox',
+		deserialize: () => '/inbox?filter=tasks',
+		icon: 'mynaui:inbox',
+		defaultLabel: 'Inbox',
+		component: InboxView,
 	},
 
 	// ========================================================================
@@ -1134,7 +1138,7 @@ export function parseRoute(route: string): ParsedRoute {
 		'trash', // Drive trash
 		'design', // The design system: /design
 		'inbox', // /inbox
-		'tasks', // /tasks, and the Timeline page's old /timeline
+		'tasks', // the Timeline page's old /timeline
 		'recents', // /recents
 		'chat-history', // Chat history list (before 'chat')
 		// Entity namespaces

@@ -19,14 +19,13 @@ import {
 	deleteProject,
 	archiveProject,
 	unarchiveProject,
+	markProjectSeen,
 	addProjectItem,
 	removeProjectItem,
 	reorderProjectItems,
 	reorderProjects,
 	setProjectItemRole,
 	type ProjectItemRole,
-	type ProjectOutcome,
-	type ProjectState,
 	type Project,
 	type ProjectSummary,
 	type ProjectDetail
@@ -115,6 +114,22 @@ export class ProjectStore {
 		}
 	}
 
+	/**
+	 * You opened the project's page: its sidebar dot goes at once, and your
+	 * server records the look. A server below API 17 has no route, and then
+	 * there is no dot to clear either.
+	 */
+	async markSeen(id: string): Promise<void> {
+		if (this.all.some((p) => p.id === id && p.has_unseen)) {
+			this.all = this.all.map((p) => (p.id === id ? { ...p, has_unseen: false } : p));
+		}
+		try {
+			await markProjectSeen(id);
+		} catch (e) {
+			console.warn('[ProjectStore] could not record the look:', e);
+		}
+	}
+
 	/** GET /api/projects?include_archived=true — refresh the summary list. */
 	async load(): Promise<void> {
 		this.loading = true;
@@ -132,16 +147,13 @@ export class ProjectStore {
 		}
 	}
 
-	/**
-	 * POST /api/projects/:id/archive — end it as finished or archived, then
-	 * refresh list and detail. On an ended project it changes how it ended.
-	 */
-	async archive(id: string, outcome: ProjectOutcome): Promise<void> {
-		await archiveProject(id, outcome);
+	/** POST /api/projects/:id/archive — archive it, then refresh list and detail. */
+	async archive(id: string): Promise<void> {
+		await archiveProject(id);
 		await this.afterArchiveChange(id);
 	}
 
-	/** POST /api/projects/:id/unarchive — reopen it. */
+	/** POST /api/projects/:id/unarchive — unarchive it. */
 	async unarchive(id: string): Promise<void> {
 		await unarchiveProject(id);
 		await this.afterArchiveChange(id);
@@ -200,9 +212,12 @@ export class ProjectStore {
 			accent_color: opts?.accent_color,
 			main_subject_url: opts?.main_subject_url,
 			goal: opts?.goal,
+			// A server from API 19 keeps the description as it makes the project,
+			// so it does not draft one of its own. An older one ignores it here.
+			description: opts?.instructions,
 		});
 		const rest = {
-			...(opts?.instructions ? { instructions: opts.instructions } : {}),
+			...(opts?.instructions && project.instructions !== opts.instructions ? { instructions: opts.instructions } : {}),
 			...(opts?.is_adding_automatic ? { is_adding_automatic: true } : {}),
 		};
 		// The project exists once the first call succeeds. If the rest fails it
@@ -236,8 +251,6 @@ export class ProjectStore {
 			target_span?: TargetSpan;
 			main_subject_url?: string | null;
 			sort_order?: number;
-			current_status?: string | null;
-			state?: ProjectState;
 			is_adding_automatic?: boolean;
 			answers_from?: number;
 			goal?: string | null;

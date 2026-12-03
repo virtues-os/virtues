@@ -93,11 +93,11 @@ that isn't a person, a place or an organization: a garden, a bike, guitar. You
 name it, and it gets a page in your wiki. That page lists the projects and
 tasks you put under it.
 
-**Project** - something unresolved in your life that can be finished and takes
-more than one step. You make it, and it ends when you finish it or drop it. A
+**Project** - a folder for something in your life, such as a remodel, a race,
+a class or an interest. It needs only a name, and a goal is optional. A
 project keeps its chats, pages and files together, and chat inside it answers
-from what you collected instead of from your whole record. It can sit under a
-thing. Projects can't contain other projects.
+from what you collected instead of from your whole record. When you are done
+with one, you archive it. Projects can't contain other projects.
 
 **Task** - work that gets done. Most tasks are yours: one step, under a
 project, under a thing, or on its own. A task of yours can recur: when you

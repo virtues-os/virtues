@@ -33,6 +33,7 @@
 	import { notesStore } from "$lib/stores/notes.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import TaskCheck from "$lib/components/tasks/TaskCheck.svelte";
+	import VirtuesMark from "$lib/components/projects/VirtuesMark.svelte";
 	import { TextAction } from "$lib";
 	import { isClosed, toggleTaskDone } from "$lib/tasks/actions";
 	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
@@ -195,7 +196,8 @@
 	function dayText(t: Task): string {
 		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
-		return taskWhen(t);
+		// On a project's page a task is dated as the rows beside it are, with no weekday.
+		return taskWhen(t, new Date(), serif);
 	}
 
 	// ── loading and live refresh ────────────────────────────────────────────
@@ -467,11 +469,19 @@
 				<span class="noticed" role="img" aria-label="Your server noticed something"></span>
 			{/if}
 		</span>
+		<!-- On a project's page, a task your server suggested keeps saying so. -->
+		{#if serif && t.origin === 'assistant'}
+			<span class="suggested"><VirtuesMark /><span class="suggested-words">Suggested by Virtues</span></span>
+		{/if}
 		<span class="spacer"></span>
 		<span class="meta">
-		{#each (t.also_about ?? []).slice(0, 3) as link (link.kind + link.id)}
-			<span class="also" title={subjectName(link)}><Icon icon={subjectIcon(link.kind)} width="14" /></span>
-		{/each}
+		<!-- A project's page lists what is in it, so a task there says only where
+		     else it lives, in words; its other ties are on its own page. -->
+		{#if !serif}
+			{#each (t.also_about ?? []).slice(0, 3) as link (link.kind + link.id)}
+				<span class="also" title={subjectName(link)}><Icon icon={subjectIcon(link.kind)} width="14" /></span>
+			{/each}
+		{/if}
 		{#if home}
 			<button
 				type="button"
@@ -480,7 +490,9 @@
 				onclick={(e) => openHome(home.url, home.name, e)}
 				ondblclick={(e) => e.stopPropagation()}
 			>
-				{#if home.project}
+				{#if serif}
+					<!-- Named in words alone, as All tasks names a project. -->
+				{:else if home.project}
 					<ProjectGlyph project={home.project} size={14} tinted />
 				{:else}
 					<Icon icon={home.icon} width="14" />
@@ -705,11 +717,31 @@
 	}
 	.task-list.serif .title {
 		font-family: var(--font-body);
-		font-size: var(--text-lead);
+		font-size: var(--text-body);
 		line-height: 24px;
 	}
 	.task-list.serif .due {
+		width: auto;
+		min-width: 52px;
 		font-size: var(--text-small);
+	}
+	.task-list.serif .home-name {
+		font-family: var(--font-sans);
+		font-size: var(--text-caption);
+	}
+	.suggested {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+	/* In a narrow column the mark says it alone. */
+	@container (max-width: 560px) {
+		.suggested-words {
+			display: none;
+		}
 	}
 	.task-list.serif .check :global(button.glyph) {
 		width: 12px;

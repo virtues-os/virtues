@@ -31,7 +31,8 @@ use super::bm25;
 /// ranking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
-    #[serde(rename = "record_type")]
+    // The wire name stays `ontology`: released apps and stored chats read it.
+    #[serde(rename = "ontology", alias = "record_type")]
     pub record_type: String,
     pub record_id: String,
     pub score: f64,
@@ -184,7 +185,7 @@ fn finalize(mut candidates: Vec<SearchResult>, limit: usize) -> Vec<SearchResult
 /// Reciprocal Rank Fusion constant. A document's fused weight is
 /// `Σ 1/(RRF_K + rank)` across the lists it appears in; the standard `k=60`
 /// damps how much any single list's top ranks dominate.
-const RRF_K: f64 = 60.0;
+pub(crate) const RRF_K: f64 = 60.0;
 
 /// How many fused candidates the multi-phrasing merge keeps. Wider than one
 /// query's recall (multiple variants contribute), but still a shortlist.
@@ -197,7 +198,7 @@ const RRF_POOL: usize = 30;
 /// several variants rank highly rises; the surviving `SearchResult` keeps its
 /// first-seen fields. The returned `score` is the RRF weight, replaced by
 /// `finalize`'s normalization.
-fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
+pub(crate) fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
     let mut acc: HashMap<(String, String), (f64, SearchResult)> = HashMap::new();
     for list in lists {
         for (rank, hit) in list.into_iter().enumerate() {
@@ -751,6 +752,30 @@ impl SemanticSearchEngine {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The app reads a hit's kind as `ontology`. The Rust field was renamed
+    /// to `record_type`, and when the wire name went with it every search
+    /// result failed to draw in apps that were already released.
+    #[test]
+    fn a_search_result_keeps_its_wire_name() {
+        let hit = SearchResult {
+            record_type: "content_bookmark".into(),
+            record_id: "b1".into(),
+            score: 1.0,
+            title: None,
+            preview: None,
+            author: None,
+            timestamp: None,
+        };
+        let json = serde_json::to_value(&hit).unwrap();
+        assert_eq!(json["ontology"], "content_bookmark");
+        assert!(json.get("record_type").is_none());
+        // What a server wrote while the name was wrong still reads.
+        let old: SearchResult =
+            serde_json::from_value(serde_json::json!({ "record_type": "x", "record_id": "1", "score": 0.5 })).unwrap();
+        assert_eq!(old.record_type, "x");
+    }
     /// The slider's ends and middle: only the project at the left, today's
     /// boost in the middle, no boost at the right.
     #[test]

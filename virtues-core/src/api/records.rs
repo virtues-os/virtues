@@ -21,7 +21,8 @@ use crate::error::{Error, Result};
 #[derive(Debug, Serialize)]
 pub struct TypedRecord {
     /// Record type name (e.g. `communication_email`).
-    #[serde(rename = "record_type")]
+    // The wire name stays `ontology`: released apps and stored chats read it.
+    #[serde(rename = "ontology")]
     pub record_type: String,
     /// The record's id within its table.
     pub record_id: String,

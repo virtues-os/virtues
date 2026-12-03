@@ -331,10 +331,12 @@ async fn enrich_one(db: &PgPool, item: &Claimed) -> Result<Outcome> {
         db,
         &item.id,
         page.article.title.as_deref(),
-        page.article
+        // The model's description is about this page. A site's meta
+        // description is often one blurb for every page it serves.
+        record
             .description
             .as_deref()
-            .or(record.description.as_deref()),
+            .or(page.article.description.as_deref()),
         post_picture(item.source_platform.as_deref(), page.article.image_url.as_deref()),
         &record,
         ModelSlot::Lite,

@@ -18,7 +18,6 @@
 	import { newProjectDialog } from "$lib/stores/newProject.svelte";
 	import TooltipLayer from "$lib/components/TooltipLayer.svelte";
 	import { FloatingContent } from "$lib/floating";
-	import IconPicker from "$lib/components/IconPicker.svelte";
 	import LinkEditorPopover from "$lib/components/pages/LinkEditorPopover.svelte";
 	import { linkEditor } from "$lib/stores/linkEditor.svelte";
 	import { iconPickerStore } from "$lib/stores/iconPicker.svelte";
@@ -62,7 +61,6 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
-	import { projectState } from "$lib/api/client";
 	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
@@ -307,7 +305,7 @@
 				label: `Open project ${i + 1}`,
 				group: "Window",
 				run: () => {
-					const project = projectStore.projects.filter((p) => projectState(p) === "active")[i];
+					const project = projectStore.projects.filter((p) => !p.archived_at)[i];
 					if (project) openProject(project);
 				},
 			})),
@@ -642,17 +640,20 @@
 		class="icon-picker-floating"
 	>
 		{#snippet children()}
-			<IconPicker
-				value={iconPickerStore.currentValue}
-				onSelect={(icon) => iconPickerStore.select(icon)}
-				close={() => iconPickerStore.hide()}
-				color={iconPickerStore.currentColor}
-				label={iconPickerStore.label}
-				fallback={iconPickerStore.fallback}
-				onColorSelect={iconPickerStore.colorEnabled
-					? (c) => iconPickerStore.selectColor(c)
-					: undefined}
-			/>
+			<!-- Loaded when first opened: nothing shows it at first paint. -->
+			{#await import("$lib/components/IconPicker.svelte") then { default: IconPicker }}
+				<IconPicker
+					value={iconPickerStore.currentValue}
+					onSelect={(icon) => iconPickerStore.select(icon)}
+					close={() => iconPickerStore.hide()}
+					color={iconPickerStore.currentColor}
+					label={iconPickerStore.label}
+					fallback={iconPickerStore.fallback}
+					onColorSelect={iconPickerStore.colorEnabled
+						? (c) => iconPickerStore.selectColor(c)
+						: undefined}
+				/>
+			{/await}
 		{/snippet}
 	</FloatingContent>
 {/if}

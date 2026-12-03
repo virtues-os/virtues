@@ -135,7 +135,7 @@ describe("the browser's Back and Forward", () => {
 
 	it('go back to the new chat a place was opened from', () => {
 		shell.openTabFromRoute('/', { forceNew: true });
-		shell.navigate('/tasks');
+		shell.navigate('/inbox');
 		shell.handleDeepLink('/', null, true);
 		expect(active()).toBe('/');
 		expect(shell.canGoForward()).toBe(true);

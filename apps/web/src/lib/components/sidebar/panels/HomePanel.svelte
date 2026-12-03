@@ -8,10 +8,10 @@
 	 *
 	 * Doors first, then groups, and the order is the order of reach:
 	 *
-	 *   doors     New, Search, Inbox, Wiki. The verb, the way to anything,
-	 *             then the two places. Each place is one row that opens its
-	 *             overview; neither lists its contents here. Search opens
-	 *             the ⌘K palette. Tasks are in the Inbox, with their Table,
+	 *   doors     New, Inbox, Wiki. The verb, then the two places. Each
+	 *             place is one row that opens its overview; neither lists
+	 *             its contents here. Search is an icon in the top row
+	 *             (WindowHeader). Tasks are in the Inbox, with their Table,
 	 *             Calendar and Map; pages are under Recents.
 	 *   Projects  every active project, in your order. A project row takes a
 	 *             dropped row or tab, which files it there.
@@ -53,9 +53,10 @@
 	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteChat, projectState, type PageSummary, type ProjectSummary } from '$lib/api/client';
+	import { deleteChat, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
+	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
@@ -73,7 +74,6 @@
 	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
 	import { createMenuItems } from '$lib/utils/newActions';
-	import { search } from '$lib/stores/search.svelte';
 	import { shortcuts } from '$lib/shortcuts/registry.svelte';
 	import { notifyTrashed, routeIfOpen } from '$lib/utils/toasts';
 	import { toast } from 'svelte-sonner';
@@ -106,7 +106,7 @@
 	// tab: a chat moves there (it lives in one project), anything else is
 	// added, and dragged from another project's rows it moves unless Alt is
 	// held. Projects move by drag or by Alt and an arrow.
-	const activeProjects = $derived(projects.filter((p) => projectState(p) === 'active'));
+	const activeProjects = $derived(projects.filter((p) => !p.archived_at));
 	const sidebarProjects = $derived(activeProjects.slice(0, SIDEBAR_PROJECTS));
 	// While ⌘ is held, each project shows the number that opens it (⌘1 to
 	// ⌘7, registered in the app layout): its name slides up
@@ -715,13 +715,12 @@
 	}
 
 	/**
-	 * What each door does. New opens its menu and Search the palette; the
-	 * Inbox and the Wiki open their front pages. No door shows a count: what
+	 * What each door does. New opens its menu; the Inbox and the Wiki open
+	 * their front pages. No door shows a count: what
 	 * is on a page does not nag from the sidebar.
 	 */
 	const doorActions: Record<DoorId, { open: () => void; key?: string }> = {
 		'new-chat': { open: openCreateMenu },
-		search: { open: () => search.show(), key: 'mod+k' },
 		threads: { open: openInbox },
 		wiki: { open: openWiki },
 	};
@@ -735,7 +734,10 @@
 	// the doors name themselves in a tooltip, and a
 	// row's hover controls stay hidden: they would float over the glyph.
 	const railed = $derived(sidebarState.collapsed);
-	onMount(() => void sidebarDoors.load());
+	onMount(() => {
+		void sidebarDoors.load();
+		inboxDot.start();
+	});
 	// A door being dragged, and the gap it would land in among the doors.
 	let draggingDoorId = $state<DoorId | null>(null);
 	let doorGap = $state<number | null>(null);
@@ -1002,6 +1004,13 @@
 		contextMenu.show({ x: e.clientX, y: e.clientY }, items);
 	}
 
+	/** The pin at a pinned row's end unpins it, so it takes one click. */
+	function unpinFromRow(e: MouseEvent, pin: Pin) {
+		e.preventDefault();
+		e.stopPropagation();
+		pinsStore.remove(pin.id).catch(() => toast.error("Your server couldn't unpin that", { description: 'Nothing changed. Try again' }));
+	}
+
 	function showMenuFromButton(e: MouseEvent, items: ContextMenuItem[]) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -1015,11 +1024,11 @@
 </script>
 
 <!-- The doors sit in the flow above the groups, told apart from them by air,
-     not a rule. They wear Atlas like every nav door in the shell. The
-     Search door opens the ⌘K palette. -->
+     not a rule. They wear Atlas like every nav door in the shell. -->
 <div
 	class="panel-doors"
 	class:making={createOpen}
+	class:behind-menu={sidebarState.headMenuOpen}
 	role="group"
 	aria-label="Doors"
 	ondragleave={leaveDoors}
@@ -1043,7 +1052,7 @@
 			class:dragging={draggingDoorId === door.id}
 			class:stale-hover={staleHover}
 			class:open={door.id === 'new-chat' && createOpen}
-			role={door.id === 'new-chat' || door.id === 'search' ? 'button' : 'link'}
+			role={door.id === 'new-chat' ? 'button' : 'link'}
 			aria-haspopup={door.id === 'new-chat' ? 'menu' : undefined}
 			tabindex="0"
 			data-tip={railed ? door.label : undefined}
@@ -1100,6 +1109,9 @@
 		>
 			<AtlasIcon name={door.glyph} size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
 			<span class="panel-row-text">{door.label}</span>
+			{#if door.id === 'threads' && inboxDot.shown}
+				{@render newDot()}
+			{/if}
 			{#if act.key}
 				<span class="door-key" aria-hidden="true">{shortcuts.format(act.key)}</span>
 			{/if}
@@ -1269,6 +1281,13 @@
 	{/if}
 {/snippet}
 
+<!-- Your server put something new in the Inbox, or filed something into a
+     tracked project, since you last opened it. One mark, no number: it
+     says there is news, never how much. -->
+{#snippet newDot()}
+	<span class="row-unread new-dot" role="img" aria-label="Something new"></span>
+{/snippet}
+
 <!-- A reply landed while the chat was off screen. It sits where the row's
      controls appear, and gives way to them on hover. -->
 {#snippet unreadDot(chatId: string | null)}
@@ -1397,6 +1416,9 @@
 						{:else}
 							{@render rowTitle(`/project/${t.id}`, t.name, false)}
 						{/if}
+						{#if t.has_unseen}
+							{@render newDot()}
+						{/if}
 						<span class="row-actions">
 							<button
 								type="button"
@@ -1411,7 +1433,7 @@
 					<!-- A project opens and shuts as a group does (.fold). A shut
 					     project's rows are out of reach, and only the open project
 					     and the one folding shut have rows at all. -->
-					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(PROJECT_CHILDREN + 1)}>
+					<div class="sidebar-expandable fold" class:expanded={open} inert={!open} style={foldStyle(PROJECT_CHILDREN)}>
 						<div class="sidebar-expandable-inner">
 					{#if open || closingProjectId === t.id}
 						{@const kids = projectChildren(t.id)}
@@ -1450,10 +1472,9 @@
 									<span class="panel-row-text" data-tip-text>{kid.title}</span>
 								</div>
 							{/each}
+							<!-- The project's own row opens its page, which lists the rest. -->
 							{#if kids.length === 0}
 								<div class="panel-row panel-empty project-kid">Nothing in it yet</div>
-							{:else if kids.length > PROJECT_CHILDREN}
-								<button type="button" class="panel-row panel-more project-kid" onclick={() => openProject(t)}>See all</button>
 							{/if}
 						</div>
 					{/if}
@@ -1541,6 +1562,9 @@
 								<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
 									<AtlasIcon name="more" size={14} bare />
 								</button>
+								<button type="button" class="row-action" aria-label="Unpin" data-tip="Unpin" onclick={(e) => unpinFromRow(e, pin)}>
+									<Icon icon="mynaui:pin-solid" width="12" style="color: inherit" />
+								</button>
 							</span>
 						</div>
 					</div>
@@ -1589,10 +1613,10 @@
 		place-items: center;
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius-sm);
+		/* A circle, like the fold chevrons beside Projects and Recents. */
+		border-radius: 50%;
 		background: transparent;
 		color: var(--color-foreground-muted);
-		cursor: pointer;
 		opacity: 0;
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
@@ -1712,7 +1736,6 @@
 		padding: 0 0 0 8px;
 		border: none;
 		background: none;
-		cursor: pointer;
 		font-size: var(--chrome-label-font-size);
 		color: inherit;
 		border-radius: var(--sidebar-interactive-radius);
@@ -1733,7 +1756,9 @@
 		height: var(--row-action-size);
 		margin-left: 2px;
 		padding: 0;
-		border-radius: var(--row-action-radius);
+		/* A circle: the chevron is a lone glyph beside a label, and a round
+		   fill reads as a toggle on it rather than a second row. */
+		border-radius: 50%;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
@@ -1762,7 +1787,6 @@
 		padding: 0;
 		border: none;
 		background: none;
-		cursor: pointer;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,
@@ -1900,7 +1924,8 @@
 	/* While the New menu is open the rest of the sidebar steps back, so the
 	   four kinds are the only sharp thing in the column. The fade does the
 	   work; the blur is slight, since this is a menu and not the search
-	   palette. */
+	   palette. The top row's menu (HeaderMark) steps the whole list back
+	   the same way, New included. */
 	.panel-doors .door-slot,
 	.projects-zone,
 	.recent-zone {
@@ -1911,8 +1936,9 @@
 
 	/* Recents is hidden in the rail, so the fade leaves it alone there. */
 	.panel-doors.making .door-slot:not(.create-slot),
-	.panel-doors.making ~ .projects-zone,
-	:global(.sidebar-column:not(.railed)) .panel-doors.making ~ .recent-zone {
+	.panel-doors.behind-menu .door-slot,
+	.panel-doors:is(.making, .behind-menu) ~ .projects-zone,
+	:global(.sidebar-column:not(.railed)) .panel-doors:is(.making, .behind-menu) ~ .recent-zone {
 		opacity: 0.42;
 		filter: blur(1px);
 		transition-duration: var(--motion-enter);
@@ -1924,8 +1950,8 @@
 		.recent-zone {
 			transition: none;
 		}
-		.panel-doors.making .door-slot:not(.create-slot),
-		.panel-doors.making ~ :is(.projects-zone, .recent-zone) {
+		.panel-doors:is(.making, .behind-menu) .door-slot,
+		.panel-doors:is(.making, .behind-menu) ~ :is(.projects-zone, .recent-zone) {
 			filter: none;
 		}
 	}
@@ -1945,13 +1971,15 @@
 	}
 	/* The pin at a pinned row's end, in the faintest ink, so it marks the
 	   row without drawing the eye. A pin has no glyph of its own, so its
-	   title starts where every Recents title does. The row's control takes
-	   the pin's place under the pointer. */
+	   title starts where every Recents title does. Under the pointer the
+	   Unpin control takes its place, centered on the same spot so the pin
+	   does not move, with More to its left. */
 	.pin-mark {
 		display: grid;
 		place-items: center;
 		flex: none;
 		margin-left: auto;
+		margin-right: 2px;
 		color: var(--color-foreground-disabled);
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
@@ -2002,7 +2030,6 @@
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
 		background: none;
-		cursor: pointer;
 		text-align: left;
 		font-size: var(--chrome-label-font-size);
 		/* The sidebar's grey at rest, so the pointer can bring it up. */
@@ -2026,13 +2053,10 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* The open sidebar also fills the row under the pointer, heads and items
-	   alike, so the whole row reads as the target. The rail takes no fill: a
-	   box behind a lone icon looked boxy there. */
-	:global(.sidebar-column:not(.railed)) .panel-row:not(.stale-hover):not(.active):hover,
-	:global(.sidebar-column:not(.railed)) .group-head:hover {
-		background: var(--hover-bg);
-	}
+	/* The open sidebar fills the row under the pointer, heads and items
+	   alike, with one fill that glides between rows (hoverGlide, on
+	   UnifiedSidebar's .panel-body). The rail takes no fill: a box behind a
+	   lone icon looked boxy there. */
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
 		opacity: 1;
@@ -2056,6 +2080,21 @@
 	.panel-row:active:not(.active) {
 		background: var(--lq-row-selected);
 		color: var(--sidebar-ink-strong);
+		transition-duration: var(--motion-press);
+	}
+
+	/* The row keeps its size; its glyph sinks under the press, as the ∴ and
+	   the header's corner buttons do, and springs back on release. */
+	.panel-row :global(.atlas-icon),
+	.panel-row .project-glyph {
+		transition:
+			transform var(--motion-release) var(--ease-glass),
+			opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.panel-row:active :global(.atlas-icon),
+	.panel-row:active .project-glyph {
+		transform: scale(0.92);
 		transition-duration: var(--motion-press);
 	}
 
@@ -2211,6 +2250,25 @@
 		opacity: 0;
 	}
 
+	/* At a row's end, where a chat's unread dot sits. */
+	.new-dot {
+		margin-left: auto;
+	}
+
+	/* In the rail a row is its glyph alone, so the dot sits on the glyph's
+	   upper right, inside the row. It stays when the rail hides the rows'
+	   other marks (UnifiedSidebar), since the closed sidebar is where news
+	   would otherwise go unseen. */
+	:global(.sidebar-column.railed) .new-dot {
+		opacity: 1;
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		width: 6px;
+		height: 6px;
+		margin: 0;
+	}
+
 	/* The controls appear where the pointer is and nowhere else. They float
 	   over the end of the row, and the title fades out under them, so the
 	   title never moves: reflowing it to make room shortened it and jumped its
@@ -2239,6 +2297,11 @@
 	.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
 		mask-image: linear-gradient(to left, transparent 50px, #000 70px);
 	}
+	/* A pinned row has two controls, More and Unpin, so its title fades
+	   one control further from the end. */
+	.pin-row.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
+		mask-image: linear-gradient(to left, transparent 76px, #000 96px);
+	}
 
 	/* A control is as tall as the row allows: it sits 3px inside the row's
 	   edge and its corner runs parallel to the row's, so the hover fill reads
@@ -2261,7 +2324,6 @@
 		border-radius: var(--row-action-radius);
 		background: transparent;
 		color: var(--color-foreground-subtle);
-		cursor: pointer;
 	}
 
 	/* A control inside a hovered row takes the next step up, the active
@@ -2277,10 +2339,6 @@
 
 	.row-action.on {
 		color: var(--color-foreground);
-	}
-
-	.panel-more {
-		color: var(--color-foreground-muted);
 	}
 
 	.panel-empty {

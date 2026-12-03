@@ -1,7 +1,8 @@
 /**
  * The sidebar's doors, as the owner arranged them.
  *
- * The doors are New, Search, Inbox and Wiki. Tasks, Pages and Bookmarks have
+ * The doors are New, Inbox and Wiki. Search is an icon in the sidebar's top
+ * row (WindowHeader), beside the one that hides it. Tasks, Pages and Bookmarks have
  * no door: Tasks' views are in the Inbox, the Recents row opens every chat
  * and page, and the Wiki lists Bookmarks. Projects have no door either: the
  * sidebar lists them under their own row, which opens the Projects page.
@@ -19,7 +20,7 @@
  */
 import { getProfile, updateProfile, type Profile } from '$lib/api/client';
 
-export type DoorId = 'new-chat' | 'search' | 'threads' | 'wiki';
+export type DoorId = 'new-chat' | 'threads' | 'wiki';
 
 export interface Door {
 	id: DoorId;
@@ -31,7 +32,6 @@ export interface Door {
 export const DOORS: readonly Door[] = [
 	// Its id predates the menu: saved arrangements name it 'new-chat'.
 	{ id: 'new-chat', label: 'New', glyph: 'plus' },
-	{ id: 'search', label: 'Search', glyph: 'search' },
 	// Its id predates the Inbox: saved arrangements name it 'threads'.
 	{ id: 'threads', label: 'Inbox', glyph: 'inbox' },
 	// Sites has no door for now; /sites still opens from ⌘K and links.

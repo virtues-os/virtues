@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The row of places under a new chat's composer. It shows what the app
-	 * has beyond the sidebar's doors: yesterday's page, Tasks, the calendar,
+	 * has beyond the sidebar's doors: yesterday's page, the calendar,
 	 * Bookmarks, People and Places. It is the same for everyone and is not
 	 * edited. Pinned is where your own things go.
 	 */
@@ -12,8 +12,7 @@
 
 	const places: { label: string; icon: string; route: () => string }[] = [
 		{ label: 'Yesterday', icon: 'atlas:day', route: () => dayPageRoute(1) },
-		{ label: 'Tasks', icon: 'atlas:tasks', route: () => '/tasks' },
-		{ label: 'Calendar', icon: 'atlas:calendar', route: () => '/tasks?view=calendar' },
+		{ label: 'Calendar', icon: 'atlas:calendar', route: () => '/inbox?view=calendar' },
 		{ label: 'Bookmarks', icon: 'atlas:bookmarks', route: () => '/bookmarks' },
 		{ label: 'People', icon: 'atlas:people', route: () => '/wiki/people' },
 		{ label: 'Places', icon: 'atlas:places', route: () => '/wiki/places' },

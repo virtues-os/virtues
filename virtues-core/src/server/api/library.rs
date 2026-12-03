@@ -102,6 +102,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/inbox/rules", get(inbox_rules_handler).post(add_inbox_rule_handler))
         .route("/api/inbox/rules/:id", delete(remove_inbox_rule_handler))
         .route("/api/inbox/notices", get(inbox_notices_handler))
+        .route("/api/inbox/seen", get(inbox_seen_handler).put(mark_inbox_seen_handler))
         .route(
             "/api/projects/:id",
             get(get_project_handler)
@@ -110,6 +111,12 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/projects/:id/archive", post(archive_project_handler))
         .route("/api/projects/:id/unarchive", post(unarchive_project_handler))
+        .route("/api/projects/:id/seen", post(mark_project_seen_handler))
+        // Smart folder's setup (`api::smart_folder`): a drafted description,
+        // what would be added, and the start of the look back.
+        .route("/api/projects/description-draft", post(crate::api::smart_folder::draft_handler))
+        .route("/api/projects/:id/smart-folder/preview", post(crate::api::smart_folder::preview_handler))
+        .route("/api/projects/:id/smart-folder/start", post(crate::api::smart_folder::start_handler))
         .route(
             "/api/projects/:id/items",
             post(add_project_item_handler).delete(remove_project_item_handler),
@@ -375,36 +382,26 @@ pub async fn list_projects_handler(
 
 #[derive(Deserialize)]
 pub struct ListProjectsQuery {
-    /// `?include_archived=true` — ended projects too, for the projects page,
+    /// `?include_archived=true` — archived projects too, for the projects page,
     /// which folds them.
     pub include_archived: Option<bool>,
     /// `?member=/page/…` — only the projects holding that url.
     pub member: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct EndProjectRequest {
-    /// `finished` or `dropped`.
-    pub outcome: Option<crate::api::projects::Outcome>,
-}
-
-/// POST /api/projects/:id/archive — end a project (kept, out of the working
-/// view). The app archives; `finished` is still accepted from older apps.
-/// Called again on an ended project, it changes only how it ended.
-///
-/// With no body the project is archived.
-pub async fn archive_project_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    body: Option<Json<EndProjectRequest>>,
-) -> Response {
-    let outcome = body
-        .and_then(|Json(request)| request.outcome)
-        .unwrap_or(crate::api::projects::Outcome::Archived);
-    match crate::api::projects::archive_project(state.db.pool(), &id, outcome).await {
-        Ok(()) => success_message("Project ended"),
+/// POST /api/projects/:id/archive — archive a project (kept, out of the
+/// working view). A body is not read: an older app sends how it ended, and a
+/// project now only ends archived.
+pub async fn archive_project_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match crate::api::projects::archive_project(state.db.pool(), &id).await {
+        Ok(()) => success_message("Project archived"),
         Err(e) => error_response(e),
     }
+}
+
+/// POST /api/projects/:id/seen - You opened the project's page; its sidebar dot clears
+pub async fn mark_project_seen_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::projects::mark_project_seen(state.db.pool(), &id).await)
 }
 
 /// POST /api/projects/:id/unarchive
@@ -413,7 +410,7 @@ pub async fn unarchive_project_handler(
     Path(id): Path<String>,
 ) -> Response {
     match crate::api::projects::unarchive_project(state.db.pool(), &id).await {
-        Ok(()) => success_message("Project reopened"),
+        Ok(()) => success_message("Project unarchived"),
         Err(e) => error_response(e),
     }
 }
@@ -429,7 +426,13 @@ pub async fn create_project_handler(
     Json(request): Json<crate::api::projects::CreateProjectRequest>,
 ) -> Response {
     match crate::api::projects::create_project(state.db.pool(), request).await {
-        Ok(project) => (StatusCode::CREATED, Json(project)).into_response(),
+        Ok(project) => {
+            // Made without a description: your server drafts one, once.
+            if project.instructions.is_none() {
+                crate::api::smart_folder::draft_in_background(state.db.pool().clone(), project.id.clone());
+            }
+            (StatusCode::CREATED, Json(project)).into_response()
+        }
         Err(e) => error_response(e),
     }
 }
@@ -478,7 +481,12 @@ pub async fn remove_project_item_handler(
     Json(request): Json<RemoveProjectItemRequest>,
 ) -> Response {
     match crate::api::projects::remove_project_item(state.db.pool(), &id, &request.url).await {
-        Ok(_) => success_message("Item removed from project"),
+        Ok(_) => {
+            // A few similar removals make one question in the Inbox. It
+            // does nothing until enough removals wait.
+            crate::api::smart_folder::ask_about_removals_in_background(state.db.pool().clone(), id);
+            success_message("Item removed from project")
+        }
         Err(e) => error_response(e),
     }
 }
@@ -574,6 +582,21 @@ pub async fn inbox_later_handler(
     Json(body): Json<InboxLaterBody>,
 ) -> Response {
     api_response(crate::api::inbox::later(state.db.pool(), &key, body.remind_at).await)
+}
+
+/// GET /api/inbox/seen - Your server's Inbox items seen at the last look, or null
+pub async fn inbox_seen_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::inbox::seen(state.db.pool()).await)
+}
+
+#[derive(serde::Deserialize)]
+pub struct InboxSeenBody {
+    pub keys: Vec<String>,
+}
+
+/// PUT /api/inbox/seen - You opened the Inbox: these keys are what showed
+pub async fn mark_inbox_seen_handler(State(state): State<AppState>, Json(body): Json<InboxSeenBody>) -> Response {
+    api_response(crate::api::inbox::mark_seen(state.db.pool(), &body.keys).await)
 }
 
 /// DELETE /api/inbox/waiting/:key/mark - Undo Done or Later

@@ -83,9 +83,8 @@ class SuggestionsStore {
 /** What the toast says once a suggestion is done. */
 const DONE: Record<Suggestion['kind'], string> = {
 	task: 'Task added',
-	file: 'Filed in the project',
-	archive: 'Project archived',
 	who: 'Saved',
+	description: 'Description updated',
 };
 
 export const suggestionsStore = new SuggestionsStore();

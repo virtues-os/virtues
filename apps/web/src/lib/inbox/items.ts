@@ -62,6 +62,8 @@ export interface InboxItem {
 	change?: Suggestion;
 	/** A message, an email or an invite that waits on you (`Waiting`). */
 	waiting?: Waiting;
+	/** A task you finished, listed under Done. */
+	done?: boolean;
 }
 
 /** The mark a message, an email and an invite wear. */
@@ -130,6 +132,68 @@ function attentionGlyph(a: AttentionItem): string {
 }
 
 /**
+ * What the Inbox's List shows, chosen from the button at its top:
+ *   waiting   what waits on you now (`inboxItems`), the List's default
+ *   later     the tasks you set for later, until they come back
+ *   tasks     every open task, with its project and its day
+ *   done      the tasks you finished, newest first
+ * It is in the route (`/inbox?filter=tasks`), so a link can open any of
+ * them.
+ */
+export const FILTERS = ['waiting', 'later', 'tasks', 'done'] as const;
+export type InboxFilter = (typeof FILTERS)[number];
+export const FILTER_LABEL: Record<InboxFilter, string> = { waiting: 'Waiting', later: 'Later', tasks: 'All tasks', done: 'Done' };
+
+/**
+ * The kind pills over Waiting and Later. Virtues holds what your server
+ * raises: what it noticed, what it asks, what it suggests, and what only
+ * you can fix.
+ */
+export const PILLS = ['all', 'tasks', 'messages', 'email', 'invites', 'virtues'] as const;
+export type InboxPill = (typeof PILLS)[number];
+export const PILL_LABEL: Record<InboxPill, string> = {
+	all: 'All',
+	tasks: 'Tasks',
+	messages: 'Messages',
+	email: 'Email',
+	invites: 'Invites',
+	virtues: 'Virtues',
+};
+
+/** The pill a row is under, besides All. */
+export function pillOf(it: InboxItem): Exclude<InboxPill, 'all'> {
+	if (it.task) return 'tasks';
+	if (it.waiting) return it.waiting.kind === 'message' ? 'messages' : it.waiting.kind === 'email' ? 'email' : 'invites';
+	return 'virtues';
+}
+
+/**
+ * The rows for All tasks: every open task, the ones with a day first in
+ * the order of their day, then the rest in the order `buildItems` gave.
+ */
+export function allTaskItems(items: InboxItem[]): InboxItem[] {
+	const tasks = items.filter((it) => it.task);
+	const day = (it: InboxItem) => (it.task ? taskDay(it.task) : null);
+	return [...tasks.filter((it) => day(it)).sort((a, b) => day(a)!.localeCompare(day(b)!)), ...tasks.filter((it) => !day(it))];
+}
+
+/** A finished task as a row under Done. It says the day you finished it. */
+export function doneItem(t: Task, active: ReadonlySet<string>): InboxItem {
+	const at = t.closed_at ? new Date(t.closed_at) : null;
+	const year = at && at.getFullYear() !== new Date().getFullYear() ? ('numeric' as const) : undefined;
+	return {
+		key: `task:${t.id}`,
+		kind: 'task',
+		ring: 3,
+		title: t.title,
+		meta: at ? at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year }) : '',
+		projectId: t.project_id && active.has(t.project_id) ? t.project_id : null,
+		task: t,
+		done: true,
+	};
+}
+
+/**
  * A question from your server as a thing in the list. It waits on you, so
  * it wears that mark. Only the List draws it.
  */
@@ -150,9 +214,8 @@ export function suggestionItem(s: ProjectSuggestion): InboxItem {
 /** The mark a suggested change wears, by what accepting it does. */
 const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 	task: 'mynaui:plus',
-	file: 'mynaui:folder-plus',
-	archive: 'mynaui:archive',
 	who: 'mynaui:question-circle',
+	description: 'mynaui:edit',
 };
 
 /**

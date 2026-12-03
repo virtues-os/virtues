@@ -434,7 +434,8 @@ pub struct StreamRecord {
 /// Data stream from a single record type
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DayStream {
-    #[serde(rename = "record_type_name")]
+    // The wire name stays `ontology_name`: released apps and stored chats read it.
+    #[serde(rename = "ontology_name")]
     pub record_type_name: String,
     pub display_name: String,
     pub domain: String,
