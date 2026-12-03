@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SIDEBAR_PROJECTS } from "$lib/sidebar/projects";
 	import "../../app.css";
 	import { Toaster, toast } from "svelte-sonner";
 	import "$lib/icons"; // Pre-load all icons
@@ -296,11 +297,11 @@
 		// because they're about panes and tabs, and the sidebar isn't mounted on
 		// the phone shell.
 		//
-		// ⌘1-⌘9 open the projects in the sidebar, top to bottom: the first
+		// ⌘1-⌘7 open the projects in the sidebar, top to bottom: the first
 		// active project is 1. Holding ⌘ shows each project's number there.
 		// Tab cycling takes ⌘⇧[ / ⌘⇧], the browser convention.
 		shortcuts.register(
-			...Array.from({ length: 9 }, (_, i) => ({
+			...Array.from({ length: SIDEBAR_PROJECTS }, (_, i) => ({
 				id: `project.open-${i + 1}`,
 				keys: `mod+${i + 1}`,
 				label: `Open project ${i + 1}`,

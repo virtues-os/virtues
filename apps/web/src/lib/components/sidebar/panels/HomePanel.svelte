@@ -15,12 +15,12 @@
 	 *             Calendar and Map; pages are under Recents.
 	 *   Projects  every active project, in your order. A project row takes a
 	 *             dropped row or tab, which files it there.
-	 *   Pinned    what you chose to keep (Pin in a row's or tab's menu), in
-	 *             the order you pinned it. Hidden while empty.
-	 *   Recents   chats in no project and pages, blended by when they last
-	 *             changed or you last opened them, newest first, as many as
-	 *             fit (sidebar/recents). Anything pinned is left out.
-	 *             When there are more, "See all" ends the list. One group:
+	 *   Recents   first your pins (Pin in a row's or tab's menu), in your
+	 *             order, each with a pin at its end. Then chats in no
+	 *             project and pages, blended by when they last changed or
+	 *             you last opened them, newest first, as many as fit
+	 *             (sidebar/recents). A pinned thing is listed once, as a pin.
+	 *             The Recents row opens the page that lists the rest. One group:
 	 *             splitting off "Today" cost a heading and a fold for a
 	 *             calendar fact nobody navigated by. The head's filter
 	 *             narrows it to one kind, and the label says which.
@@ -55,6 +55,7 @@
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { deleteChat, projectState, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
+	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { memberIcon, memberName, openProject } from '$lib/utils/projectActions';
@@ -69,7 +70,7 @@
 	import ThinkingMark from '$lib/components/ThinkingMark.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { pinsStore } from '$lib/stores/pins.svelte';
-	import { pinMenuItem } from '$lib/pins/pinAction';
+	import { canPin, pinMenuItem } from '$lib/pins/pinAction';
 	import type { Pin } from '$lib/api/client';
 	import { createMenuItems } from '$lib/utils/newActions';
 	import { search } from '$lib/stores/search.svelte';
@@ -99,14 +100,16 @@
 	const projects = $derived(projectStore.projects);
 
 	// ── projects ────────────────────────────────────────────────────────────
-	// Every active project, in your order (sort_order). One opens at a time to
+	// Your first seven active projects, in your order (sort_order)
+	// ($lib/sidebar/projects). One opens at a time to
 	// show what is in it, newest first. A project row takes a dropped row or
 	// tab: a chat moves there (it lives in one project), anything else is
 	// added, and dragged from another project's rows it moves unless Alt is
 	// held. Projects move by drag or by Alt and an arrow.
 	const activeProjects = $derived(projects.filter((p) => projectState(p) === 'active'));
-	// While ⌘ is held, each of the first nine projects shows the number that
-	// opens it (⌘1 to ⌘9, registered in the app layout): its name slides up
+	const sidebarProjects = $derived(activeProjects.slice(0, SIDEBAR_PROJECTS));
+	// While ⌘ is held, each project shows the number that opens it (⌘1 to
+	// ⌘7, registered in the app layout): its name slides up
 	// and out, the number slides up and in.
 	const numbersShown = $derived(modifierHint.visible);
 	const modKey = isAppleKeyboard ? '⌘' : 'Ctrl ';
@@ -227,6 +230,125 @@
 	// A Recent row in the air, dimmed in its place like a door.
 	let draggingRecent = $state<string | null>(null);
 
+	// ── drags between the lists ────────────────────────────────────────────
+	// The pins are the first rows of Recents. A Recent row dropped among
+	// them is pinned where the line shows. A pin dragged among the pins
+	// moves; dropped anywhere else in Recents it is unpinned, and is listed
+	// again by its own date. A row or a pin dropped on the Projects row
+	// starts a project with it. With no pins there is nowhere to drop the
+	// first one, so it is made from a row's menu.
+	let draggingPin = $state<string | null>(null);
+	let pinGap = $state<number | null>(null);
+	/** The section row a drop would land on: its tint. */
+	let headDrop = $state<'threads' | 'recent' | null>(null);
+	let pinLeaveFrame = 0;
+	let headLeaveFrame = 0;
+	// Beside the dragged pin itself a drop changes nothing, so no line there.
+	const pinLine = $derived.by(() => {
+		const from = pinsStore.pins.findIndex((p) => p.id === draggingPin);
+		return pinGap !== null && from >= 0 && (pinGap === from || pinGap === from + 1) ? null : pinGap;
+	});
+	/** Whether what is in the air can land among the pins. */
+	const pinnable = () => draggingPin !== null || (draggingRecent !== null && canPin(draggingRecent));
+
+	function overPin(e: DragEvent, index: number) {
+		if (!pinnable()) return;
+		e.preventDefault();
+		// Over a pin the drop moves or pins, so Recents' own drop, which
+		// unpins, does not show.
+		e.stopPropagation();
+		cancelAnimationFrame(headLeaveFrame);
+		headDrop = null;
+		cancelAnimationFrame(pinLeaveFrame);
+		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		pinGap = e.clientY - box.top < box.height / 2 ? index : index + 1;
+		if (e.dataTransfer) e.dataTransfer.dropEffect = draggingPin !== null ? 'move' : 'link';
+	}
+	function leavePins(e: DragEvent) {
+		const area = e.currentTarget as HTMLElement;
+		if (e.relatedTarget && area.contains(e.relatedTarget as Node)) return;
+		cancelAnimationFrame(pinLeaveFrame);
+		pinLeaveFrame = requestAnimationFrame(() => (pinGap = null));
+	}
+	/** Land what is in the air among the pins, at `gap`. */
+	async function dropAmongPins(e: DragEvent, gap: number | null) {
+		const pinId = draggingPin;
+		const url = draggingRecent;
+		if (pinId === null && !(url && canPin(url))) return;
+		e.preventDefault();
+		e.stopPropagation();
+		endDrag();
+		const to = gap ?? pinsStore.pins.length;
+		if (pinId !== null) {
+			const from = pinsStore.pins.findIndex((p) => p.id === pinId);
+			const at = from < to ? to - 1 : to;
+			if (from >= 0 && at !== from) movePin(from, at);
+			return;
+		}
+		let pin: Pin;
+		try {
+			pin = await pinsStore.add(url!);
+		} catch {
+			toast.error("Your server couldn't pin that", { description: 'Nothing changed. Try again' });
+			return;
+		}
+		// Pinned, at the end. If the move fails, the place is the only part that did.
+		const from = pinsStore.pins.findIndex((p) => p.id === pin.id);
+		if (from >= 0 && to < from) movePin(from, to);
+	}
+	async function unpinDropped(e: DragEvent) {
+		const pinId = draggingPin;
+		if (pinId === null) return;
+		e.preventDefault();
+		endDrag();
+		await pinsStore.remove(pinId).catch(() => toast.error("Your server couldn't unpin that", { description: 'Nothing changed. Try again' }));
+	}
+
+	/** A section takes a drop: Projects a row to start a project with, Recents a pin to unpin. */
+	function headTakes(e: DragEvent, id: string): boolean {
+		if (id === 'threads') return draggingProjectId === null && isRefDrag(e);
+		if (id === 'recent') return draggingPin !== null;
+		return false;
+	}
+	function overHead(e: DragEvent, id: string) {
+		if (!headTakes(e, id)) return;
+		e.preventDefault();
+		cancelAnimationFrame(headLeaveFrame);
+		headDrop = id as typeof headDrop;
+		if (e.dataTransfer) e.dataTransfer.dropEffect = id === 'recent' ? 'move' : 'link';
+	}
+	// Leaving takes the tint away a frame later, unless a dragover comes
+	// first: dragleave fires on every child boundary (see the doors' line).
+	function leaveHead(id: string) {
+		cancelAnimationFrame(headLeaveFrame);
+		headLeaveFrame = requestAnimationFrame(() => {
+			if (headDrop === id) headDrop = null;
+		});
+	}
+	function dropOnHead(e: DragEvent, id: string) {
+		if (!headTakes(e, id)) return;
+		if (id === 'recent') return void unpinDropped(e);
+		const url = droppedRefUrl(e);
+		if (!url) return;
+		e.preventDefault();
+		const from = childFrom;
+		childFrom = null;
+		const copy = e.altKey;
+		endDrag();
+		// As Add to project's New project does: the thing is filed and you
+		// stay where you are. Dragged out of a project it moves, as it does
+		// onto another project's row.
+		newProjectDialog.open({
+			onOpen: () => {},
+			onMade: async (project) => {
+				await fileIntoProject(project, url);
+				if (from && from.url === url && !copy && !url.startsWith('/chat/')) {
+					await projectStore.removeItem(from.project, url).catch((err) => console.error('[HomePanel] move failed:', err));
+				}
+			},
+		});
+	}
+
 	// ── one drag at a time ─────────────────────────────────────────────────
 	// The browser takes its picture of a dragged row after dragstart returns.
 	// The row wears its lifted look for that moment (liftRow), and the next
@@ -262,6 +384,11 @@
 		draggingDoorId = null;
 		draggingRecent = null;
 		doorGap = null;
+		cancelAnimationFrame(pinLeaveFrame);
+		cancelAnimationFrame(headLeaveFrame);
+		draggingPin = null;
+		pinGap = null;
+		headDrop = null;
 	}
 
 	$effect(() => {
@@ -301,8 +428,7 @@
 	// hence the guard on both the list and the in-flight flag.
 	if (!pagesStore.pages.length && !pagesStore.pagesLoading) pagesStore.loadPages();
 
-	// Recent: chats, pages, projects and skills, newest first
-	// (sidebar/recents).
+	// Recents: chats and pages, newest first (sidebar/recents).
 	loadRecentSources();
 	const recentsLive = $derived(recentRows({ sidebar: true }));
 
@@ -383,7 +509,11 @@
 	// fewer, and the Recents row opens them all.
 	let recentZoneEl: HTMLDivElement | undefined = $state();
 	let recentRoom = $state(Infinity);
-	const recentFit = $derived(Math.min(RECENTS_CAP, recentsFiltered.length, recentRoom));
+	// Your pins come first, and under a filter only the pins of that kind.
+	const pinsShown = $derived(
+		(recentFilter === 'all' ? pinsStore.pins : pinsStore.pins.filter((p) => p.url.startsWith(`/${recentFilter}/`))).slice(0, recentRoom),
+	);
+	const recentFit = $derived(Math.min(RECENTS_CAP, recentsFiltered.length, Math.max(0, recentRoom - pinsShown.length)));
 	const recentsShown = $derived(recentsFiltered.slice(0, recentFit));
 
 	/** Gap between two rows (UnifiedSidebar `.sidebar-expandable-inner`). */
@@ -543,7 +673,7 @@
 	// ── doors ──────────────────────────────────────────────────────────────
 
 	/**
-	 * The Create door opens a menu of everything you can make, each with its
+	 * The New door opens a menu of the four things you can make, each with its
 	 * shortcut, under the row (beside it when the sidebar is a rail). Things
 	 * open in the tab you are on, as the shortcuts do.
 	 */
@@ -824,22 +954,20 @@
 		];
 	}
 
-	/** A pin's name and glyph: the thing's own, as your server and the stores have them. */
-	function pinLook(pin: Pin): { title: string; icon: string } {
-		const look = identityOf(pin.url, { kind: pin.kind, title: pin.title ?? pin.label, icon: pin.icon, color: pin.color });
-		const icon = ownedRef(pin.url) || !pin.icon ? memberIcon(pin.url) : pin.icon;
-		return { title: look.title, icon };
+	/** A pin's name: the thing's own, as your server and the stores have it. */
+	function pinTitle(pin: Pin): string {
+		return identityOf(pin.url, { kind: pin.kind, title: pin.title ?? pin.label, icon: pin.icon, color: pin.color }).title;
 	}
 
 	function openPin(pin: Pin) {
-		const { title } = pinLook(pin);
+		const title = pinTitle(pin);
 		if (isExternal(pin.url)) window.open(pin.url, '_blank', 'noopener');
 		else windowShellStore.openTabFromRoute(pin.url, { label: title, focusExisting: true });
 	}
 
 	/** A pin's menu: open it, and Unpin. */
 	function pinMenu(pin: Pin): ContextMenuItem[] {
-		const { title } = pinLook(pin);
+		const title = pinTitle(pin);
 		const items: ContextMenuItem[] = isExternal(pin.url) ? [] : openMenuItems(pin.url, title);
 		const unpin = pinMenuItem({ url: pin.url }, { dividerBefore: items.length > 0 });
 		return unpin ? [...items, unpin] : items;
@@ -887,9 +1015,8 @@
 </script>
 
 <!-- The doors sit in the flow above the groups, told apart from them by air,
-     not a rule. They wear Atlas like every nav door in the shell. Search
-     has no door here: it is the ⌘K palette, which has the room for results
-     across chats, pages and projects. -->
+     not a rule. They wear Atlas like every nav door in the shell. The
+     Search door opens the ⌘K palette. -->
 <div
 	class="panel-doors"
 	class:making={createOpen}
@@ -904,11 +1031,10 @@
 >
 	{#each doors as door, index (door.id)}
 		{@const act = doorActions[door.id]}
-		<!-- The slot moves as one when doors are reordered, so the Projects
-		     door carries its tree with it. -->
+		<!-- The slot moves as one when doors are reordered. -->
 		<div class="door-slot" class:create-slot={door.id === 'new-chat'} animate:rowFlip>
 		<!-- A div, not a button, so a door's + can be a real button inside it. -->
-		<!-- The role is a link or, for Create, a button; svelte-check cannot read it. -->
+		<!-- The role is a link or, for New and Search, a button; svelte-check cannot read it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
 			class="panel-row panel-door drop-slot"
@@ -987,10 +1113,19 @@
      group is shut, because a folded group has to be able to say so. Absence
      reads as missing data, not a decision.
      A head given `open` is a place of its own: the row opens that page and
-     its chevron, a button of its own, folds the group. Projects is the one
-     such head, since the projects listed under it have no door. -->
+     its chevron, a button of its own, folds the group. Projects and Recents
+     are such heads: each has a page that lists all of them. -->
 {#snippet groupHead(id: string, label: string, rows: number, action?: import('svelte').Snippet, actionShown = false, open?: () => void)}
-	<div class="group-head" class:folded={folded(id)} style={foldStyle(rows)}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="group-head"
+		class:folded={folded(id)}
+		class:drop-target={headDrop === id}
+		style={foldStyle(rows)}
+		ondragover={(e) => overHead(e, id)}
+		ondragleave={() => leaveHead(id)}
+		ondrop={(e) => dropOnHead(e, id)}
+	>
 		{#if open}
 			<button type="button" class="group-label" onclick={open}>
 				<span>{label}</span>
@@ -1146,8 +1281,8 @@
 <!-- Projects: every active project, in your order. A row takes a dropped row
      or tab; one project opens at a time to show what is in it. -->
 <div class="projects-zone" role="group" aria-label="Projects">
-	{@render groupHead('threads', 'Projects', Math.max(1, activeProjects.length), projectHeadActions, false, openProjects)}
-	<div class="sidebar-expandable fold projects-scroll" class:expanded={!folded('threads')}>
+	{@render groupHead('threads', 'Projects', Math.max(1, sidebarProjects.length), projectHeadActions, false, openProjects)}
+	<div class="sidebar-expandable fold" class:expanded={!folded('threads')}>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="sidebar-expandable-inner"
@@ -1161,12 +1296,12 @@
 			}}
 			ondrop={dropProject}
 		>
-			{#each activeProjects as t, index (t.id)}
+			{#each sidebarProjects as t, index (t.id)}
 				{@const open = openProjectId === t.id}
 				{@const shift = partShift(index)}
 				<div class="row-slot" animate:rowFlip style:transform={shift ? `translateY(${shift}px)` : null}>
-					<!-- In the rail a project is its tile: no hover controls, which
-					     would sit over the tile and take its hover and click. -->
+					<!-- In the rail a project is its glyph: no hover controls, which
+					     would sit over the glyph and take its hover and click. -->
 					<div
 						class="panel-row project-row"
 						class:panel-row-has-actions={!railed}
@@ -1226,17 +1361,19 @@
 							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
 								e.preventDefault();
 								const row = e.currentTarget as HTMLElement;
-								moveProject(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+								// Down from the last one shown would move it out of sight.
+								const to = index + (e.key === 'ArrowUp' ? -1 : 1);
+								if (to < sidebarProjects.length) moveProject(index, to);
 								void tick().then(() => row.focus());
 							}
 						}}
 						oncontextmenu={(e) => showMenu(e, projectRowMenuItems(t, { rename: () => startRename(`/project/${t.id}`, t.name, 'project') }))}
 					>
-						<!-- The tile stands where a door's glyph does. Under the
+						<!-- The glyph stands where a door's glyph does. Under the
 						     pointer, or with the keyboard on it, the chevron that
 						     opens the project takes its place. -->
 						<span class="project-lead">
-							<span class="project-tile" style={`--tile: ${projectColor(t)}`}><ProjectGlyph project={t} size={12} inherit /></span>
+							<span class="project-glyph" style={`--project-color: ${projectColor(t)}`}><ProjectGlyph project={t} size={14} inherit /></span>
 							<button
 								type="button"
 								class="project-chev"
@@ -1252,7 +1389,7 @@
 								</svg>
 							</button>
 						</span>
-						{#if index < 9 && renaming?.url !== `/project/${t.id}`}
+						{#if renaming?.url !== `/project/${t.id}`}
 							<span class="panel-row-text project-name" class:flipping={numbersShown} data-tip-text>
 								<span class="project-name-text">{t.name}</span>
 								<span class="project-name-key" aria-hidden="true">{modKey}{index + 1}</span>
@@ -1329,68 +1466,87 @@
 </div>
 {/if}
 
-{#if pinsStore.pins.length > 0}
-<!-- Pinned: what you chose to keep, under your projects. -->
-<div class="pinned-zone" role="group" aria-label="Pinned">
-	{@render groupHead('pinned', 'Pinned', pinsStore.pins.length)}
-	<div class="sidebar-expandable fold" class:expanded={!folded('pinned')} style={foldStyle(pinsStore.pins.length)}>
-		<div class="sidebar-expandable-inner">
-			{#each pinsStore.pins as pin, index (pin.id)}
-				{@const look = pinLook(pin)}
-				<div class="row-slot" animate:rowFlip>
-					<div
-						class="panel-row pin-row"
-						class:panel-row-has-actions={!railed}
-						class:active={activeRoute === pin.url}
-						class:stale-hover={staleHover}
-						role="link"
-						tabindex="0"
-						data-tip={look.title}
-						data-tip-clipped={railed ? undefined : true}
-						data-tip-side="right"
-						aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-						onclick={(e) => openFromRow(e, pin.url, look.title, () => openPin(pin))}
-						{@attach prefetchOnHover(pin.url)}
-						onkeydown={(e) => {
-							if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-								e.preventDefault();
-								openPin(pin);
-							} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-								e.preventDefault();
-								const row = e.currentTarget as HTMLElement;
-								movePin(index, index + (e.key === 'ArrowUp' ? -1 : 1));
-								void tick().then(() => row.focus());
-							}
-						}}
-						oncontextmenu={(e) => showMenu(e, pinMenu(pin))}
-					>
-						<Icon icon={look.icon} width="14" />
-						<span class="panel-row-text" data-tip-text>{look.title}</span>
-						<span class="row-actions">
-							<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
-								<AtlasIcon name="more" size={14} bare />
-							</button>
-						</span>
-					</div>
-				</div>
-			{/each}
-		</div>
-	</div>
-</div>
-{/if}
-
 {#snippet projectHeadActions()}
 	<button type="button" class="row-action" aria-label="New project" data-tip="New project" onclick={() => newProjectDialog.open()}>
 		<AtlasIcon name="plus" size={14} bare />
 	</button>
 {/snippet}
 
-{#if recents.length > 0}
-<div class="recent-zone" inert={railed} bind:this={recentZoneEl}>
-	{@render groupHead('recent', recentLabel, Math.max(1, recentsShown.length), recentHeadActions, recentFilter !== 'all', () => filterDef.seeAll())}
-	<div class="sidebar-expandable fold" class:expanded={!folded('recent')} style={foldStyle(recentsShown.length)}>
+<!-- Shown while there is a project too: with every chat filed, the Recents
+     row is still the way to all of them. -->
+{#if recents.length > 0 || pinsStore.pins.length > 0 || activeProjects.length > 0}
+<!-- A pin dropped in Recents below the pins is unpinned: the Recents row shows the tint. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+	class="recent-zone"
+	inert={railed}
+	bind:this={recentZoneEl}
+	ondragover={(e) => overHead(e, 'recent')}
+	ondragleave={() => leaveHead('recent')}
+	ondrop={(e) => dropOnHead(e, 'recent')}
+>
+	{@render groupHead('recent', recentLabel, Math.max(1, pinsShown.length + recentsShown.length), recentHeadActions, recentFilter !== 'all', () => filterDef.seeAll())}
+	<div class="sidebar-expandable fold" class:expanded={!folded('recent')} style={foldStyle(pinsShown.length + recentsShown.length)}>
 		<div class="sidebar-expandable-inner">
-			{#if recentsShown.length === 0}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="pins" ondragleave={leavePins}>
+				{#each pinsShown as pin, index (pin.id)}
+					{@const title = pinTitle(pin)}
+					<div class="row-slot" animate:rowFlip>
+						<div
+							class="panel-row panel-row-has-actions pin-row drop-slot"
+							class:active={activeRoute === pin.url}
+							class:drop-before={pinLine === index}
+							class:drop-after={pinLine === pinsShown.length && index === pinsShown.length - 1}
+							class:dragging={draggingPin === pin.id}
+							class:stale-hover={staleHover}
+							draggable="true"
+							ondragstart={(e) => {
+								liftRow(e);
+								draggingPin = pin.id;
+								// A pin of something a project can hold also drops on a
+								// project, and on the Projects row.
+								if (projectMemberUrl(pin.url)) startRefDrag(e, pin.url, title);
+								else e.dataTransfer?.setData('text/plain', title);
+								if (e.dataTransfer) e.dataTransfer.effectAllowed = 'all';
+								setMentionDrag(e, pin.url, title);
+							}}
+							ondragend={endDrag}
+							ondragover={(e) => overPin(e, index)}
+							ondrop={(e) => void dropAmongPins(e, pinGap)}
+							role="link"
+							tabindex="0"
+							data-tip={title}
+							data-tip-clipped
+							data-tip-side="right"
+							aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+							onclick={(e) => openFromRow(e, pin.url, title, () => openPin(pin))}
+							{@attach prefetchOnHover(pin.url)}
+							onkeydown={(e) => {
+								if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+									e.preventDefault();
+									openPin(pin);
+								} else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+									e.preventDefault();
+									const row = e.currentTarget as HTMLElement;
+									movePin(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+									void tick().then(() => row.focus());
+								}
+							}}
+							oncontextmenu={(e) => showMenu(e, pinMenu(pin))}
+						>
+							<span class="panel-row-text" data-tip-text>{title}</span>
+							<span class="pin-mark" role="img" aria-label="Pinned"><Icon icon="mynaui:pin-solid" width="12" style="color: inherit" /></span>
+							<span class="row-actions">
+								<button type="button" class="row-action" aria-label="More" onclick={(e) => showMenuFromButton(e, pinMenu(pin))}>
+									<AtlasIcon name="more" size={14} bare />
+								</button>
+							</span>
+						</div>
+					</div>
+				{/each}
+			</div>
+			{#if pinsShown.length + recentsShown.length === 0}
 				<div class="panel-row panel-empty">No recent {filterDef.plural}</div>
 			{/if}
 			{#each recentsShown as row (row.url)}
@@ -1406,23 +1562,8 @@
 <div bind:this={spacerEl} class="fold-spacer" style="height: {foldSpacer}px" aria-hidden="true"></div>
 
 <style>
-	/* Projects: the tile in the project's color, a chevron that opens it, and
-	   its contents indented under it. The section scrolls on its own so
-	   Recent keeps its room. The scroll is on the inner box, with its rows
-	   at the top: a fold pins its rows to the bottom of the clip, so a height
-	   limit on the fold itself cut the first rows off above the label. The
-	   limit and the alignment hold while folded too, or the box changes size
-	   on the fold's first frame and the rows jump instead of folding. */
-	.projects-scroll > :global(.sidebar-expandable-inner) {
-		justify-content: flex-start;
-		max-height: 40vh;
-		overflow-y: hidden;
-	}
-	.projects-scroll.expanded > :global(.sidebar-expandable-inner) {
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		scrollbar-width: thin;
-	}
+	/* Projects: the glyph in the project's color, and a chevron that opens
+	   it with its contents indented under it. */
 	.project-lead {
 		position: relative;
 		display: grid;
@@ -1431,14 +1572,14 @@
 		width: 16px;
 		height: 16px;
 	}
-	.project-tile {
+	/* A project is its glyph in its own color, with no tile behind it, so
+	   its row draws like the doors' and Recents' rows. */
+	.project-glyph {
 		display: grid;
 		place-items: center;
 		width: 16px;
 		height: 16px;
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--tile) 16%, transparent);
-		color: var(--tile);
+		color: var(--project-color);
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 	.project-chev {
@@ -1462,20 +1603,18 @@
 	.project-chev svg.turned {
 		transform: none;
 	}
-	/* In the rail a project is its glyph alone, in the rail's grey and as
-	   large as a door's: no colored tile. The color comes back as the
-	   sidebar opens. */
-	:global(.sidebar-column.railed) .project-tile {
-		background: transparent;
+	/* In the rail a project's glyph is in the rail's grey and as large as a
+	   door's. The color comes back as the sidebar opens. */
+	:global(.sidebar-column.railed) .project-glyph {
 		color: inherit;
 	}
-	:global(.sidebar-column.railed) .project-tile :global(svg) {
+	:global(.sidebar-column.railed) .project-glyph :global(svg) {
 		width: 16px;
 		height: 16px;
 	}
 	/* The swap, in the open sidebar only: the rail has no room to open a project. */
-	:global(.sidebar-column:not(.railed)) .project-row:not(.stale-hover):hover .project-tile,
-	:global(.sidebar-column:not(.railed)) .project-row:has(.project-chev:focus-visible) .project-tile {
+	:global(.sidebar-column:not(.railed)) .project-row:not(.stale-hover):hover .project-glyph,
+	:global(.sidebar-column:not(.railed)) .project-row:has(.project-chev:focus-visible) .project-glyph {
 		opacity: 0;
 	}
 	:global(.sidebar-column:not(.railed)) .project-row:not(.stale-hover):hover .project-chev,
@@ -1528,7 +1667,7 @@
 		flex: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.project-tile,
+		.project-glyph,
 		.project-chev,
 		.project-chev svg {
 			transition: none;
@@ -1588,7 +1727,31 @@
 	/* A head whose row opens a page folds from its chevron alone, which
 	   sits right after the label. */
 	.group-fold {
-		padding: 0 6px;
+		align-self: center;
+		justify-content: center;
+		width: var(--row-action-size);
+		height: var(--row-action-size);
+		margin-left: 2px;
+		padding: 0;
+		border-radius: var(--row-action-radius);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	/* The chevron's square fills under the pointer, as the head's other
+	   controls do (.row-action). */
+	.group-fold:hover {
+		background: var(--active-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+
+	.group-fold:active {
+		background: var(--press-bg);
+	}
+
+	/* Its square is always there, so the chevron only fades in. */
+	.group-head .group-fold .chev {
+		width: 9px;
 		margin-left: 0;
 	}
 
@@ -1740,15 +1903,16 @@
 	   palette. */
 	.panel-doors .door-slot,
 	.projects-zone,
-	.pinned-zone,
 	.recent-zone {
 		transition:
 			opacity var(--motion-exit) var(--ease-premium),
 			filter var(--motion-exit) var(--ease-premium);
 	}
 
+	/* Recents is hidden in the rail, so the fade leaves it alone there. */
 	.panel-doors.making .door-slot:not(.create-slot),
-	.panel-doors.making ~ :is(.projects-zone, .pinned-zone, .recent-zone) {
+	.panel-doors.making ~ .projects-zone,
+	:global(.sidebar-column:not(.railed)) .panel-doors.making ~ .recent-zone {
 		opacity: 0.42;
 		filter: blur(1px);
 		transition-duration: var(--motion-enter);
@@ -1757,31 +1921,47 @@
 	@media (prefers-reduced-motion: reduce) {
 		.panel-doors .door-slot,
 		.projects-zone,
-		.pinned-zone,
 		.recent-zone {
 			transition: none;
 		}
 		.panel-doors.making .door-slot:not(.create-slot),
-		.panel-doors.making ~ :is(.projects-zone, .pinned-zone, .recent-zone) {
+		.panel-doors.making ~ :is(.projects-zone, .recent-zone) {
 			filter: none;
 		}
 	}
 
 	.create-slot,
-	.projects-zone,
-	.pinned-zone {
+	.projects-zone {
 		position: relative;
 	}
 
-	.pin-row {
-		color: var(--color-foreground-muted);
+	/* The pins take part in the list's column as rows do: the box around
+	   them is only there to hear a drag leave. */
+	.pins {
+		display: contents;
 	}
 	.pin-row :global(svg) {
 		flex: none;
 	}
+	/* The pin at a pinned row's end, in the faintest ink, so it marks the
+	   row without drawing the eye. A pin has no glyph of its own, so its
+	   title starts where every Recents title does. The row's control takes
+	   the pin's place under the pointer. */
+	.pin-mark {
+		display: grid;
+		place-items: center;
+		flex: none;
+		margin-left: auto;
+		color: var(--color-foreground-disabled);
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
+	}
+	.pin-row:not(.stale-hover):is(:hover, :focus-within) .pin-mark,
+	.pin-row:global(.lifting) .pin-mark {
+		opacity: 0;
+	}
 
-	/* In the rail a short rule stands in the air above Pinned and Projects. */
-	:global(.sidebar-column.railed) :is(.pinned-zone, .projects-zone)::before {
+	/* In the rail a short rule stands in the air above Projects. */
+	:global(.sidebar-column.railed) .projects-zone::before {
 		content: "";
 		position: absolute;
 		top: -10px;
@@ -1882,6 +2062,8 @@
 	/* A project with something held over it: the row takes the drop
 	   tint, the same one a pane shows for a tab it will take. It outranks
 	   the active row's fill, which would otherwise hide it. */
+	.group-head.drop-target,
+	.group-head.drop-target:hover,
 	.panel-row.drop-target,
 	.panel-row.drop-target:hover {
 		background: var(--drop-tint);
@@ -1991,10 +2173,6 @@
 		flex-direction: column;
 	}
 
-
-
-
-
 	.row-running {
 		display: flex;
 		flex: none;
@@ -2056,7 +2234,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* Two controls take the last 57px of the row. The title fades out over
+	/* The row's control takes the end of the row. The title fades out over
 	   20px and is gone 50px from the row's end, under the controls. */
 	.panel-row-has-actions:not(.stale-hover):is(:hover, :focus-within) .panel-row-text {
 		mask-image: linear-gradient(to left, transparent 50px, #000 70px);

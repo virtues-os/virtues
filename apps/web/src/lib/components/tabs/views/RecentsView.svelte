@@ -1,9 +1,13 @@
 <script lang="ts">
 	/**
-	 * Recents: every chat and page you have, newest first, in one list you
-	 * can search. The sidebar's Recents row opens it. The sidebar lists only
-	 * as many as fit, and leaves out chats filed in a project; this page
-	 * leaves nothing out.
+	 * Recents: your chats and pages, newest first, in one list you can
+	 * search. The sidebar's Recents row opens it. The sidebar lists only as
+	 * many as fit, and leaves out pins and chats filed in a project; this
+	 * page lists those too.
+	 *
+	 * TODO(2026-12-02): the server sends the newest 25 chats and 50 pages
+	 * (`GET /chats`, `GET /pages` with no limit). Page through both so this
+	 * page reaches older ones.
 	 *
 	 * A chat is as recent as its last message and a page as its last edit.
 	 */
