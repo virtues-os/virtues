@@ -6,10 +6,11 @@
 	 * insights. Off, it keeps its title and switch and one line, so the
 	 * switch stays in one place and the list beside it keeps its width.
 	 *
-	 * Until your server reads a goal into what it counts, the rail counts the
-	 * project's tasks (`$lib/projects/tracking`): a line of tasks done against
-	 * an even pace to the end date, or with no end date a bar for each of the
-	 * last eight weeks, this week lighter. A date past is a plain date.
+	 * The sentence, the chart and where you stand are drawn from the goal's
+	 * shape (`$lib/projects/shape`, `ShapeChart`). Until your server reads a
+	 * goal into a shape, the shape is the project's tasks: all of them done
+	 * by the end date, or with no end date the ones done each week. A date
+	 * past is a plain date.
 	 *
 	 * `folded` is the rail in a narrow column (a phone, one side of a split,
 	 * the Inbox's preview): one row with its title, a small chart and where
@@ -24,8 +25,11 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
-	import { targetLabel, targetOf } from '$lib/projects/target';
-	import { burnup, weeksDone, type Burnup, type WeekDone } from '$lib/projects/tracking';
+	import ShapeChart from '$lib/components/projects/ShapeChart.svelte';
+	import { spanEnd, targetOf } from '$lib/projects/target';
+	import { chartForm, looksForText, shortDay, tasksShape } from '$lib/projects/shape';
+	import { periodsDone, taskEvents } from '$lib/projects/tracking';
+	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { toast } from 'svelte-sonner';
 	import { slide } from '$lib/utils/transitions';
 
@@ -91,114 +95,35 @@
 	});
 	const ready = $derived(closedFor === project.id);
 
-	const target = $derived(targetOf(project));
-	const line = $derived<Burnup | null>(ready && target ? burnup(open, closed, target, project.created_at) : null);
-	const weeks = $derived<WeekDone[] | null>(ready && !target ? weeksDone(closed) : null);
-
-	function short(d: Date): string {
-		const year = d.getFullYear() === new Date().getFullYear() ? undefined : ('numeric' as const);
-		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year });
-	}
-	/** "by Mar 3", "by the week of Mar 1", "by the end of March 2027". */
-	const byWhen = $derived.by(() => {
-		if (!target) return '';
-		const label = targetLabel(target);
-		if (target.span === 'day') return `by ${label}`;
-		if (target.span === 'week') return `by the week of ${label.replace(/^Week of /, '')}`;
-		return `by the end of ${label}`;
+	// ── the shape ────────────────────────────────────────────────────────
+	const counted = $derived(taskEvents(open, closed, project.created_at));
+	/** The end date's last day: a week's, a month's or a season's target ends when its span does. */
+	const end = $derived.by(() => {
+		const target = targetOf(project);
+		return target ? spanEnd(target) : null;
 	});
-
-	const looksFor = $derived(
-		target
-			? line && line.total > 0
-				? `Your server looks for ${line.total} ${line.total === 1 ? 'task' : 'tasks'} done ${byWhen}.`
-				: `Your server counts the tasks done in this project ${byWhen}.`
-			: 'Your server counts the tasks you finish each week.',
-	);
+	const shape = $derived(tasksShape(counted.total, end ? getLocalDateSlug(end) : null));
+	const rises = $derived(chartForm(shape) === 'toward');
 
 	const standing = $derived.by(() => {
-		if (line) {
-			if (line.total === 0) return 'No tasks yet. Add one to see your progress.';
-			if (line.done === line.total) return `All ${line.total} tasks done.`;
-			const left = line.total - line.done;
-			const before = Date.now() <= line.end.getTime() + 86_400_000 ? ` ${left} left before ${short(line.end)}.` : '';
-			return `${line.done} of ${line.total} tasks done.${before}`;
+		if (!ready) return '';
+		if (rises && end) {
+			const done = counted.events.length;
+			if (counted.total === 0) return 'No tasks yet. Add one to see your progress.';
+			if (done === counted.total) return `All ${counted.total} ${shape.counted}.`;
+			const before = Date.now() <= end.getTime() + 86_400_000 ? ` ${counted.total - done} left before ${shortDay(end)}.` : '';
+			return `${done} of ${counted.total} ${shape.counted}.${before}`;
 		}
-		if (weeks) {
-			const now = weeks[weeks.length - 1].done;
-			return now === 0 ? 'None done yet this week.' : `${now} done so far this week.`;
-		}
-		return '';
+		const now = periodsDone(counted.events, 'week', 1)[0].done;
+		return now === 0 ? 'None yet this week.' : `${now} ${shape.counted} so far this week.`;
 	});
 	/** Where you stand, in a few words, for the folded row. */
-	const standingShort = $derived(
-		!on ? 'Off' : line ? (line.total === 0 ? 'No tasks yet' : `${line.done} of ${line.total} tasks done`) : weeks ? `${weeks[weeks.length - 1].done} this week` : '',
-	);
-
-	// ── the chart ────────────────────────────────────────────────────────
-	// One plot box for both forms, in the rail's own units; the svg scales to the rail.
-	const W = 268;
-	const H = 150;
-	const X0 = 22;
-	const X1 = 262;
-	const Y0 = 126;
-	const Y1 = 10;
-
-	function lineX(b: Burnup, at: Date): number {
-		const span = Math.max(1, b.end.getTime() + 86_400_000 - b.start.getTime());
-		return X0 + Math.min(1, Math.max(0, (at.getTime() - b.start.getTime()) / span)) * (X1 - X0);
-	}
-	function lineY(b: Burnup, n: number): number {
-		return Y0 - (n / Math.max(1, b.total)) * (Y0 - Y1);
-	}
-	/** The steps of tasks done, carried on to today while the end date is still ahead. */
-	function linePath(b: Burnup): { d: string; x: number; y: number } {
-		let d = `M${X0},${Y0}`;
-		for (const s of b.steps) d += ` H${lineX(b, s.at).toFixed(1)} V${lineY(b, s.done).toFixed(1)}`;
-		const x = lineX(b, new Date());
-		d += ` H${x.toFixed(1)}`;
-		return { d, x, y: lineY(b, b.done) };
-	}
-
-	const BAR = 16;
-	function barX(i: number, n: number): number {
-		const step = (X1 - X0) / n;
-		return X0 + step * i + (step - BAR) / 2;
-	}
-	/** A bar with its top corners rounded, standing on the baseline. */
-	function barPath(i: number, n: number, value: number, max: number): string {
-		const h = (value / max) * (Y0 - Y1);
-		if (h <= 0) return '';
-		const x = barX(i, n);
-		const r = Math.min(3, h, BAR / 2);
-		const top = Y0 - h;
-		return `M${x},${Y0} V${top + r} Q${x},${top} ${x + r},${top} H${x + BAR - r} Q${x + BAR},${top} ${x + BAR},${top + r} V${Y0} Z`;
-	}
-	const weekMax = $derived(weeks ? Math.max(1, ...weeks.map((w) => w.done)) : 1);
-
-	// The hover: the day or week under the pointer, said in words above the plot.
-	let hover = $state<{ x: number; text: string } | null>(null);
-	function onMove(e: PointerEvent) {
-		const svg = e.currentTarget as SVGSVGElement;
-		const box = svg.getBoundingClientRect();
-		const x = ((e.clientX - box.left) / box.width) * W;
-		if (line) {
-			const span = line.end.getTime() + 86_400_000 - line.start.getTime();
-			const at = new Date(line.start.getTime() + Math.min(1, Math.max(0, (x - X0) / (X1 - X0))) * span);
-			if (at.getTime() > Date.now()) {
-				// A day still ahead has nothing done yet; it says where an even pace would be.
-				const pace = Math.round(((at.getTime() - line.start.getTime()) / span) * line.total);
-				hover = { x: Math.max(X0, Math.min(x, X1)), text: `${short(at)}: an even pace is ${pace} done` };
-				return;
-			}
-			const done = line.steps.filter((s) => s.at.getTime() <= at.getTime()).length;
-			hover = { x: Math.max(X0, Math.min(x, X1)), text: `${short(at)}: ${done} done` };
-		} else if (weeks) {
-			const i = Math.max(0, Math.min(weeks.length - 1, Math.floor(((x - X0) / (X1 - X0)) * weeks.length)));
-			const w = weeks[i];
-			hover = { x: barX(i, weeks.length) + BAR / 2, text: `${w.current ? 'This week' : `Week of ${short(w.start)}`}: ${w.done} done` };
-		}
-	}
+	const standingShort = $derived.by(() => {
+		if (!on) return 'Off';
+		if (!ready) return '';
+		if (rises) return counted.total === 0 ? 'No tasks yet' : `${counted.events.length} of ${counted.total} ${shape.counted}`;
+		return `${periodsDone(counted.events, 'week', 1)[0].done} this week`;
+	});
 
 	// ── insights ─────────────────────────────────────────────────────────
 	const insights = $derived([...notes, ...pastNotes].slice(0, 2));
@@ -208,83 +133,16 @@
 	let unfolded = $state(false);
 </script>
 
-{#snippet chart()}
-	{#if line && line.total > 0}
-		{@const p = linePath(line)}
-		{@const mid = Math.round(line.total / 2)}
-		<div class="plot">
-			<svg
-				role="img"
-				aria-label={`Tasks done since ${short(line.start)}, against the ${line.total} due ${byWhen}`}
-				viewBox={`0 0 ${W} ${H}`}
-				onpointermove={onMove}
-				onpointerleave={() => (hover = null)}
-			>
-				<line class="axis" x1={X0} y1={Y0} x2={X1} y2={Y0} />
-				<line class="grid" x1={X0} y1={lineY(line, mid)} x2={X1} y2={lineY(line, mid)} />
-				<line class="axis" x1={X0} y1={Y1} x2={X1} y2={Y1} />
-				<line class="axis" x1={X1} y1={Y1} x2={X1} y2={Y0} />
-				<line class="pace" x1={X0} y1={Y0} x2={X1} y2={Y1} />
-				<text class="tick" x={X0 + (X1 - X0) * 0.74 + 6} y={Y0 - (Y0 - Y1) * 0.74 + 12}>even pace</text>
-				<path class="done" d={p.d} />
-				<circle class="now" cx={p.x} cy={p.y} r="4" />
-				<text class="tick" x={X0 - 6} y={Y0 + 3} text-anchor="end">0</text>
-				{#if mid > 0 && mid < line.total}<text class="tick" x={X0 - 6} y={lineY(line, mid) + 3} text-anchor="end">{mid}</text>{/if}
-				<text class="tick" x={X0 - 6} y={Y1 + 3} text-anchor="end">{line.total}</text>
-				<text class="tick" x={X0} y={H - 8}>{short(line.start)}</text>
-				<text class="tick" x={X1} y={H - 8} text-anchor="end">{short(line.end)}</text>
-				{#if hover}<line class="cross" x1={hover.x} y1={Y1} x2={hover.x} y2={Y0} />{/if}
-			</svg>
-			{#if hover}<span class="tip" style:left={`${(hover.x / W) * 100}%`}>{hover.text}</span>{/if}
-		</div>
-	{:else if weeks}
-		<div class="plot">
-			<svg
-				role="img"
-				aria-label={`Tasks done in each of the last ${weeks.length} weeks. This week is not over.`}
-				viewBox={`0 0 ${W} ${H}`}
-				onpointermove={onMove}
-				onpointerleave={() => (hover = null)}
-			>
-				<line class="axis" x1={X0} y1={Y0} x2={X1} y2={Y0} />
-				{#each weeks as w, i (w.start.getTime())}
-					<path class="bar" class:current={w.current} class:hit={hover && Math.abs(hover.x - (barX(i, weeks.length) + BAR / 2)) < 1} d={barPath(i, weeks.length, w.done, weekMax)} />
-				{/each}
-				<text class="tick" x={X0 - 6} y={Y0 + 3} text-anchor="end">0</text>
-				<text class="tick" x={X0 - 6} y={Y1 + 3} text-anchor="end">{weekMax}</text>
-				<text class="tick" x={barX(0, weeks.length)} y={H - 8}>{short(weeks[0].start)}</text>
-				<text class="tick" x={X1} y={H - 8} text-anchor="end">This week</text>
-			</svg>
-			{#if hover}<span class="tip" style:left={`${(hover.x / W) * 100}%`}>{hover.text}</span>{/if}
-		</div>
-	{/if}
-{/snippet}
-
-{#snippet small()}
-	{#if line && line.total > 0}
-		{@const p = linePath(line)}
-		<svg class="mini" width="88" height="22" viewBox={`${X0} ${Y1} ${X1 - X0} ${Y0 - Y1}`} preserveAspectRatio="none" aria-hidden="true">
-			<line class="axis" x1={X0} y1={Y0} x2={X1} y2={Y0} vector-effect="non-scaling-stroke" />
-			<line class="pace" x1={X0} y1={Y0} x2={X1} y2={Y1} vector-effect="non-scaling-stroke" />
-			<path class="done" d={p.d} vector-effect="non-scaling-stroke" />
-		</svg>
-	{:else if weeks}
-		<svg class="mini" width="88" height="22" viewBox={`${X0} ${Y1} ${X1 - X0} ${Y0 - Y1}`} preserveAspectRatio="none" aria-hidden="true">
-			{#each weeks as w, i (w.start.getTime())}
-				<path class="bar" class:current={w.current} d={barPath(i, weeks.length, w.done, weekMax)} />
-			{/each}
-		</svg>
-	{/if}
-{/snippet}
-
 {#snippet body()}
 	{#if !on}
 		<p class="off">
 			{canSwitch || archived ? 'Turn it on to see your progress toward the goal.' : 'Virtues Tracking needs an end date on this server.'}
 		</p>
 	{:else}
-		<p class="looks">{looksFor}</p>
-		{@render chart()}
+		<p class="looks">{looksForText(shape)}</p>
+		{#if ready && !(rises && counted.total === 0)}
+			<div class="chart"><ShapeChart {shape} events={counted.events} start={counted.start} /></div>
+		{/if}
 		{#if standing}<p class="standing">{standing}</p>{/if}
 		{#if insights.length > 0}
 			<div class="ins-label">Insights</div>
@@ -311,7 +169,7 @@
 		<div class="strip">
 			<button type="button" class="strip-open" aria-expanded={unfolded} aria-label="Open Virtues Tracking" onclick={() => (unfolded = !unfolded)}>
 				<span class="strip-title">Virtues Tracking</span>
-				{#if on}{@render small()}{/if}
+				{#if on && ready}<ShapeChart {shape} events={counted.events} start={counted.start} mini />{/if}
 				<span class="strip-standing">{standingShort}</span>
 				<Icon icon={unfolded ? 'mynaui:chevron-up' : 'mynaui:chevron-down'} width="14" />
 			</button>
@@ -361,80 +219,8 @@
 		line-height: 20px;
 		color: var(--color-foreground-muted);
 	}
-	.plot {
-		position: relative;
+	.chart {
 		margin-top: 16px;
-	}
-	.plot svg {
-		display: block;
-		width: 100%;
-		height: auto;
-		overflow: visible;
-		touch-action: pan-y;
-	}
-	.axis {
-		stroke: var(--color-border);
-		stroke-width: 1;
-	}
-	.grid {
-		stroke: var(--color-border);
-		stroke-opacity: 0.5;
-		stroke-width: 1;
-	}
-	.pace {
-		stroke: var(--color-foreground-subtle);
-		stroke-width: 1.25;
-		stroke-dasharray: 4 3;
-		stroke-linecap: round;
-		fill: none;
-	}
-	.done {
-		fill: none;
-		stroke: var(--color-primary);
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.now {
-		fill: var(--color-primary);
-		stroke: var(--color-page);
-		stroke-width: 2;
-	}
-	.bar {
-		fill: var(--color-primary);
-		fill-opacity: 0.6;
-		transition: fill-opacity var(--motion-hover-out) var(--ease-premium);
-	}
-	.bar.current {
-		fill-opacity: 0.25;
-	}
-	.bar.hit {
-		fill-opacity: 0.85;
-		transition-duration: var(--motion-hover-in);
-	}
-	.cross {
-		stroke: var(--color-foreground-subtle);
-		stroke-width: 1;
-	}
-	.tick {
-		font-family: var(--font-mono);
-		font-size: 9.5px;
-		fill: var(--color-foreground-muted);
-	}
-	/* The hover's words, over the plot where the pointer is. */
-	.tip {
-		position: absolute;
-		top: -14px;
-		transform: translateX(-50%);
-		padding: 0 8px;
-		border-radius: var(--radius-sm, 4px);
-		background: var(--color-surface);
-		box-shadow: var(--shadow-float);
-		font-size: var(--text-caption);
-		line-height: 20px;
-		color: var(--color-foreground);
-		white-space: nowrap;
-		pointer-events: none;
 	}
 	.standing {
 		margin: 6px 0 0;
@@ -539,22 +325,15 @@
 		white-space: nowrap;
 		text-align: left;
 	}
-	.mini {
-		flex: none;
-	}
-	.mini .done {
-		stroke-width: 1.5;
-	}
 	.fold-body {
 		padding: 4px 12px 16px;
 	}
 	/* The chart keeps the rail's size when the column is wider. */
-	.fold-body .plot {
+	.fold-body .chart {
 		max-width: 360px;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.strip,
-		.bar {
+		.strip {
 			transition: none;
 		}
 	}

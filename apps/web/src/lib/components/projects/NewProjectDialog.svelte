@@ -23,6 +23,8 @@
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
+	import ShapeChart from '$lib/components/projects/ShapeChart.svelte';
+	import { looksForText, tasksShape } from '$lib/projects/shape';
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { Button, IconButton } from '$lib';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
@@ -183,9 +185,9 @@
 		}
 	}
 
-	// An example of the chart a tracked project gets: tasks done each week,
-	// this week lighter. The heights are made up, and the caption says so.
-	const EXAMPLE = [2, 3, 1, 4, 3, 2, 4, 2];
+	// What a tracked project counts until your server reads its goal: its
+	// tasks, week by week. The dialog sets no end date, so that is the shape.
+	const shape = tasksShape(0, null);
 </script>
 
 <Modal open={newProjectDialog.isOpen} onClose={() => newProjectDialog.close()} label="New project" width="2xl" bare veil>
@@ -279,14 +281,9 @@
 				{:else if !tracking}
 					<p class="line">Off. Your server does not follow this goal.</p>
 				{:else}
-					<p class="line">Your server counts the tasks you finish in this project. With an end date, it sets them against an even pace.</p>
+					<p class="line">{looksForText(shape)} With an end date, it sets them against an even pace.</p>
 					<div class="eg-label">Example of your chart</div>
-					<svg class="eg" role="img" aria-label="Example chart: tasks done in each of eight weeks, this week lighter" viewBox="0 0 268 96">
-						<line class="axis" x1="0" y1="88" x2="268" y2="88" />
-						{#each EXAMPLE as n, i (i)}
-							<rect class="bar" class:current={i === EXAMPLE.length - 1} x={8 + i * 33} y={88 - n * 18} width="16" height={n * 18} rx="3" />
-						{/each}
-					</svg>
+					<div class="eg"><ShapeChart {shape} example /></div>
 				{/if}
 			</section>
 
@@ -560,22 +557,8 @@
 		color: var(--color-foreground-muted);
 	}
 	.eg {
-		display: block;
-		width: 100%;
 		max-width: 268px;
-		height: auto;
 		margin-top: 8px;
-	}
-	.axis {
-		stroke: var(--color-border);
-		stroke-width: 1;
-	}
-	.bar {
-		fill: var(--color-primary);
-		fill-opacity: 0.6;
-	}
-	.bar.current {
-		fill-opacity: 0.25;
 	}
 	/* Narrow (a phone): the panes stack, what your server will do under the fields. */
 	@media (max-width: 760px) {
