@@ -20,10 +20,9 @@ The project owner's answers on 2026-12-02 to five proposed steps.
 2. **Score a shared first name by the people in the conversation.** "yes"
 3. **Move aliases to rows with a scope and a source, and allow short aliases
    you typed.** "yes"
-4. **Ask in the Inbox when code cannot tell.** "yes". This answers, for
-   questions about names, the open question in
-   [narrative-resolution-plan.md](narrative-resolution-plan.md) about where
-   its questions are asked.
+4. **Ask in the Inbox when code cannot tell.** "yes". The queue once planned
+   for such questions is archived
+   ([narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)).
 5. **A decision model (Jev) for scores and an agreement gate.** "eh no not
    right now"
 

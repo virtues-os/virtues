@@ -97,8 +97,8 @@ map, one callout, one tap.
 
 ## Related
 
-[narrative-resolution-plan.md](narrative-resolution-plan.md) is the standing
-queue of what your server does not know.
+The standing queue once planned for what your server does not know is
+archived ([narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)).
 [inbox-list-plan.md](inbox-list-plan.md) and
 [inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md) cover the Inbox,
 where these questions are listed.

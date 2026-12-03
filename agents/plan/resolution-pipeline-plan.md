@@ -59,7 +59,7 @@ Decision 4 reverses the rule from July 2026 that only deterministic code or
 the person may write `wiki_refs`. That rule is stated in
 `virtues-core/src/entity_resolution/mod.rs`, in `api/wiki_notes.rs`, in the
 note rules of [wiki-editor.md](../build/wiki-editor.md), and in
-[narrative-resolution-plan.md](narrative-resolution-plan.md). Each of those
+[narrative-resolution-plan.md](../archive/narrative-resolution-plan.md), since archived. Each of those
 changes when slice 4 lands. What stays from the July rule: the model never
 creates a subject, and every link it makes says why it was made and can be
 removed.
@@ -307,8 +307,9 @@ semantic resolution plan assigns to conversation resolution.
 - The note writer and the `absorbed` exit
   ([wiki-notes-plan.md](wiki-notes-plan.md)).
 - Merges and who is on the other end of an address
-  ([identity-plan.md](identity-plan.md)), and the queue that asks about
-  unclear cases ([narrative-resolution-plan.md](narrative-resolution-plan.md)).
+  ([identity-plan.md](identity-plan.md)), and a queue that asks about
+  unclear cases, which is not designed (the plan for one is archived:
+  [narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)).
 - Alias matching inside entity resolution. Step 4 reads aliases to find
   candidates; `people.rs` still matches handles only. Who a name means, and
   aliases with a scope, are in [name-resolution-plan.md](name-resolution-plan.md).

@@ -46,8 +46,9 @@ their records split between the rows.
    person's handles on every batch, becomes an index lookup.
 4. **Merge rules to add.** Automatic only when one contact card lists both
    identifiers. Suggested when two subjects share a normalized name and
-   nothing conflicts; the owner confirms
-   ([narrative-resolution-plan.md](narrative-resolution-plan.md)). Never from
+   nothing conflicts; the owner confirms. Where that question is asked is not
+   designed: the queue once planned for it is archived
+   ([narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)). Never from
    a model's judgment and never from a shared first name.
 
 Steps 2 to 4 need a migration each.

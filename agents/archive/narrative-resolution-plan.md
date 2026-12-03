@@ -1,8 +1,13 @@
 # Narrative Resolution
 
-**Status:** Open. Built: active `wiki_rules` reach the chat system prompt
-(`build_rules` in `api/chat.rs`, 8a54e7a6). No queue, no generators and no
-page. "What the code has" was corrected against the code on 2026-12-01.
+**Status:** Archived 2026-12-02 (the project owner: "rm that plan then
+right?"). It planned a standing queue of what your server does not know,
+with its own table, scoring and page. None of that was built. Questions are
+asked as Inbox suggestions instead, through `api::suggestions::propose`: who
+a name means ([name-resolution-plan.md](../plan/name-resolution-plan.md)) and
+which place this is ([place-questions-plan.md](../plan/place-questions-plan.md)).
+A backlog that orders them is not designed. Built from this plan: active
+`wiki_rules` reach the chat system prompt (`build_rules` in `api/chat.rs`).
 
 Goal: your server keeps a list of what it does not know about your life,
 ordered by how useful each answer would be, and asks one question at a time
@@ -15,7 +20,7 @@ note rules in [`wiki-editor.md`](../build/wiki-editor.md) let only a person or
 an editor pass promote a link into `wiki_refs`, which stands after two failed
 attempts at semantic entity resolution, so something has to ask the person.
 The per-conversation read now also files `about` links, each with a reason
-and removable ([resolution-pipeline-plan.md](resolution-pipeline-plan.md),
+and removable ([resolution-pipeline-plan.md](../plan/resolution-pipeline-plan.md),
 decision 4); who sent a message, or where a visit was, is still never
 guessed.
 
@@ -88,9 +93,9 @@ section, no badge and no count: a count makes it a chore list, and someone in
 recovery sees every page.
 
 **Open for the owner:** place questions were built since
-([place-questions-plan.md](place-questions-plan.md), `api/place_review.rs`)
+([place-questions-plan.md](../plan/place-questions-plan.md), `api/place_review.rs`)
 and are listed in the Inbox's Triage, a few at a time. Questions about who a
-name means go to the Inbox too ([name-resolution-plan.md](name-resolution-plan.md),
+name means go to the Inbox too ([name-resolution-plan.md](../plan/name-resolution-plan.md),
 decided 2026-12-02). Whether this queue's other questions go there or on the
 day page is undecided.
 

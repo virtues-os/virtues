@@ -77,6 +77,5 @@ supersedes this section for people.
 
 Not built: a merge for places, organizations and objects. It has to rewrite
 rows in `wiki_refs` under its `NULLS NOT DISTINCT` unique index and re-point
-articles, notes, pins and project items. Candidates can arrive through
-[narrative-resolution-plan.md](narrative-resolution-plan.md)'s queue
-(`answer_shape = 'merge'`).
+articles, notes, pins and project items. Candidates could arrive as a question in the Inbox. The queue once planned
+for them is archived ([narrative-resolution-plan.md](../archive/narrative-resolution-plan.md)).
