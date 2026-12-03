@@ -44,6 +44,10 @@ The second round, which replaces what disagrees with it:
   both from the goal and from when matching records start, the sample
   changes as either does, and one line says roughly how many records would
   come in, such as "About 140 records, from October on".
+  On 2026-12-03 he replaced how close with examples: your server shows
+  the records it would add and the ones it is not sure of, and the person
+  moves one or types a correction
+  ([project-page-plan.md](project-page-plan.md#open)).
 - **A goal is enough direction for Smart folder to start.** For a project
   with only a name, your server shows the description it drafted and a
   sample of what fits, and adds nothing until the person accepts the
@@ -260,9 +264,10 @@ Return only this JSON.
 
 1. Settled 2026-12-02: the person's words win, because your server never
    rewrites a description after drafting it.
-2. Settled 2026-12-02: the first sync asks how far back and how close, and
-   says roughly how many records would come in. There is no separate
-   threshold.
+2. Settled 2026-12-02 and changed 2026-12-03: the first sync asks how far
+   back and says roughly how many records would come in. Examples the
+   person corrects took the place of how close. There is no threshold to
+   set.
 3. Whether the dialog and the project's page share one component for
    their fields, so the two do not drift apart. The layout of both is in
    [project-page-plan.md](project-page-plan.md).

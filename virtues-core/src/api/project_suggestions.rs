@@ -814,7 +814,7 @@ pub async fn accept(pool: &PgPool, id: &str) -> Result<Accepted> {
 
     let made = crate::api::projects::create_project(
         pool,
-        crate::api::projects::CreateProjectRequest { name, icon: None, accent_color: None, main_subject_url: None, goal: None },
+        crate::api::projects::CreateProjectRequest { name, icon: None, accent_color: None, main_subject_url: None, goal: None, description: None },
     )
     .await;
     let project = match made {

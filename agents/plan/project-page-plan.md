@@ -259,9 +259,14 @@ Delete this page when the work ships.
    221cdf73c: no state or status but an Archive action, both switches off
    until a goal and on with one, tracking turning Smart folder on, and no
    "add this record?" or "archive this project?" suggestion (the removals
-   Smart folder must respect have their own table). Not built yet: the
-   description your server drafts once, and Smart folder's first sync with
-   its two choices. The screens below read all of it.
+   Smart folder must respect have their own table). The description your
+   server drafts once and Smart folder's setup are built on the server
+   too (`api::smart_folder`, migration 0160, API 19): a draft, a preview
+   that adds nothing, and a start that looks back in the background. Not
+   built: adding single records that arrive after setup, the suggestion
+   to update a description when the goal or main link changes, and the
+   question in the Inbox after several similar removals. The screens
+   below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on
    2026-12-03 except the Smart folder panel, which waits on step 1's
@@ -300,9 +305,37 @@ Settled on 2026-12-02, in the owner's answers:
   such as "About 140 records, from October on". He chose "Yes, roughly".
   The number appears only in that check.
 
+Settled on 2026-12-03:
+
+- **Smart folder is set up in a short exchange.** The owner asked what the
+  experience is, whether people understand a filter, and whether your
+  server should work out with them what belongs. He set the slider aside
+  ("that was just an idea") and answered "Yes, examples" to a setup by
+  example. Your server says what it thinks the project is about and shows
+  a few real records in two groups, the ones it would add and the ones it
+  is not sure of. The person moves a record between the groups or types a
+  correction such as "also the appliance orders", and your server rewrites
+  the draft description and shows the records again. One question asks how
+  far back, with a proposed answer. Nothing is added before Start adding.
+  This replaces "how close", and there is no slider.
+- **Only close matches are added.** A record your server is not sure of is
+  added only when the person moves it. A record they move out is never
+  added.
+- **The look back covers every kind of record search finds** ("def not
+  just conversations"): conversations, calendar events, transactions,
+  saved links, documents and photo favorites.
+- **A goal given to an existing project does not look back by itself.**
+  New records that fit come in from then on. The page offers the look
+  back once, and nothing earlier is added until the person starts it
+  ("Ask first").
+- **The Lite slot judges which records fit, many to a call.** He found 5
+  cents for a first sync too much. A test on 603 pairs the same day put a
+  300-record look back near 1 cent.
+
 ## Not drawn
 
 Dark, the phone, a project with hundreds of records, the full rail opened
 from the narrow strip, an insight's own page, and archiving a project.
-The first sync's two choices and size line are drawn on the Smart folder
-board and in the dialog.
+The Smart folder board and the dialog show the first sync with two
+choices and a size line. The two groups of examples and the field for a
+correction, which replaced how close on 2026-12-03, are not drawn.

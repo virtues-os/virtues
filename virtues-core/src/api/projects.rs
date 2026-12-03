@@ -123,6 +123,18 @@ pub struct Project {
     /// nothing, and only what the owner adds is filed.
     #[serde(default)]
     pub is_adding_automatic: bool,
+    /// How far back the person had your server look when they set Smart
+    /// folder up: one of [`crate::api::smart_folder::Back`]'s names. None is
+    /// a project whose Smart folder was never set up.
+    #[serde(default)]
+    pub look_back: Option<String>,
+    /// When the person chose `look_back`.
+    #[serde(default)]
+    pub look_back_asked_at: Option<Timestamp>,
+    /// When the look back finished. None with `look_back` set is a look back
+    /// still running.
+    #[serde(default)]
+    pub looked_back_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -244,10 +256,21 @@ pub struct CreateProjectRequest {
     /// What it aims for. Blank is no goal.
     #[serde(default)]
     pub goal: Option<String>,
+    /// What it is about, when the person wrote or accepted one as they made
+    /// the project. Blank is none.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// What a request to turn tracking on for a project with no goal is told.
 const TRACKING_NEEDS_A_GOAL: &str = "Virtues Tracking needs a goal. Add one, then turn it on.";
+
+/// What a request to turn Smart folder on is told when the project has no
+/// goal and was never set up. A goal is enough direction for Smart folder to
+/// start; a project with only a name gets its direction in the setup
+/// (`api::smart_folder::start`), where the person sees what would come in.
+const SMART_FOLDER_NEEDS_SETUP: &str =
+    "Smart folder needs to know what belongs in this project. Turn it on from the project's page.";
 
 /// What a request that turns tracking on and Smart folder off at once is told.
 const TRACKING_NEEDS_SMART_FOLDER: &str =
@@ -442,7 +465,7 @@ const PROJECT_COLUMNS: &str = "id, name, icon, accent_color, cover_url, instruct
          WHERE i.project_id = app_projects.id AND i.url ~ '^/(person|place|org|object)/' \
          ORDER BY i.added_at, i.id LIMIT 1)) AS main_subject_url, \
      sort_order, archived_at, answers_from, goal, is_tracking, is_adding_automatic, \
-     created_at, updated_at";
+     look_back, look_back_asked_at, looked_back_at, created_at, updated_at";
 
 /// List Projects, most-recently-active first, with member and chat counts.
 /// Open ones only unless `include_archived` — the projects page asks for both
@@ -572,12 +595,13 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
     let timestamp = chrono::Utc::now().to_rfc3339();
     let id = generate_id(PROJECT_PREFIX, &[name, &timestamp]);
     let goal = req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
+    let description = req.description.as_deref().map(str::trim).filter(|d| !d.is_empty());
     let off = Switches { is_tracking: false, is_adding_automatic: false };
     let on = switches(off, false, goal.is_some(), None, None)?;
 
     let project = sqlx::query_as::<_, Project>(&format!(
-        "INSERT INTO app_projects (id, name, icon, accent_color, goal, is_tracking, is_adding_automatic) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+        "INSERT INTO app_projects (id, name, icon, accent_color, goal, is_tracking, is_adding_automatic, instructions) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
          RETURNING {PROJECT_COLUMNS}"
     ))
     .bind(&id)
@@ -587,6 +611,7 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
     .bind(goal)
     .bind(on.is_tracking)
     .bind(on.is_adding_automatic)
+    .bind(description)
     .fetch_one(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to create project: {}", e)))?;
@@ -642,6 +667,9 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
         req.is_tracking,
         req.is_adding_automatic,
     )?;
+    if switched.is_adding_automatic && !existing.is_adding_automatic && goal.is_none() && existing.look_back.is_none() {
+        return Err(Error::InvalidInput(SMART_FOLDER_NEEDS_SETUP.into()));
+    }
     let answers_from = req.answers_from.unwrap_or(existing.answers_from);
     if !(0.0..=1.0).contains(&answers_from) {
         return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
@@ -794,7 +822,7 @@ fn filed_page(route: &str) -> &str {
 /// Remember that you took a filing out of a project, so Smart folder does not
 /// put it back, for the whole page or any part of it (`app_project_removals`).
 /// It follows the session through a merge (`sessionize::carry`).
-async fn remember_removal(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
+pub(crate) async fn remember_removal(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
     sqlx::query("INSERT INTO app_project_removals (project_id, url) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(project_id)
         .bind(filed_page(route))
@@ -1583,7 +1611,7 @@ mod tests {
     }
 
     fn named(name: &str) -> CreateProjectRequest {
-        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None }
+        CreateProjectRequest { name: name.into(), icon: None, accent_color: None, main_subject_url: None, goal: None, description: None }
     }
 
     async fn unseen(pool: &PgPool, id: &str) -> bool {
@@ -1907,8 +1935,17 @@ mod tests {
         let p = create_project(&pool, named("Model trains")).await.unwrap();
         let track = || UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
         assert!(update_project(&pool, &p.id, track()).await.is_err(), "tracking needs a goal");
-        let smart = UpdateProjectRequest { is_adding_automatic: Some(true), ..Default::default() };
-        let t = update_project(&pool, &p.id, smart).await.unwrap();
+        // Smart folder runs with no goal once it has been set up
+        // (`smart_folder::start`). Until then the switch alone is refused.
+        let smart = || UpdateProjectRequest { is_adding_automatic: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &p.id, smart()).await.is_err(), "a project with only a name is set up first");
+        let setup = crate::api::smart_folder::StartRequest {
+            description: Some("Your layout and the club's running days.".into()),
+            back: crate::api::smart_folder::Back::Today,
+            add: Vec::new(),
+            leave: Vec::new(),
+        };
+        let t = crate::api::smart_folder::start(&pool, &p.id, setup).await.unwrap();
         assert!(t.is_adding_automatic && !t.is_tracking, "Smart folder runs with no goal");
 
         let both_off = UpdateProjectRequest {

@@ -82,8 +82,9 @@ fine while there are no users, with every schema change still a migration.
   the project is made or Smart folder is turned on, never rewrites them,
   and suggests an update when the goal or the main link changes. The
   description shows on the page, where the person can edit it. A chat in
-  the project is given the description and the goal. Not built:
-  `instructions` is still text the person typed.
+  the project is given the description and the goal. Built on
+  2026-12-03 for a project made in the app and for Smart folder's setup
+  (`api::smart_folder`). The suggestion to update it is not built.
 - **Smart folder needs direction before it adds anything (2026-12-02,
   second round).** The owner, about a project that has only a name, such
   as "Model trains": "There needs to be some direction correct?" Without
@@ -92,10 +93,10 @@ fine while there are no users, with every schema change still a migration.
   folder starts by itself. Turned on for a project with only a name, your
   server first shows the description it drafted and a sample of what fits,
   and adds nothing until the person accepts the description or fixes it.
-  The first sync asks how far back and how close, with both proposed by
-  your server, and says roughly how many records would come in
-  ([project-page-plan.md](project-page-plan.md#open) has the owner's
-  words).
+  The first sync asks how far back, with an answer proposed by your server,
+  and says roughly how many records would come in. On 2026-12-03 the owner
+  replaced the choice of how close with examples the person corrects
+  ([project-page-plan.md](project-page-plan.md#open) has both rounds).
 - **Both switches are off for a new project and turn on by themselves when
   it is given a goal (2026-12-02, second round).** The owner: "smart folder
   and tracking off, but auto on if has goal". The person can turn either
@@ -237,8 +238,8 @@ line and a Tasks door, all of which are gone.
   off turns tracking off, and Smart folder can be on with no goal. A check
   on the table refuses tracking without a goal or with Smart folder off.
   The project's settings menu has both switches, and it offers to turn
-  Smart folder on only for a project with a goal, because the step that
-  shows a drafted description first is not built. Nothing reads tracking:
+  Smart folder on only for a project with a goal. The server refuses the
+  switch alone for a project with no goal that was never set up. Nothing reads tracking:
   the morning pass, whose gate did, was removed on 2026-12-02
   ([thread-agent-plan.md](thread-agent-plan.md)). Progress is not built.
 - The read of a finished conversation is shown only the projects with Smart
@@ -250,6 +251,21 @@ line and a Tasks door, all of which are gone.
   (migrations 0158 and 0157). A filing the person took out of a project is
   a row in `app_project_removals`, which follows its session through a
   merge, so Smart folder does not put it back.
+- Smart folder's setup is on the server (`api::smart_folder`, 2026-12-03,
+  migration 0160) and no screen runs it yet.
+  `POST /api/projects/:id/smart-folder/preview` drafts a description when
+  the project has none, rewrites it from the person's corrections when
+  asked, and answers a few records that would be added, a few your server
+  is not sure of, a rough count and how far back it proposes. It adds
+  nothing. `POST /api/projects/:id/smart-folder/start` saves the
+  description, turns Smart folder on and looks back in the background over
+  conversations, calendar events, transactions, saved links, documents and
+  photo favorites. Search on your server finds up to 300 candidates and the
+  Lite slot judges them 25 to a call. Only a close match is added, with its
+  reason. A look back the server lost is started again by a loop. A
+  project made in the app without a description gets one drafted shortly
+  after. Single records that arrive after setup are not added yet, and the
+  Inbox does not yet ask after several similar removals.
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
   is on screen in six places, and the new-thread dialog says "Not under a
   thing".

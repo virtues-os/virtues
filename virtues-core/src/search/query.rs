@@ -184,7 +184,7 @@ fn finalize(mut candidates: Vec<SearchResult>, limit: usize) -> Vec<SearchResult
 /// Reciprocal Rank Fusion constant. A document's fused weight is
 /// `Σ 1/(RRF_K + rank)` across the lists it appears in; the standard `k=60`
 /// damps how much any single list's top ranks dominate.
-const RRF_K: f64 = 60.0;
+pub(crate) const RRF_K: f64 = 60.0;
 
 /// How many fused candidates the multi-phrasing merge keeps. Wider than one
 /// query's recall (multiple variants contribute), but still a shortlist.
@@ -197,7 +197,7 @@ const RRF_POOL: usize = 30;
 /// several variants rank highly rises; the surviving `SearchResult` keeps its
 /// first-seen fields. The returned `score` is the RRF weight, replaced by
 /// `finalize`'s normalization.
-fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
+pub(crate) fn rrf_merge(lists: Vec<Vec<SearchResult>>, k: f64, pool: usize) -> Vec<SearchResult> {
     let mut acc: HashMap<(String, String), (f64, SearchResult)> = HashMap::new();
     for list in lists {
         for (rank, hit) in list.into_iter().enumerate() {
