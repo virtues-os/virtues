@@ -375,34 +375,19 @@ pub async fn list_projects_handler(
 
 #[derive(Deserialize)]
 pub struct ListProjectsQuery {
-    /// `?include_archived=true` — ended projects too, for the projects page,
+    /// `?include_archived=true` — archived projects too, for the projects page,
     /// which folds them.
     pub include_archived: Option<bool>,
     /// `?member=/page/…` — only the projects holding that url.
     pub member: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct EndProjectRequest {
-    /// `finished` or `dropped`.
-    pub outcome: Option<crate::api::projects::Outcome>,
-}
-
-/// POST /api/projects/:id/archive — end a project (kept, out of the working
-/// view). The app archives; `finished` is still accepted from older apps.
-/// Called again on an ended project, it changes only how it ended.
-///
-/// With no body the project is archived.
-pub async fn archive_project_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    body: Option<Json<EndProjectRequest>>,
-) -> Response {
-    let outcome = body
-        .and_then(|Json(request)| request.outcome)
-        .unwrap_or(crate::api::projects::Outcome::Archived);
-    match crate::api::projects::archive_project(state.db.pool(), &id, outcome).await {
-        Ok(()) => success_message("Project ended"),
+/// POST /api/projects/:id/archive — archive a project (kept, out of the
+/// working view). A body is not read: an older app sends how it ended, and a
+/// project now only ends archived.
+pub async fn archive_project_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match crate::api::projects::archive_project(state.db.pool(), &id).await {
+        Ok(()) => success_message("Project archived"),
         Err(e) => error_response(e),
     }
 }
@@ -413,7 +398,7 @@ pub async fn unarchive_project_handler(
     Path(id): Path<String>,
 ) -> Response {
     match crate::api::projects::unarchive_project(state.db.pool(), &id).await {
-        Ok(()) => success_message("Project reopened"),
+        Ok(()) => success_message("Project unarchived"),
         Err(e) => error_response(e),
     }
 }

@@ -371,13 +371,13 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     Ok(out)
 }
 
-/// The first active project, in your order, that links the person.
+/// The first project, in your order, that links the person and is not archived.
 async fn home(pool: &PgPool, person_id: Option<&str>) -> Result<Option<String>> {
     let Some(person) = person_id else { return Ok(None) };
     Ok(sqlx::query_scalar(
         "SELECT t.id FROM app_projects t
          JOIN app_project_items i ON i.project_id = t.id
-         WHERE t.state = 'active' AND i.url = '/person/' || $1
+         WHERE t.archived_at IS NULL AND t.deleted_at IS NULL AND i.url = '/person/' || $1
          ORDER BY t.sort_order, t.id LIMIT 1",
     )
     .bind(person)

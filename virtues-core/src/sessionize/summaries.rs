@@ -41,8 +41,8 @@
 //! has its page and its search text.
 //!
 //! **What is sent.** The turns of the conversation, with the names in it, the
-//! previous conversation's title and summary, your active projects' names and
-//! descriptions, and the names of the subjects it may be about. The row in
+//! previous conversation's title and summary, the names and descriptions of
+//! your projects that have Smart folder on, and the names of the subjects it may be about. The row in
 //! `agents/build/privacy-boundary.md` says so.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -332,14 +332,14 @@ fn lenient_day<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Op
     Ok(v.and_then(|v| v.as_str().and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())))
 }
 
-/// An active project as the Lite call is shown it: its name and what belongs
-/// in it (`instructions`). Nothing else about the project is sent.
+/// A project with Smart folder on, as the Lite call is shown it: its name and
+/// what belongs in it (`instructions`). Nothing else about the project is
+/// sent.
 #[derive(Debug, Clone)]
 struct ProjectHint {
     id: String,
     name: String,
     instructions: Option<String>,
-    is_automatic: bool,
 }
 
 /// The most projects one call is shown.
@@ -348,11 +348,13 @@ const PROJECTS_SHOWN: i64 = 30;
 /// The longest reason kept, in characters.
 const REASON_MAX: usize = 140;
 
-/// Your active projects, in your order.
-async fn active_projects(pool: &PgPool) -> Result<Vec<ProjectHint>> {
+/// Your projects that have Smart folder on and are not archived, in your
+/// order. A project with Smart folder off is not shown to the call, so
+/// nothing is added to it and nothing is suggested for it.
+async fn smart_folders(pool: &PgPool) -> Result<Vec<ProjectHint>> {
     let rows = sqlx::query(
-        "SELECT id, name, instructions, is_adding_automatic FROM app_projects \
-         WHERE state = 'active' AND deleted_at IS NULL AND archived_at IS NULL \
+        "SELECT id, name, instructions FROM app_projects \
+         WHERE is_adding_automatic AND deleted_at IS NULL AND archived_at IS NULL \
          ORDER BY sort_order, created_at LIMIT $1",
     )
     .bind(PROJECTS_SHOWN)
@@ -364,7 +366,6 @@ async fn active_projects(pool: &PgPool) -> Result<Vec<ProjectHint>> {
             id: r.try_get("id")?,
             name: r.try_get("name")?,
             instructions: r.try_get("instructions")?,
-            is_automatic: r.try_get("is_adding_automatic")?,
         });
     }
     Ok(out)
@@ -383,18 +384,18 @@ fn projects_block(projects: &[ProjectHint]) -> String {
     out
 }
 
-/// File the conversation where the model said it belongs: into a project set
-/// to Adding: Automatic directly, into any other as a `file` suggestion
-/// through the gate. A failure is logged; the title is already written.
+/// Add the conversation to the projects the model said it belongs in. Each
+/// is a project with Smart folder on ([`smart_folders`]), and
+/// `projects::file_by_model` checks the switch again, so a project whose
+/// Smart folder was turned off during the call gets nothing. A failure is
+/// logged; the title is already written.
 async fn file_into_projects(
     pool: &PgPool,
     session_id: &str,
-    label: &str,
     matches: &[ProjectMatch],
     projects: &[ProjectHint],
     exchanges: &[Exchange],
 ) {
-    use crate::api::suggestions::{propose, Evidence, Kind as SuggestionKind, NewSuggestion, Payload};
     let mut seen = std::collections::HashSet::new();
     for m in matches {
         let Some(t) = m.project.trim().strip_prefix(['P', 'T']).and_then(|n| n.parse::<usize>().ok()).and_then(|n| projects.get(n.wrapping_sub(1))) else {
@@ -407,24 +408,7 @@ async fn file_into_projects(
             Some(ex) => format!("/conversation/{session_id}?exchange={}", ex.id),
             None => format!("/conversation/{session_id}"),
         };
-        let result = if t.is_automatic {
-            crate::api::projects::file_by_model(pool, &t.id, &url, &m.reason).await.map(|_| ())
-        } else {
-            propose(
-                pool,
-                NewSuggestion {
-                    kind: SuggestionKind::File,
-                    project_id: Some(t.id.clone()),
-                    sentence: format!("File \u{201c}{label}\u{201d} here: {}", m.reason),
-                    evidence: vec![Evidence { text: label.to_string(), route: url.clone() }],
-                    payload: Payload { route: Some(url), ..Default::default() },
-                    until: None,
-                },
-            )
-            .await
-            .map(|_| ())
-        };
-        if let Err(e) = result {
+        if let Err(e) = crate::api::projects::file_by_model(pool, &t.id, &url, &m.reason).await {
             tracing::warn!(project = %t.id, error = %e, "a conversation was not filed");
         }
     }
@@ -461,7 +445,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     };
     // A re-cut between choosing it and reading it removed it.
     let Some(Brief { session, exchanges, previous, prompt }) = brief else { return Ok(None) };
-    let projects = active_projects(pool).await?;
+    let projects = smart_folders(pool).await?;
     let (words, people) = super::about::words_and_people(pool, kind.table(), &session.id).await?;
     let shared = subjects.shared_first_names(&words, &people);
     let choice = super::about::choose(pool, &shared, &people).await?;
@@ -577,7 +561,7 @@ pub async fn summarize(pool: &PgPool, kind: Kind, id: &str, subjects: &super::ab
     )
     .await?;
     tx.commit().await?;
-    file_into_projects(pool, &session.id, &answer.title, &answer.projects, &projects, &exchanges).await;
+    file_into_projects(pool, &session.id, &answer.projects, &projects, &exchanges).await;
     let tasks = offer_tasks(pool, kind, &session.id, session.ended_at, &answer.tasks).await;
     let questions = ask_who(pool, kind, &session.id, session.ended_at, &choice.unsure).await;
     Ok(Some(Read { tasks, links, questions }))
@@ -1153,8 +1137,8 @@ mod tests {
     #[test]
     fn projects_come_with_handles_and_reasons_are_cleaned() {
         let hints = vec![
-            ProjectHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()), is_automatic: true },
-            ProjectHint { id: "t_b".into(), name: "Hiking".into(), instructions: None, is_automatic: false },
+            ProjectHint { id: "t_a".into(), name: "The lease".into(), instructions: Some("Renting the Elm flat".into()) },
+            ProjectHint { id: "t_b".into(), name: "Hiking".into(), instructions: None },
         ];
         let block = projects_block(&hints);
         assert!(block.contains("Your projects"), "{block}");
@@ -1446,42 +1430,49 @@ mod db_tests {
         assert_eq!(listed.len(), 2, "a person's page lists conversations, not one-sided texts");
     }
 
+    /// A match adds the conversation to a project with Smart folder on. A
+    /// project with Smart folder off, or an archived one, is not shown to
+    /// the call, gets nothing added and gets no suggestion either.
     #[sqlx::test]
-    async fn a_match_files_into_an_automatic_project_and_suggests_into_another(pool: PgPool) {
-        for sql in [
-            "INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('t_auto', 'The lease', true), ('t_ask', 'Dinners', false)",
-        ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
-        }
-        let projects = active_projects(&pool).await.unwrap();
-        assert_eq!(projects.len(), 2);
-        let auto = projects.iter().position(|t| t.id == "t_auto").unwrap() + 1;
-        let ask = projects.iter().position(|t| t.id == "t_ask").unwrap() + 1;
+    async fn a_match_files_into_a_smart_folder_and_nothing_else(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_projects (id, name, is_adding_automatic, archived_at) VALUES \
+             ('t_auto', 'The lease', true, NULL), ('t_off', 'Dinners', false, NULL), \
+             ('t_old', 'Old flat', true, '2026-01-02T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let projects = smart_folders(&pool).await.unwrap();
+        assert_eq!(projects.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t_auto"], "only an open Smart folder is shown");
         let exchanges = vec![Exchange { id: "exch_1".into(), started_at: at("2026-03-03T19:00:00Z"), ended_at: at("2026-03-03T19:05:00Z") }];
         let matches = vec![
-            ProjectMatch { project: format!("T{auto}"), exchange: Some(1), reason: "about the deposit".into() },
-            ProjectMatch { project: format!("T{ask}"), exchange: None, reason: "a dinner plan".into() },
+            ProjectMatch { project: "T1".into(), exchange: Some(1), reason: "about the deposit".into() },
             ProjectMatch { project: "T99".into(), exchange: None, reason: "a project that does not exist".into() },
         ];
-        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
+        file_into_projects(&pool, "msess_1", &matches, &projects, &exchanges).await;
 
         let filed: Vec<(String, String, Option<String>)> =
             sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = 't_auto'").fetch_all(&pool).await.unwrap();
         assert_eq!(filed, vec![("/conversation/msess_1?exchange=exch_1".into(), "model".into(), Some("about the deposit".into()))]);
-        let suggested: Vec<(String, String)> =
-            sqlx::query_as("SELECT kind, project_id FROM app_suggestions").fetch_all(&pool).await.unwrap();
-        assert_eq!(suggested, vec![("file".into(), "t_ask".into())]);
-        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_ask'").fetch_one(&pool).await.unwrap();
-        assert_eq!(none, 0, "a project not set to Automatic only gets a suggestion");
+        let elsewhere: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id <> 't_auto'").fetch_one(&pool).await.unwrap();
+        assert_eq!(elsewhere, 0, "nothing is added where Smart folder is off");
+        let suggested: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
+        assert_eq!(suggested, 0, "and nothing is suggested");
+
+        // Smart folder turned off between the call and the filing: nothing is added.
+        sqlx::query("UPDATE app_projects SET is_adding_automatic = false WHERE id = 't_auto'").execute(&pool).await.unwrap();
+        let whole = vec![ProjectMatch { project: "T1".into(), exchange: None, reason: "about the lease".into() }];
+        file_into_projects(&pool, "msess_2", &whole, &projects, &exchanges).await;
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items").fetch_one(&pool).await.unwrap();
+        assert_eq!(after, 1, "a project whose Smart folder went off gets nothing");
+        sqlx::query("UPDATE app_projects SET is_adding_automatic = true WHERE id = 't_auto'").execute(&pool).await.unwrap();
 
         // You take the filing out. A later title call that matches the same
-        // project does not put it back, and the set-aside filing does not use
-        // up the project's suggestion for the day.
+        // project does not put it back, for any part of the conversation.
         crate::api::projects::remove_project_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
-        file_into_projects(&pool, "msess_1", "Planning dinner", &matches, &projects, &exchanges).await;
-        // The next title call matches the whole conversation this time.
-        let whole = vec![ProjectMatch { project: format!("T{auto}"), exchange: None, reason: "about the lease".into() }];
-        file_into_projects(&pool, "msess_1", "Planning dinner", &whole, &projects, &exchanges).await;
+        file_into_projects(&pool, "msess_1", &matches, &projects, &exchanges).await;
+        file_into_projects(&pool, "msess_1", &whole, &projects, &exchanges).await;
         let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }

@@ -142,13 +142,12 @@
 		};
 	});
 
-	// What your server suggests for this project. Accepting does it, so
-	// the table then reads what changed: the new task, or the record filed.
+	// What your server suggests for this project. Accepting a task adds
+	// it, so the task list is read again.
 	const changes = $derived(projectId ? suggestionsStore.items.filter((s) => s.project_id === projectId) : []);
 	async function acceptChange(change: Suggestion) {
 		await suggestionsStore.accept(change);
 		if (change.kind === 'task') void tasksStore.refresh();
-		else if (change.kind === 'file') void load(true);
 	}
 
 	// The people, places and organizations its items name or link, from the

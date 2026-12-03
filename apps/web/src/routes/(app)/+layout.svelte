@@ -62,7 +62,6 @@
 	import { prefetchConverter } from "$lib/document/converter";
 	import { nothingToLose as reloadLosesNothing } from "$lib/tauri/quietReload";
 	import { reloadApp } from "$lib/reload";
-	import { projectState } from "$lib/api/client";
 	import { openProject } from "$lib/utils/projectActions";
 
 	// @ts-ignore — Vite compile-time constant (see vite.config.ts + app.d.ts)
@@ -307,7 +306,7 @@
 				label: `Open project ${i + 1}`,
 				group: "Window",
 				run: () => {
-					const project = projectStore.projects.filter((p) => projectState(p) === "active")[i];
+					const project = projectStore.projects.filter((p) => !p.archived_at)[i];
 					if (project) openProject(project);
 				},
 			})),

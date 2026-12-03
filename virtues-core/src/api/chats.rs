@@ -1107,8 +1107,8 @@ Project: the project's number, or none"#
 struct ProjectOption {
     id: String,
     name: String,
-    /// Where the project stands, or its instructions: a line that tells the
-    /// model what the project is about when its name alone does not.
+    /// Its instructions: a line that tells the model what the project is
+    /// about when its name alone does not.
     about: Option<String>,
 }
 
@@ -1118,7 +1118,7 @@ struct ProjectOption {
 async fn project_options(pool: &PgPool, chat_id: &str) -> Result<Vec<ProjectOption>> {
     let rows = sqlx::query_as::<_, (String, String, Option<String>)>(
         "SELECT t.id, t.name, \
-                left(coalesce(nullif(t.current_status, ''), nullif(t.instructions, '')), 140) \
+                left(nullif(t.instructions, ''), 140) \
            FROM app_chats c \
            JOIN app_projects t \
              ON t.deleted_at IS NULL AND t.archived_at IS NULL \

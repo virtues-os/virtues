@@ -98,10 +98,10 @@ Your server groups what you read and write into units you can open:
 
 When a conversation from the last two weeks has been quiet for an hour, a
 model provider reads its words and the names in it, the names and
-descriptions of your active projects, and your objects' names with the
-sentence you wrote about each. It writes a title and a short summary,
-which your server keeps, and says which projects the conversation belongs
-in. It also says which of the people, places, organizations and objects
+descriptions of your projects that have Smart folder on, and your objects'
+names with the sentence you wrote about each. It writes a title and a short
+summary, which your server keeps, and says which of those projects the
+conversation belongs in, and your server adds it to them. It also says which of the people, places, organizations and objects
 named in it the conversation is about. Their pages list the conversation
 with the reason, and if you remove one there, your server won't link it
 again. When a first name could mean more than one person you know, your

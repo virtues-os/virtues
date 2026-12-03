@@ -26,7 +26,6 @@
 	 */
 
 
-	import { projectState } from "$lib/api/client";
 	import { untitled } from "$lib/refs/identity.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
@@ -147,7 +146,7 @@
 	);
 	// Every active project in your order, the list the sidebar shows; All
 	// projects holds the rest (background and ended).
-	const projects = $derived(projectStore.projects.filter((p) => projectState(p) === "active"));
+	const projects = $derived(projectStore.projects.filter((p) => !p.archived_at));
 	const otherChats = $derived(chatSessions.sessions.filter((s) => !s.project_id).slice(0, OTHER_CAP));
 	function chatsIn(projectId: string) {
 		return chatSessions.sessions.filter((s) => s.project_id === projectId).slice(0, PROJECT_CHATS);

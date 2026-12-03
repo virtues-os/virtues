@@ -8,12 +8,10 @@
 	 * places and organizations a project links are not rows here: the header's
 	 * line names them, and a name there opens or removes its link.
 	 *
-	 * A change your server suggests for the project (`changes`) sits where
-	 * it would land. A task it would add is a row
-	 * under the tasks, with the task's name and "Add task". Filing a record
-	 * or archiving the project is a line with the other lines from your
-	 * server. Each has "Why?", which lists the records it rests on, and "Not
-	 * now", which sets it aside for good. Nothing changes until you accept.
+	 * A task your server suggests for the project (`changes`) is a row under
+	 * the tasks, with the task's name and "Add task". It has "Why?", which
+	 * lists the records it rests on, and "Not now", which sets it aside for
+	 * good. Nothing changes until you accept.
 	 *
 	 * How it is shown comes from the header's View menu
 	 * (`projectViewPrefs`): as lines or as icons; in your order, newest first
@@ -549,13 +547,10 @@
 	/** The pill that accepts, in the words of what it does. */
 	const ACCEPT: Record<Suggestion['kind'], string> = {
 		task: 'Add task',
-		file: 'Add to project',
-		archive: 'Archive',
 		// A question about a name has no project, so none shows here.
 		who: '',
 	};
 	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
-	const otherChanges = $derived(readonly ? [] : changes.filter((c) => c.kind !== 'task'));
 	/** The suggestion whose reasons are open under it. */
 	let whyOpen = $state<string | null>(null);
 </script>
@@ -614,10 +609,6 @@
 				{#each taskChanges as c (c.id)}{@render change(c)}{/each}
 			{/if}
 		</section>
-	{/if}
-
-	{#if show === 'all' && !q}
-		{#each otherChanges as c (c.id)}{@render change(c)}{/each}
 	{/if}
 
 	{#if show === 'all'}<div class="gap" aria-hidden="true"></div>{/if}

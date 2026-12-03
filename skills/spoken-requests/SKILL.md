@@ -48,7 +48,7 @@ For the requests that ask for something to be done, call create_task once with `
 - `due`: only if they said a day or time, as a date in their time (2026-12-04, or 2026-12-04T17:00 for a time). Work it out from `started_at`.
 - `notes`: the words they said, exactly as written in `text`, in quotation marks.
 - `source`: the row's `source`.
-- `home`: only if they named a project ("for the house project"). Look it up with sql_query: `SELECT id, name FROM app_projects WHERE state = 'active' AND deleted_at IS NULL`. Use `/project/<id>` when one plainly matches; otherwise leave `home` out.
+- `home`: only if they named a project ("for the house project"). Look it up with sql_query: `SELECT id, name FROM app_projects WHERE archived_at IS NULL AND deleted_at IS NULL`. Use `/project/<id>` when one plainly matches; otherwise leave `home` out.
 
 For example: `{"tasks": [{"title": "Renew the parking permit", "due": "2026-12-04", "notes": "\"Virtues, remind me to renew the parking permit on Friday.\"", "source": "/record/communication_transcription/tr_1"}]}`.
 

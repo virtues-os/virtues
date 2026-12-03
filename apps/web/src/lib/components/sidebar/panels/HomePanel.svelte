@@ -53,7 +53,7 @@
 	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { sidebarZones } from '$lib/stores/sidebarZones.svelte';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteChat, projectState, type PageSummary, type ProjectSummary } from '$lib/api/client';
+	import { deleteChat, type PageSummary, type ProjectSummary } from '$lib/api/client';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { SIDEBAR_PROJECTS } from '$lib/sidebar/projects';
 	import { projectColor } from '$lib/sidebar/pin-colors';
@@ -105,7 +105,7 @@
 	// tab: a chat moves there (it lives in one project), anything else is
 	// added, and dragged from another project's rows it moves unless Alt is
 	// held. Projects move by drag or by Alt and an arrow.
-	const activeProjects = $derived(projects.filter((p) => projectState(p) === 'active'));
+	const activeProjects = $derived(projects.filter((p) => !p.archived_at));
 	const sidebarProjects = $derived(activeProjects.slice(0, SIDEBAR_PROJECTS));
 	// While ⌘ is held, each project shows the number that opens it (⌘1 to
 	// ⌘7, registered in the app layout): its name slides up

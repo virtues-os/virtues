@@ -32,8 +32,6 @@
 	/** The accept button, in the words of what it does. */
 	const ACCEPT: Record<Suggestion['kind'], string> = {
 		task: 'Add the task',
-		file: 'File it in the project',
-		archive: 'Archive the project',
 		who: '',
 	};
 

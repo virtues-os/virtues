@@ -1,4 +1,4 @@
-//! The week of projects: for each active project and each day of a week, the
+//! The week of projects: for each project not archived and each day of a week, the
 //! minutes spent and the minutes ahead, and each day's recorded time that is
 //! in no project. The Projects door draws it as dots, one per fifteen minutes.
 //!
@@ -79,7 +79,7 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
 
     let projects: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT id, name, icon, accent_color FROM app_projects
-         WHERE deleted_at IS NULL AND state = 'active'
+         WHERE deleted_at IS NULL AND archived_at IS NULL
          ORDER BY sort_order ASC, updated_at DESC",
     )
     .fetch_all(pool)
@@ -374,13 +374,13 @@ mod tests {
 
     /// A filed event splits at now into spent and ahead, a dated task is a
     /// dot ahead, a finished one a dot spent, a past open task waits on
-    /// today, and an unfiled event is time in no project. Background projects
+    /// today, and an unfiled event is time in no project. Archived projects
     /// stay out, and so does an all-day span.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_week_counts_filed_time_and_tasks(pool: PgPool) {
         sqlx::query(
-            "INSERT INTO app_projects (id, name, state)
-             VALUES ('nb_hall', 'Repaint the hallway', 'active'), ('nb_later', 'Learn to bake', 'backlog')",
+            "INSERT INTO app_projects (id, name, archived_at)
+             VALUES ('nb_hall', 'Repaint the hallway', NULL), ('nb_later', 'Learn to bake', '2026-01-02T00:00:00Z')",
         )
         .execute(&pool)
         .await
@@ -428,7 +428,7 @@ mod tests {
             .unwrap();
 
         let week = week_at(&pool, start, now).await.unwrap();
-        assert_eq!(week.projects.len(), 1, "a backlog project is not in the week");
+        assert_eq!(week.projects.len(), 1, "an archived project is not in the week");
         let hall = &week.projects[0].days;
         // The filed event: an hour before noon spent, an hour after ahead.
         assert_eq!((hall[2].done_minutes, hall[2].ahead_minutes - DOT_MINUTES), (60, 60));

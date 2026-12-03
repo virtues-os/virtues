@@ -25,8 +25,6 @@ import {
 	reorderProjects,
 	setProjectItemRole,
 	type ProjectItemRole,
-	type ProjectOutcome,
-	type ProjectState,
 	type Project,
 	type ProjectSummary,
 	type ProjectDetail
@@ -132,16 +130,13 @@ export class ProjectStore {
 		}
 	}
 
-	/**
-	 * POST /api/projects/:id/archive — end it as finished or archived, then
-	 * refresh list and detail. On an ended project it changes how it ended.
-	 */
-	async archive(id: string, outcome: ProjectOutcome): Promise<void> {
-		await archiveProject(id, outcome);
+	/** POST /api/projects/:id/archive — archive it, then refresh list and detail. */
+	async archive(id: string): Promise<void> {
+		await archiveProject(id);
 		await this.afterArchiveChange(id);
 	}
 
-	/** POST /api/projects/:id/unarchive — reopen it. */
+	/** POST /api/projects/:id/unarchive — unarchive it. */
 	async unarchive(id: string): Promise<void> {
 		await unarchiveProject(id);
 		await this.afterArchiveChange(id);
@@ -236,8 +231,6 @@ export class ProjectStore {
 			target_span?: TargetSpan;
 			main_subject_url?: string | null;
 			sort_order?: number;
-			current_status?: string | null;
-			state?: ProjectState;
 			is_adding_automatic?: boolean;
 			answers_from?: number;
 			goal?: string | null;

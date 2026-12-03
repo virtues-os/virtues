@@ -22,10 +22,10 @@
 	 *
 	 * The tile is paper with only its glyph in the project's color. With a
 	 * cover the tile overlaps the cover's bottom edge. The settings menu
-	 * leaves out what the server is too old to keep. An ended project says so
-	 * once, with Reopen, and is read-only until then.
+	 * leaves out what the server is too old to keep. An archived project says
+	 * so once, with Unarchive, and is read-only until then.
 	 */
-	import { projectState, type ProjectDetail, type ProjectGraphNode, type ProjectState } from '$lib/api/client';
+	import type { ProjectDetail, ProjectGraphNode } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import CoverImagePicker from '$lib/components/CoverImagePicker.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -127,7 +127,7 @@
 		answers_from?: number;
 		goal?: string | null;
 		is_tracking?: boolean;
-		state?: ProjectState;
+		is_adding_automatic?: boolean;
 	};
 	async function save(patch: Patch) {
 		try {
@@ -176,34 +176,12 @@
 		if (goal !== (project.goal ?? null)) await save({ goal });
 	}
 
-	/**
-	 * Moves the project to a state. An ended project is reopened first, and
-	 * ending goes through the store so the lists move it.
-	 */
-	async function setState(next: ProjectState) {
-		if (next === current) return;
-		if (next === 'archived') return endProject(project);
-		if (next === 'finished') {
-			try {
-				await projectStore.archive(project.id, 'finished');
-			} catch (e) {
-				toast.error("Your server couldn't finish that project", {
-					description: e instanceof Error ? e.message : 'Nothing changed. Try again',
-				});
-			}
-			return;
-		}
-		if (ended) await reopenProject(project);
-		if (next === 'backlog' || current === 'backlog') await save({ state: next });
-	}
-
 	let iconOpen = $state(false);
 	let menuOpen = $state(false);
 	let coverOpen = $state(false);
 	const color = $derived(projectColor(project));
-	const current = $derived(projectState(project));
 	const covered = $derived(!!project.cover_url);
-	/** An ended project is read, not edited, until it is reopened. */
+	/** An archived project is read, not edited, until it is unarchived. */
 	const ended = $derived(!!project.archived_at);
 
 	function choose(close: () => void, change: () => void | Promise<void>) {
@@ -213,15 +191,19 @@
 
 	// A server keeps only the fields it knows, so the page offers only those.
 	let boxApi = $state(0);
+	/** Smart folder as a switch, and tracking with no target date, came with API 16. */
+	const SWITCHES_MIN_API = 16;
 	$effect(() => {
 		void boxApiVersion().then((v) => (boxApi = v ?? 0));
 	});
 
 	// ── the line ─────────────────────────────────────────────────────────
-	const STATE_WORD: Record<ProjectState, string> = { backlog: 'Backlog', active: 'Active', finished: 'Finished', archived: 'Archived' };
-	const STATE_ORDER: ProjectState[] = ['backlog', 'active', 'finished', 'archived'];
-	// Tracking works toward an end, so it needs a goal and a target date.
-	const canTrack = $derived(!!project.goal && !!project.target_on);
+	// Tracking needs a goal, and a server below API 16 also needs a target date.
+	const canTrack = $derived(!!project.goal && (boxApi >= SWITCHES_MIN_API || !!project.target_on));
+	// Smart folder turns off at any time. Turning it on is offered for a
+	// project with a goal: for one with only a name, your server is meant to
+	// show its drafted description and a sample first, which is not built.
+	const canSmartFolder = $derived(!!project.is_adding_automatic || !!project.goal);
 
 	// The target date: a date you set, shown as written. The picker starts on
 	// the target's day, or today, and offers the four spans that day sits in.
@@ -439,11 +421,23 @@
 							role="menuitemcheckbox"
 							checked={!!project.is_tracking}
 							disabled={!canTrack}
-							label={canTrack ? 'Virtues Tracking' : 'Virtues Tracking needs a goal and a target date'}
+							label={canTrack ? 'Virtues Tracking' : boxApi >= SWITCHES_MIN_API ? 'Virtues Tracking needs a goal' : 'Virtues Tracking needs a goal and a target date'}
 							onclick={() => save({ is_tracking: !project.is_tracking })}
 						/>
 					{/if}
+					{#if boxApi >= SWITCHES_MIN_API && !ended}
+						<MenuItem
+							role="menuitemcheckbox"
+							checked={!!project.is_adding_automatic}
+							disabled={!canSmartFolder}
+							label={canSmartFolder ? 'Smart folder' : 'Smart folder needs a goal'}
+							onclick={() => save({ is_adding_automatic: !project.is_adding_automatic })}
+						/>
+					{/if}
 					<div class="gap"></div>
+					{#if !ended}
+						<MenuItem icon="mynaui:archive" label="Archive project" onclick={() => choose(close, () => endProject(project))} />
+					{/if}
 					<MenuItem
 						icon="mynaui:trash"
 						label="Delete project"
@@ -577,24 +571,6 @@
 {/if}
 
 <div class="facts">
-	<Popover placement="bottom-start" offset={4}>
-		{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-			<button type="button" class="link" aria-haspopup="menu" aria-expanded={open} aria-label={`${STATE_WORD[current]}. Press to change`} onclick={toggle}>{STATE_WORD[current]}</button>
-		{/snippet}
-		{#snippet children({ close }: { close: () => void })}
-			<div class="menu" role="menu" aria-label="Where it stands">
-				{#each STATE_ORDER as s (s)}
-					<MenuItem
-						role="menuitemradio"
-						checked={current === s}
-						disabled={s === 'finished' && !project.goal && current !== 'finished'}
-						label={s === 'finished' && !project.goal && current !== 'finished' ? 'Finished needs a goal' : STATE_WORD[s]}
-						onclick={() => choose(close, () => setState(s))}
-					/>
-				{/each}
-			</div>
-		{/snippet}
-	</Popover>
 	{#if target || canTarget}
 		<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
 			{#snippet trigger({ toggle }: { toggle: () => void })}
@@ -660,9 +636,9 @@
 	<div class="ended">
 		<Icon icon="mynaui:archive" width="16" />
 		<span>
-			You {current === 'finished' ? 'finished' : 'archived'} this project on {day(project.archived_at!)}. Reopen it to add more.
+			You archived this project on {day(project.archived_at!)}. Unarchive it to add more.
 		</span>
-		<Button variant="secondary" onclick={() => reopenProject(project)}>Reopen</Button>
+		<Button variant="secondary" onclick={() => reopenProject(project)}>Unarchive</Button>
 	</div>
 {/if}
 

@@ -5,7 +5,7 @@
  */
 
 import { openMenuItems } from '$lib/utils/openMenuItems';
-import { ApiError, projectState, type Project, type ProjectSummary } from '$lib/api/client';
+import { ApiError, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
@@ -114,9 +114,9 @@ function failure(e: unknown, title: string, fallback: string): [string, { descri
 		return ["Couldn't reach your server", { description: 'Check that it is on, then try again' }];
 	}
 	if (e instanceof ApiError && e.status === 400) {
-		// "archived" is what a server from before finished and archived says.
+		// An older server says the project "has ended".
 		if (/has ended|archived/i.test(e.message)) {
-			return [title, { description: 'This project has ended. Reopen it to add more' }];
+			return [title, { description: 'This project is archived. Unarchive it to add more' }];
 		}
 		if (e.message) return [title, { description: e.message }];
 	}
@@ -398,13 +398,12 @@ export function newChatInProject(project: Pick<Project, 'id'>, opts: { beside?: 
 
 /**
  * Archive a project: it leaves the working surfaces and keeps everything.
- * Reversible, so no confirm: the toast carries the Undo. Archive is the one
- * way to end a project; a project an older app marked finished reads as
- * archived (`outcomeLabel`).
+ * Reversible, so no confirm: the toast carries the Undo. A project has no
+ * other state.
  */
 export async function endProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
 	try {
-		await projectStore.archive(project.id, 'archived');
+		await projectStore.archive(project.id);
 		notifyEnded(project.id, project.name);
 	} catch (e) {
 		console.error('[projectActions] archiving failed:', e);
@@ -414,20 +413,16 @@ export async function endProject(project: Pick<Project, 'id' | 'name'>): Promise
 	}
 }
 
+/** Unarchive a project: it is back in the working lists. */
 export async function reopenProject(project: Pick<Project, 'id' | 'name'>): Promise<void> {
 	try {
 		await projectStore.unarchive(project.id);
 	} catch (e) {
-		console.error('[projectActions] reopen failed:', e);
-		toast.error(`Your server couldn't reopen "${project.name}"`, {
+		console.error('[projectActions] unarchive failed:', e);
+		toast.error(`Your server couldn't unarchive "${project.name}"`, {
 			description: 'Nothing changed. Try again',
 		});
 	}
-}
-
-/** The word for an ended project: Finished when it reached its goal, Archived when it was put away. */
-export function outcomeLabel(project: Pick<Project, 'state' | 'archived_at' | 'outcome' | 'is_backlog'>): string {
-	return projectState(project) === 'finished' ? 'Finished' : 'Archived';
 }
 
 /**
@@ -457,14 +452,14 @@ export async function deleteProject(project: Pick<Project, 'id' | 'name'>): Prom
  * its rows in place, so the list passes `rename` to open its own field.
  */
 export function projectRowMenuItems(
-	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at' | 'outcome' | 'state' | 'is_backlog'>,
+	project: Pick<ProjectSummary, 'id' | 'name' | 'icon' | 'archived_at'>,
 	{ rename }: { rename: () => void },
 ): ContextMenuItem[] {
 	const url = `/project/${project.id}`;
 	if (project.archived_at) {
 		return [
 			{ id: 'open', label: 'Open', icon: PROJECT_ICON, action: () => openProject(project) },
-			{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => reopenProject(project) },
+			{ id: 'reopen', label: 'Unarchive', icon: 'mynaui:undo', action: () => reopenProject(project) },
 			{
 				id: 'delete',
 				label: 'Delete',

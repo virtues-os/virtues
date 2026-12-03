@@ -150,8 +150,6 @@ export function suggestionItem(s: ProjectSuggestion): InboxItem {
 /** The mark a suggested change wears, by what accepting it does. */
 const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 	task: 'mynaui:plus',
-	file: 'mynaui:folder-plus',
-	archive: 'mynaui:archive',
 	who: 'mynaui:question-circle',
 };
 
