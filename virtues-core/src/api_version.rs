@@ -44,7 +44,8 @@
 //! | 20 | a suggestion may be of kind `description`: a new description for a project, offered after you took a few similar records out of it; its payload carries `description` (what accepting writes) and `title` (what the records have in common), and `POST /api/suggestions/:id/accept` writes it; a UI that does not know the kind labels its answer as adding a task |
 //! | 21 | records reach every project that is not archived, and `is_adding_automatic` no longer decides it: the read of a finished conversation and the filing of new single records are shown every such project, `POST /api/projects` asks for one look back over the last year, so its answer carries `look_back: "year"` with `looked_back_at` null until the look back finishes, which waits until search is ready, and `PUT /api/projects/:id` no longer refuses `is_adding_automatic: true` for a project with only a name; the field, the setup's preview and its start remain until the page stops using them |
 //! | 22 | the setup by example is gone: `POST /api/projects/description-draft`, `POST /api/projects/:id/smart-folder/preview` and `POST /api/projects/:id/smart-folder/start` are removed; a project no longer carries `is_adding_automatic` or `look_back_asked_at`, and `POST` and `PUT` no longer read `is_adding_automatic` or `description`; `is_tracking` needs only a goal; `look_back` is `year` or null |
-pub const API_VERSION: u32 = 22;
+//! | 23 | a project has a story: `GET /api/projects/:id/story` answers `{ story }`, null when it has none, where a story is `{ text, page_id, updated_at }` and each sentence of `text` ends with links labelled `source` to the records it rests on; `POST /api/projects/:id/story` writes it now and answers `{ outcome, story }`, with `outcome` one of `wrote`, `exists`, `nothing` or `no_records` |
+pub const API_VERSION: u32 = 23;
 
 #[cfg(test)]
 mod tests {

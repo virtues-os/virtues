@@ -16,6 +16,12 @@
 	 * like the day page's event timeline. It has one form and one order, so
 	 * the options button is hidden there and nothing is dragged into place.
 	 *
+	 * Story shows when the project's story has sections (`story`, from
+	 * `$lib/projects/story`). Each section has its heading, the dates of the
+	 * records it rests on, and its paragraphs. A sentence that rests on
+	 * records is pressed to show them under its paragraph, and each one
+	 * opens. The abstract is in the page's heading, not here.
+	 *
 	 * A suggested task (`changes`) is a row with "Suggested by Virtues",
 	 * which opens what it rests on, then Add and Not now. Nothing changes
 	 * until you accept. A row your server filed carries the star, with why
@@ -64,6 +70,7 @@
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
 	import { timeGroups } from '$lib/projects/timeline';
+	import type { ParsedStory, StorySection, StorySentence } from '$lib/projects/story';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
@@ -73,6 +80,8 @@
 		readonly = false,
 		active = false,
 		changes = [],
+		story = null,
+		storyAt,
 		onAcceptChange,
 		onSetAsideChange,
 		tasks,
@@ -85,6 +94,10 @@
 		active?: boolean;
 		/** The changes your server suggests for this project. */
 		changes?: Suggestion[];
+		/** The project's story, when it has one. */
+		story?: ParsedStory | null;
+		/** When the story was last written. */
+		storyAt?: string;
 		onAcceptChange?: (change: Suggestion) => void;
 		onSetAsideChange?: (change: Suggestion) => void;
 		/** The project's task list, given the text being looked for. */
@@ -150,6 +163,7 @@
 		files: ['Files'],
 		links: ['Links'],
 		records: [...RECORDS],
+		story: [],
 	};
 	const PILLS: { id: ShowKind; label: string }[] = [
 		{ id: 'all', label: 'All' },
@@ -159,6 +173,7 @@
 		{ id: 'files', label: 'Files' },
 		{ id: 'links', label: 'Links' },
 		{ id: 'records', label: 'Records' },
+		{ id: 'story', label: 'Story' },
 	];
 	/** How many of the records your server filed All shows, newest first. */
 	const GATHERED_IN_ALL = 3;
@@ -309,9 +324,53 @@
 	const taskHit = $derived(
 		!!q && showTasks && tasksStore.open.some((t) => t.project_id === project.id && t.title.toLowerCase().includes(q)),
 	);
+	// ── the story ──────────────────────────────────────────────────────────
+	const hasStory = $derived((story?.sections.length ?? 0) > 0);
+	$effect(() => {
+		// The story is read, not searched or listed: a search goes to All, and
+		// a story that has gone takes its pill with it.
+		if (show === 'story' && (q || !hasStory)) show = 'all';
+	});
+	/** A record's row by its page, whatever exchange of a conversation the project's link names. */
+	const rowBySource = $derived(new Map(allRows.map((r) => [r.url.split('?')[0], r])));
+	/** The dates of the records a section rests on: "Feb 9", or "Feb 9 to Feb 15". */
+	function spanOf(section: StorySection): string | null {
+		const days = section.paragraphs
+			.flat()
+			.flatMap((s) => s.sources)
+			.map((url) => rowBySource.get(url)?.at)
+			.filter((at): at is string => !!at)
+			.sort();
+		if (days.length === 0) return null;
+		const first = day(days[0]);
+		const last = day(days[days.length - 1]);
+		if (first === last) return first;
+		// Two days of one year say the year once: "Feb 3 to Feb 8, 2027".
+		const sameYear = new Date(days[0]).getFullYear() === new Date(days[days.length - 1]).getFullYear();
+		return `${sameYear ? monthDay(days[0]) : first} to ${last}`;
+	}
+	/** The sentence whose records are shown, as "section.paragraph.sentence". */
+	let picked = $state<string | null>(null);
+	$effect(() => {
+		if (show !== 'story') picked = null;
+	});
+	function pick(key: string) {
+		picked = picked === key ? null : key;
+	}
+	function sentenceKey(e: KeyboardEvent, key: string) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			pick(key);
+		} else if (e.key === 'Escape' && picked === key) {
+			e.preventDefault();
+			picked = null;
+		}
+	}
+
 	/** A pill shows only when the project has something of its kind. */
 	const pills = $derived(
 		PILLS.filter((p) => {
+			if (p.id === 'story') return hasStory;
 			if (p.id === 'all' || p.id === show) return true;
 			if (p.id === 'tasks') return hasTasks;
 			const groups = SHOWN[p.id] ?? [];
@@ -636,10 +695,10 @@
 			/>
 		</div>
 		<!-- Records has one form and one order. The button keeps its place, so search does not move. -->
-		<span class="options" class:gone={show === 'records'}>
+		<span class="options" class:gone={show === 'records' || show === 'story'}>
 		<Popover placement="bottom-end" offset={4}>
 			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" disabled={show === 'records'} onclick={toggle} />
+				<IconButton icon="mynaui:filter" label="List options" expanded={open} haspopup="menu" disabled={show === 'records' || show === 'story'} onclick={toggle} />
 			{/snippet}
 			{#snippet children()}
 				<div class="menu" role="menu" aria-label="List options">
@@ -674,7 +733,21 @@
 		</section>
 	{/if}
 
-	{#if show === 'tasks'}
+	{#if show === 'story' && story}
+		<article class="story" aria-label="Story">
+			{#each story.sections as section, si (si)}
+				{@const span = spanOf(section)}
+				<section>
+					{#if span}<div class="span">{span}</div>{/if}
+					<h3 class="story-h">{section.heading}</h3>
+					{#each section.paragraphs as paragraph, pi (pi)}
+						{@render storyParagraph(paragraph, `${si}.${pi}`)}
+					{/each}
+				</section>
+			{/each}
+			{#if storyAt}<p class="story-foot">Last added to on {day(storyAt)}.</p>{/if}
+		</article>
+	{:else if show === 'tasks'}
 		<!-- Only the tasks were asked for. -->
 	{:else if rows.length === 0 && !q}
 		{#if !readonly && !hasTasks}
@@ -837,6 +910,41 @@
 		<span class="remove"><TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span>
 	{/if}
 	<span class="m">{day(r.at)}</span>
+{/snippet}
+
+<!-- A paragraph of the story. A sentence that rests on records is pressed
+     to show them under the paragraph, where each one opens. -->
+{#snippet storyParagraph(paragraph: StorySentence[], key: string)}
+	{@const open = paragraph.findIndex((_, i) => picked === `${key}.${i}`)}
+	<p class="story-p">
+		{#each paragraph as sentence, i (i)}
+			{#if sentence.sources.length > 0}
+				<span
+					class="sentence"
+					class:picked={open === i}
+					role="button"
+					tabindex="0"
+					aria-expanded={open === i}
+					onclick={() => pick(`${key}.${i}`)}
+					onkeydown={(e) => sentenceKey(e, `${key}.${i}`)}>{sentence.text}</span
+				>{' '}
+			{:else}
+				{sentence.text}{' '}
+			{/if}
+		{/each}
+	</p>
+	{#if open >= 0}
+		<div class="sources" role="group" aria-label="The records this sentence rests on">
+			{#each paragraph[open].sources as url (url)}
+				{@const r = rowBySource.get(url)}
+				<button type="button" class="source" onclick={() => onOpen(r?.open ?? url)}>
+					<Icon icon={r?.icon ?? memberIcon(url)} width="14" />
+					<span class="source-name">{r?.title ?? 'A record no longer in this project'}</span>
+					{#if r}<span class="source-day">{day(r.at)}</span>{/if}
+				</button>
+			{/each}
+		</div>
+	{/if}
 {/snippet}
 
 <!-- A record on the timeline: its date in the margin, a ring on the line,
@@ -1211,6 +1319,97 @@
 	.body:focus-within .remove {
 		display: inline-flex;
 	}
+	/* The story: sections of prose, each under its heading and the dates of
+	   the records it rests on. */
+	.story section + section {
+		margin-top: 32px;
+	}
+	.story section:first-child {
+		margin-top: 12px;
+	}
+	.span {
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+	}
+	.story-h {
+		margin: 4px 0 0;
+		font-family: var(--font-heading);
+		font-weight: 400;
+		font-size: var(--text-heading);
+		line-height: 32px;
+		color: var(--color-foreground);
+	}
+	.story-p {
+		margin: 12px 0 0;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: var(--text-lead);
+		line-height: 28px;
+		color: var(--color-foreground);
+	}
+	/* A sentence with records behind it takes a tint when pointed at, and
+	   keeps it while its records are shown. */
+	.sentence {
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.sentence:hover,
+	.sentence:focus-visible {
+		background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+		transition-duration: var(--motion-hover-in);
+	}
+	.sentence.picked {
+		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+	}
+	.sources {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 8px 0 0;
+	}
+	.source {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		max-width: 100%;
+		height: 28px;
+		padding: 0 12px 0 8px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.source:hover,
+	.source:focus-visible {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
+	}
+	.source :global(svg) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+	.source-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.source-day {
+		flex: none;
+		color: var(--color-foreground-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.story-foot {
+		margin: 32px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
 	.sub {
 		margin-left: 8px;
 		font-family: var(--font-sans);
@@ -1571,6 +1770,8 @@
 		.row,
 		.cell,
 		.body,
+		.sentence,
+		.source,
 		.rows li,
 		.icons li {
 			transition: none;

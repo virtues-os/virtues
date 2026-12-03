@@ -1,8 +1,10 @@
 <script lang="ts">
 	/**
 	 * The top of a project's page, under its cover: the tile, the name edited
-	 * in place, and the property table: Goal and Links, labels on the left
-	 * in muted text.
+	 * in place, the property table (Goal and Links, labels on the left in
+	 * muted text), and under it the abstract of the project's story when it
+	 * has one: a few sentences on where the project stands, with the day
+	 * they were written.
 	 *
 	 * - **Goal** is the goal in your words, and after them the end
 	 *   date (a day, week, month or season, `$lib/projects/target`) as a
@@ -14,7 +16,8 @@
 	 *   project holds it directly.
 	 *
 	 * The controls are Ask (a chat about the project, beside it), Add, and
-	 * More, which holds the cover, icon and color,
+	 * More, which holds the cover, icon and color, Write its story (for a
+	 * project with records and no story yet),
 	 * whether chats answer only from this project, Archive and Delete. In a
 	 * project's own tab they sit in the page bar, or on a phone in its top
 	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
@@ -46,6 +49,7 @@
 	import { deleteProject, endProject, memberIcon, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
 	import type { Snippet } from 'svelte';
+	import { plain, type StorySentence } from '$lib/projects/story';
 
 	let {
 		project: given,
@@ -59,6 +63,10 @@
 		onNewPage,
 		onUpload,
 		onPick,
+		abstract = [],
+		abstractAt,
+		onWriteStory,
+		writingStory = false,
 	}: {
 		project: ProjectDetail;
 		/** The people, places, organizations and things its items link. */
@@ -77,6 +85,14 @@
 		onUpload: () => void;
 		/** Opens the picker for something you already have, or a link. */
 		onPick: (e: MouseEvent) => void;
+		/** The story's abstract, paragraph by paragraph. Empty when the project has no story. */
+		abstract?: StorySentence[][];
+		/** When the story was last written. */
+		abstractAt?: string;
+		/** Asks your server to write the story now. Given only when the project has records and no story. */
+		onWriteStory?: () => void;
+		/** Your server is writing the story. */
+		writingStory?: boolean;
 	} = $props();
 
 	/**
@@ -319,6 +335,9 @@
 							onclick={() => save({ answers_from: onlyHere ? 0.5 : 0 })}
 						/>
 					{/if}
+					{#if onWriteStory && !ended}
+						<MenuItem icon="mynaui:pen" label="Write its story" disabled={writingStory} onclick={() => choose(close, onWriteStory)} />
+					{/if}
 					<div class="gap rule"></div>
 					{#if !ended}
 						<MenuItem icon="mynaui:archive" label="Archive project" onclick={() => choose(close, () => endProject(project))} />
@@ -497,6 +516,17 @@
 	</div>
 </dl>
 
+{#if abstract.length > 0}
+	<div class="abstract">
+		{#each abstract as paragraph, i (i)}
+			<p>{plain(paragraph)}</p>
+		{/each}
+		{#if abstractAt}<div class="as-of">As of {day(abstractAt)}</div>{/if}
+	</div>
+{:else if writingStory}
+	<p class="writing"><Icon icon="mynaui:spinner" width="14" class="spin" />Your server is writing this project's story.</p>
+{/if}
+
 {#if ended}
 	<div class="ended">
 		<Icon icon="mynaui:archive" width="16" />
@@ -508,6 +538,37 @@
 {/if}
 
 <style>
+	/* The story's abstract: where the project stands, in the story's type. */
+	.abstract {
+		margin-top: 20px;
+	}
+	.abstract p {
+		margin: 0;
+		font-family: var(--font-serif);
+		font-weight: 400;
+		font-size: var(--text-lead);
+		line-height: 28px;
+		color: var(--color-foreground);
+		text-wrap: pretty;
+	}
+	.abstract p + p {
+		margin-top: 12px;
+	}
+	.as-of {
+		margin-top: 8px;
+		font-size: var(--text-caption);
+		line-height: 16px;
+		color: var(--color-foreground-muted);
+	}
+	.writing {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 16px 0 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
 	.head {
 		position: relative;
 		display: flex;

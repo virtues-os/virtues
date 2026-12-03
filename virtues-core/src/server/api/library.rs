@@ -119,6 +119,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/:id/items/reorder", put(reorder_project_items_handler))
         .route("/api/projects/:id/items/role", put(set_project_item_role_handler))
         .route("/api/projects/:id/graph", get(project_graph_handler))
+        .route("/api/projects/:id/story", get(project_story_handler).post(write_project_story_handler))
         // Projects your server suggests after Setup (`api::project_suggestions`).
         // Saying yes makes the project; the open ones come back in GET /api/setup/meet.
         .route("/api/project-suggestions", get(list_project_suggestions_handler))
@@ -413,6 +414,21 @@ pub async fn unarchive_project_handler(
 /// GET /api/projects/:id - Get a single project with its members
 pub async fn get_project_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(crate::api::projects::get_project(state.db.pool(), &id).await)
+}
+
+/// GET /api/projects/:id/story - The project's story, or null when it has none
+pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(
+        crate::api::wiki_editor::project_story::read(state.db.pool(), &id)
+            .await
+            .map(|story| serde_json::json!({ "story": story })),
+    )
+}
+
+/// POST /api/projects/:id/story - Write the project's story now. It answers
+/// when the editor has finished, which takes as long as one model call.
+pub async fn write_project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    api_response(crate::api::wiki_editor::project_story::write_now(state.db.pool(), &id).await)
 }
 
 /// POST /api/projects - Create a project

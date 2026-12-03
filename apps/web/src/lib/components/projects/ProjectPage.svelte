@@ -7,6 +7,10 @@
 	 * (`ProjectList`): kind pills with search, its tasks, and every page,
 	 * file, link, chat and record.
 	 *
+	 * A project's story, when it has one, gives the header its abstract and
+	 * the list its Story pill (`$lib/api/projectStory`, API 23). More has
+	 * Write its story for a project with records and no story.
+	 *
 	 * A project with a goal has the Virtues Tracking rail beside the list
 	 * (`ProjectTracking`). In a narrow column (a phone, one side of a split,
 	 * the Inbox's preview) the rail folds into one row under the properties.
@@ -44,6 +48,9 @@
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
+	import { parseStory } from '$lib/projects/story';
+	import { getProjectStory, writeProjectStory, type ProjectStory } from '$lib/api/projectStory';
+	import { boxApiVersion } from '$lib/boxApi';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
 	import { slide } from '$lib/utils/transitions';
@@ -118,6 +125,55 @@
 	const archived = $derived(!!detail?.archived_at);
 	/** The Virtues Tracking rail is for a project with a goal. */
 	const hasRail = $derived(!!detail?.goal);
+
+	// ── the story ────────────────────────────────────────────────────────
+	/** A project's story came with API 23. */
+	const STORY_MIN_API = 23;
+	let canStory = $state(false);
+	let story = $state<ProjectStory | null>(null);
+	let writingStory = $state(false);
+	$effect(() => {
+		const id = projectId;
+		story = null;
+		if (!id) return;
+		let stale = false;
+		boxApiVersion()
+			.then((v) => {
+				canStory = (v ?? 0) >= STORY_MIN_API;
+				return canStory ? getProjectStory(id) : null;
+			})
+			.then((found) => {
+				if (!stale) story = found;
+			})
+			// The page stands without its story; the pill and the abstract stay away.
+			.catch((e) => console.error('[ProjectPage] reading the story failed:', e));
+		return () => {
+			stale = true;
+		};
+	});
+	const parsedStory = $derived(story ? parseStory(story.text) : null);
+	/** The story rests on records, so a project with none is not offered one. */
+	const hasRecords = $derived(!!detail?.items.some((i) => /^\/(record|conversation|browsing)\//.test(i.url)));
+	async function writeStory() {
+		const id = projectId;
+		if (!id || writingStory) return;
+		writingStory = true;
+		try {
+			const answer = await writeProjectStory(id);
+			if (id !== projectId) return;
+			story = answer.story;
+			if (answer.outcome === 'nothing') {
+				toast('Nothing to write yet', { description: "This project's records show no step, decision or booking so far." });
+			} else if (answer.outcome === 'no_records') {
+				toast('Nothing to write yet', { description: 'No records are in this project.' });
+			}
+		} catch (e) {
+			console.error('[ProjectPage] writing the story failed:', e);
+			toast.error("Your server couldn't write the story", { description: 'Nothing changed. Try again in a moment' });
+		} finally {
+			writingStory = false;
+		}
+	}
 
 	// ── the look back ────────────────────────────────────────────────────
 	/**
@@ -376,6 +432,10 @@
 			onNewPage={() => newPage()}
 			onUpload={() => fileInput?.click()}
 			onPick={(e) => openPicker(e)}
+			abstract={parsedStory?.abstract ?? []}
+			abstractAt={story?.updated_at}
+			onWriteStory={canStory && !embedded && !archived && !story && hasRecords ? () => void writeStory() : undefined}
+			{writingStory}
 		/>
 		{#if lookingBack && watching}
 			<p class="looking"><Icon icon="mynaui:spinner" width="14" class="spin" />Your server is reading your earlier records. The ones that fit show up here as it finds them.</p>
@@ -400,6 +460,8 @@
 			readonly={archived}
 			{active}
 			{changes}
+			story={parsedStory}
+			storyAt={story?.updated_at}
 			onAcceptChange={(c) => void acceptChange(c)}
 			onSetAsideChange={(c) => void suggestionsStore.setAside(c)}
 			onOpen={openUrl}

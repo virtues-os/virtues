@@ -15,8 +15,9 @@
 //! ([`first_write`]). A mark is a position in one run's list, so a kept
 //! story has each mark turned into a link to its record ([`with_sources`]).
 //!
-//! Nothing calls [`first_write`] on a schedule yet, and nothing revises a
-//! story.
+//! The page reads a story with [`read`] and asks for one with
+//! [`write_now`] (`GET` and `POST /api/projects/:id/story`). Nothing calls
+//! [`first_write`] on a schedule yet, and nothing revises a story.
 //!
 //! Three of the brief's rules are checked in code as well, because a model
 //! weighs a prompt rule against its other rules and cannot weigh a refusal:
@@ -26,6 +27,7 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
+use serde::Serialize;
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
@@ -546,6 +548,53 @@ pub async fn first_write(pool: &PgPool, project_id: &str, today: NaiveDate) -> R
     Ok(FirstWrite::Wrote { page_id: article.page_id, text: kept })
 }
 
+// ── What the page reads and asks for ─────────────────────────────────────────
+
+/// A project's story as the page reads it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Story {
+    /// The article's text: an abstract, then `## ` sections, each sentence
+    /// ending with links labelled [`SOURCE_LABEL`] to the records it rests on.
+    pub text: String,
+    /// The article's page, where its history is.
+    pub page_id: String,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// The project's story, or None when it has none.
+pub async fn read(pool: &PgPool, project_id: &str) -> Result<Option<Story>> {
+    let Some(article) = crate::api::wiki_articles::get_article(pool, "project", project_id).await? else {
+        return Ok(None);
+    };
+    Ok(crate::api::wiki_articles::get_article_prose(pool, "project", project_id)
+        .await?
+        .map(|prose| Story { text: prose.content, page_id: article.page_id, updated_at: prose.updated_at }))
+}
+
+/// What asking for a story came to, in the words the page shows.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Asked {
+    /// `wrote`, `exists`, `nothing` (no step to write about yet) or
+    /// `no_records` (nothing is filed in the project).
+    pub outcome: &'static str,
+    pub story: Option<Story>,
+}
+
+/// Write the project's story now, because the person asked. A project that
+/// has one keeps it, since nothing revises a story yet.
+pub async fn write_now(pool: &PgPool, project_id: &str) -> Result<Asked> {
+    // absent-ok: with no time zone set, today is read in UTC.
+    let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
+    let today: NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(&zone).fetch_one(pool).await?;
+    let outcome = match first_write(pool, project_id, today).await? {
+        FirstWrite::Wrote { .. } => "wrote",
+        FirstWrite::Exists => "exists",
+        FirstWrite::Nothing => "nothing",
+        FirstWrite::NoRecords => "no_records",
+    };
+    Ok(Asked { outcome, story: read(pool, project_id).await? })
+}
+
 /// The evaluation of the project brief: six invented runs in
 /// `tests/fixtures/project_story_eval.json`, each with what a person would
 /// expect back (agents/plan/project-story-plan.md, "Rules for the brief").
@@ -869,6 +918,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(first_write(&pool, &empty.id, NaiveDate::from_ymd_opt(2027, 2, 19).unwrap()).await.unwrap(), FirstWrite::NoRecords);
+        assert_eq!(read(&pool, &empty.id).await.unwrap(), None);
+        assert_eq!(write_now(&pool, &empty.id).await.unwrap(), Asked { outcome: "no_records", story: None });
     }
 
     /// A first write from end to end, with a real call to the Standard slot:
@@ -935,6 +986,8 @@ mod tests {
         let kept: String = sqlx::query_scalar("SELECT content FROM app_pages WHERE id = $1").bind(page_id).fetch_one(&pool).await.unwrap();
         assert_eq!(&kept, text);
         assert_eq!(first_write(&pool, &p.id, today).await.unwrap(), FirstWrite::Exists, "a first write never replaces a story");
+        let story = read(&pool, &p.id).await.unwrap().expect("the page can read it");
+        assert_eq!((&story.text, &story.page_id), (text, page_id));
     }
 
     #[tokio::test]

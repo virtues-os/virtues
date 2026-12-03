@@ -422,9 +422,19 @@ a day's events, and Records draws many kinds of record across weeks.
   (`with_sources`). A recording, a conversation, an email, a calendar
   event, a transaction, a saved link, a document and a photo each have a
   reader that gives the run the record's title, day and own words.
-- Nothing calls the first write: no route, no schedule and no button. No
-  project has an article outside a test. Nothing revises a story, and the
-  page does not show one.
+- The page reads and asks for a story (API 23):
+  `GET /api/projects/:id/story` answers the story or null, and
+  `POST /api/projects/:id/story` writes it now. More has "Write its
+  story" for a project with records and no story. While your server
+  writes, a line under the properties says so.
+- A project with a story shows its abstract under the properties, with
+  "As of" and the day it was written, and a Story pill
+  (`ProjectHeader.svelte`, `ProjectList.svelte`, `lib/projects/story.ts`).
+  Story lists the sections, each under its heading and the dates of the
+  records it rests on. A sentence that rests on records is pressed to
+  show them under its paragraph, and each one opens.
+- No schedule calls the first write, nothing revises a story, and nothing
+  turns the writing off. No project has an article outside a test.
 
 ## Build order
 
@@ -450,6 +460,9 @@ a day's events, and Records draws many kinds of record across weeks.
    which was run end to end on invented records with a real model call.
    Left: something that calls it, and a first draft from real records.
 5. **Revision with the test,** the Story pill, and sources on sentences.
+   The Story pill, the abstract in the heading and sources on sentences
+   are built on the web, with a route to write a story on request. Left:
+   revision, and a run each night.
 6. **The rule.** Virtues Tracking counts by it, counts first, and it files
    the sessions that have no words. Then the notable facts from those
    sessions reach the editor. Its plan is
