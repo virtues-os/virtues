@@ -40,10 +40,11 @@ pub struct Subject {
     pub route: Option<&'static str>,
     /// The editor's brief.
     ///
-    /// **`None` is a refusal, not a gap**, and the two cases are the load
-    /// bearing ones: the life page is the person's, in the first person, and
-    /// the editor may never touch it; the day has its own released narrator
-    /// and joins this door when its revision does.
+    /// **`None` is a refusal, not a gap**, and each case is load bearing:
+    /// the life page is the person's, in the first person, and the editor
+    /// may never touch it; the day has its own released narrator and joins
+    /// this door when its revision does; a project's story has its own
+    /// writer, which hands over the project's records.
     pub brief: Option<&'static str>,
     /// The id carries the title — `day_2026-03-03` needs no lookup to know
     /// what it is called.
@@ -130,6 +131,20 @@ pub const SUBJECTS: &[Subject] = &[
         table: Some("wiki_objects"),
         route: Some("object"),
         brief: Some(THING_BRIEF),
+        id_is_title: false,
+        authored_fields: true,
+    },
+    Subject {
+        // Something you are doing and follow. Its article is its story, which
+        // has a writer of its own (`wiki_editor::project_story`): each
+        // sentence rests on a record filed in the project, and the hourly
+        // editor is given no such records. So it has no brief here, as the
+        // day has none, and the editor cannot take it up.
+        kind: "project",
+        prefix: crate::ids::PROJECT_PREFIX,
+        table: Some("app_projects"),
+        route: Some("project"),
+        brief: None,
         id_is_title: false,
         authored_fields: true,
     },
@@ -242,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_briefless_kinds_are_the_documented_refusals() {
+    fn the_briefless_kinds_are_the_documented_refusals() {
         let briefless: Vec<&str> = SUBJECTS
             .iter()
             .filter(|s| s.brief.is_none())
@@ -250,10 +265,11 @@ mod tests {
             .collect();
         assert_eq!(
             briefless,
-            vec!["day", "narrative_identity"],
-            "a third kind without a brief is an article nothing will ever \
+            vec!["day", "project", "narrative_identity"],
+            "another kind without a brief is an article nothing will ever \
              write — which is how chapters sat with a seeded page and no \
-             second sentence"
+             second sentence. Each of these three has a writer of its own, \
+             or belongs to the person"
         );
     }
 

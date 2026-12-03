@@ -18,6 +18,7 @@ The prompts are `.md` files beside the code, compiled in with
 | [`virtues-core/prompts/wiki/chapter.md`](../../virtues-core/prompts/wiki/chapter.md) | the brief for a chapter, an era the person drew |
 | [`virtues-core/prompts/wiki/thing.md`](../../virtues-core/prompts/wiki/thing.md) | the brief for a `wiki_things` subject (an object in the ontology, still called a thing in code) |
 | [`virtues-core/prompts/wiki/entity.md`](../../virtues-core/prompts/wiki/entity.md) | the brief for a person, place or organization |
+| [`virtues-core/prompts/wiki/project.md`](../../virtues-core/prompts/wiki/project.md) | the brief for a project's story |
 
 A system prompt is **constitution + brief**, concatenated, plus the active
 `wiki_rules`. The turn's opening message carries the subject, its authored
@@ -32,11 +33,21 @@ Rules:
 - **A rule for every article goes in the constitution. A rule about what one
   kind of page looks like goes in its brief.** "Don't infer" in a brief
   belongs in the constitution.
-- **Two kinds have no brief, and `brief_for` returning `None` enforces it in
-  code.** Your page (`narrative_identity`) belongs to the person, is written
-  in the first person, and the editor may not touch it. The day has its own
-  narrate prompt. A model can weigh a prompt rule against its other rules;
-  it cannot work around a brief that does not exist.
+- **Three kinds have no brief in the registry, and `brief_for` returning
+  `None` enforces it in code.** Your page (`narrative_identity`) belongs to
+  the person, is written in the first person, and the editor may not touch
+  it. The day has its own narrate prompt. A project's story has its own
+  writer, because each sentence rests on a record filed in the project and
+  the hourly editor is handed no such records:
+  `api::wiki_editor::project_story` puts its prompt together
+  (`system_prompt`), prints a run's material (`run_task`) and checks the
+  reply (`check_story`). Nothing writes or keeps a story yet; the plan is
+  [project-story-plan.md](../plan/project-story-plan.md). Its six invented
+  runs are in `virtues-core/tests/fixtures/project_story_eval.json`, and
+  the model run is `cargo test -p virtues --lib project_story -- --ignored
+  --nocapture` with a `DATABASE_URL` whose Standard slot works. A model can
+  weigh a prompt rule against its other rules; it cannot work around a
+  brief that does not exist.
 
 ## Decisions already made
 

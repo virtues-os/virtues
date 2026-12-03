@@ -26,11 +26,13 @@ pub const ENTITY_BRIEF: &str = include_str!("../../prompts/wiki/entity.md");
 pub const THING_BRIEF: &str = include_str!("../../prompts/wiki/thing.md");
 pub const CHAPTER_BRIEF: &str = include_str!("../../prompts/wiki/chapter.md");
 
+pub mod project_story;
+
 /// Which brief a subject type gets, from the registry.
 ///
-/// Two absences are refusals rather than gaps, and both are structural on
+/// Three absences are refusals rather than gaps, and all are structural on
 /// purpose — a prompt rule is something a model weighs against its other
-/// rules, and a missing brief is not. Which two, and why, is recorded on the
+/// rules, and a missing brief is not. Which three, and why, is recorded on the
 /// rows themselves in [`crate::api::subjects::SUBJECTS`].
 pub fn brief_for(subject_type: &str) -> Option<&'static str> {
     crate::api::subjects::by_kind(subject_type)?.brief
@@ -48,6 +50,12 @@ pub fn system_prompt(subject_type: &str, rules: &[String]) -> Result<String> {
     let brief = brief_for(subject_type).ok_or_else(|| {
         Error::InvalidInput(format!("No wiki brief for subject type {subject_type}"))
     })?;
+    Ok(with_brief(brief, rules))
+}
+
+/// The constitution, then `brief`, then the person's standing rules. Every
+/// prompt the editor writes under is put together here.
+pub(crate) fn with_brief(brief: &str, rules: &[String]) -> String {
     let mut p = String::with_capacity(CONSTITUTION.len() + brief.len() + 512);
     p.push_str(CONSTITUTION);
     p.push_str("\n\n---\n\n");
@@ -65,7 +73,7 @@ pub fn system_prompt(subject_type: &str, rules: &[String]) -> Result<String> {
             p.push('\n');
         }
     }
-    Ok(p)
+    p
 }
 
 /// What the editor agent is handed for one article: the rules it writes
