@@ -1,7 +1,9 @@
 # The project page, the New project dialog, and tasks in the Inbox
 
 **Status:** designed on 2026-12-02. Step 1 of the build order, part of the
-server model, is built (221cdf73c); the screens are not. The design is the Claude
+server model, is built (221cdf73c). Step 2, the project page, is built on
+2026-12-03 except the Smart folder panel; the dialog and the Inbox are not.
+The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
 project page, five states of it (no goal and tracking off, a goal with no
@@ -172,24 +174,43 @@ Delete this page when the work ships.
 
 ## What the code has today
 
-- `ProjectPage.svelte` is one column: an optional cover; the header
-  (`ProjectHeader.svelte`), with the tile, the name, the description on
-  one line and a line of facts that holds the state menu (Active, Finished,
-  Archived), the target date and the links, main one first; an ask box;
-  then one table (`ProjectList.svelte`) of insights, open tasks and every
-  page, file, link and chat. The Virtues Tracking switch is in the header,
-  and View, Arrange, Filter, Find, Add and the settings menu sit in the
-  page bar.
+- **The project page is built** (`ProjectPage.svelte`, `ProjectHeader.svelte`,
+  `ProjectList.svelte`, `ProjectTracking.svelte`). It has the property
+  table, the page bar with the Smart folder switch, Ask, Add and More, the
+  kind pills with search, the rail with its switch, chart, where you stand
+  and two insights, the rail folded into one row below 900px and in the
+  Inbox's preview, the star and Remove on rows Smart folder added, the
+  suggested task row with Add and Not now, and "Suggested by Virtues" on a
+  task your server suggested that you added (`origin` `assistant`).
+- **Built differently from the boards, until the owner says otherwise:**
+  - The end date sits at the end of the Goal row, as "By Dec 21" or a
+    quiet "End date". The goal field asks "What do you want done?", since
+    the date is its own control.
+  - Until your server reads a goal into what it counts
+    ([project-shaping-plan.md](project-shaping-plan.md)), the rail counts
+    the project's tasks: a burn-up against an even pace to the end date,
+    or with no end date a bar for each of the last eight weeks. The
+    sentence says "Your server looks for 6 tasks done by Dec 21." Its
+    parts cannot be tapped yet.
+  - An insight's source line is when it matters and its one action, since
+    a note does not name the record it came from.
+  - How the list is shown (as lines or icons, your order or newest first,
+    finished tasks) moved from three page-bar buttons into More. "By kind"
+    is gone: the pills do that.
+- **Not built yet:**
+  - The Smart folder panel. Your server does not yet draft a description
+    or run the first sync, so the Smart folder switch still needs a goal.
+    An empty description keeps "What is this project for?" and does not say
+    your server will write it.
+  - "Checked off by Virtues" with Undo: no task records who closed it.
 - `NewProjectDialog.svelte` asks for a glyph and color, a name and an
   optional goal, has a chip for the linked subject, and offers a second
   chip when the name matches a subject. It shares its frame with New task.
 - `InboxView.svelte` is the split page. Its List shows Triage first, then
   your things arranged by time, projects, people or places, then "Your
   server". The Inbox also has Table, Calendar and Map, and `TasksView`
-  still exists.
-- Nothing draws kind pills, the Waiting, Later, All tasks and Done filter,
-  the rail, a "Suggested by Virtues" mark on a task, or a "Checked off by
-  Virtues" row.
+  still exists. Nothing in the Inbox draws kind pills or the Waiting,
+  Later, All tasks and Done filter.
 
 ## Build order
 
@@ -202,7 +223,9 @@ Delete this page when the work ships.
    description your server drafts once, and Smart folder's first sync with
    its two choices. The screens below read all of it.
 2. **The project page:** the property table, the list with its pills and
-   search, the rail and its states, and the Smart folder panel.
+   search, the rail and its states, and the Smart folder panel. Built on
+   2026-12-03 except the Smart folder panel, which waits on step 1's
+   description draft and first sync.
 3. **The New project dialog,** which reuses the page's fields and the
    rail's two sections.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and

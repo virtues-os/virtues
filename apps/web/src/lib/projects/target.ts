@@ -36,6 +36,17 @@ export function spanStart(day: Date, span: TargetSpan): Date {
 	return new Date(y, m, day.getDate());
 }
 
+/** The last day of a target's span: the day itself, or the week's, month's or season's last day. */
+export function spanEnd(target: ProjectTarget): Date {
+	const d = parseDateSlug(target.on);
+	const y = d.getFullYear();
+	const m = d.getMonth();
+	if (target.span === 'week') return new Date(y, m, d.getDate() + 6);
+	if (target.span === 'month') return new Date(y, m + 1, 0);
+	if (target.span === 'season') return new Date(y, m + 3, 0);
+	return d;
+}
+
 /**
  * Time zones south of the equator, where March starts fall and September
  * starts spring. A zone names a region, so this is by region: a place this

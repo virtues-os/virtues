@@ -33,6 +33,7 @@
 	import { notesStore } from "$lib/stores/notes.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import TaskCheck from "$lib/components/tasks/TaskCheck.svelte";
+	import VirtuesMark from "$lib/components/projects/VirtuesMark.svelte";
 	import { TextAction } from "$lib";
 	import { isClosed, toggleTaskDone } from "$lib/tasks/actions";
 	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
@@ -467,6 +468,10 @@
 				<span class="noticed" role="img" aria-label="Your server noticed something"></span>
 			{/if}
 		</span>
+		<!-- On a project's page, a task your server suggested keeps saying so. -->
+		{#if serif && t.origin === 'assistant'}
+			<span class="suggested"><VirtuesMark /><span class="suggested-words">Suggested by Virtues</span></span>
+		{/if}
 		<span class="spacer"></span>
 		<span class="meta">
 		{#each (t.also_about ?? []).slice(0, 3) as link (link.kind + link.id)}
@@ -710,6 +715,20 @@
 	}
 	.task-list.serif .due {
 		font-size: var(--text-small);
+	}
+	.suggested {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
+	}
+	/* In a narrow column the mark says it alone. */
+	@container (max-width: 560px) {
+		.suggested-words {
+			display: none;
+		}
 	}
 	.task-list.serif .check :global(button.glyph) {
 		width: 12px;

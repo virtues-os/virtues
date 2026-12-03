@@ -5,11 +5,11 @@
  * tasks are listed.
  */
 export type ShowAs = 'lines' | 'icons';
-/** Your order (new things on top), newest first, or grouped by kind. */
-export type Arrange = 'order' | 'recent' | 'kind';
+/** Your order (new things on top), or newest first. The kind pills on the page do the grouping. */
+export type Arrange = 'order' | 'recent';
 
 /** Which kinds a project's page lists. This one is not kept: it is a look at one page, reset when you leave. */
-export type ShowKind = 'all' | 'tasks' | 'pages' | 'files' | 'links' | 'chats';
+export type ShowKind = 'all' | 'tasks' | 'pages' | 'files' | 'links' | 'chats' | 'records';
 
 const KEY = 'thread-view-prefs';
 
@@ -22,7 +22,7 @@ class ProjectViewPrefs {
 		try {
 			const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}');
 			if (kept.showAs === 'icons') this.showAs = 'icons';
-			if (kept.arrange === 'recent' || kept.arrange === 'kind') this.arrange = kept.arrange;
+			if (kept.arrange === 'recent') this.arrange = 'recent';
 			this.finished = kept.finished === true;
 		} catch {
 			// A private window keeps nothing; the defaults stand.

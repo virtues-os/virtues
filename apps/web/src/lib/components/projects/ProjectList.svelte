@@ -1,22 +1,23 @@
 <script lang="ts">
 	/**
-	 * What a project holds, as one table. Its insights come first, under their
-	 * own heading: what your server noticed about the project, the ones still
-	 * in your Inbox marked so, then the ones you set aside, which stay here
-	 * after they leave the Inbox. Then its open tasks, then everything else
-	 * in the project: pages, files, links, chats, events and messages. The people,
-	 * places and organizations a project links are not rows here: the header's
-	 * line names them, and a name there opens or removes its link.
+	 * What a project holds, as one list with no headers. Kind pills sit on
+	 * top (All, Tasks, Pages, Chats, Files, Links, Records; a pill hides when
+	 * the project has nothing of its kind) with search at their end.
 	 *
-	 * A task your server suggests for the project (`changes`) is a row under
-	 * the tasks, with the task's name and "Add task". It has "Why?", which
-	 * lists the records it rests on, and "Not now", which sets it aside for
-	 * good. Nothing changes until you accept.
+	 * All lists, in order: the tasks your server suggests for the project,
+	 * its open tasks, everything you made or added (pages, chats, files,
+	 * links), then the latest few records Smart folder gathered. The rest of
+	 * those are under Records. The people, places and organizations a project
+	 * links are not rows here: the Links property names them.
 	 *
-	 * How it is shown comes from the header's View menu
-	 * (`projectViewPrefs`): as lines or as icons; in your order, newest first
-	 * or grouped by kind; and which kinds (`show`). Tasks stay lines in every
-	 * view, since a task is checked off and an icon is opened.
+	 * A suggested task (`changes`) is a row with "Suggested by Virtues",
+	 * which opens what it rests on, then Add and Not now. Nothing changes
+	 * until you accept. A row Smart folder added carries the star, with why
+	 * it was added in its hover, and Remove.
+	 *
+	 * How it is shown comes from the More menu (`projectViewPrefs`): as lines
+	 * or as icons, and in your order or newest first. Tasks stay lines in
+	 * every view, since a task is checked off and an icon is opened.
 	 *
 	 * Your order is `app_project_items.sort_order`, highest first: a new thing
 	 * arrives at the top, a chat with no row of its own sits at the end, and a
@@ -24,25 +25,25 @@
 	 * it. While you drag, the rows part to show where it would land (`preview`),
 	 * and letting go keeps that order. A moved row goes to its new place at
 	 * once, and it and the rows it passes glide there (`glide`), in lines and
-	 * in icons. Grouped by kind, the order holds inside each kind; newest first has
-	 * no order to keep, so nothing moves there.
+	 * in icons. Newest first has no order to keep, so nothing moves there.
 	 *
 	 * Space peeks at the row you are pointing at or have focused: its first
-	 * words, from `GET /api/projects/:id/previews`, with Open. Find (`/`)
+	 * words, from `GET /api/projects/:id/previews`, with Open. Search (`/`)
 	 * narrows the tasks and the rows by name and by first words, marks the
-	 * match, and ends with a row that searches everything you have.
+	 * match, shows a line of a record that matched in its body, and ends with
+	 * a row that searches everything you have.
 	 *
 	 * A row can be dragged out, onto a project in the sidebar or into a page.
 	 * Its menu opens it, peeks, marks a page as your draft or a source, files
 	 * it in another project, or takes it out of this one.
 	 */
 	import { tick, type Snippet } from 'svelte';
-	import type { ItemPreview, Note, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
+	import type { ItemPreview, ProjectDetail, ProjectItemRole, Suggestion } from '$lib/api/client';
 	import { getProjectPreviews, reextractDriveFile } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
-	import { openInsight } from '$lib/components/projects/NoteBox.svelte';
+	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -50,7 +51,7 @@
 	import { search } from '$lib/stores/search.svelte';
 	import { flip } from '$lib/utils/transitions';
 	import { dueLabel } from '$lib/tasks/due';
-	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
 	import { getProjectMenuItems } from '$lib/utils/contextMenuItems';
 	import { memberIcon, memberName, removeFromProject, startRefDrag } from '$lib/utils/projectActions';
@@ -60,10 +61,6 @@
 		project,
 		readonly = false,
 		active = false,
-		show,
-		finding = $bindable(false),
-		notes = [],
-		pastNotes = [],
 		changes = [],
 		onAcceptChange,
 		onSetAsideChange,
@@ -75,14 +72,6 @@
 		readonly?: boolean;
 		/** This tab is the one in front, so its keys are the list's. */
 		active?: boolean;
-		/** Which kinds are listed. */
-		show: ShowKind;
-		/** The find field is open. */
-		finding?: boolean;
-		/** What your server noticed about the project, still in your Inbox. */
-		notes?: Note[];
-		/** What it noticed that you have already set aside, which stays here. */
-		pastNotes?: Note[];
 		/** The changes your server suggests for this project. */
 		changes?: Suggestion[];
 		onAcceptChange?: (change: Suggestion) => void;
@@ -106,7 +95,9 @@
 		status?: string;
 		/** Has a row in `app_project_items`, so it takes part in the order. */
 		ordered: boolean;
-		/** Why your server filed it here, when it did (Adding: Automatic). */
+		/** Smart folder added it, rather than you. */
+		gathered: boolean;
+		/** Why Smart folder added it, when it says. */
 		filedBecause?: string;
 	}
 
@@ -135,16 +126,32 @@
 		return PICTURE.test(name) ? 'mynaui:image' : 'mynaui:file';
 	}
 	const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i;
-	const GROUP_ORDER = ['Pages', 'Files', 'Links', 'Chats', 'Conversations', 'Browsing', 'Events', 'Messages', 'Records', 'People', 'Places', 'Organizations', 'Objects', 'Days', 'Other'];
-	/** The groups each choice of `show` lists; `all` lists every group. */
+	/** The groups Records lists: what happened, from your sources. */
+	const RECORDS = new Set(['Conversations', 'Browsing', 'Events', 'Messages', 'Records']);
+	/** The groups each pill lists; All lists every group. */
 	const SHOWN: Record<ShowKind, string[] | null> = {
 		all: null,
 		tasks: [],
 		pages: ['Pages'],
+		chats: ['Chats'],
 		files: ['Files'],
 		links: ['Links'],
-		chats: ['Chats'],
+		records: [...RECORDS],
 	};
+	const PILLS: { id: ShowKind; label: string }[] = [
+		{ id: 'all', label: 'All' },
+		{ id: 'tasks', label: 'Tasks' },
+		{ id: 'pages', label: 'Pages' },
+		{ id: 'chats', label: 'Chats' },
+		{ id: 'files', label: 'Files' },
+		{ id: 'links', label: 'Links' },
+		{ id: 'records', label: 'Records' },
+	];
+	/** How many of the records Smart folder gathered All shows, newest first. */
+	const GATHERED_IN_ALL = 3;
+
+	/** Which kinds are listed. It starts at All each time the page opens. */
+	let show = $state<ShowKind>('all');
 
 	let statusOverride = $state<Record<string, string>>({});
 
@@ -169,7 +176,8 @@
 					role: i.role,
 					status: statusOverride[i.url] ?? i.status ?? undefined,
 					ordered: true,
-					filedBecause: i.added_by === 'model' ? (i.reason?.replace(/\.+$/, '') ?? undefined) : undefined,
+					gathered: i.added_by === 'model' || i.added_by === 'magnet',
+					filedBecause: i.reason?.replace(/\.+$/, '') || undefined,
 				};
 			});
 		const listed = new Set(ordered.map((r) => r.url));
@@ -183,6 +191,7 @@
 				icon: 'atlas:chats',
 				at: c.created_at ?? c.last_message_at,
 				ordered: false,
+				gathered: false,
 			}));
 		if (preview) {
 			// The order being tried while a row is in the air.
@@ -213,14 +222,10 @@
 			});
 	});
 
-	// ── find ───────────────────────────────────────────────────────────────
+	// ── search ─────────────────────────────────────────────────────────────
 	let query = $state('');
 	let findEl: HTMLInputElement | undefined = $state();
-	const q = $derived(finding ? query.trim().toLowerCase() : '');
-	$effect(() => {
-		if (finding) queueMicrotask(() => findEl?.focus());
-		else query = '';
-	});
+	const q = $derived(query.trim().toLowerCase());
 
 	/** Where a row answers the query: in its name, or in its first words. */
 	function whereOf(r: Row): { snippet: string | null } | null {
@@ -255,15 +260,44 @@
 
 	// ── what is listed, and in what order ──────────────────────────────────
 	const arrange = $derived(projectViewPrefs.arrange);
+	/** Records Smart folder gathered. All keeps only the newest few, after what you made. */
+	const isGathered = (r: Row) => r.gathered && RECORDS.has(r.group);
 	const shown = $derived.by(() => {
 		const groups = SHOWN[show];
 		const kept = rows.filter((r) => (groups === null || groups.includes(r.group)) && whereOf(r) !== null);
-		return arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
+		const sorted = arrange === 'recent' ? [...kept].sort((a, b) => b.at.localeCompare(a.at)) : kept;
+		if (show !== 'all' || q) return sorted;
+		const latest = sorted
+			.filter(isGathered)
+			.sort((a, b) => b.at.localeCompare(a.at))
+			.slice(0, GATHERED_IN_ALL);
+		return [...sorted.filter((r) => !isGathered(r)), ...latest];
 	});
-	const groups = $derived(
-		GROUP_ORDER.map((g) => ({ name: g, rows: shown.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0),
-	);
 	const showTasks = $derived(show === 'all' || show === 'tasks');
+
+	// What your server suggests.
+	// Only a task has a project; a question about a name has none.
+	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
+	/** The project has open tasks here, or ones your server suggests. */
+	const hasTasks = $derived(
+		(tasksStore.loaded ? tasksStore.open.some((t) => t.project_id === project.id) : (project.tasks?.length ?? 0) > 0) ||
+			(project.tasks_also_about?.length ?? 0) > 0 ||
+			taskChanges.length > 0 ||
+			projectViewPrefs.finished,
+	);
+	/** A task's name answers the search, so the list does not say nothing matched. */
+	const taskHit = $derived(
+		!!q && showTasks && tasksStore.open.some((t) => t.project_id === project.id && t.title.toLowerCase().includes(q)),
+	);
+	/** A pill shows only when the project has something of its kind. */
+	const pills = $derived(
+		PILLS.filter((p) => {
+			if (p.id === 'all' || p.id === show) return true;
+			if (p.id === 'tasks') return hasTasks;
+			const groups = SHOWN[p.id] ?? [];
+			return rows.some((r) => groups.includes(r.group));
+		}),
+	);
 
 	// ── a row's words ──────────────────────────────────────────────────────
 	function day(iso: string): string {
@@ -419,8 +453,6 @@
 		e.stopPropagation();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'link';
 		if (r.url === dragging || !r.ordered) return;
-		// Grouped by kind, a row moves among its own kind: that is where it is shown.
-		if (arrange === 'kind' && moving.group !== r.group) return;
 		if (performance.now() < settleUntil) return;
 		const urls = orderedUrls();
 		const from = urls.indexOf(dragging);
@@ -524,7 +556,7 @@
 		if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === '/') {
 			e.preventDefault();
-			finding = true;
+			findEl?.focus();
 		} else if (e.key === ' ') {
 			const focused = (document.activeElement as HTMLElement | null)?.dataset?.url ?? null;
 			const url = focused && shown.some((r) => r.url === focused) ? focused : hovered;
@@ -538,19 +570,6 @@
 		if (e.key === ' ') e.preventDefault();
 	}
 
-	function act(n: Note) {
-		windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true });
-	}
-	const here = $derived(`/project/${project.id}`);
-
-	// ── what your server suggests ──────────────────────────────────────────
-	/** The pill that accepts, in the words of what it does. */
-	const ACCEPT: Record<Suggestion['kind'], string> = {
-		task: 'Add task',
-		// A question about a name has no project, so none shows here.
-		who: '',
-	};
-	const taskChanges = $derived(readonly ? [] : changes.filter((c) => c.kind === 'task'));
 	/** The suggestion whose reasons are open under it. */
 	let whyOpen = $state<string | null>(null);
 </script>
@@ -558,68 +577,59 @@
 <svelte:window onkeydown={windowKey} />
 
 <div class="list" bind:this={listEl}>
-	{#if finding}
-		<label class="find">
-			<Icon icon="mynaui:search" width="16" />
+	<div class="bar">
+		<div class="pills" role="tablist" aria-label="Kind">
+			{#each pills as p (p.id)}
+				<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
+			{/each}
+		</div>
+		<label class="search" class:filled={!!query}>
+			<Icon icon="mynaui:search" width="14" />
 			<input
 				bind:this={findEl}
 				bind:value={query}
-				placeholder={`Find in ${project.name}`}
-				aria-label={`Find in ${project.name}`}
+				type="search"
+				placeholder="Search this project"
+				aria-label="Search this project"
+				aria-keyshortcuts="/"
 				onkeydown={(e) => {
 					if (e.key === 'Escape') {
 						e.preventDefault();
-						finding = false;
+						query = '';
+						e.currentTarget.blur();
 					}
 				}}
 			/>
-			<button type="button" class="esc" onclick={() => (finding = false)}>Esc</button>
+			{#if query}
+				<button
+					type="button"
+					class="clear"
+					aria-label="Clear the search"
+					onclick={() => {
+						query = '';
+						findEl?.focus();
+					}}><Icon icon="mynaui:x" width="12" /></button
+				>
+			{/if}
 		</label>
-	{/if}
-
-	{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}
-		<section class="insights" aria-label="Insights">
-			<h3 class="kind">Insights</h3>
-			{#each notes as n (n.key)}
-				<div class="row ins">
-					<Icon icon="mynaui:sparkles" width="16" />
-					<button type="button" class="t open" title={n.text} onclick={() => openInsight(n)}>{n.title || n.text}</button>
-					{#if n.action_route !== here}
-						<button type="button" class="pill" onclick={() => act(n)}>{n.action}</button>
-					{/if}
-					<span class="where">In your Inbox</span>
-				</div>
-			{/each}
-			{#each pastNotes as n (n.key)}
-				<div class="row ins past">
-					<Icon icon="mynaui:sparkles" width="16" />
-					<button type="button" class="t open" title={n.text} onclick={() => openInsight(n)}>{n.title || n.text}</button>
-				</div>
-			{/each}
-		</section>
-	{/if}
+	</div>
 
 	{#if showTasks}
 		<section class="tasks" aria-label="Tasks">
-			<!-- Under the insights the tasks need a heading of their own, or they
-			     read as more insights. It hides when the project has no tasks. -->
-			{#if show === 'all' && !q && (notes.length > 0 || pastNotes.length > 0)}<h3 class="kind tasks-head">Tasks</h3>{/if}
-			{@render tasks?.(q ? query.trim() : '')}
 			{#if !q}
 				{#each taskChanges as c (c.id)}{@render change(c)}{/each}
 			{/if}
+			{@render tasks?.(q ? query.trim() : '')}
 		</section>
 	{/if}
-
-	{#if show === 'all'}<div class="gap" aria-hidden="true"></div>{/if}
 
 	{#if show === 'tasks'}
 		<!-- Only the tasks were asked for. -->
 	{:else if rows.length === 0 && !q}
-		{#if !readonly}
+		{#if !readonly && !hasTasks}
 			<p class="empty">Drop a file here, paste a link, or use Add. Chats here answer from what you add.</p>
 		{/if}
-	{:else if shown.length === 0}
+	{:else if shown.length === 0 && !taskHit}
 		<p class="empty">{q ? `Nothing in this project matches “${query.trim()}”.` : 'Nothing of that kind is in this project.'}</p>
 	{:else if icons}
 		<ul class="icons" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
@@ -665,29 +675,17 @@
 						</span>
 						<span class="cap">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
 						{#if aside(r)}<span class="cap2">{aside(r)}</span>{/if}
+						{#if r.gathered}<span class="cell-star"><VirtuesMark label="Added by Virtues" /></span>{/if}
 					</button>
 				</li>
 			{/each}
 		</ul>
-	{:else if arrange === 'kind'}
-		{#each groups as g (g.name)}
-			<h3 class="kind">{g.name}</h3>
-			<ul class="rows" aria-label={g.name} ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
-				{#each g.rows as r (r.url)}
-					<li
-						class:dragging={dragging === r.url}
-						animate:glide
-					>
-						{@render line(r, g.rows)}
-					</li>
-				{/each}
-			</ul>
-		{/each}
 	{:else}
 		<ul class="rows" aria-label="In this project" ondragover={onListOver} ondragleave={onListLeave} ondrop={onDrop}>
 			{#each shown as r (r.url)}
 				<li
 					class:dragging={dragging === r.url}
+					class:snippet={!!whereOf(r)?.snippet}
 					animate:glide
 				>
 					{@render line(r, shown)}
@@ -704,18 +702,22 @@
 	{/if}
 </div>
 
+<!-- A task your server suggests: an empty ring, its name, the mark that
+     opens what it rests on, then Add and Not now. -->
 {#snippet change(c: Suggestion)}
-	<div class="row srv" class:of-task={c.kind === 'task'}>
-		<Icon icon="mynaui:sparkles" width="16" />
-		<span class="t" title={c.sentence}>{c.kind === 'task' ? (c.payload.title ?? c.sentence) : c.sentence}</span>
-		<button type="button" class="pill" onclick={() => onAcceptChange?.(c)}>{ACCEPT[c.kind]}</button>
-		<button type="button" class="pill q" aria-expanded={whyOpen === c.id} onclick={() => (whyOpen = whyOpen === c.id ? null : c.id)}>Why?</button>
-		<button type="button" class="pill q late" onclick={() => onSetAsideChange?.(c)}>Not now</button>
-		{#if c.kind === 'task' && c.payload.due_on}<span class="m">{dueLabel(c.payload.due_on, null)}</span>{/if}
+	<div class="srv">
+		<span class="ring" aria-hidden="true"></span>
+		<span class="t" title={c.sentence}>{c.payload.title ?? c.sentence}</span>
+		<button type="button" class="by" aria-expanded={whyOpen === c.id} onclick={() => (whyOpen = whyOpen === c.id ? null : c.id)}>
+			<VirtuesMark /><span class="by-words">Suggested by Virtues</span>
+		</button>
+		<button type="button" class="pill" onclick={() => onAcceptChange?.(c)}>Add</button>
+		<button type="button" class="pill q" onclick={() => onSetAsideChange?.(c)}>Not now</button>
+		{#if c.payload.due_on}<span class="m">{dueLabel(c.payload.due_on, null)}</span>{/if}
 	</div>
 	{#if whyOpen === c.id}
 		<div class="why">
-			{#if c.kind === 'task'}<p>{c.sentence}</p>{/if}
+			<p>{c.sentence}</p>
 			{#if c.evidence.length > 0}
 				<ul aria-label="What it rests on">
 					{#each c.evidence as e, i (i)}
@@ -728,41 +730,49 @@
 {/snippet}
 
 <!-- What sits in a line's <li>. The <li> itself is written in each list,
-     since a row can only glide as the direct child of its keyed list. -->
+     since a row can only glide as the direct child of its keyed list. The
+     date and Remove sit beside the row's button, since a button cannot
+     hold another. -->
 {#snippet line(r: Row, peers: Row[])}
 	{@const where = whereOf(r)}
-		<button
-			type="button"
-			class="row"
-			data-url={r.url}
-			draggable="true"
-			ondragstart={(e) => onDragStart(e, r)}
-			ondragend={endDrag}
-			ondragover={(e) => onDragOver(e, r)}
-			ondrop={onDrop}
-			onmouseenter={() => (hovered = r.url)}
-			onmouseleave={() => (hovered = null)}
-			onclick={() => onOpen(r.url)}
-			oncontextmenu={(e) => menu(r, e)}
-			onkeydown={(e) => rowKey(e, r, peers)}
-			onkeyup={rowKeyUp}
-			aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+	<button
+		type="button"
+		class="row"
+		data-url={r.url}
+		draggable="true"
+		ondragstart={(e) => onDragStart(e, r)}
+		ondragend={endDrag}
+		ondragover={(e) => onDragOver(e, r)}
+		ondrop={onDrop}
+		onmouseenter={() => (hovered = r.url)}
+		onmouseleave={() => (hovered = null)}
+		onclick={() => onOpen(r.url)}
+		oncontextmenu={(e) => menu(r, e)}
+		onkeydown={(e) => rowKey(e, r, peers)}
+		onkeyup={rowKeyUp}
+		aria-keyshortcuts={r.ordered && canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+	>
+		<Icon icon={r.icon} width="16" />
+		<span class="t"
+			><span class="name">{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if !where?.snippet && aside(r)}<span class="sub"
+						>{aside(r)}</span
+					>{/if}</span
+			>{#if where?.snippet}<span class="snip"
+					>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+				>{/if}</span
 		>
-			<Icon icon={r.icon} width="16" />
-			<span class="t"
-				>{#each marked(r.title) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{#if where?.snippet}<span class="sub"
-						>{#each marked(where.snippet) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
-					>{:else if aside(r)}<span class="sub">{aside(r)}</span>{/if}</span
-			>
-			{#if arrange === 'recent'}<span class="m">{day(r.at)}</span>{/if}
-		</button>
-		{#if r.status === 'failed'}
-			<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
-		{:else if r.filedBecause && !readonly}
-			<span class="retry"
-				>Filed: {r.filedBecause}. <TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span
+		{#if r.gathered}
+			<span class="star" data-tip={r.filedBecause ? `Added by Virtues: ${r.filedBecause}` : 'Added by Virtues'}
+				><VirtuesMark label="Added by Virtues" /></span
 			>
 		{/if}
+	</button>
+	{#if r.status === 'failed'}
+		<span class="retry">Reading failed. <TextAction inline onclick={() => retry(r.url)}>Try again</TextAction></span>
+	{:else if r.gathered && !readonly}
+		<span class="remove"><TextAction inline onclick={() => void removeFromProject(project, r.url)}>Remove</TextAction></span>
+	{/if}
+	<span class="m">{day(r.at)}</span>
 {/snippet}
 
 {#if peekRow}
@@ -810,41 +820,120 @@
 
 <style>
 	.list {
-		margin-top: 20px;
+		margin-top: 24px;
 	}
-	/* Find: a quiet field with no edge. */
-	.find {
+	/* The kind pills, with search at their end. */
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin-bottom: 6px;
+	}
+	.pills {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+	.kind {
+		height: 24px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.kind:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	.kind[aria-selected='true'] {
+		background: var(--fill-bg);
+		color: var(--color-foreground);
+	}
+	.search {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		height: 36px;
-		margin: 0 -12px 8px;
-		padding: 0 12px;
-		border-radius: var(--radius-md);
+		flex: 0 1 216px;
+		min-width: 0;
+		height: 28px;
+		padding: 0 6px 0 12px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-full);
 		background: var(--fill-bg);
 		color: var(--color-foreground-muted);
+		cursor: text;
+		transition:
+			background-color var(--motion-hover-out) var(--ease-premium),
+			border-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.find input {
-		flex: 1 1 auto;
+	.search:focus-within,
+	.search.filled {
+		border-color: var(--color-border);
+		background: var(--color-page);
+	}
+	.search :global(svg) {
+		flex: none;
+	}
+	.search input {
+		flex: 1 1 0;
 		min-width: 0;
+		height: 24px;
+		padding: 0;
 		border: 0;
 		background: transparent;
 		outline: none;
 		font: inherit;
-		font-size: var(--text-label);
+		font-size: var(--text-small);
 		color: var(--color-foreground);
 	}
-	.find input::placeholder {
+	.search input::placeholder {
 		color: var(--color-foreground-subtle);
 	}
-	.esc {
+	.search input::-webkit-search-cancel-button {
+		display: none;
+	}
+	.clear {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 18px;
+		height: 18px;
 		padding: 0;
 		border: 0;
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-caption);
-		color: var(--color-foreground-subtle);
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		color: var(--color-foreground-muted);
 		cursor: pointer;
+	}
+	/* In a narrow column search folds to its glass until you use it. */
+	@container (max-width: 560px) {
+		.search {
+			flex: 0 0 auto;
+			width: 28px;
+			padding: 0 6px;
+		}
+		.search input {
+			width: 0;
+		}
+		.search:focus-within,
+		.search.filled {
+			flex: 1 1 160px;
+			width: auto;
+			padding: 0 6px 0 12px;
+		}
+		.search:focus-within input,
+		.search.filled input {
+			width: auto;
+		}
 	}
 	.empty {
 		margin: 8px 0 0;
@@ -853,29 +942,27 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* The tasks stand a little apart from what follows them. */
-	.gap {
-		height: 8px;
-	}
-	/* One table: no lines between rows, and the same row for every kind. */
-	.kind {
-		margin: 16px 0 0;
-		font-size: var(--text-small);
-		font-weight: 400;
-		line-height: 28px;
-		color: var(--color-foreground-muted);
-	}
 	.rows {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 	}
+	/* A line: the row's button, then Remove when it has one, then the date.
+	   The line takes the hover, so the date is part of the row. */
 	.rows li {
 		position: relative;
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		margin: 0 -12px;
+		padding-right: 12px;
+		border-radius: var(--radius-md);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	.rows li:hover,
+	.rows li:has(.row:focus-visible) {
+		background: var(--hover-bg);
+		transition-duration: var(--motion-hover-in);
 	}
 	/* The row in the air dims where it stands, and comes back as it lands. */
 	.rows li,
@@ -903,8 +990,11 @@
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.row:hover,
-	.row:focus-visible {
+	.rows .row {
+		padding-right: 0;
+	}
+	.everywhere:hover,
+	.everywhere:focus-visible {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
 	}
@@ -913,14 +1003,51 @@
 		color: var(--color-foreground-muted);
 	}
 	.t {
+		display: flex;
+		flex-direction: column;
 		flex: 1 1 auto;
 		min-width: 0;
+	}
+	.name,
+	.srv .t {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-family: var(--font-body);
 		font-size: var(--text-lead);
 		line-height: 24px;
+	}
+	/* A record that matched in its body shows the line it matched in. */
+	.snip {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-small);
+		line-height: 18px;
+		color: var(--color-foreground-muted);
+	}
+	.rows li.snippet .row {
+		align-items: flex-start;
+		height: auto;
+		padding-top: 4px;
+		padding-bottom: 4px;
+	}
+	.rows li.snippet .row > :global(svg) {
+		margin-top: 4px;
+	}
+	/* The star on a row Smart folder added; Remove waits until you point at the row. */
+	.star {
+		display: inline-flex;
+		flex: none;
+	}
+	.remove {
+		display: none;
+		flex: none;
+		font-size: var(--text-small);
+	}
+	.rows li:hover .remove,
+	.rows li:focus-within .remove {
+		display: inline-flex;
 	}
 	.sub {
 		margin-left: 8px;
@@ -945,7 +1072,6 @@
 	}
 	.retry {
 		flex: none;
-		padding-right: 12px;
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 	}
@@ -956,64 +1082,51 @@
 		color: var(--color-foreground-muted);
 	}
 
-	/* A line from your server: the same row, a navy mark, and its actions
-	   as pills. It sits under the tasks, between them and everything else. */
+	/* A task your server suggests: an empty ring like a task's, its name in
+	   muted ink, the mark, then Add and Not now. It leads the tasks. */
 	.srv {
-		margin: 8px -12px 0;
-		cursor: default;
-	}
-	.srv:hover {
-		background: transparent;
-	}
-	.srv > :global(svg) {
-		color: var(--color-primary);
-	}
-	/* Insights: a row opens its page. The ones still in your Inbox say so at
-	   the end; the ones you set aside are quieter. */
-	.insights {
-		margin: 0 0 12px;
-	}
-	.tasks:not(:has([data-task-id], .row.srv)) .tasks-head {
-		display: none;
-	}
-	.insights .kind {
-		margin-top: 0;
-	}
-	.ins {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 40px;
 		margin: 0 -12px;
+		padding: 0 12px;
 	}
-	.ins > :global(svg) {
-		color: var(--color-primary);
+	.srv .t {
+		display: block;
+		color: var(--color-foreground-muted);
 	}
-	.ins .open {
-		flex: 1 1 auto;
-		min-width: 0;
+	.ring {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 16px;
+		height: 16px;
+	}
+	.ring::before {
+		content: '';
+		width: 12px;
+		height: 12px;
+		box-sizing: border-box;
+		border: 1.25px solid var(--color-foreground-muted);
+		border-radius: var(--radius-full);
+	}
+	.by {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
 		padding: 0;
 		border: 0;
-		background: none;
+		background: transparent;
 		font: inherit;
-		color: inherit;
-		text-align: left;
+		font-size: var(--text-caption);
+		color: var(--color-foreground-muted);
 		cursor: pointer;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
-	.ins .where {
-		flex: none;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-	}
-	.ins.past .open,
-	.ins.past > :global(svg) {
-		color: var(--color-foreground-muted);
-	}
-	/* A task your server would add sits with the tasks, as their next row. */
-	.srv.of-task {
-		margin-top: 0;
-	}
-	.srv.of-task .t {
-		color: var(--color-foreground-muted);
+	.by:hover,
+	.by[aria-expanded='true'] {
+		color: var(--color-foreground);
 	}
 	/* Why a suggestion was made: its sentence, and the records it rests on. */
 	.why {
@@ -1070,13 +1183,11 @@
 	.pill.q:focus-visible {
 		color: var(--color-foreground);
 	}
-	/* "Not now" waits until you point at the line. */
-	.pill.late {
-		display: none;
-	}
-	.srv:hover .pill.late,
-	.srv:focus-within .pill.late {
-		display: inline-flex;
+	/* In a narrow column the mark says it alone. */
+	@container (max-width: 560px) {
+		.by-words {
+			display: none;
+		}
 	}
 
 	/* Icons: each thing as it would sit in a folder on a desktop. */
@@ -1091,6 +1202,11 @@
 	.icons li {
 		position: relative;
 		min-width: 0;
+	}
+	.cell-star {
+		position: absolute;
+		top: 8px;
+		right: 8px;
 	}
 	.cell {
 		display: flex;
@@ -1270,9 +1386,6 @@
 		.srv .t {
 			flex-basis: calc(100% - 28px);
 			white-space: normal;
-		}
-		.pill.late {
-			display: inline-flex;
 		}
 		.icons {
 			grid-template-columns: repeat(3, minmax(0, 1fr));

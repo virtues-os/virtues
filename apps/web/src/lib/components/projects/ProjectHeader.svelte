@@ -1,29 +1,31 @@
 <script lang="ts">
 	/**
 	 * The top of a project's page, under its cover: the tile, the name edited
-	 * in place, the description on one line, and a quiet line of facts.
+	 * in place, and the property table: Goal, Description and Links, labels
+	 * on the left in muted text.
 	 *
-	 * The line says, in order: where the project stands (Active, Finished or
-	 * Archived, which opens a menu to change it), its target date (a day,
-	 * week, month or season, `$lib/projects/target`), and who and what it is
-	 * about: the people, places, organizations and things its items link,
-	 * the main one first. Each is there before it is set, as a quiet button
-	 * ("Target date", "Who or what it's about"). A name opens its page; its
-	 * menu (right-click) makes it the main subject, or takes it out of the
-	 * project when the project holds it directly. The project's list leaves
-	 * these out, so the line is the one place they show.
+	 * - **Goal** is the goal in your words, and at the end of its row the end
+	 *   date (a day, week, month or season, `$lib/projects/target`), there as
+	 *   a quiet "End date" before it is set. A date past is a plain date.
+	 * - **Description** shows on one line and opens in full on a click, where
+	 *   it is edited. Smart folder and chats in the project read it.
+	 * - **Links** are the people, places, organizations and objects its items
+	 *   link, the main one first in darker text. A name opens its menu: open
+	 *   it, make it the main link, or take it out of the project when the
+	 *   project holds it directly.
 	 *
-	 * The controls are View (lines or icons), Arrange (your order, newest
-	 * first, by kind), Filter (which kinds, finished tasks), Find, Add and the
-	 * settings menu. In a project's own tab they sit in the page bar, or on
-	 * a phone in its top bar (`usePageActions`); inside another view (`inBar`
-	 * false: the Inbox) they sit beside the name, with what the view adds
-	 * (`extra`).
+	 * The controls are the Smart folder switch, Ask (a chat about the project,
+	 * beside it), Add, and More, which holds how the list is shown, the
+	 * cover, icon and color, how far chats reach, Archive and Delete. In a
+	 * project's own tab they sit in the page bar, or on a phone in its top
+	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
+	 * they sit beside the name, with what the view adds (`extra`). The
+	 * Virtues Tracking switch is in its rail (`ProjectTracking`).
 	 *
 	 * The tile is paper with only its glyph in the project's color. With a
-	 * cover the tile overlaps the cover's bottom edge. The settings menu
-	 * leaves out what the server is too old to keep. An archived project says
-	 * so once, with Unarchive, and is read-only until then.
+	 * cover the tile overlaps the cover's bottom edge. The menus leave out
+	 * what the server is too old to keep. An archived project says so once,
+	 * with Unarchive, and is read-only until then.
 	 */
 	import type { ProjectDetail, ProjectGraphNode } from '$lib/api/client';
 	import { boxApiVersion } from '$lib/boxApi';
@@ -34,29 +36,26 @@
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { Button, IconButton, Input } from '$lib';
 	import { Popover } from '$lib/floating';
+	import Switch from '$lib/components/settings/Switch.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
 	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ProjectTarget } from '$lib/projects/target';
-	import { projectViewPrefs, type ShowKind } from '$lib/projects/viewPrefs.svelte';
+	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
 	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-	import { deleteProject, endProject, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
+	import { deleteProject, endProject, memberIcon, newChatInProject, openProjects, removeFromProject, reopenProject } from '$lib/utils/projectActions';
 	import { toast } from 'svelte-sonner';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 
 	let {
 		project: given,
 		links = [],
 		linksReady = false,
 		inBar = false,
-		finding = false,
 		extra,
-		show,
-		onShow,
-		onFind,
 		onOpenLink,
 		onAddLink,
 		onNewTask,
@@ -71,14 +70,8 @@
 		linksReady?: boolean;
 		/** Put the controls in the page bar, in a project's own tab. */
 		inBar?: boolean;
-		/** Find is open, so its button shows held. */
-		finding?: boolean;
 		/** Controls the view around the page adds after the page's own, such as the Inbox's previous, next and Open. */
 		extra?: Snippet;
-		/** Which kinds the list below is showing. */
-		show: ShowKind;
-		onShow: (kind: ShowKind) => void;
-		onFind: () => void;
 		onOpenLink?: (url: string) => void;
 		/** Opens the picker for a person, place, organization or thing to link. */
 		onAddLink?: (e: MouseEvent) => void;
@@ -164,6 +157,16 @@
 		return { update: fit, destroy: () => node.removeEventListener('input', fit) };
 	}
 
+	/** The description opens in full where it was, with the caret at its end. */
+	async function openBrief() {
+		if (ended) return;
+		briefOpen = true;
+		await tick();
+		briefEl?.focus();
+		const end = briefEl?.value.length ?? 0;
+		briefEl?.setSelectionRange(end, end);
+	}
+
 	async function commitBrief() {
 		briefOpen = false;
 		const brief = briefDraft.trim() || null;
@@ -197,16 +200,14 @@
 		void boxApiVersion().then((v) => (boxApi = v ?? 0));
 	});
 
-	// ── the line ─────────────────────────────────────────────────────────
-	// Tracking needs a goal, and a server below API 16 also needs a target date.
-	const canTrack = $derived(!!project.goal && (boxApi >= SWITCHES_MIN_API || !!project.target_on));
+	// ── the properties ───────────────────────────────────────────────────
 	// Smart folder turns off at any time. Turning it on is offered for a
 	// project with a goal: for one with only a name, your server is meant to
 	// show its drafted description and a sample first, which is not built.
 	const canSmartFolder = $derived(!!project.is_adding_automatic || !!project.goal);
 
-	// The target date: a date you set, shown as written. The picker starts on
-	// the target's day, or today, and offers the four spans that day sits in.
+	// The end date: a date you set, shown as written. The picker starts on
+	// the date's day, or today, and offers the four spans that day sits in.
 	const target = $derived(targetOf(project));
 	const targetText = $derived(target ? `${target.span === 'day' ? 'By ' : ''}${targetLabel(target)}` : '');
 	const canTarget = $derived(!ended && boxApi >= TARGET_MIN_API);
@@ -225,7 +226,7 @@
 	const main = $derived(project.main_subject_url ?? null);
 	/** The main link first, then the rest as the graph orders them. */
 	const ordered = $derived(main ? [...links.filter((l) => l.url === main), ...links.filter((l) => l.url !== main)] : links);
-	// The line shows eight names until you ask for the rest.
+	// The row shows eight names until you ask for the rest.
 	const LINKS_SHOWN = 8;
 	let allLinks = $state(false);
 	const shownLinks = $derived(allLinks ? ordered : ordered.slice(0, LINKS_SHOWN));
@@ -276,73 +277,32 @@
 		return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
 
-	const KINDS: { id: ShowKind; label: string }[] = [
-		{ id: 'all', label: 'Everything' },
-		{ id: 'tasks', label: 'Tasks' },
-		{ id: 'pages', label: 'Pages' },
-		{ id: 'files', label: 'Files' },
-		{ id: 'links', label: 'Links' },
-		{ id: 'chats', label: 'Chats' },
-	];
-	const filtering = $derived(show !== 'all' || projectViewPrefs.finished);
+	/** A chat about the project, beside it, so the page stays in view. */
+	function ask() {
+		newChatInProject(project, { beside: true });
+	}
 
 	const bar = usePageActions(() => (inBar ? controls : null), { phone: true });
 	const inline = $derived(!inBar || !bar.inToolbar);
 </script>
 
-<!-- View, Arrange, Filter, Find, Add and the settings menu. -->
+<!-- Smart folder, Ask, Add and More. -->
 {#snippet controls()}
 	<div class="actions">
-		<Popover placement="bottom-end" offset={4}>
-			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon={projectViewPrefs.showAs === 'icons' ? 'mynaui:grid' : 'mynaui:list'} label="View" expanded={open} haspopup="menu" onclick={toggle} />
-			{/snippet}
-			{#snippet children({ close }: { close: () => void })}
-				<div class="menu" role="menu" aria-label="View">
-					<MenuItem role="menuitemradio" icon="mynaui:list" checked={projectViewPrefs.showAs === 'lines'} label="Lines"
-						onclick={() => choose(close, () => projectViewPrefs.set({ showAs: 'lines' }))} />
-					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={projectViewPrefs.showAs === 'icons'} label="Icons"
-						onclick={() => choose(close, () => projectViewPrefs.set({ showAs: 'icons' }))} />
-				</div>
-			{/snippet}
-		</Popover>
-		<Popover placement="bottom-end" offset={4}>
-			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon="mynaui:sort" label="Arrange" expanded={open} haspopup="menu" onclick={toggle} />
-			{/snippet}
-			{#snippet children({ close }: { close: () => void })}
-				<div class="menu" role="menu" aria-label="Arrange">
-					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'order'} label="Your order"
-						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'order' }))} />
-					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'recent'} label="Newest first"
-						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'recent' }))} />
-					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'kind'} label="By kind"
-						onclick={() => choose(close, () => projectViewPrefs.set({ arrange: 'kind' }))} />
-				</div>
-			{/snippet}
-		</Popover>
-		<Popover placement="bottom-end" offset={4}>
-			{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-				<IconButton icon="mynaui:filter" label="Filter" expanded={open} pressed={filtering} haspopup="menu" onclick={toggle} />
-			{/snippet}
-			{#snippet children()}
-				<div class="menu" role="menu" aria-label="Filter">
-					{#each KINDS as k (k.id)}
-						<MenuItem role="menuitemradio" checked={show === k.id} label={k.label} onclick={() => onShow(k.id)} />
-					{/each}
-					<div class="gap"></div>
-					<MenuItem
-						role="menuitemcheckbox"
-						checked={projectViewPrefs.finished}
-						label="Finished tasks"
-						onclick={() => projectViewPrefs.set({ finished: !projectViewPrefs.finished })}
-					/>
-				</div>
-			{/snippet}
-		</Popover>
-		<IconButton icon="mynaui:search" label="Search" pressed={finding} onclick={onFind} />
-
+		{#if boxApi >= SWITCHES_MIN_API && !ended}
+			<label class="switch-row" data-tip={canSmartFolder ? undefined : 'Smart folder needs a goal'}>
+				<span>Smart folder</span>
+				<Switch
+					small
+					checked={!!project.is_adding_automatic}
+					label="Smart folder"
+					disabled={!canSmartFolder}
+					onchange={(next) => save({ is_adding_automatic: next })}
+				/>
+			</label>
+		{/if}
 		{#if !ended}
+			<button type="button" class="tool" onclick={ask}><Icon icon="mynaui:message" width="14" />Ask</button>
 			<Popover placement="bottom-end" offset={4}>
 				{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
 					<button type="button" class="tool" aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
@@ -371,10 +331,27 @@
 
 		<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
 			{#snippet trigger({ toggle }: { toggle: () => void })}
-				<IconButton icon="mynaui:dots" label="Project settings" expanded={menuOpen} haspopup="menu" onclick={toggle} />
+				<IconButton icon="mynaui:dots" label="More" expanded={menuOpen} haspopup="menu" onclick={toggle} />
 			{/snippet}
 			{#snippet children({ close }: { close: () => void })}
-				<div class="menu" role="menu" aria-label="Project settings">
+				<div class="menu" role="menu" aria-label="More">
+					<div class="menu-label">Show</div>
+					<MenuItem role="menuitemradio" icon="mynaui:list" checked={projectViewPrefs.showAs === 'lines'} label="As lines"
+						onclick={() => projectViewPrefs.set({ showAs: 'lines' })} />
+					<MenuItem role="menuitemradio" icon="mynaui:grid" checked={projectViewPrefs.showAs === 'icons'} label="As icons"
+						onclick={() => projectViewPrefs.set({ showAs: 'icons' })} />
+					<div class="gap"></div>
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'order'} label="In your order"
+						onclick={() => projectViewPrefs.set({ arrange: 'order' })} />
+					<MenuItem role="menuitemradio" checked={projectViewPrefs.arrange === 'recent'} label="Newest first"
+						onclick={() => projectViewPrefs.set({ arrange: 'recent' })} />
+					<MenuItem
+						role="menuitemcheckbox"
+						checked={projectViewPrefs.finished}
+						label="Finished tasks"
+						onclick={() => projectViewPrefs.set({ finished: !projectViewPrefs.finished })}
+					/>
+					<div class="gap rule"></div>
 					{#if !ended && boxApi >= 7}
 						<MenuItem
 							icon="mynaui:image"
@@ -416,25 +393,7 @@
 							<div class="reach-ends" aria-hidden="true"><span>This project</span><span>Everything</span></div>
 						</div>
 					{/if}
-					{#if boxApi >= 13 && !ended}
-						<MenuItem
-							role="menuitemcheckbox"
-							checked={!!project.is_tracking}
-							disabled={!canTrack}
-							label={canTrack ? 'Virtues Tracking' : boxApi >= SWITCHES_MIN_API ? 'Virtues Tracking needs a goal' : 'Virtues Tracking needs a goal and a target date'}
-							onclick={() => save({ is_tracking: !project.is_tracking })}
-						/>
-					{/if}
-					{#if boxApi >= SWITCHES_MIN_API && !ended}
-						<MenuItem
-							role="menuitemcheckbox"
-							checked={!!project.is_adding_automatic}
-							disabled={!canSmartFolder}
-							label={canSmartFolder ? 'Smart folder' : 'Smart folder needs a goal'}
-							onclick={() => save({ is_adding_automatic: !project.is_adding_automatic })}
-						/>
-					{/if}
-					<div class="gap"></div>
+					<div class="gap rule"></div>
 					{#if !ended}
 						<MenuItem icon="mynaui:archive" label="Archive project" onclick={() => choose(close, () => endProject(project))} />
 					{/if}
@@ -517,120 +476,129 @@
 	</Popover>
 </header>
 
-<!-- The description is always its own field, so clicking puts the caret
-     where you clicked and the text wraps the same before and while you edit.
-     Enter saves; Shift-Enter starts a new line; Escape puts it back. -->
-{#if !ended}
-	<textarea
-		bind:this={briefEl}
-		class="dek"
-		bind:value={briefDraft}
-		use:autosize={briefDraft}
-		rows="1"
-		placeholder="What is this project for?"
-		aria-label="Description"
-		onfocus={() => (briefOpen = true)}
-		onblur={commitBrief}
-		onkeydown={(e) => {
-			if (e.key === 'Escape') {
-				briefDraft = project.instructions ?? '';
-				e.currentTarget.blur();
-			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-				e.preventDefault();
-				e.currentTarget.blur();
-			}
-		}}
-	></textarea>
-{:else if project.instructions}
-	<p class="dek">{project.instructions}</p>
-{/if}
-
-<!-- The goal is optional. A project with one can be finished and tracked. -->
-{#if !ended}
-	<textarea
-		class="dek goal"
-		bind:value={goalDraft}
-		use:autosize={goalDraft}
-		rows="1"
-		placeholder="Add a goal"
-		aria-label="Goal"
-		onfocus={() => (goalOpen = true)}
-		onblur={commitGoal}
-		onkeydown={(e) => {
-			if (e.key === 'Escape') {
-				goalDraft = project.goal ?? '';
-				e.currentTarget.blur();
-			} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-				e.preventDefault();
-				e.currentTarget.blur();
-			}
-		}}
-	></textarea>
-{:else if project.goal}
-	<p class="dek goal">{project.goal}</p>
-{/if}
-
-<div class="facts">
-	{#if target || canTarget}
-		<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
-			{#snippet trigger({ toggle }: { toggle: () => void })}
-				{#if target && canTarget}
-					<button type="button" class="link" aria-haspopup="dialog" aria-expanded={targetOpen} aria-label={`Target date: ${targetText}. Press to change`} onclick={toggle}>{targetText}</button>
-				{:else if target}
-					<span>{targetText}</span>
-				{:else}
-					<button type="button" class="link empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}>Target date</button>
-				{/if}
-			{/snippet}
-			{#snippet children({ close }: { close: () => void })}
-				<div class="menu aim" role="dialog" aria-label="Target date">
-					<div class="menu-label">Target date</div>
-					<div class="aim-day">
-						<Input type="date" bind:value={targetDay} id={`target-${project.id}`} />
-					</div>
-					{#each choices as c (c.span)}
-						<MenuItem
-							role="menuitemradio"
-							checked={target?.span === c.span && target.on === c.target.on}
-							label={c.kind}
-							shortcut={c.label}
-							onclick={() => choose(close, () => save({ target_on: c.target.on, target_span: c.span }))}
-						/>
-					{/each}
-					{#if target}
-						<div class="gap"></div>
-						<MenuItem label="No target date" onclick={() => choose(close, () => save({ target_on: null }))} />
-					{/if}
-				</div>
-			{/snippet}
-		</Popover>
-	{/if}
-	{#if links.length > 0 || canLink}
-		{#each shownLinks as link, i (link.url)}
-			<button
-				type="button"
-				class="link"
-				class:main={link.url === main}
-				data-tip={link.url === main ? 'The main one' : undefined}
-				aria-haspopup="menu"
-				onclick={(e) => linkMenu(e, link, true)}
-				oncontextmenu={(e) => linkMenu(e, link)}>{link.name}</button
-			>
-		{/each}
-		{#if ordered.length > shownLinks.length}
-			<button type="button" class="link" onclick={() => (allLinks = true)}>and {ordered.length - shownLinks.length} more</button>
-		{/if}
-		{#if canLink && links.length === 0}
-			<button type="button" class="link empty" aria-label="Add who or what it's about" onclick={(e) => onAddLink?.(e)}
-				><Icon icon="mynaui:plus" width="12" />About</button
-			>
-		{:else if canLink}
-			<button type="button" class="link more" aria-label="Add who or what it's about" data-tip="Add another" onclick={(e) => onAddLink?.(e)}>
-				<Icon icon="mynaui:plus" width="12" />
-			</button>
-		{/if}
-	{/if}
-</div>
+<!-- The property table. A field is always its own field, so a click puts
+     the caret where you clicked. Enter saves; Shift-Enter starts a new
+     line; Escape puts it back. -->
+<dl class="props" aria-label="Properties">
+	<div class="prop">
+		<dt>Goal</dt>
+		<dd class="goal-cell">
+			{#if !ended}
+				<textarea
+					class="field"
+					bind:value={goalDraft}
+					use:autosize={goalDraft}
+					rows="1"
+					placeholder="What do you want done?"
+					aria-label="Goal"
+					onfocus={() => (goalOpen = true)}
+					onblur={commitGoal}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') {
+							goalDraft = project.goal ?? '';
+							e.currentTarget.blur();
+						} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+							e.preventDefault();
+							e.currentTarget.blur();
+						}
+					}}
+				></textarea>
+			{:else}
+				<p class="field">{project.goal ?? ''}</p>
+			{/if}
+			{#if target || canTarget}
+				<Popover bind:open={targetOpen} placement="bottom-end" offset={4}>
+					{#snippet trigger({ toggle }: { toggle: () => void })}
+						{#if target && canTarget}
+							<button type="button" class="date" aria-haspopup="dialog" aria-expanded={targetOpen} aria-label={`End date: ${targetText}. Press to change`} onclick={toggle}>{targetText}</button>
+						{:else if target}
+							<span class="date">{targetText}</span>
+						{:else}
+							<button type="button" class="date empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}>End date</button>
+						{/if}
+					{/snippet}
+					{#snippet children({ close }: { close: () => void })}
+						<div class="menu aim" role="dialog" aria-label="End date">
+							<div class="menu-label">End date</div>
+							<div class="aim-day">
+								<Input type="date" bind:value={targetDay} id={`target-${project.id}`} />
+							</div>
+							{#each choices as c (c.span)}
+								<MenuItem
+									role="menuitemradio"
+									checked={target?.span === c.span && target.on === c.target.on}
+									label={c.kind}
+									shortcut={c.label}
+									onclick={() => choose(close, () => save({ target_on: c.target.on, target_span: c.span }))}
+								/>
+							{/each}
+							{#if target}
+								<div class="gap"></div>
+								<MenuItem label="No end date" onclick={() => choose(close, () => save({ target_on: null }))} />
+							{/if}
+						</div>
+					{/snippet}
+				</Popover>
+			{/if}
+		</dd>
+	</div>
+	<div class="prop">
+		<dt>Description</dt>
+		<dd>
+			{#if briefOpen}
+				<textarea
+					bind:this={briefEl}
+					class="field"
+					bind:value={briefDraft}
+					use:autosize={briefDraft}
+					rows="1"
+					placeholder="What is this project for?"
+					aria-label="Description"
+					onblur={commitBrief}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') {
+							briefDraft = project.instructions ?? '';
+							e.currentTarget.blur();
+						} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+							e.preventDefault();
+							e.currentTarget.blur();
+						}
+					}}
+				></textarea>
+			{:else if ended}
+				<p class="field">{project.instructions ?? ''}</p>
+			{:else}
+				<button type="button" class="field line" class:empty={!project.instructions} aria-label="Description. Press to edit" onclick={openBrief}
+					>{project.instructions || 'What is this project for?'}</button
+				>
+			{/if}
+		</dd>
+	</div>
+	<div class="prop">
+		<dt>Links</dt>
+		<dd class="links">
+			{#each shownLinks as link (link.url)}
+				<button
+					type="button"
+					class="link"
+					class:main={link.url === main}
+					data-tip={link.url === main ? 'Main link' : undefined}
+					aria-haspopup="menu"
+					onclick={(e) => linkMenu(e, link, true)}
+					oncontextmenu={(e) => linkMenu(e, link)}><Icon icon={memberIcon(link.url)} width="12" />{link.name}</button
+				>
+			{/each}
+			{#if ordered.length > shownLinks.length}
+				<button type="button" class="link" onclick={() => (allLinks = true)}>and {ordered.length - shownLinks.length} more</button>
+			{/if}
+			{#if canLink}
+				<button type="button" class="add-link" aria-label="Add a link" data-tip="Add who or what it's about" onclick={(e) => onAddLink?.(e)}>
+					<Icon icon="mynaui:plus" width="12" />
+				</button>
+			{/if}
+		</dd>
+	</div>
+</dl>
 
 {#if ended}
 	<div class="ended">
@@ -692,9 +660,10 @@
 		background: var(--color-page);
 		outline: 3px solid var(--color-page);
 	}
-	.title,
-	.dek {
+	.title {
 		display: block;
+		flex: 1 1 240px;
+		min-width: 4ch;
 		padding: 0;
 		border: 0;
 		background: transparent;
@@ -702,18 +671,13 @@
 		overflow: hidden;
 		outline: none;
 		field-sizing: content;
-	}
-	.title {
-		flex: 1 1 240px;
-		min-width: 4ch;
 		font-family: var(--font-heading);
 		font-weight: 400;
 		font-size: var(--text-title);
 		line-height: 44px;
 		color: var(--color-foreground);
 	}
-	.title::placeholder,
-	.dek::placeholder {
+	.title::placeholder {
 		color: var(--color-foreground-subtle);
 	}
 	.actions {
@@ -729,10 +693,22 @@
 		gap: 4px;
 		margin-left: 8px;
 	}
+	/* Smart folder: its name, then its switch, a little apart from the buttons. */
+	.switch-row {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 34px;
+		padding: 0 8px;
+		margin-right: 8px;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
 	.tool {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
+		gap: 6px;
 		height: 34px;
 		padding: 0 12px;
 		border: 0;
@@ -748,38 +724,145 @@
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
-	/* The description at its full length, wrapped. It reads muted and turns
-	   to full ink while you edit it. */
-	/* The goal sits under the description at the body size, in the page's ink. */
-	.dek.goal {
-		margin-top: 4px;
-		font-size: var(--text-body);
-		line-height: 24px;
-		color: var(--color-foreground);
+
+	/* The property table: muted labels on the left, values in the page's ink. */
+	.props {
+		display: flex;
+		flex-direction: column;
+		margin: 16px 0 0;
+		font-size: var(--text-label);
+		line-height: 20px;
 	}
-	.dek {
+	.prop {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		min-height: 32px;
+	}
+	dt {
+		display: flex;
+		align-items: center;
+		flex: 0 0 104px;
+		height: 32px;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+	}
+	dd {
+		flex: 1 1 0;
+		min-width: 0;
+		margin: 0;
+	}
+	.field {
 		display: block;
 		width: 100%;
-		max-width: 720px;
-		margin-top: 12px;
-		padding: 0;
+		min-height: 32px;
+		margin: 0;
+		padding: 6px 0;
 		border: 0;
 		background: transparent;
-		font-family: var(--font-body);
-		font-weight: 400;
-		font-size: var(--text-lead);
-		line-height: 28px;
+		resize: none;
+		overflow: hidden;
+		outline: none;
+		field-sizing: content;
+		font: inherit;
+		font-size: var(--text-label);
+		line-height: 20px;
 		text-align: left;
-		color: var(--color-foreground-muted);
+		color: var(--color-foreground);
 		white-space: pre-wrap;
-		min-height: 28px;
+	}
+	.field::placeholder,
+	.field.empty {
+		color: var(--color-foreground-subtle);
+	}
+	/* The description at rest: one line, opened in full by a click. */
+	.field.line {
+		white-space: nowrap;
+		text-overflow: ellipsis;
 		cursor: text;
 	}
-	.dek:focus {
+	.goal-cell {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+	}
+	.goal-cell .field {
+		flex: 1 1 auto;
+	}
+	.goal-cell :global(.popover-trigger) {
+		display: inline-flex;
+		flex: none;
+	}
+	/* The end date, quiet at the end of the goal's row. */
+	.date {
+		height: 32px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		font-size: var(--text-small);
+		white-space: nowrap;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	span.date {
+		display: inline-flex;
+		align-items: center;
+		cursor: default;
+	}
+	.date.empty {
+		color: var(--color-foreground-subtle);
+	}
+	.date:hover,
+	.date[aria-expanded='true'] {
 		color: var(--color-foreground);
 	}
-	p.dek {
-		cursor: default;
+	.links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 0;
+	}
+	.link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 24px;
+		padding: 0 12px 0 8px;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--fill-bg);
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+	/* The main link comes first, in darker text. */
+	.link.main {
+		color: var(--color-foreground);
+	}
+	.link:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
+		transition-duration: var(--motion-hover-in);
+	}
+	.add-link {
+		display: inline-grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--color-foreground-muted);
+		cursor: pointer;
+	}
+	.add-link:hover {
+		background: var(--hover-bg);
+		color: var(--color-foreground);
 	}
 	.cover-anchor {
 		position: absolute;
@@ -794,77 +877,12 @@
 	.aim-day {
 		padding: 4px 8px 8px;
 	}
-	/* The line under the description: a row of badges, each a button. */
-	.facts {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		margin: 16px 0 0;
-		font-size: var(--text-small);
-		line-height: 24px;
-		color: var(--color-foreground-muted);
-	}
-	.facts :global(.popover-trigger) {
-		display: inline-flex;
-	}
-	.link {
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font: inherit;
-		color: inherit;
-		cursor: pointer;
-	}
-	.facts .link,
-	.facts > span {
-		display: inline-flex;
-		align-items: center;
-		height: 24px;
-		padding: 0 12px;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.facts .link:hover,
-	.facts .link:focus-visible,
-	.facts .link[aria-expanded='true'] {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	/* Not set yet: the badge's outline only, as quiet as an empty description. */
-	.facts .link.empty {
-		gap: 4px;
-		padding-left: 8px;
-		background: transparent;
-		outline: 1px solid var(--color-border);
-		outline-offset: -1px;
-		color: var(--color-foreground-subtle);
-	}
-	.facts .link.empty:hover,
-	.facts .link.empty:focus-visible {
-		color: var(--color-foreground-muted);
-	}
-	/* Add another: a round badge with a plus. */
-	.facts .link.more {
-		justify-content: center;
-		width: 24px;
-		padding: 0;
-		background: transparent;
-		color: var(--color-foreground-subtle);
-	}
-	.facts .link.more:hover,
-	.facts .link.more:focus-visible {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
 	.menu {
 		display: flex;
 		flex-direction: column;
 		min-width: 240px;
 		max-width: 320px;
-		max-height: 480px;
+		max-height: 520px;
 		overflow-y: auto;
 		padding: 4px;
 	}
@@ -875,6 +893,11 @@
 	}
 	.gap {
 		height: 4px;
+	}
+	.gap.rule {
+		height: 9px;
+		margin: 0 8px;
+		background: linear-gradient(var(--color-border), var(--color-border)) center / 100% 1px no-repeat;
 	}
 	.reach {
 		padding: 8px 12px 4px;
@@ -903,11 +926,6 @@
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
 	}
-	/* The main subject leads the line, in the page's ink. */
-	.facts .link.main {
-		color: var(--color-foreground);
-		background: var(--active-bg, var(--hover-bg));
-	}
 	.ended {
 		display: flex;
 		align-items: center;
@@ -927,8 +945,8 @@
 	.ended > span {
 		flex: 1 1 auto;
 	}
-	/* Narrow (a phone, or one side of a split): a smaller name, and the
-	   controls on their own line under it. */
+	/* Narrow (a phone, or one side of a split): a smaller name, the controls
+	   on their own line under it, and narrower labels. */
 	@container (max-width: 560px) {
 		.title {
 			flex-basis: 100%;
@@ -938,9 +956,13 @@
 		.actions {
 			margin-left: -8px;
 		}
+		dt {
+			flex-basis: 84px;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.tile {
+		.tile,
+		.link {
 			transition: none;
 		}
 	}
