@@ -6,7 +6,7 @@ server model, is built (221cdf73c). Step 2, the project page, is built on
 day; the panel has not run against a server whose search is ready. Step 4,
 the Inbox, is
 built on 2026-12-03 except "Checked off by Virtues". Step 3, the New
-project dialog, is built on 2026-12-03 except Smart folder's first sync.
+project dialog, is built on 2026-12-03.
 The design is the Claude
 Design canvas "Project page with tracking", private to the owner:
 <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Its boards are the
@@ -214,7 +214,6 @@ Delete this page when the work ships.
   look back, and the page says so while a look back runs. On a server
   below API 19 the switch still needs a goal.
 - **Not built yet:**
-  - The same setup in the New project dialog.
   - "Checked off by Virtues" with Undo: no task records who closed it.
   - A line saying what a look back added once it finishes.
 - **The New project dialog is built** (`NewProjectDialog.svelte`), in two
@@ -231,13 +230,16 @@ Delete this page when the work ships.
     finish and shows "Example of your chart" with made-up bars. It does not
     read the goal back as a sentence, which waits on
     [project-shaping-plan.md](project-shaping-plan.md).
-  - With Smart folder on, it says each conversation that fits is added as
-    it finishes and nothing from before today is. The two choices, the
-    size line and the first records are not drawn: the owner is rethinking
-    how Smart folder is set up.
-  - With no goal the Smart folder switch is off and cannot be turned on,
-    for the same reason as on the page.
-  - The description is yours to type. Your server does not draft it yet.
+  - With Smart folder on and a goal, it says each conversation that fits
+    is added as it finishes, and that the look back is offered on the
+    project's page.
+  - Smart folder can be turned on with only a name (from API 19). The
+    project is made, and its page opens Smart folder's setup. The examples
+    are not in the dialog, because your server needs a project to search
+    for.
+  - "Draft one" beside Description has your server draft it from the name,
+    the goal and the main link, into the field for you to edit. It does
+    not draft as you type, so each draft is one you asked for.
 - **The Inbox is built** (`InboxView.svelte`, `InboxList.svelte`,
   `ChangeDetail.svelte`, `lib/inbox/items.ts`). Its List has the filter
   (Waiting, Later, All tasks, Done) at its top, kept in the route
@@ -271,16 +273,17 @@ Delete this page when the work ships.
    Smart folder must respect have their own table). The description your
    server drafts once and Smart folder's setup are built on the server
    too (`api::smart_folder`, migration 0160, API 19): a draft, a preview
-   that adds nothing, and a start that looks back in the background. Not
-   built: adding single records that arrive after setup, the suggestion
-   to update a description when the goal or main link changes, and the
-   question in the Inbox after several similar removals. The screens
+   that adds nothing, and a start that looks back in the background. Single records
+   that arrive after setup are added by the `semantic-resolution` skill.
+   Not built: the suggestion to update a description when the goal or main
+   link changes, and the question in the Inbox after several similar
+   removals. The screens
    below read all of it.
 2. **The project page:** the property table, the list with its pills and
    search, the rail and its states, and the Smart folder panel. Built on
    2026-12-03.
 3. **The New project dialog,** which reuses the page's fields and the
-   rail's two sections. Built on 2026-12-03 except Smart folder's setup.
+   rail's two sections. Built on 2026-12-03.
 4. **The Inbox:** the filter, the pills, the two marks, the suggestion and
    question pages, then removing `TasksView`. Built on 2026-12-03 except
    the "Checked off by Virtues" mark.
@@ -339,6 +342,11 @@ Settled on 2026-12-03:
 - **The Lite slot judges which records fit, many to a call.** He found 5
   cents for a first sync too much. A test on 603 pairs the same day put a
   300-record look back near 1 cent.
+- **New single records are filed by the resolution skill, with nothing
+  for the person to do.** The owner asked for a resolution process that
+  "has all of the active projects and their descriptions" and links
+  "innately without the user needing to". The `semantic-resolution` skill
+  does it in a second step after its conversation reads.
 
 ## Not drawn
 

@@ -30,9 +30,12 @@
 //! its conversation. A chat with your assistant belongs to one project by its
 //! own binding, and pages and files are yours to place.
 //!
-//! After setup, the read of each finished conversation files the new ones
-//! that fit (`sessionize::summaries`). Single records that arrive after
-//! setup are not filed yet.
+//! After setup, the `semantic-resolution` skill keeps a Smart folder filled.
+//! Its read of each finished conversation files the ones that fit
+//! (`sessionize::summaries`), and [`file_new_records`] files the single
+//! records that arrived since its last run: it shows the Lite slot every
+//! project with Smart folder on and the new records, and adds each record to
+//! the projects it is clearly about.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -71,6 +74,18 @@ const RECORD_GROUPS: [&[&str]; 4] = [
 ];
 /// The record types whose page is `/conversation/<id>`.
 const CONVERSATION_TYPES: [&str; 4] = ["message_session", "email_session", "ai_chat_session", "audio_session"];
+/// The record types [`file_new_records`] reads: everything the look back
+/// covers that is not a conversation. A conversation is filed by its own read.
+const SINGLE_TYPES: [&str; 5] =
+    ["calendar_event", "financial_transaction", "content_bookmark", "content_document", "content_photo"];
+/// The most new records one run reads. The rest wait for the next run.
+const NEW_RECORDS_MAX: i64 = 100;
+/// A new record older than this many days is left to a look back: a first
+/// sync of years of history is not judged record by record.
+const NEW_RECORD_DAYS: i64 = 30;
+/// How far ahead of the moment the person asked the look back reaches, in
+/// days, so a calendar event that is already on the calendar is covered.
+const AHEAD_DAYS: i64 = 366;
 
 /// The most candidates one search of one group returns for one phrasing.
 const PER_SEARCH: i64 = 150;
@@ -782,7 +797,7 @@ pub async fn preview(pool: &PgPool, project_id: &str, req: PreviewRequest) -> Re
     }
     let brief = Brief { name: project.name.clone(), goal, description };
 
-    let candidates = shortlist(pool, &brief.queries(), None, now, &skip, LOOK_BACK_MAX).await?;
+    let candidates = shortlist(pool, &brief.queries(), None, now + Duration::days(AHEAD_DAYS), &skip, LOOK_BACK_MAX).await?;
     let sample = pick_sample(candidates.len());
     let shown: Vec<&Candidate> = sample.iter().map(|i| &candidates[*i]).collect();
     let judged = judge(pool, &brief, &shown, PREVIEW_BATCH).await?;
@@ -943,7 +958,8 @@ pub async fn look_back(pool: &PgPool, project_id: &str) -> Result<Option<usize>>
         0
     } else {
         let skip = settled_pages(pool, project_id).await?;
-        let candidates = shortlist(pool, &brief.queries(), back.since(asked_at), asked_at, &skip, LOOK_BACK_MAX).await?;
+        let until = asked_at + Duration::days(AHEAD_DAYS);
+        let candidates = shortlist(pool, &brief.queries(), back.since(asked_at), until, &skip, LOOK_BACK_MAX).await?;
         let judged = judge(pool, &brief, &candidates.iter().collect::<Vec<_>>(), JUDGE_BATCH).await?;
         file_close(pool, project_id, &candidates, &judged).await?
     };
@@ -1008,6 +1024,195 @@ pub fn spawn(pool: PgPool) {
             }
         }
     });
+}
+
+// ── New records after setup ─────────────────────────────────────────────────
+
+const FILE_SYSTEM: &str = "\
+You file a person's new records into their projects. You are given the projects, each with a handle, its \
+name and what belongs in it, and numbered records.
+
+Name a project for a record only when the record is clearly about that project. A record that only \
+touches a project's subject belongs to none, and most records belong to none. A record may belong to more \
+than one project.
+
+For each record you file, give the reason as a plain phrase of at most twelve words, such as \"The tile \
+shop's quote\". Refer to a person by name, or as \"they\".
+
+Answer only with JSON: {\"records\":[{\"n\":1,\"project\":\"P2\",\"why\":\"...\"}]}. Leave out the records \
+that belong to no project.";
+
+fn file_prompt(projects: &[crate::sessionize::summaries::ProjectHint], records: &[Candidate]) -> String {
+    let mut out = crate::sessionize::summaries::projects_block(projects).trim_start().to_string();
+    out.push_str("\nRecords:\n");
+    for (n, record) in records.iter().enumerate() {
+        let day = record.at.map(|t| format!(", {}", t.format("%Y-%m-%d"))).unwrap_or_default();
+        out.push_str(&format!("{}. {}{day}: {}\n", n + 1, kind_word(&record.record_type), record.text));
+    }
+    out
+}
+
+/// One filing the model made: which record, into which project, and why.
+#[derive(Debug, Clone, PartialEq)]
+struct Filing {
+    record: usize,
+    project: usize,
+    why: String,
+}
+
+/// The model's filings, read from the first JSON object in the reply. A
+/// record or project number that is not in the prompt is dropped, and a
+/// record is filed into a project once.
+fn read_filings(reply: &str, records: usize, projects: usize) -> Result<Vec<Filing>> {
+    #[derive(Deserialize)]
+    struct Line {
+        n: usize,
+        #[serde(default)]
+        project: String,
+        #[serde(default)]
+        why: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(default)]
+        records: Vec<Line>,
+    }
+    let json = match (reply.find('{'), reply.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &reply[start..=end],
+        _ => return Err(Error::Other("The model's answer about where new records belong was not JSON.".into())),
+    };
+    let answer: Answer = serde_json::from_str(json)
+        .map_err(|e| Error::Other(format!("The model's answer about where new records belong could not be read: {e}")))?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for line in answer.records {
+        let record = line.n.checked_sub(1).filter(|i| *i < records);
+        let project = line.project.trim().strip_prefix('P').and_then(|p| p.parse::<usize>().ok()).and_then(|p| p.checked_sub(1)).filter(|i| *i < projects);
+        let (Some(record), Some(project)) = (record, project) else { continue };
+        if seen.insert((record, project)) {
+            // absent-ok: a filing the model gave no reason for is still made.
+            out.push(Filing { record, project, why: clip(line.why.as_deref().unwrap_or_default(), REASON_MAX) });
+        }
+    }
+    Ok(out)
+}
+
+/// Where [`file_new_records`] has read to: the time your server indexed the
+/// last record it read, and that row's id for records indexed in the same
+/// instant. Kept in the `semantic-resolution` skill's state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadThrough {
+    pub at: DateTime<Utc>,
+    #[serde(default)]
+    pub id: String,
+}
+
+/// What one run of [`file_new_records`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FiledNew {
+    /// New records shown to the model.
+    pub read: usize,
+    /// Records added to a project. One record added to two projects counts twice.
+    pub filed: usize,
+}
+
+/// The single records search has indexed since `through`, oldest first. A
+/// record is read when it becomes searchable, which for a photo or a saved
+/// link is after its description is written. Records dated more than
+/// [`NEW_RECORD_DAYS`] ago are left out.
+async fn new_records(pool: &PgPool, through: &ReadThrough) -> Result<(Vec<SearchResult>, Option<ReadThrough>)> {
+    let rows = sqlx::query(
+        "SELECT id, record_type, record_id, title, preview, occurred_at, created_at FROM search_embeddings \
+         WHERE chunk_index = 0 AND record_type = ANY($1) AND (created_at, id) > ($2, $3) \
+           AND (occurred_at IS NULL OR occurred_at >= now() - make_interval(days => $4)) \
+         ORDER BY created_at, id LIMIT $5",
+    )
+    .bind(SINGLE_TYPES.map(str::to_string).to_vec())
+    .bind(through.at)
+    .bind(&through.id)
+    .bind(NEW_RECORD_DAYS as i32)
+    .bind(NEW_RECORDS_MAX)
+    .fetch_all(pool)
+    .await?;
+    let last = match rows.last() {
+        Some(r) => Some(ReadThrough { at: r.try_get("created_at")?, id: r.try_get("id")? }),
+        None => None,
+    };
+    let mut hits = Vec::with_capacity(rows.len());
+    for r in rows {
+        let at: Option<DateTime<Utc>> = r.try_get("occurred_at")?;
+        hits.push(SearchResult {
+            record_type: r.try_get("record_type")?,
+            record_id: r.try_get("record_id")?,
+            score: 0.0,
+            title: r.try_get("title")?,
+            preview: r.try_get("preview")?,
+            author: None,
+            timestamp: at.map(|t| t.to_rfc3339()),
+        });
+    }
+    Ok((hits, last))
+}
+
+/// File the filings: each record into each project the model named.
+/// `file_by_model` leaves out what is already in the project and what the
+/// person took out, and checks that Smart folder is still on.
+async fn file_filings(
+    pool: &PgPool,
+    projects: &[crate::sessionize::summaries::ProjectHint],
+    records: &[Candidate],
+    filings: &[Filing],
+) -> Result<usize> {
+    let mut filed = 0;
+    for filing in filings {
+        if projects::file_by_model(pool, &projects[filing.project].id, &records[filing.record].url, &filing.why).await? {
+            filed += 1;
+        }
+    }
+    Ok(filed)
+}
+
+/// One Lite call: where the `records` records in `prompt` belong.
+async fn ask_filings(pool: &PgPool, prompt: &str, records: usize, projects: usize) -> Result<Vec<Filing>> {
+    let reply = system_completion(pool, ModelSlot::Lite, JUDGE_FEATURE, FILE_SYSTEM, prompt, Thinking::Off, 0.0).await?;
+    read_filings(&reply, records, projects)
+}
+
+/// Add the single records that arrived since the last run to the projects
+/// they are clearly about: calendar events, transactions, saved links,
+/// documents and photo favorites, for every project with Smart folder on.
+/// `through` is where the last run read to, and it is moved past what this
+/// run read. The first run starts from now, because earlier records belong
+/// to a look back. With no Smart folder on, nothing is read and the new
+/// records are passed over: a project set up later looks back over them.
+/// A model call that fails leaves `through` where it was, so the same
+/// records are read again next run.
+pub async fn file_new_records(pool: &PgPool, through: &mut Option<ReadThrough>) -> Result<FiledNew> {
+    let now = Utc::now();
+    let Some(from) = through.clone() else {
+        *through = Some(ReadThrough { at: now, id: String::new() });
+        return Ok(FiledNew::default());
+    };
+    let folders = crate::sessionize::summaries::smart_folders(pool).await?;
+    if folders.is_empty() {
+        *through = Some(ReadThrough { at: now, id: String::new() });
+        return Ok(FiledNew::default());
+    }
+    let (hits, last) = new_records(pool, &from).await?;
+    let Some(last) = last else { return Ok(FiledNew::default()) };
+    let records = describe(pool, hits).await?;
+
+    let mut filed = 0;
+    for group in records.chunks(JUDGE_BATCH * JUDGE_AT_ONCE) {
+        let prompts: Vec<(String, &[Candidate])> = group.chunks(JUDGE_BATCH).map(|batch| (file_prompt(&folders, batch), batch)).collect();
+        let calls = prompts.iter().map(|(prompt, batch)| ask_filings(pool, prompt, batch.len(), folders.len()));
+        let answers = futures::future::try_join_all(calls).await?;
+        for ((_, batch), filings) in prompts.iter().zip(&answers) {
+            filed += file_filings(pool, &folders, batch, filings).await?;
+        }
+    }
+    *through = Some(last);
+    Ok(FiledNew { read: records.len(), filed })
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
@@ -1334,5 +1539,120 @@ mod tests {
         update_project(&pool, &p.id, off).await.unwrap();
         let late = [candidate("/conversation/msess_late", "message_session", "Grout color", None)];
         assert_eq!(file_close(&pool, &p.id, &late, &judged[..1]).await.unwrap(), 0, "Smart folder is off");
+    }
+
+    #[test]
+    fn filings_are_read_and_a_number_not_in_the_prompt_is_dropped() {
+        let reply = "{\"records\":[{\"n\":2,\"project\":\"P1\",\"why\":\"The tile shop's quote\"},\
+                     {\"n\":2,\"project\":\"P1\",\"why\":\"again\"},{\"n\":2,\"project\":\" p2\"},\
+                     {\"n\":3,\"project\":\"P2\"},{\"n\":9,\"project\":\"P1\"},{\"n\":1,\"project\":\"P7\"},{\"n\":1,\"project\":\"\"}]}";
+        let read = read_filings(reply, 3, 2).unwrap();
+        assert_eq!(
+            read,
+            vec![
+                Filing { record: 1, project: 0, why: "The tile shop's quote".into() },
+                Filing { record: 2, project: 1, why: String::new() },
+            ],
+            "once per record and project, and only handles and numbers the prompt gave"
+        );
+        assert!(read_filings("None of these belong anywhere.", 3, 2).is_err());
+        assert!(read_filings("{}", 3, 2).unwrap().is_empty(), "no records filed is an answer");
+
+        let folders = [
+            crate::sessionize::summaries::ProjectHint { id: "nb_k".into(), name: "Kitchen remodel".into(), instructions: Some("Redoing the kitchen with Nick.".into()) },
+            crate::sessionize::summaries::ProjectHint { id: "nb_t".into(), name: "Model trains".into(), instructions: None },
+        ];
+        let records = [candidate("/record/calendar_event/ev_1", "calendar_event", "Tile shop visit", Some("2026-12-05T15:00:00Z"))];
+        assert_eq!(
+            file_prompt(&folders, &records),
+            "Your projects (a name, then what belongs in it):\nP1. Kitchen remodel: Redoing the kitchen with Nick.\nP2. Model trains\n\nRecords:\n1. Calendar event, 2026-12-05: Tile shop visit\n"
+        );
+    }
+
+    async fn indexed(pool: &PgPool, record_type: &str, id: &str, title: &str, occurred: &str, created: &str) {
+        sqlx::query(
+            "INSERT INTO search_embeddings (id, record_type, record_id, model, chunk_index, title, preview, occurred_at, created_at) \
+             VALUES ($1 || ':' || $2 || ':0', $1, $2, 'test', 0, $3, $3, now() + $4::interval, now() + $5::interval)",
+        )
+        .bind(record_type)
+        .bind(id)
+        .bind(title)
+        .bind(occurred)
+        .bind(created)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// The step reads the single records indexed after where it last read
+    /// to, oldest first, and leaves out conversations, other chunks and
+    /// records dated long ago. It makes no model call until a Smart folder is
+    /// on and a record is new.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn new_records_are_read_once_from_where_the_last_run_stopped(pool: PgPool) {
+        let mut through = None;
+        assert_eq!(file_new_records(&pool, &mut through).await.unwrap(), FiledNew::default());
+        let first = through.clone().expect("the first run starts from now");
+
+        indexed(&pool, "calendar_event", "ev_old", "Dentist", "-2 days", "-1 hour").await;
+        indexed(&pool, "calendar_event", "ev_tile", "Tile shop visit", "2 days", "10 minutes").await;
+        indexed(&pool, "financial_transaction", "tx_tile", "Lakeside Tile", "-1 hour", "20 minutes").await;
+        indexed(&pool, "financial_transaction", "tx_2019", "Hardware store", "-400 days", "20 minutes").await;
+        indexed(&pool, "message_session", "msess_1", "Tile order with Nick", "-1 hour", "20 minutes").await;
+        sqlx::query("UPDATE search_embeddings SET chunk_index = 1, id = id || 'b' WHERE record_id = 'msess_1'").execute(&pool).await.unwrap();
+
+        let (hits, last) = new_records(&pool, &first).await.unwrap();
+        let ids: Vec<&str> = hits.iter().map(|h| h.record_id.as_str()).collect();
+        assert_eq!(ids, ["ev_tile", "tx_tile"], "indexed since the last run, dated lately or ahead, oldest first");
+        let last = last.expect("where this run read to");
+        assert_eq!(last.id, "financial_transaction:tx_tile:0");
+        assert!(new_records(&pool, &last).await.unwrap().0.is_empty(), "nothing is read twice");
+
+        // No Smart folder is on: the new records are passed over with no call.
+        let before = through.clone();
+        assert_eq!(file_new_records(&pool, &mut through).await.unwrap(), FiledNew::default());
+        assert!(through.as_ref().unwrap().at >= before.unwrap().at);
+
+        // A Smart folder is on and nothing is new since then: no call either.
+        let made = CreateProjectRequest { goal: Some("Finish the kitchen by March".into()), ..named("Kitchen remodel") };
+        create_project(&pool, made).await.unwrap();
+        let mut caught_up = Some(last.clone());
+        assert_eq!(file_new_records(&pool, &mut caught_up).await.unwrap(), FiledNew::default());
+        assert_eq!(caught_up, Some(last), "with nothing new the place is kept");
+
+        let state = serde_json::to_value(&caught_up).unwrap();
+        assert_eq!(serde_json::from_value::<Option<ReadThrough>>(state).unwrap(), caught_up, "the place survives the skill's state");
+    }
+
+    /// A filing goes into the project the model named, with its reason, and
+    /// not into a project you took the record out of.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_new_record_is_filed_where_the_model_said(pool: PgPool) {
+        let kitchen = create_project(&pool, CreateProjectRequest { goal: Some("Finish the kitchen by March".into()), ..named("Kitchen remodel") })
+            .await
+            .unwrap();
+        let trip = create_project(&pool, CreateProjectRequest { goal: Some("Book the lake trip".into()), ..named("Lake trip") }).await.unwrap();
+        create_project(&pool, named("Model trains")).await.unwrap();
+        let folders = crate::sessionize::summaries::smart_folders(&pool).await.unwrap();
+        assert_eq!(folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), [kitchen.id.as_str(), trip.id.as_str()], "only Smart folders");
+
+        let records = [
+            candidate("/record/calendar_event/ev_tile", "calendar_event", "Tile shop visit", None),
+            candidate("/record/financial_transaction/tx_cabin", "financial_transaction", "Lakeside Cabins", None),
+        ];
+        // Your server added the cabin to the trip before, and you took it out.
+        assert!(projects::file_by_model(&pool, &trip.id, &records[1].url, "The cabin").await.unwrap());
+        projects::remove_project_item(&pool, &trip.id, &records[1].url).await.unwrap();
+        let filings = [
+            Filing { record: 0, project: 0, why: "A visit for the kitchen tile".into() },
+            Filing { record: 1, project: 1, why: "The cabin deposit".into() },
+        ];
+        assert_eq!(file_filings(&pool, &folders, &records, &filings).await.unwrap(), 1);
+        let filed: Vec<(String, String, String, Option<String>)> =
+            sqlx::query_as("SELECT project_id, url, added_by, reason FROM app_project_items").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            filed,
+            vec![(kitchen.id.clone(), "/record/calendar_event/ev_tile".to_string(), "model".to_string(), Some("A visit for the kitchen tile".to_string()))]
+        );
     }
 }

@@ -336,10 +336,10 @@ fn lenient_day<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Op
 /// what belongs in it (`instructions`). Nothing else about the project is
 /// sent.
 #[derive(Debug, Clone)]
-struct ProjectHint {
-    id: String,
-    name: String,
-    instructions: Option<String>,
+pub(crate) struct ProjectHint {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) instructions: Option<String>,
 }
 
 /// The most projects one call is shown.
@@ -351,7 +351,7 @@ const REASON_MAX: usize = 140;
 /// Your projects that have Smart folder on and are not archived, in your
 /// order. A project with Smart folder off is not shown to the call, so
 /// nothing is added to it and nothing is suggested for it.
-async fn smart_folders(pool: &PgPool) -> Result<Vec<ProjectHint>> {
+pub(crate) async fn smart_folders(pool: &PgPool) -> Result<Vec<ProjectHint>> {
     let rows = sqlx::query(
         "SELECT id, name, instructions FROM app_projects \
          WHERE is_adding_automatic AND deleted_at IS NULL AND archived_at IS NULL \
@@ -372,7 +372,7 @@ async fn smart_folders(pool: &PgPool) -> Result<Vec<ProjectHint>> {
 }
 
 /// The prompt's "Your projects" part, each project with its handle.
-fn projects_block(projects: &[ProjectHint]) -> String {
+pub(crate) fn projects_block(projects: &[ProjectHint]) -> String {
     if projects.is_empty() {
         return "\nYour projects: none. Answer projects as [].\n".into();
     }

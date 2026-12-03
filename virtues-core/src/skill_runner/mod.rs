@@ -2609,6 +2609,38 @@ mod skill_stderr_tests {
         assert!(parse_skill_line(r#"[1,2,3]"#).is_none());
     }
 
+    /// The semantic-resolution gate also passes when a single record arrived
+    /// lately and a project has Smart folder on, so the skill's second step
+    /// can file it. With no Smart folder on, or no record lately, it does not.
+    #[sqlx::test]
+    async fn the_gate_passes_for_a_new_record_only_with_a_smart_folder_on(pool: PgPool) {
+        crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
+        let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
+        let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
+        let passes = || async { run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0 };
+
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('ev_tile', 'Tile shop visit', now() + interval '2 days', now() + interval '2 days 1 hour', 'ev_tile', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(!passes().await, "a new record with no Smart folder on starts nothing");
+
+        sqlx::query("INSERT INTO app_projects (id, name, is_adding_automatic) VALUES ('nb_kitchen', 'Kitchen remodel', true)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(passes().await, "a new record and a Smart folder on");
+
+        sqlx::query("UPDATE data_calendar_event SET created_at = now() - interval '2 hours'").execute(&pool).await.unwrap();
+        assert!(!passes().await, "nothing arrived lately");
+        sqlx::query("UPDATE data_calendar_event SET created_at = now()").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE app_projects SET archived_at = now()").execute(&pool).await.unwrap();
+        assert!(!passes().await, "an archived project takes nothing");
+    }
+
     /// The per-conversation gate, as it ships, starts a run exactly when the
     /// background pass has a conversation to read (`summaries::due_now`): one
     /// quiet for an hour and worth a call, never read or grown since a read

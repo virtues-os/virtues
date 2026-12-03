@@ -8,19 +8,30 @@
 //! The prompt is `references/conversation.md` beside this folder's SKILL.md.
 //!
 //! It runs every 15 minutes, and the skill's gate keeps it from starting when
-//! no conversation is due. A conversation is due when it has been quiet for an
-//! hour and has not been read since it last grew. The order of the steps
-//! before it is in `agents/plan/resolution-pipeline-plan.md`.
+//! no conversation is due and no new record waits. A conversation is due when
+//! it has been quiet for an hour and has not been read since it last grew.
+//! The order of the steps before it is in
+//! `agents/plan/resolution-pipeline-plan.md`.
+//!
+//! After the conversations it files the single records that arrived since
+//! its last run into the projects that have Smart folder on
+//! (`virtues::api::smart_folder::file_new_records`): calendar events,
+//! transactions, saved links, documents and photo favorites. Where it read to
+//! is kept in this skill's state.
 
 use anyhow::Result;
+use virtues::api::smart_folder::{self, FiledNew, ReadThrough};
 use virtues::sessionize::{arcs, summaries, Kind};
 use virtues_helpers::{connect_from_env, output_with_records, read_input};
+
+/// Where the new-records step read to, in this skill's state.
+const RECORDS_KEY: &str = "records_through";
 
 #[tokio::main]
 async fn main() -> Result<()> {
     virtues_skills::init_tracing();
 
-    let input = read_input()?;
+    let mut input = read_input()?;
     let pool = connect_from_env("virtues-action-semantic_resolution").await?;
 
     let mut total = summaries::PassOutcome::default();
@@ -51,11 +62,26 @@ async fn main() -> Result<()> {
         notes.push(format!("linked conversations not checked: {e}"));
     }
 
-    output_with_records(&summary(&total, &notes), &input.config, total.asked as i64)
+    // Absent on the first run, and unreadable after a change to its shape.
+    // Either way the step starts from now, and earlier records are left to a
+    // project's look back.
+    let mut through: Option<ReadThrough> =
+        input.config.get(RECORDS_KEY).filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok());
+    let filed = match smart_folder::file_new_records(&pool, &mut through).await {
+        Ok(filed) => filed,
+        Err(e) => {
+            tracing::warn!(error = %e, "new records not filed");
+            notes.push(format!("new records not filed: {e}"));
+            FiledNew::default()
+        }
+    };
+    input.config[RECORDS_KEY] = serde_json::to_value(&through)?;
+
+    output_with_records(&summary(&total, filed, &notes), &input.config, (total.asked + filed.read) as i64)
 }
 
 /// The run's one-line summary.
-fn summary(o: &summaries::PassOutcome, notes: &[String]) -> String {
+fn summary(o: &summaries::PassOutcome, filed: FiledNew, notes: &[String]) -> String {
     let mut clauses = vec![if o.asked == 0 {
         "no conversations to read".to_string()
     } else {
@@ -78,6 +104,14 @@ fn summary(o: &summaries::PassOutcome, notes: &[String]) -> String {
     }
     if o.failed > 0 {
         clauses.push(format!("{} failed and {} asked again in a day", o.failed, plural(o.failed, "is", "are")));
+    }
+    if filed.read > 0 {
+        clauses.push(format!(
+            "read {} new {} and added {} to your projects",
+            filed.read,
+            plural(filed.read, "record", "records"),
+            filed.filed
+        ));
     }
     clauses.extend(notes.iter().cloned());
     clauses.join("; ")
@@ -102,11 +136,15 @@ mod tests {
 
     #[test]
     fn the_summary_names_what_happened() {
-        assert_eq!(summary(&summaries::PassOutcome::default(), &[]), "no conversations to read");
+        assert_eq!(summary(&summaries::PassOutcome::default(), FiledNew::default(), &[]), "no conversations to read");
         let o = summaries::PassOutcome { asked: 4, written: 3, tasks_offered: 1, linked: 2, questions: 0, moved: 0, failed: 1 };
         assert_eq!(
-            summary(&o, &[]),
+            summary(&o, FiledNew::default(), &[]),
             "read 4 conversations; titled 3; linked 2 to what they are about; offered 1 task; 1 failed and is asked again in a day"
+        );
+        assert_eq!(
+            summary(&summaries::PassOutcome::default(), FiledNew { read: 12, filed: 2 }, &[]),
+            "no conversations to read; read 12 new records and added 2 to your projects"
         );
     }
 }

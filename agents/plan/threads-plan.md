@@ -264,8 +264,11 @@ line and a Tasks door, all of which are gone.
   Lite slot judges them 25 to a call. Only a close match is added, with its
   reason. A look back the server lost is started again by a loop. A
   project made in the app without a description gets one drafted shortly
-  after. Single records that arrive after setup are not added yet, and the
-  Inbox does not yet ask after several similar removals.
+  after. After setup, the `semantic-resolution` skill's second step adds the
+  single records that arrive (`file_new_records`): it shows the Lite slot
+  the projects with Smart folder on and the records indexed since its last
+  run, 25 to a call, and adds each to the projects it is clearly about.
+  The Inbox does not yet ask after several similar removals.
 - Objects are `wiki_objects`, `/api/wiki/objects` and `/object/{id}`. "Things"
   is on screen in six places, and the new-thread dialog says "Not under a
   thing".

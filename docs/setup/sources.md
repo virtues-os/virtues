@@ -117,6 +117,16 @@ done, if it has two or more voices; a recording with one voice, such as a
 memo, is never sent. A recorded conversation opens on its day's page. Deleting a
 message, an email or a chat removes what was written from it.
 
+A project with Smart folder on also gets the single records that fit it.
+Every 15 minutes, when a calendar event, a transaction, a saved link, a
+document or a favorite photo is new, a model provider reads the names and
+descriptions of your projects that have Smart folder on and each new
+record's kind, date, title and first words. It says which project a record
+is clearly about, and your server adds it there with the reason. Most
+records belong to no project and are added nowhere. If you remove one from
+a project, your server won't add it there again. With Smart folder off on
+every project, nothing is sent.
+
 No model titles or summarizes your browsing, and your assistant's search
 leaves it out. Your own search finds it.
 
