@@ -13,7 +13,9 @@
 	//
 	// On the phone, Storage shows Bookmarks only for now: its front page, the
 	// one place that links to Files, App Media, Passwords and Recently deleted,
-	// forwards to Bookmarks. A direct link to a section still opens it.
+	// draws Bookmarks in its place. The tab keeps its route, so a desktop
+	// window narrowed to phone width gets Storage back when it widens. A
+	// direct link to a section still opens it.
 	//
 	// Files sits under /storage/drive, not /drive: its sub-paths are folder
 	// names, so a tab at /drive/streams would be ambiguous with a folder
@@ -25,6 +27,7 @@
 	import TrashView from "./TrashView.svelte";
 	import StorageFront from "$lib/components/storage/StorageFront.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
+	import BookmarksView from "./BookmarksView.svelte";
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
@@ -33,10 +36,7 @@
 	// Streams moved to Settings › Your data; an old link or bookmark lands there.
 	$effect(() => {
 		if (tab.route === "/storage/streams") windowShellStore.retarget(tab.id, "/virtues/data/streams", "Settings · Streams");
-		else if (tab.route === "/storage" && mobileLayout.isMobile) windowShellStore.retarget(tab.id, "/bookmarks", "Bookmarks");
 	});
-
-	const forwarding = $derived(tab.route === "/storage/streams" || (tab.route === "/storage" && mobileLayout.isMobile));
 
 	// The legacy `/trash` route lands on Recently deleted, and a folder path
 	// (/storage/drive/Documents/2026) on Files.
@@ -51,8 +51,10 @@
 
 <div class="flex h-full w-full flex-col">
 	<div class="min-h-0 flex-1">
-		{#if forwarding}
-			<!-- Forwarding to Settings · Streams, or to Bookmarks on the phone (the effect above). -->
+		{#if tab.route === "/storage/streams"}
+			<!-- Forwarding to Settings · Streams (the effect above). -->
+		{:else if section === "front" && mobileLayout.isMobile}
+			<BookmarksView />
 		{:else if section === "front"}
 			<StorageFront />
 		{:else if section === "drive"}

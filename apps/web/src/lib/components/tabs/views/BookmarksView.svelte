@@ -228,7 +228,13 @@
 	</form>
 {/snippet}
 {#snippet saveButton()}
-	<Button variant="secondary" onclick={() => (saveOpen = true)}>
+	<Button
+		variant="secondary"
+		onclick={() => {
+			saveError = null;
+			saveOpen = true;
+		}}
+	>
 		<Icon icon="mynaui:plus" width={16} />
 		Save a link
 	</Button>
@@ -351,7 +357,7 @@
 			<!-- svelte-ignore a11y_autofocus -->
 			<input
 				class="save-input"
-				type="url"
+				type="text"
 				inputmode="url"
 				autocapitalize="off"
 				autocomplete="off"
