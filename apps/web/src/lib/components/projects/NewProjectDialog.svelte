@@ -340,7 +340,7 @@
 				</div>
 				{#if smart && hasGoal}
 					<p class="line">
-						Adds each conversation that fits the goal and the description, as it finishes. On the project's page you can have it look back for what
+						Adds the records and conversations that fit the goal and the description, as they arrive. On the project's page you can have it look back for what
 						you already have.
 					</p>
 				{:else if smart}
