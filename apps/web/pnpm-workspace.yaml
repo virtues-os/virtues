@@ -1,3 +1,9 @@
+# The packages whose install scripts may run. pnpm 11 and later read
+# allowBuilds; CI pins pnpm 10 (.github/workflows/ci.yml), which reads
+# onlyBuiltDependencies. Keep the two lists the same.
+allowBuilds:
+  esbuild: true
+  '@tailwindcss/oxide': true
 onlyBuiltDependencies:
   - esbuild
   - '@tailwindcss/oxide'
