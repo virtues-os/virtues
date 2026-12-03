@@ -25,13 +25,14 @@
 	import Button from "$lib/components/Button.svelte";
 	import MacPermissions from "$lib/components/devices/MacPermissions.svelte";
 	import { createResource } from "$lib/utils/resource.svelte";
-	import { listDevices } from "$lib/api/client";
+	import { listDevices, mintCollectorToken } from "$lib/api/client";
 	import { isTauri, isMacOS } from "$lib/utils/platform";
 	import { BUILD, buildLabel } from "$lib/build";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { scrollToPendingSetting } from "$lib/settings/scroll";
 	import {
 		collectorOf,
+		isCollector,
 		deviceName,
 		kindSentence,
 		machineWord,
@@ -46,6 +47,7 @@
 	} from "$lib/devices/shared";
 	import {
 		getCollectorStatus,
+		installCollector,
 		recheckCollector,
 		pauseCollector,
 		resumeCollector,
@@ -157,13 +159,47 @@
 
 	const queued = $derived((status?.pendingEvents ?? 0) + (status?.pendingMessages ?? 0));
 
+	// The collector keeps running after your server stops accepting it (its
+	// pairing was removed, or the server was set up again), and it can't say so
+	// through its status. The server's device list can: it has no collector for
+	// this app. A collector paired from the command line carries no app, so one
+	// of those in the list leaves the question open and the page says nothing.
+	const unpaired = $derived(
+		localMac && !!res.data && !collector && !devices.some((d) => isCollector(d) && !d.installed_by),
+	);
+
+	let connecting = $state(false);
+	let connectError = $state<string | null>(null);
+
+	/** Pair the collector with your server again. What it queued stays and sends. */
+	async function connectCollector() {
+		connecting = true;
+		connectError = null;
+		try {
+			const { token } = await mintCollectorToken();
+			await installCollector(token);
+			await res.reload();
+			await readLocal();
+		} catch (e) {
+			// The raw reason is for whoever debugs it, not for the page.
+			console.error("[devices] connecting this Mac failed", e);
+			connectError = "This Mac couldn't connect to your server. Try again, and if it still won't, restart this Mac.";
+		} finally {
+			connecting = false;
+		}
+	}
+
 	// The count covers app activity and messages. Websites and bookmarks have
 	// queues the collector doesn't report, so an empty one is said of those two
 	// alone. The collector doesn't say when it last sent.
 	const collecting = $derived.by(() => {
 		if (!status) return { state: "Checking…", note: "" };
-		if (!status.running) return { state: "Not running", note: "" };
 		const items = `${queued} ${queued === 1 ? "item" : "items"}`;
+		if (unpaired) {
+			const waiting = queued > 0 ? ` ${items} waiting to send.` : "";
+			return { state: "Not connected", note: `Your server doesn't recognize this Mac, so it isn't sending.${waiting}` };
+		}
+		if (!status.running) return { state: "Not running", note: "" };
 		if (status.paused) return { state: "Paused", note: queued > 0 ? `${items} waiting to send.` : "" };
 		return { state: "Collecting", note: queued > 0 ? `Sending ${items}.` : "App activity and messages are all sent." };
 	});
@@ -278,10 +314,15 @@
 						{collecting.state}
 						{#if collecting.note}<span class="note">{collecting.note}</span>{/if}
 					</span>
-					<Button variant="secondary" disabled={!status?.running || toggling} onclick={togglePause}>
-						{status?.paused ? "Resume" : "Pause"}
-					</Button>
+					{#if unpaired}
+						<Button variant="primary" loading={connecting} onclick={connectCollector}>Connect this Mac</Button>
+					{:else}
+						<Button variant="secondary" disabled={!status?.running || toggling} onclick={togglePause}>
+							{status?.paused ? "Resume" : "Pause"}
+						</Button>
+					{/if}
 				</div>
+				{#if connectError}<p class="lead-note warn-note">{connectError}</p>{/if}
 			</section>
 
 			<section class="group" id="setting-permissions">

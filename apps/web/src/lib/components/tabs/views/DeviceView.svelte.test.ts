@@ -8,6 +8,7 @@ import { flushSync, mount, unmount } from 'svelte';
 
 const bridge = vi.hoisted(() => ({
 	getCollectorStatus: vi.fn(),
+	installCollector: vi.fn(),
 	recheckCollector: vi.fn(),
 	pauseCollector: vi.fn(),
 	resumeCollector: vi.fn(),
@@ -18,7 +19,7 @@ const bridge = vi.hoisted(() => ({
 }));
 vi.mock('$lib/tauri/bridge', async (original) => ({ ...(await original<object>()), ...bridge }));
 vi.mock('$lib/utils/platform', async (original) => ({ ...(await original<object>()), isTauri: true, isMacOS: true }));
-const client = vi.hoisted(() => ({ listDevices: vi.fn() }));
+const client = vi.hoisted(() => ({ listDevices: vi.fn(), mintCollectorToken: vi.fn() }));
 vi.mock('$lib/api/client', async (original) => ({ ...(await original<object>()), ...client }));
 vi.mock('$lib/components/devices/MacPermissions.svelte', () => ({ default: () => {} }));
 
@@ -39,6 +40,9 @@ const status = (over: object = {}) => ({
 	...over,
 });
 
+const APP = { id: 'dev_x', kind: 'desktop_app', label: 'Virtues Desktop', is_current: true, paired_at: '2026-11-01T00:00:00Z' };
+const COLLECTOR = { id: 'dev_c', kind: 'desktop_app', source_id: 'mac', installed_by: 'dev_x', label: 'Mac', paired_at: '2026-11-01T00:00:00Z' };
+
 let target: HTMLElement;
 let mounted: ReturnType<typeof mount> | null = null;
 const text = () => (target.textContent ?? '').replace(/\s+/g, ' ');
@@ -54,7 +58,7 @@ async function open() {
 beforeEach(() => {
 	vi.clearAllMocks();
 	client.listDevices.mockResolvedValue({
-		devices: [{ id: 'dev_x', kind: 'desktop_app', label: 'Virtues Desktop', is_current: true, paired_at: '2026-11-01T00:00:00Z' }],
+		devices: [APP, COLLECTOR],
 	});
 	bridge.getCollectorStatus.mockResolvedValue(status());
 	bridge.shellIdentity.mockResolvedValue({ appVersion: '1.0.33', commandSurface: 1, activeBundle: null, servingBundle: null, lastCheck: null });
@@ -109,5 +113,30 @@ describe('This Mac', () => {
 		await open();
 		expect(text()).toContain('Paused');
 		expect(text()).toContain('1 item waiting to send.');
+	});
+
+	it('says so when the server has no collector for this Mac, and connects it', async () => {
+		client.listDevices.mockResolvedValue({ devices: [APP] });
+		client.mintCollectorToken.mockResolvedValue({ token: 'tok', expires_at: '' });
+		bridge.installCollector.mockResolvedValue(undefined);
+		bridge.getCollectorStatus.mockResolvedValue(status({ pendingEvents: 3 }));
+		await open();
+		expect(text()).toContain('Not connected');
+		expect(text()).toContain("Your server doesn't recognize this Mac, so it isn't sending. 3 items waiting to send.");
+		expect(text()).not.toContain('Sending');
+		client.listDevices.mockResolvedValue({ devices: [APP, COLLECTOR] });
+		[...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Connect this Mac')!.click();
+		for (let i = 0; i < 5; i++) {
+			await new Promise((r) => setTimeout(r, 0));
+			flushSync();
+		}
+		expect(bridge.installCollector).toHaveBeenCalledWith('tok');
+		expect(text()).toContain('Sending 3 items.');
+	});
+
+	it('leaves a collector paired from the command line alone', async () => {
+		client.listDevices.mockResolvedValue({ devices: [APP, { ...COLLECTOR, installed_by: null }] });
+		await open();
+		expect(text()).not.toContain('Not connected');
 	});
 });
