@@ -209,7 +209,6 @@
 		border: 1px solid var(--color-info-subtle);
 		border-radius: var(--sidebar-interactive-radius);
 		background: var(--color-info-subtle);
-		cursor: pointer;
 		text-align: left;
 	}
 

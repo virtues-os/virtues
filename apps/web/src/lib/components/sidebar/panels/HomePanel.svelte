@@ -1605,7 +1605,6 @@
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--color-foreground-muted);
-		cursor: pointer;
 		opacity: 0;
 		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
@@ -1725,7 +1724,6 @@
 		padding: 0 0 0 8px;
 		border: none;
 		background: none;
-		cursor: pointer;
 		font-size: var(--chrome-label-font-size);
 		color: inherit;
 		border-radius: var(--sidebar-interactive-radius);
@@ -1746,7 +1744,9 @@
 		height: var(--row-action-size);
 		margin-left: 2px;
 		padding: 0;
-		border-radius: var(--row-action-radius);
+		/* A circle: the chevron is a lone glyph beside a label, and a round
+		   fill reads as a toggle on it rather than a second row. */
+		border-radius: 50%;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
@@ -1775,7 +1775,6 @@
 		padding: 0;
 		border: none;
 		background: none;
-		cursor: pointer;
 	}
 
 	/* ONE MOTION for the fold: chevron and body share a duration (--fold-ms,
@@ -2015,7 +2014,6 @@
 		border: none;
 		border-radius: var(--sidebar-interactive-radius);
 		background: none;
-		cursor: pointer;
 		text-align: left;
 		font-size: var(--chrome-label-font-size);
 		/* The sidebar's grey at rest, so the pointer can bring it up. */
@@ -2039,13 +2037,10 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
-	/* The open sidebar also fills the row under the pointer, heads and items
-	   alike, so the whole row reads as the target. The rail takes no fill: a
-	   box behind a lone icon looked boxy there. */
-	:global(.sidebar-column:not(.railed)) .panel-row:not(.stale-hover):not(.active):hover,
-	:global(.sidebar-column:not(.railed)) .group-head:hover {
-		background: var(--hover-bg);
-	}
+	/* The open sidebar fills the row under the pointer, heads and items
+	   alike, with one fill that glides between rows (hoverGlide, on
+	   UnifiedSidebar's .panel-body). The rail takes no fill: a box behind a
+	   lone icon looked boxy there. */
 
 	.panel-row:is(:not(.stale-hover):hover, .active) :global(.glyph-solid) {
 		opacity: 1;
@@ -2069,6 +2064,21 @@
 	.panel-row:active:not(.active) {
 		background: var(--lq-row-selected);
 		color: var(--sidebar-ink-strong);
+		transition-duration: var(--motion-press);
+	}
+
+	/* The row keeps its size; its glyph sinks under the press, as the ∴ and
+	   the header's corner buttons do, and springs back on release. */
+	.panel-row :global(.atlas-icon),
+	.panel-row .project-glyph {
+		transition:
+			transform var(--motion-release) var(--ease-glass),
+			opacity var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.panel-row:active :global(.atlas-icon),
+	.panel-row:active .project-glyph {
+		transform: scale(0.92);
 		transition-duration: var(--motion-press);
 	}
 
@@ -2293,7 +2303,6 @@
 		border-radius: var(--row-action-radius);
 		background: transparent;
 		color: var(--color-foreground-subtle);
-		cursor: pointer;
 	}
 
 	/* A control inside a hovered row takes the next step up, the active

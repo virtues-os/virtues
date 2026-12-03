@@ -2,18 +2,20 @@
 	/**
 	 * The window header: one row across the whole window, over the painting.
 	 *
-	 * At the left is the ∴ (HeaderMark), standing directly over the rail.
-	 * Closed, it shows the sidebar. Open, it is the sidebar's first row and
-	 * opens the server menu, and two icons stand at the row's end: Search
-	 * (⌘K) and the one that hides the sidebar (⌘B). In the Mac app, where
-	 * the traffic lights take the row's start, the ∴ is a square before
-	 * those icons when open, and beside the lights when closed. Over the
+	 * At the left is HeaderMark, standing directly over the rail. Closed, it
+	 * is the sidebar glyph and shows the sidebar. Open, it is the sidebar's
+	 * first row, named for your assistant, and opens the server menu, and two
+	 * icons stand at the row's end: Search (⌘K) and the one that hides the
+	 * sidebar (⌘B). In the Mac app, where the traffic lights take the row's
+	 * start, the ∴ is a square before those icons when open, and the sidebar
+	 * glyph stands beside the lights when closed. Over the
 	 * panes the row holds each pane's tab strip,
 	 * lined up with the pane below it, so a tab always sits on top of its own
 	 * content. Back and forward are on each page's action toolbar
 	 * (ActionToolbar), since they act on that page's tab.
 	 */
 	import HeaderMark from './HeaderMark.svelte';
+	import PanelGlyph from './PanelGlyph.svelte';
 	import WindowTabBar from './WindowTabBar.svelte';
 	import { windowShellStore, SPLIT_GUTTER_PX } from '$lib/stores/window-shell.svelte';
 	import { sidebarState, SIDEBAR_INSET, RAIL_GLASS_PX, CHROME_TAB_PX } from '$lib/stores/sidebarState.svelte';
@@ -43,17 +45,17 @@
 	const cardLeft = $derived(sidebarState.cardLeft);
 
 	/**
-	 * The ∴ is the sidebar's first line, on its glass. Closed, it is the
-	 * top of the rail, as wide as a rail row. Open, it is a row as wide as
-	 * the sidebar's rows, standing where they stand.
+	 * HeaderMark is the sidebar's first line, on its glass. Closed, it is
+	 * the top of the rail, as wide as a rail row. Open, it is a row as wide
+	 * as the sidebar's rows, standing where they stand.
 	 *
 	 * In the Mac app the title bar is an overlay and the traffic lights sit
 	 * in this row, on its centre line (src-tauri traffic_lights.rs), inside
 	 * the open sidebar's glass. The ∴ then stands alone at the right end of
 	 * that row, as a square the size of the corner buttons, without the
-	 * name. Closed, the rail cannot hold the lights, so the ∴ follows them
-	 * on its own glass. In full screen macOS hides the lights, and the ∴
-	 * goes back to the sidebar's first row, as in a browser.
+	 * name. Closed, the rail cannot hold the lights, so the sidebar glyph
+	 * follows them on its own glass. In full screen macOS hides the lights,
+	 * and the row goes back to the sidebar's first row, as in a browser.
 	 */
 	const sidebarOpen = $derived(!sidebarState.collapsed);
 	const besideLights = $derived(trafficLights.shown);
@@ -121,7 +123,7 @@
 			data-tip="Hide the sidebar"
 			data-tip-key="mod+b"
 		>
-			<AtlasIcon name="sidebar" size={SHELL_GLYPH_PX} bare />
+			<PanelGlyph dir="hide" />
 		</button>
 	</div>
 
@@ -193,7 +195,8 @@
 	/* Search and Hide: squares the size of a row's controls at the end of the open
 	   sidebar's first row. They sit on the sidebar's glass, so they have
 	   none of their own, and tint under the pointer as a row's own button
-	   does. Closed, they have no width, so the ∴ stands alone on the rail. */
+	   does. Closed, they have no width, so the sidebar glyph stands alone on
+	   the rail. */
 	.row-tool {
 		flex: none;
 		width: 0;
@@ -209,7 +212,6 @@
 		align-items: center;
 		justify-content: center;
 		color: var(--sidebar-ink);
-		cursor: pointer;
 		opacity: 0;
 		pointer-events: none;
 		transition:
@@ -231,13 +233,21 @@
 			margin-left var(--motion-sidebar) var(--ease-sidebar),
 			opacity 160ms var(--ease-premium),
 			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
+			color var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-glass);
 	}
 
 	.row-tool.shown:hover {
 		color: var(--sidebar-ink-strong);
 		background: var(--hover-bg);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in);
+		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in), var(--motion-release);
+	}
+
+	/* Pressed, it sinks, as the header's corner buttons do (design.md,
+	   "Motion"), and springs back on release. */
+	.row-tool.shown:active {
+		transform: scale(0.92);
+		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in), var(--motion-press);
 	}
 
 	.resizing .strips,

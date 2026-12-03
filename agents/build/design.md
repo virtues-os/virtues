@@ -305,9 +305,11 @@ capitals center with even padding.
 
 #### In the chrome
 
-The chrome is set in the sans. The one serif in it is "Virtues" beside the ∴
-when the sidebar is open. Reading text and page titles are serif on the
-paper.
+The chrome is set in the sans, with no serif in it, and it follows neither
+font setting in the "Aa" popover (`stores/pageDisplay.svelte.ts`). Those set
+the body and heading faces of what you read and write: chat, pages, project
+pages and the wiki. Reading text and page titles are serif on the paper by
+default.
 
 #### The Avenir license is unresolved
 
@@ -459,9 +461,10 @@ the root). Leaving is quicker than arriving. Its glass moves on the same clock w
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
 
-A pressed control sinks a little: an IconButton to 94%, the ∴ and the
-header's corner buttons to 92%, a tab to 97%. Rows take the press fill only,
-because a wide row that shrinks reads as a wobble.
+A pressed control sinks a little: an IconButton to 94%, the ∴, the
+header's corner buttons and the sidebar's Search and Hide to 92%, a tab to
+97%. A row takes the press fill and keeps its size, because a wide row that
+shrinks reads as a wobble; its glyph sinks to 92% instead and springs back.
 
 **A page arrives rather than cutting** (`lib/tabs/arrive.ts`): when a tab's
 page changes it rises a few pixels as it fades up, quickly enough that
@@ -555,16 +558,18 @@ that constant too.
 
 From left to right:
 
-- **The ∴** (`HeaderMark`), in the sidebar's grey, on the sidebar's glass.
-  Closed, it is the top of the rail and shows the sidebar (⌘B); pointing at
-  it turns the three dots into a column with a hairline beside them, the
-  sidebar's own glyph. Open, it widens into the sidebar's first row: the ∴
-  on the column of the rows' icons, "Virtues" in the serif where their
-  labels start, and a chevron. That row opens the server menu
-  (`serverMenu.ts`): your server's name and version, then Settings,
-  Sources, Devices and Help. At the row's end stand two icons, Search (⌘K)
-  and Hide the sidebar (⌘B). In the Mac app, where the window's buttons take
-  the start of the row, the ∴ is a square with no name, before those icons.
+- **The top row** (`HeaderMark`), in the sidebar's grey, on the sidebar's
+  glass. It has one job in each state. Open, it is the sidebar's first row:
+  the ∴ on the column of the rows' icons, your assistant's name (the one
+  set in Settings, Virtues by default) in the sans where their labels
+  start, with no chevron. That row
+  opens the server menu (`serverMenu.ts`): Settings, Sources, Devices, Help,
+  then the server's version, which opens Updates. At the row's end stand two
+  icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
+  is the sidebar glyph, and it only shows the sidebar (⌘B). In the Mac app,
+  where the window's buttons take the start of the row, the open row is the
+  ∴ alone as a square before those icons, and the closed glyph stands
+  beside the buttons on its own glass.
 - **The tabs**, one strip per pane, starting at that pane's edge.
 
 ### Sidebar
@@ -577,7 +582,9 @@ sideways when it toggles. Closing shrinks the width and the height together.
 
 Rows are `--sidebar-interactive-height`, 2px apart, so a row lands every
 `--control-h`. The ∴ is a control (`--chrome-tab-h`), 2px taller than a row,
-and stands 16px above the doors, the same 16px as from the doors to Projects.
+and stands as close above the doors as the rows stand to each other, so it
+reads as the first row. The column starts below the header row, which is
+taller than the control, so in a browser the gap is 10px.
 
 The sidebar is one list (`HomePanel`):
 
@@ -865,6 +872,17 @@ lines above and below.
 - **A row that names a destination navigates to it.** A chevron beside it
   expands. Two hit targets.
 - **No control that goes where you already are.**
+- **The sidebar keeps the arrow cursor.** Its rows, menus and header tools
+  show the hover fill and no pointing hand, as in Claude, ChatGPT and the
+  macOS sidebar. The text cursor stays on rename fields and the resize
+  cursor on the sidebar's edge. Since the fill is then the only sign of the
+  target, the open sidebar's rows share one fill that glides to the row
+  under the pointer (`hoverGlide.ts`); coming from outside the list it
+  fades up in place. The top row takes the same fill, drawn at the height
+  of Search and Hide so it clears the glass's top edge.
+- **A control's glyph previews its action under the pointer.** The sidebar
+  glyph's divider slides left on Hide and right on Show (`PanelGlyph`).
+  It runs once per hover and never loops. The ∴ itself stays still under the pointer.
 - **Modifier hints wait for a bare accelerator**, never for a key held alone.
   ⌘⇧4 holds ⌘ for as long as it takes to drag a screenshot.
 - **Reveal-on-hover has a keyboard path and is visible on touch.** HTML5
@@ -985,6 +1003,11 @@ Kept for the reasoning. Don't rebuild one without answering why it went.
 - **A "∴ Virtues" logo lockup in the header row, and New chat beside the
   ∴.** The ∴ widening into the sidebar's first row, with "Virtues" on the
   labels' line, replaced both.
+- **"Virtues" in the serif on the top row, and the ∴ at the top of the
+  rail** (2026-12-03). The row named the app while its menu was about your
+  server, and the rail's ∴ showed the sidebar, which the panel icon also
+  did. The row now names your assistant in the sans, and the rail's top is
+  the sidebar glyph. "Nick's server" was tried first and read as cold.
 - **The home page** (`/home`, 2026-10-06). Home and chat had become one
   place, and the page was a second front door. A day's account is the
   wiki's day article.

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
+	import { hoverGlide } from "./hoverGlide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -219,7 +220,8 @@
 
 	// ── Resizing the seam ─────────────────────────────────────
 	// The aside is the window's air, the glass and the gap to the pane.
-	// Closed, it is the rail; the ∴ (⌘B) opens the full sidebar again.
+	// Closed, it is the rail; the sidebar glyph at its top (⌘B) opens the
+	// full sidebar again (HeaderMark).
 	const panelWidth = $derived(sidebarState.width);
 
 	// Each word's place in the column, so they come back top to bottom.
@@ -251,8 +253,8 @@
 	//
 	// In the Mac app the window's buttons sit in the header row while the
 	// window is not full screen. The rail is too narrow to hold them, so
-	// with the sidebar closed the glass starts below the header and the ∴
-	// stands beside the buttons on its own glass (HeaderMark).
+	// with the sidebar closed the glass starts below the header and the
+	// sidebar glyph stands beside the buttons on its own glass (HeaderMark).
 	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
 	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
 	/** Air below the rail's last glyph: Settings' row inset. */
@@ -563,7 +565,7 @@
 				     a page, and a page that has sections carries their list
 				     itself (the Wiki's index, Sources' tabs, Setup's
 				     step strip). -->
-				<div class="panel-body">
+				<div class="panel-body" use:hoverGlide>
 					<HomePanel />
 				</div>
 			{/if}
@@ -843,8 +845,8 @@
 		display: none;
 	}
 
-	/* A group's label takes no room in the rail, so the projects stand the
-	   same 16px below the doors as the doors stand below the ∴. Closing,
+	/* A group's label takes no room in the rail, so the projects stand
+	   16px below the doors, the air above a group. Closing,
 	   the label goes first and its space closes after it; opening, the
 	   space opens at once, ready for the label. */
 	.sidebar-column :global(.group-head) {
@@ -914,7 +916,6 @@
 		font-size: var(--chrome-label-font-size);
 		white-space: nowrap;
 		text-align: left;
-		cursor: pointer;
 		transition:
 			width var(--motion-sidebar) var(--ease-sidebar),
 			bottom var(--motion-sidebar) var(--ease-sidebar),
@@ -1072,16 +1073,21 @@
 	   row's 8px, so icons start 12px in, open as in the rail, and no
 	   glyph moves sideways as the sidebar opens or closes. The ∴ above
 	   them stands on the same column (HeaderMark), 9px under the glass's
-	   top. The first door stands 16px below the ∴'s row, the air above a
-	   group (HomePanel's group head). The ∴'s row ends a control's height
-	   below the header's top air, and this column starts below the
-	   header. */
+	   top. The first door stands as close under the ∴'s row as the rows
+	   stand to each other, so the top row reads as the first of them. The
+	   ∴'s row ends a control's height below the header's top air, and this
+	   column starts below the header, which clips it, so where the header
+	   row is taller than that the gap grows instead. */
 	.panel-body {
+		/* The hover fill (hoverGlide) is placed in this box and drawn
+		   behind its rows. */
+		position: relative;
+		isolation: isolate;
 		height: 100%;
 		min-height: 0;
 		/* No scrolling: Recent shows only the rows that fit (HomePanel). */
 		overflow: hidden;
-		padding: calc(var(--chrome-control-top) + var(--chrome-tab-h) + 16px - var(--chrome-row-h)) 4px 12px;
+		padding: max(0px, calc(var(--chrome-control-top) + var(--chrome-tab-h) + 4px - var(--chrome-row-h))) 4px 12px;
 		transition: padding var(--motion-sidebar) var(--ease-sidebar);
 	}
 
