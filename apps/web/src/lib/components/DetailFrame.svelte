@@ -13,15 +13,23 @@
 	 *
 	 * `single` is a page with no side column (a project's), at the medium
 	 * width unless the page bar says otherwise: its rows carry a title with a
-	 * date or actions at the right, which the reading measure squeezes. `flush` takes the space off
-	 * the top, for a page that puts a cover above the frame.
+	 * date or actions at the right, which the reading measure squeezes.
+	 * `measure` is a page's own narrow width, which a single page then opens
+	 * at in place of medium (a project with no goal). `flush` takes the space
+	 * off the top, for a page that puts a cover above the frame.
 	 */
 	import type { Snippet } from 'svelte';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
 
-	let { children, single = false, flush = false }: { children: Snippet; single?: boolean; flush?: boolean } = $props();
+	let {
+		children,
+		single = false,
+		flush = false,
+		measure,
+	}: { children: Snippet; single?: boolean; flush?: boolean; measure?: string } = $props();
 
-	const width = usePageWidth(() => (single ? 'medium' : 'full'));
+	// svelte-ignore state_referenced_locally
+	const width = usePageWidth(() => (single ? (measure ? 'reading' : 'medium') : 'full'), { reading: measure });
 </script>
 
 <div class="detail-box">

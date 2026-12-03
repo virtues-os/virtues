@@ -10,7 +10,8 @@
 	 * A project with a goal has the Virtues Tracking rail beside the list
 	 * (`ProjectTracking`). In a narrow column (a phone, one side of a split,
 	 * the Inbox's preview) the rail folds into one row under the properties.
-	 * A project with no goal has no rail, and its one column is centered.
+	 * A project with no goal has no rail, and its one column is centered at
+	 * 48rem until you widen it from the page bar.
 	 *
 	 * Anything dropped on the page joins the project, and so does anything
 	 * pasted while you are not typing: files are uploaded, a web address
@@ -325,7 +326,7 @@
 		{#if embedded}
 			<div class="embed">{@render body(detail)}</div>
 		{:else}
-			<DetailFrame single={!hasRail} flush={!!detail.cover_url}>{@render body(detail)}</DetailFrame>
+			<DetailFrame single={!hasRail} measure="48rem" flush={!!detail.cover_url}>{@render body(detail)}</DetailFrame>
 		{/if}
 	{:else}
 		<div class="state">Project not found.</div>

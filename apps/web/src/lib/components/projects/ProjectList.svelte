@@ -1014,7 +1014,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-family: var(--font-body);
-		font-size: var(--text-lead);
+		font-size: var(--text-body);
 		line-height: 24px;
 	}
 	/* A record that matched in its body shows the line it matched in. */

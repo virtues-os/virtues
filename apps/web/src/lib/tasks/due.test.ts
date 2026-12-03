@@ -58,6 +58,9 @@ describe('dueLabel and dueGroup', () => {
 		expect(dueLabel('2030-01-02', null, NOW)).toBe('Today');
 		expect(dueLabel('2030-01-03', null, NOW)).toBe('Tomorrow');
 		expect(dueLabel('2030-01-01', null, NOW)).toBe('Tue, Jan 1');
+		// The short form leaves the weekday off a date outside the coming week.
+		expect(dueLabel('2030-01-01', null, NOW, true)).toBe('Jan 1');
+		expect(dueLabel('2030-01-03', null, NOW, true)).toBe('Tomorrow');
 		expect(dueLabel('2029-12-30', null, NOW)).toBe('Sun, Dec 30, 2029');
 		expect(dueLabel('2030-01-04', null, NOW)).toBe('Friday');
 	});

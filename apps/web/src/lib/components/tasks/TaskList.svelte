@@ -196,7 +196,8 @@
 	function dayText(t: Task): string {
 		if (t.status === "dismissed") return "Put away";
 		if (isClosed(t)) return "";
-		return taskWhen(t);
+		// On a project's page a task is dated as the rows beside it are, with no weekday.
+		return taskWhen(t, new Date(), serif);
 	}
 
 	// ── loading and live refresh ────────────────────────────────────────────
@@ -710,7 +711,7 @@
 	}
 	.task-list.serif .title {
 		font-family: var(--font-body);
-		font-size: var(--text-lead);
+		font-size: var(--text-body);
 		line-height: 24px;
 	}
 	.task-list.serif .due {

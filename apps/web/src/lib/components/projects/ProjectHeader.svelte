@@ -4,7 +4,7 @@
 	 * in place, and the property table: Goal, Description and Links, labels
 	 * on the left in muted text.
 	 *
-	 * - **Goal** is the goal in your words, and at the end of its row the end
+	 * - **Goal** is the goal in your words, and after them the end
 	 *   date (a day, week, month or season, `$lib/projects/target`), there as
 	 *   a quiet "End date" before it is set. A date past is a plain date.
 	 * - **Description** shows on one line and opens in full on a click, where
@@ -786,8 +786,18 @@
 		align-items: flex-start;
 		gap: 12px;
 	}
+	/* The goal is as wide as its words, so the end date follows them. Where
+	   the browser cannot size a field by its text, the goal fills the row
+	   and the date sits at its end. */
 	.goal-cell .field {
-		flex: 1 1 auto;
+		flex: 0 1 auto;
+		width: auto;
+		min-width: 12ch;
+	}
+	@supports not (field-sizing: content) {
+		.goal-cell .field {
+			flex: 1 1 auto;
+		}
 	}
 	.goal-cell :global(.popover-trigger) {
 		display: inline-flex;

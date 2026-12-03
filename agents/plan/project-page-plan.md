@@ -184,9 +184,9 @@ Delete this page when the work ships.
   suggested task row with Add and Not now, and "Suggested by Virtues" on a
   task your server suggested that you added (`origin` `assistant`).
 - **Built differently from the boards, until the owner says otherwise:**
-  - The end date sits at the end of the Goal row, as "By Dec 21" or a
-    quiet "End date". The goal field asks "What do you want done?", since
-    the date is its own control.
+  - The end date follows the goal's words in the Goal row, as "By Dec 21"
+    or a quiet "End date". The goal field asks "What do you want done?",
+    since the date is its own control.
   - Until your server reads a goal into what it counts
     ([project-shaping-plan.md](project-shaping-plan.md)), the rail counts
     the project's tasks: a burn-up against an even pace to the end date,
