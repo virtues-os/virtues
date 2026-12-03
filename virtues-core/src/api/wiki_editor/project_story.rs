@@ -8,20 +8,29 @@
 //! handed over), and ends every sentence with the marks of the records it
 //! rests on.
 //!
-//! This module is the part that needs no storage: the prompt
-//! ([`system_prompt`]), the run's material ([`run_task`]), reading the reply
-//! ([`read_reply`]) and checking it ([`check_story`]). Nothing writes, keeps
-//! or schedules a story yet. The marks are positions in one run's list, so
-//! whatever keeps a story must keep each sentence's records by their urls.
+//! The parts, in the order a run uses them: the project's records
+//! ([`gather`]), the prompt ([`system_prompt`]), the run's material
+//! ([`run_task`]), reading the reply ([`read_reply`]), checking it
+//! ([`check_story`]), and keeping it as the project's article
+//! ([`first_write`]). A mark is a position in one run's list, so a kept
+//! story has each mark turned into a link to its record ([`with_sources`]).
+//!
+//! Nothing calls [`first_write`] on a schedule yet, and nothing revises a
+//! story.
 //!
 //! Three of the brief's rules are checked in code as well, because a model
 //! weighs a prompt rule against its other rules and cannot weigh a refusal:
 //! a sentence with no mark, a mark that was not handed over, and a sentence
 //! that rests on recordings alone (a recording does not say who spoke).
 
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
+use sqlx::{PgPool, Row};
+use virtues_registry::models::ModelSlot;
 
 use super::{sentences, with_brief};
+use crate::error::{Error, Result};
 
 /// The brief for a project's story. Compiled in, so the file that is
 /// reviewed is the text that runs.
@@ -54,7 +63,7 @@ pub struct StoryRecord {
     /// What it is, in the words the brief uses: "email", "calendar event",
     /// "conversation in messages", [`RECORDING`].
     pub kind: String,
-    /// Who it is with or from.
+    /// Who it is with or from, when the record says. Empty when it does not.
     pub who: String,
     /// A few lines of its own words.
     pub words: String,
@@ -111,12 +120,12 @@ pub fn run_task(
         }
     };
     for (i, r) in records.iter().enumerate().skip(from) {
+        let who = if r.who.trim().is_empty() { String::new() } else { format!(" · {}", r.who.trim()) };
         t.push_str(&format!(
-            "[{}] {} · {} · {}\n    {}\n",
+            "[{}] {} · {}{who}\n    {}\n",
             mark(i),
             r.date,
             r.kind,
-            r.who,
             r.words.split_whitespace().collect::<Vec<_>>().join(" ")
         ));
     }
@@ -265,6 +274,276 @@ pub fn check_story(story: &str, records: &[StoryRecord]) -> Vec<StoryFault> {
         }
     }
     faults
+}
+
+// ── A project's records, for a run ───────────────────────────────────────────
+
+/// The spend tag of a story's model calls.
+pub const FEATURE: &str = "project_story";
+
+/// The label of a link from a sentence to a record it rests on.
+pub const SOURCE_LABEL: &str = "source";
+
+/// The most of a record's own words a run is shown, in characters.
+const WORDS_MAX: usize = 900;
+
+/// One record filed in a project, with the page it opens on.
+#[derive(Debug, Clone)]
+pub struct Gathered {
+    pub record: StoryRecord,
+    pub url: String,
+}
+
+/// What a record's table is called in a run, and the query that reads its
+/// title, who it is from, its words and its day. `$1` is the ids and `$2`
+/// the person's time zone. An all-day event is stored at midnight UTC of
+/// its date, so its day is read in UTC.
+fn reader(table: &str) -> Option<(&'static str, &'static str)> {
+    Some(match table {
+        "data_message_session" => (
+            "conversation in messages",
+            "SELECT id, title, NULL::text AS who, \
+                    concat_ws(' ', NULLIF(btrim(summary), ''), 'In its words: ' || left(content, 600)) AS words, \
+                    (started_at AT TIME ZONE $2)::date AS day \
+               FROM data_message_session WHERE id = ANY($1)",
+        ),
+        "data_email_session" => (
+            "email",
+            "SELECT id, COALESCE(title, subject) AS title, \
+                    CASE WHEN is_automated THEN 'automated' END AS who, \
+                    concat_ws(' ', NULLIF(btrim(summary), ''), 'In its words: ' || left(content, 600)) AS words, \
+                    (started_at AT TIME ZONE $2)::date AS day \
+               FROM data_email_session WHERE id = ANY($1)",
+        ),
+        "data_ai_chat_session" => (
+            "chat with an assistant",
+            "SELECT id, title, NULL::text AS who, NULLIF(btrim(summary), '') AS words, \
+                    (started_at AT TIME ZONE $2)::date AS day \
+               FROM data_ai_chat_session WHERE id = ANY($1)",
+        ),
+        "data_audio_session" => (
+            RECORDING,
+            "SELECT id, title, NULL::text AS who, \
+                    concat_ws(' ', NULLIF(btrim(summary), ''), left(content, 600)) AS words, \
+                    (started_at AT TIME ZONE $2)::date AS day \
+               FROM data_audio_session WHERE id = ANY($1)",
+        ),
+        "data_calendar_event" => (
+            "calendar event",
+            "SELECT id, title, 'your calendar' AS who, \
+                    concat_ws('. ', \
+                      CASE WHEN is_all_day THEN to_char(started_at AT TIME ZONE 'UTC', 'FMMonth FMDD') || ', all day' \
+                           ELSE to_char(started_at AT TIME ZONE $2, 'FMMonth FMDD, FMHH12:MI AM') \
+                                || COALESCE(' to ' || to_char(ended_at AT TIME ZONE $2, 'FMHH12:MI AM'), '') END, \
+                      NULLIF(btrim(location_name), ''), NULLIF(left(btrim(description), 300), '')) AS words, \
+                    (CASE WHEN is_all_day THEN started_at AT TIME ZONE 'UTC' ELSE started_at AT TIME ZONE $2 END)::date AS day \
+               FROM data_calendar_event WHERE id = ANY($1)",
+        ),
+        "data_financial_transaction" => (
+            "transaction",
+            "SELECT id, COALESCE(NULLIF(btrim(merchant_name), ''), NULLIF(btrim(description), '')) AS title, NULL::text AS who, \
+                    concat_ws(' ', amount::text, currency) AS words, \
+                    (occurred_at AT TIME ZONE $2)::date AS day \
+               FROM data_financial_transaction WHERE id = ANY($1)",
+        ),
+        "data_content_bookmark" => (
+            "saved link",
+            "SELECT id, title, NULL::text AS who, \
+                    concat_ws('. ', NULLIF(btrim(note), ''), NULLIF(left(btrim(description), 300), '')) AS words, \
+                    (occurred_at AT TIME ZONE $2)::date AS day \
+               FROM data_content_bookmark WHERE id = ANY($1)",
+        ),
+        "data_content_document" => (
+            "document",
+            "SELECT id, title, NULL::text AS who, \
+                    COALESCE(NULLIF(btrim(content_summary), ''), left(content, 600)) AS words, \
+                    (occurred_at AT TIME ZONE $2)::date AS day \
+               FROM data_content_document WHERE id = ANY($1)",
+        ),
+        "data_content_photo" => (
+            "photo",
+            "SELECT id, NULL::text AS title, NULL::text AS who, \
+                    concat_ws('. ', NULLIF(btrim(note), ''), NULLIF(left(btrim(extraction_text), 300), '')) AS words, \
+                    (occurred_at AT TIME ZONE $2)::date AS day \
+               FROM data_content_photo WHERE id = ANY($1)",
+        ),
+        _ => return None,
+    })
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match one.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", one[..cut].trim_end()),
+        None => one,
+    }
+}
+
+/// A project and the records filed in it, oldest first, as a run reads
+/// them. None when the project is not there.
+///
+/// The records are the project's `about` links (`wiki_project_records`),
+/// whoever made them. A record whose own row is gone, or of a kind with no
+/// reader here, is left out: a sentence could not rest on it.
+pub async fn gather(pool: &PgPool, project_id: &str) -> Result<Option<(StoryProject, Vec<Gathered>)>> {
+    let Some(row) = sqlx::query(
+        "SELECT name, goal, target_on, instructions FROM app_projects WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let project = StoryProject {
+        name: row.try_get("name")?,
+        goal: row.try_get::<Option<String>, _>("goal")?.filter(|g| !g.trim().is_empty()),
+        ends_on: row.try_get("target_on")?,
+        note: row.try_get("instructions")?,
+    };
+
+    // absent-ok: with no time zone set, days are read in UTC.
+    let zone = crate::api::profile::get_timezone(pool).await?.unwrap_or_else(|| "UTC".to_string());
+    let links = sqlx::query(
+        "SELECT url, source_table, source_id FROM wiki_project_records WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let mut by_table: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for link in &links {
+        by_table
+            .entry(link.try_get("source_table")?)
+            .or_default()
+            .push((link.try_get("source_id")?, link.try_get("url")?));
+    }
+
+    let mut records = Vec::with_capacity(links.len());
+    for (table, linked) in by_table {
+        let Some((kind, query)) = reader(&table) else { continue };
+        let ids: Vec<String> = linked.iter().map(|(id, _)| id.clone()).collect();
+        let urls: HashMap<&str, &str> = linked.iter().map(|(id, url)| (id.as_str(), url.as_str())).collect();
+        for r in sqlx::query(query).bind(&ids).bind(&zone).fetch_all(pool).await? {
+            let id: String = r.try_get("id")?;
+            let title: Option<String> = r.try_get("title")?;
+            let words: Option<String> = r.try_get("words")?;
+            let said = [title, words]
+                .into_iter()
+                .flatten()
+                .map(|s| s.trim().trim_end_matches('.').to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(". ");
+            let (Some(url), false) = (urls.get(id.as_str()), said.is_empty()) else { continue };
+            records.push(Gathered {
+                record: StoryRecord {
+                    date: r.try_get("day")?,
+                    kind: kind.to_string(),
+                    who: r.try_get::<Option<String>, _>("who")?.unwrap_or_default(),
+                    words: clip(&said, WORDS_MAX),
+                },
+                url: (*url).to_string(),
+            });
+        }
+    }
+    records.sort_by(|a, b| a.record.date.cmp(&b.record.date).then_with(|| a.url.cmp(&b.url)));
+    Ok(Some((project, records)))
+}
+
+/// A checked story with each mark turned into a link to its record, which
+/// is how it is kept: `… on March 3 [source](/record/calendar_event/ev_1).`
+/// `urls` is the run's list, in the order the marks were given.
+pub fn with_sources(story: &str, urls: &[String]) -> String {
+    let mut out = story.to_string();
+    for i in 0..urls.len() {
+        out = out.replace(&format!("[{}]", mark(i)), &format!("[{SOURCE_LABEL}]({})", urls[i]));
+    }
+    // Two links in a row read as two, with a space between.
+    out.replace(&format!(")[{SOURCE_LABEL}]("), &format!(") [{SOURCE_LABEL}]("))
+}
+
+/// What a first write came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FirstWrite {
+    /// The project has a story already. A first write never replaces one.
+    Exists,
+    /// No record is filed in the project, so no model was called.
+    NoRecords,
+    /// The editor read the records and found no step to write about.
+    Nothing,
+    /// The story was kept as the project's article.
+    Wrote { page_id: String, text: String },
+}
+
+/// Write a project's story for the first time and keep it as the project's
+/// article.
+///
+/// One call to the Standard slot under the brief, with every record filed in
+/// the project. A reply that fails [`check_story`] is sent back once with
+/// what was wrong; a second failure is an error and nothing is kept. When the
+/// editor finds nothing to write, nothing is kept either, and nothing records
+/// that it looked: whatever calls this on a schedule has to, or it will pay
+/// for the same answer every run.
+pub async fn first_write(pool: &PgPool, project_id: &str, today: NaiveDate) -> Result<FirstWrite> {
+    if crate::api::wiki_articles::get_article(pool, "project", project_id).await?.is_some() {
+        return Ok(FirstWrite::Exists);
+    }
+    let (project, gathered) = gather(pool, project_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("Project not found: {project_id}")))?;
+    if gathered.is_empty() {
+        return Ok(FirstWrite::NoRecords);
+    }
+    let records: Vec<StoryRecord> = gathered.iter().map(|g| g.record.clone()).collect();
+    let urls: Vec<String> = gathered.into_iter().map(|g| g.url).collect();
+
+    let system = system_prompt(&super::standing_rules(pool).await?);
+    let task = format!("# This run\n\n{}", run_task(&project, &records, None, today));
+    let ask = |prompt: String| {
+        let system = system.clone();
+        async move {
+            crate::virtues_api::completion::system_completion(
+                pool,
+                ModelSlot::Standard,
+                FEATURE,
+                &system,
+                &prompt,
+                crate::virtues_api::request::Thinking::Default,
+                0.2,
+            )
+            .await
+        }
+    };
+
+    let mut reply = read_reply(&ask(task.clone()).await?);
+    if let StoryReply::Story { text, .. } = &reply {
+        let faults = check_story(text, &records);
+        if !faults.is_empty() {
+            let told = faults.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n");
+            reply = read_reply(
+                &ask(format!(
+                    "{task}\n\nYour last answer could not be kept:\n{told}\n\nIt was:\n\n{text}\n\n\
+                     Write it again with those put right."
+                ))
+                .await?,
+            );
+        }
+    }
+    let StoryReply::Story { text, .. } = reply else {
+        return Ok(FirstWrite::Nothing);
+    };
+    let faults = check_story(&text, &records);
+    if !faults.is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "The story could not be kept: {}",
+            faults.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ")
+        )));
+    }
+
+    let kept = with_sources(&text, &urls);
+    let article = crate::api::wiki_articles::create_article(pool, "project", project_id, &project.name, &kept).await?;
+    super::record_edition(pool, &article.id, &kept).await?;
+    Ok(FirstWrite::Wrote { page_id: article.page_id, text: kept })
 }
 
 /// The evaluation of the project brief: six invented runs in
@@ -498,6 +777,164 @@ mod tests {
         let brief = p.find("You are writing the story of ONE PROJECT").expect("the brief");
         let rules = p.find("- Do not write about the lake house.").expect("the rules");
         assert!(constitution < brief && brief < rules);
+    }
+
+    #[test]
+    fn a_kept_story_links_each_sentence_to_its_records() {
+        let urls = vec![
+            "/record/calendar_event/ev_1".to_string(),
+            "/conversation/msess_2".to_string(),
+        ];
+        assert_eq!(
+            with_sources("A room was booked [r1]. You told Maya [r2][r1].\n\n## Booking\n\nIt was confirmed [r2].", &urls),
+            "A room was booked [source](/record/calendar_event/ev_1). You told Maya \
+             [source](/conversation/msess_2) [source](/record/calendar_event/ev_1).\n\n## Booking\n\n\
+             It was confirmed [source](/conversation/msess_2)."
+        );
+    }
+
+    /// A project's links become a run's records: oldest first, each with its
+    /// kind, its day and its own words, and the page it opens on.
+    #[sqlx::test]
+    async fn a_run_reads_the_records_filed_in_the_project(pool: PgPool) {
+        use crate::api::{project_records, projects};
+
+        let p = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest {
+                name: "Lakeside talk".into(),
+                icon: None,
+                accent_color: None,
+                main_subject_url: None,
+                goal: Some("Give a forty-minute talk at the Lakeside Design Conference".into()),
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, is_all_day, location_name, source_stream_id, source_table, source_provider) VALUES \
+             ('ev_conf', 'Lakeside Design Conference', '2027-03-03T00:00:00Z', '2027-03-04T00:00:00Z', true, NULL, 'ev_conf', 'stream_calendar', 'google'), \
+             ('ev_dry', 'Dry run with Maya', '2027-02-12T17:30:00Z', '2027-02-12T18:30:00Z', false, 'Room 4', 'ev_dry', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_content_bookmark (id, url, title, description, occurred_at, source_stream_id, source_table, source_provider) \
+             VALUES ('bm_map', 'https://example.com/lakeside-station', 'Lakeside station map', 'The venue is a ten-minute walk from the station.', \
+                     '2027-02-14T15:00:00Z', 'bm_map', 'stream_links', 'virtues')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (url, why) in [
+            ("/record/calendar_event/ev_conf", "It is the conference the talk is at."),
+            ("/record/calendar_event/ev_dry", "A rehearsal of the talk."),
+            ("/record/content_bookmark/bm_map", "How to reach the venue."),
+            ("/record/calendar_event/ev_gone", "Its own row is gone."),
+        ] {
+            project_records::file_by_model(&pool, &p.id, url, why).await.unwrap();
+        }
+
+        let (project, gathered) = gather(&pool, &p.id).await.unwrap().expect("the project");
+        assert_eq!(project.name, "Lakeside talk");
+        assert_eq!(project.goal.as_deref(), Some("Give a forty-minute talk at the Lakeside Design Conference"));
+        let urls: Vec<&str> = gathered.iter().map(|g| g.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec!["/record/calendar_event/ev_dry", "/record/content_bookmark/bm_map", "/record/calendar_event/ev_conf"],
+            "oldest first, and the record with no row is left out"
+        );
+        let dry = &gathered[0].record;
+        assert_eq!((dry.kind.as_str(), dry.who.as_str()), ("calendar event", "your calendar"));
+        assert_eq!(dry.date, NaiveDate::from_ymd_opt(2027, 2, 12).unwrap());
+        assert_eq!(dry.words, "Dry run with Maya. February 12, 5:30 PM to 6:30 PM. Room 4");
+        assert_eq!(gathered[1].record.words, "Lakeside station map. The venue is a ten-minute walk from the station");
+        assert_eq!((gathered[1].record.kind.as_str(), gathered[1].record.who.as_str()), ("saved link", ""));
+        let conference = &gathered[2].record;
+        assert_eq!(conference.date, NaiveDate::from_ymd_opt(2027, 3, 3).unwrap(), "an all-day event keeps its own date");
+        assert_eq!(conference.words, "Lakeside Design Conference. March 3, all day");
+
+        let records: Vec<StoryRecord> = gathered.iter().map(|g| g.record.clone()).collect();
+        let task = run_task(&project, &records, None, NaiveDate::from_ymd_opt(2027, 2, 19).unwrap());
+        assert!(task.contains("[r1] 2027-02-12 · calendar event · your calendar\n    Dry run with Maya."));
+        assert!(task.contains("[r2] 2027-02-14 · saved link\n    Lakeside station map."));
+
+        assert_eq!(gather(&pool, "nb_missing").await.unwrap().map(|_| ()), None);
+        // With nothing filed there is nothing to hand over, and no model is called.
+        let empty = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest { name: "Hallway bookshelf".into(), icon: None, accent_color: None, main_subject_url: None, goal: None },
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_write(&pool, &empty.id, NaiveDate::from_ymd_opt(2027, 2, 19).unwrap()).await.unwrap(), FirstWrite::NoRecords);
+    }
+
+    /// A first write from end to end, with a real call to the Standard slot:
+    /// invented records in a database made for the test, and the story kept
+    /// as the project's article. Ignored by default because it spends money:
+    ///
+    ///   DATABASE_URL=postgres://… VIRTUES_API_URL=… VIRTUES_API_KEY=… \
+    ///     cargo test -p virtues --lib writes_a_first_draft -- --ignored --nocapture
+    #[sqlx::test]
+    #[ignore]
+    async fn writes_a_first_draft(pool: PgPool) {
+        use crate::api::{project_records, projects};
+
+        let p = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest {
+                name: "Lakeside talk".into(),
+                icon: None,
+                accent_color: None,
+                main_subject_url: None,
+                goal: Some("Give a forty-minute talk at the Lakeside Design Conference".into()),
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, is_all_day, source_stream_id, source_table, source_provider) VALUES \
+             ('ev_conf', 'Lakeside Design Conference', '2027-03-03T00:00:00Z', '2027-03-04T00:00:00Z', true, 'ev_conf', 'stream_calendar', 'google'), \
+             ('ev_dry', 'Dry run with Maya', '2027-02-12T17:30:00Z', '2027-02-12T18:30:00Z', false, 'ev_dry', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_content_document (id, title, content, occurred_at, source_stream_id, source_table, source_provider) VALUES \
+             ('doc_invite', 'An invitation to speak at Lakeside', 'From the Lakeside Design Conference: we would love a forty-minute talk on the morning of March 3. You replied the same day and accepted.', '2027-02-03T15:00:00Z', 'doc_invite', 'stream_docs', 'virtues'), \
+             ('doc_inn', 'Booking confirmed: Lakeside Inn', 'Booking confirmed: Lakeside Inn, March 2 to March 4, one room.', '2027-02-08T15:00:00Z', 'doc_inn', 'stream_docs', 'virtues'), \
+             ('doc_reminder', 'Reminder from Lakeside Inn', 'Reminder: complete your guest profile before you arrive.', '2027-02-09T15:00:00Z', 'doc_reminder', 'stream_docs', 'virtues'), \
+             ('doc_change', 'Schedule change', 'From the Lakeside Design Conference: your talk moves from 10:00 AM to 2:30 PM on March 3.', '2027-02-16T15:00:00Z', 'doc_change', 'stream_docs', 'virtues')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for url in [
+            "/record/calendar_event/ev_conf",
+            "/record/calendar_event/ev_dry",
+            "/record/content_document/doc_invite",
+            "/record/content_document/doc_inn",
+            "/record/content_document/doc_reminder",
+            "/record/content_document/doc_change",
+        ] {
+            project_records::file_by_model(&pool, &p.id, url, "About the talk.").await.unwrap();
+        }
+
+        let today = NaiveDate::from_ymd_opt(2027, 2, 19).unwrap();
+        let wrote = first_write(&pool, &p.id, today).await.expect("a first write");
+        let FirstWrite::Wrote { page_id, text } = &wrote else { panic!("expected a story, got {wrote:?}") };
+        println!("\n{text}\n");
+        assert!(!text.contains("[r"), "every mark became a link");
+        assert!(text.contains("[source](/record/content_document/doc_invite)"));
+        assert!(!text.contains("doc_reminder"), "a reminder gives the story nothing");
+        let article = crate::api::wiki_articles::get_article(&pool, "project", &p.id).await.unwrap().expect("the article");
+        assert_eq!(&article.page_id, page_id);
+        let kept: String = sqlx::query_scalar("SELECT content FROM app_pages WHERE id = $1").bind(page_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(&kept, text);
+        assert_eq!(first_write(&pool, &p.id, today).await.unwrap(), FirstWrite::Exists, "a first write never replaces a story");
     }
 
     #[tokio::test]

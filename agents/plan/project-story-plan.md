@@ -413,8 +413,18 @@ a day's events, and Records draws many kinds of record across weeks.
   project can have a wiki article and a link to `/project/{id}` in an
   article is checked like any other. It has no brief in the registry, so
   the hourly editor cannot take it up: its story has its own writer.
-- Nothing gathers a project's records into a run, calls the model, keeps a
-  story or shows one. No project has an article yet.
+- A first write exists (`project_story::first_write`): it reads the
+  project's `about` links (`gather`, from the view
+  `wiki_project_records`), hands them to the Standard slot under the
+  brief, checks the reply, sends it back once when it fails, and keeps
+  the story as the project's article. In the kept article each mark is a
+  link labelled `source` to its record, at the end of its sentence
+  (`with_sources`). A recording, a conversation, an email, a calendar
+  event, a transaction, a saved link, a document and a photo each have a
+  reader that gives the run the record's title, day and own words.
+- Nothing calls the first write: no route, no schedule and no button. No
+  project has an article outside a test. Nothing revises a story, and the
+  page does not show one.
 
 ## Build order
 
@@ -435,10 +445,10 @@ a day's events, and Records draws many kinds of record across weeks.
    and no count from them either. The kinds of mistake they showed are
    under "Rules for the brief", and the brief's examples and acceptance
    test are invented to cover each kind.
-4. **The brief and the first draft.** The brief, the run's material, the
-   checks and the acceptance test are written. Left: a first draft for a
-   real project, which needs the run built from the project's items and a
-   place to keep the story (see Open).
+4. **The brief and the first draft.** Done on the server: the brief, the
+   run's material, the checks, the acceptance test and the first write,
+   which was run end to end on invented records with a real model call.
+   Left: something that calls it, and a first draft from real records.
 5. **Revision with the test,** the Story pill, and sources on sentences.
 6. **The rule.** Virtues Tracking counts by it, counts first, and it files
    the sessions that have no words. Then the notable facts from those
@@ -453,7 +463,9 @@ a day's events, and Records draws many kinds of record across weeks.
   have to be kept by their urls. The pick: when a story is kept, each mark
   becomes a link to its record at the end of the sentence, which is how
   an article cites anything, and the Story view opens it from the
-  sentence. Not confirmed, and not built.
+  sentence. The first write keeps a story this way, with the label
+  `source`. The owner has not confirmed it, and the Story view is not
+  built.
 - **Which slot writes it.** The acceptance test runs on the Standard slot.
 - **How a record without words is matched to a project.** The rule above
   is the designer's proposal. The owner asked for these records to be

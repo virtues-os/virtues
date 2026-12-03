@@ -40,8 +40,10 @@ Rules:
   writer, because each sentence rests on a record filed in the project and
   the hourly editor is handed no such records:
   `api::wiki_editor::project_story` puts its prompt together
-  (`system_prompt`), prints a run's material (`run_task`) and checks the
-  reply (`check_story`). Nothing writes or keeps a story yet; the plan is
+  (`system_prompt`), reads the project's records (`gather`), prints a
+  run's material (`run_task`), checks the reply (`check_story`) and keeps
+  a first story as the project's article (`first_write`). Nothing calls
+  the first write or revises a story yet; the plan is
   [project-story-plan.md](../plan/project-story-plan.md). Its six invented
   runs are in `virtues-core/tests/fixtures/project_story_eval.json`, and
   the model run is `cargo test -p virtues --lib project_story -- --ignored
