@@ -8,7 +8,9 @@
  * The body font and the heading font are app-wide: they set `--font-body`,
  * `--font-heading`, `--md-body-family` and `--md-heading-major-family` on
  * the root (`applyFonts`), so chat, project pages and the wiki follow them
- * as well as pages. Headings default to the serif and body text to the sans.
+ * as well as pages. The sidebar's rows follow the body font too
+ * (`--sidebar-font`, `--sidebar-font-size`). Headings default to the serif
+ * and body text to the sans.
  * Font + size are surfaced to the editor via the `--prose-family`,
  * `--prose-size`, `--prose-lh` and `--prose-scale` custom properties (see
  * lib/styles/prose.css), set on an ancestor of the editor so they cascade in.
@@ -37,6 +39,16 @@ const ROOT_BODY: Record<FontMode, string> = {
 	sans: "var(--font-sans)",
 	serif: "var(--font-serif)",
 	mono: "var(--font-mono)",
+};
+// The sidebar's rows follow the body font. The serif there is the cut made
+// for rows beside icons (`--font-serif-ui`), a step larger, since its
+// x-height is 0.405 of its size against Avenir's 0.468: 16px of it stands
+// as tall as 14px of the sans. The mono's x-height is larger, so it goes a
+// step smaller.
+const SIDEBAR_FONT: Record<FontMode, { family: string; size: string }> = {
+	sans: { family: "var(--font-sans)", size: "var(--text-label)" },
+	serif: { family: "var(--font-serif-ui)", size: "var(--text-body)" },
+	mono: { family: "var(--font-mono)", size: "var(--text-small)" },
 };
 const ROOT_HEADING: Record<HeadingFont, string> = {
 	serif: "var(--font-serif)",
@@ -139,6 +151,9 @@ class PageDisplay {
 		const heading = this.headingFont === DEFAULTS.headingFont ? null : ROOT_HEADING[this.headingFont];
 		set("--font-body", body);
 		set("--md-body-family", body);
+		const sidebar = body ? SIDEBAR_FONT[this.fontMode] : null;
+		set("--sidebar-font", sidebar?.family ?? null);
+		set("--sidebar-font-size", sidebar?.size ?? null);
 		set("--font-heading", heading);
 		set("--md-heading-major-family", heading);
 	}

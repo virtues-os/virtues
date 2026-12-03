@@ -474,10 +474,14 @@ html.native-mobile * {
 }
 
 /* The heading and body fonts, which Settings · Appearance can change
-   (stores/pageDisplay.svelte.ts puts its choice on the root). */
+   (stores/pageDisplay.svelte.ts puts its choice on the root). The
+   sidebar's rows follow the body font, at the size that keeps that face as
+   readable as the sans is at a label's size. */
 :root {
 	--font-heading: var(--font-serif);
 	--font-body: var(--font-sans);
+	--sidebar-font: var(--font-sans);
+	--sidebar-font-size: var(--text-label);
 }
 
 h1,

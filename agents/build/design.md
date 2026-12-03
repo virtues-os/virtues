@@ -305,11 +305,17 @@ capitals center with even padding.
 
 #### In the chrome
 
-The chrome is set in the sans, with no serif in it, and it follows neither
-font setting in the "Aa" popover (`stores/pageDisplay.svelte.ts`). Those set
-the body and heading faces of what you read and write: chat, pages, project
-pages and the wiki. Reading text and page titles are serif on the paper by
-default.
+The chrome is set in the sans by default. The two font settings (Settings,
+Appearance, and the "Aa" popover; `stores/pageDisplay.svelte.ts`) set the
+body and heading faces of what you read and write: chat, pages, project
+pages and the wiki. Reading text is sans and titles are serif by default.
+
+The sidebar's rows, its group headings and the assistant's name in the top
+row follow the body font (`--sidebar-font`, `--sidebar-font-size`), so the
+list you navigate by is in the face you read in. Each face has its own
+size, so the rows read as large in any of them: the sans at `--text-label`,
+the serif (`--font-serif-ui`) at `--text-body`, the mono at `--text-small`.
+The tabs, menus, buttons and the Settings page stay in the sans.
 
 #### The Avenir license is unresolved
 

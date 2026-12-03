@@ -850,6 +850,10 @@
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
+		/* The rows are set in the body font you chose (Settings, Appearance),
+		   at the size that suits that face. */
+		font-family: var(--sidebar-font);
+		--chrome-label-font-size: var(--sidebar-font-size);
 	}
 
 	/* Rows stand 4px apart, open or closed. */

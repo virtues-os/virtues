@@ -238,16 +238,16 @@
 		place-items: center;
 	}
 
-	/* Your assistant's name, set as a row's label (HomePanel .panel-row): the
-	   chrome is all in the sans. It comes and goes with the sidebar's words
+	/* Your assistant's name, set as a row's label (HomePanel .panel-row), in
+	   the sidebar's font. It comes and goes with the sidebar's words
 	   (UnifiedSidebar): in after the sidebar is partly open, out before its
 	   edge reaches it. */
 	.mark-label {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font-family: var(--font-sans);
-		font-size: var(--chrome-label-font-size);
+		font-family: var(--sidebar-font);
+		font-size: var(--sidebar-font-size);
 		line-height: 18px;
 		opacity: 0;
 		transform: translateX(-4px);
