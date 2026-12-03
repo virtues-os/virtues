@@ -16,6 +16,14 @@ window, searching), the New project dialog in three states, and three Inbox
 boards (what waits on you, nothing waiting and all tasks, a question from
 Virtues). Every name on the canvas is invented.
 
+**The page's direction changed on 2026-12-03.** The owner chose a written
+story for each project, with a record timeline behind it, over the list of
+gathered records. The Smart folder switch, its setup panel and the dialog's
+switch are to be removed, the Description row leaves the heading, and the
+pills gain Records as a timeline and Story. That work is planned in
+[project-story-plan.md](project-story-plan.md). This page still describes
+what is built.
+
 Build from the boards. This page says what the owner decided, what is the
 designer's choice and not yet confirmed, what the code has today, and the
 order to build in. The model these screens draw is in the

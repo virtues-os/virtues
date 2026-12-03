@@ -46,6 +46,13 @@ and has not run on a real server. The rest is not built. On the same day the own
 a new goal field over reusing the description, and said breaking changes are
 fine while there are no users, with every schema change still a migration.
 
+On 2026-12-03 the owner changed what the gathered records are for: a
+project gets a written story with a record timeline behind it, Smart folder
+stops being a switch the person sees, and Virtues Tracking counts by a
+rule. His words are in the [ontology](../build/ontology.md#decided-on-2026-12-03-and-not-built)
+and the plan is [project-story-plan.md](project-story-plan.md). None of it
+is built, so what follows still describes the app.
+
 ### What was decided
 
 - **Threads are gone, and projects take their place.** A project is what a
