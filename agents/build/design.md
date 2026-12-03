@@ -566,7 +566,9 @@ From left to right:
   opens the server menu (`serverMenu.ts`): Settings, Sources, Devices, Help,
   then the server's version, which opens Updates. At the row's end stand two
   icons, Search (⌘K) and Hide the sidebar (⌘B). Closed, the top of the rail
-  is the sidebar glyph, and it only shows the sidebar (⌘B). In the Mac app,
+  is the sidebar glyph, and it only shows the sidebar (⌘B). The rail ends
+  under its last project and has no Settings row: Settings is in the top
+  row's menu and on ⌘,. In the Mac app,
   where the window's buttons take the start of the row, the open row is the
   ∴ alone as a square before those icons, and the closed glyph stands
   beside the buttons on its own glass.

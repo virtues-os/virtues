@@ -16,7 +16,6 @@
 	import { search } from "$lib/stores/search.svelte";
 	import { trafficLights } from "$lib/tauri/trafficLights.svelte";
 	import SidebarFooter from "./SidebarFooter.svelte";
-	import AtlasIcon, { ROW_GLYPH_PX, ROW_GLYPH_STROKE } from "./AtlasIcon.svelte";
 	import HomePanel from "./panels/HomePanel.svelte";
 	import { shortcuts } from "$lib/shortcuts/registry.svelte";
 	import { newPage, newTask } from "$lib/utils/newActions";
@@ -166,13 +165,6 @@
 		void windowShellStore.openTabFromRoute("/virtues", { label: "Settings", focusExisting: true });
 	}
 
-	// Settings lights while the focused pane shows a Settings page.
-	const inSettings = $derived.by(() => {
-		const pane = windowShellStore.activePane;
-		const path = pane?.tabs.find((t) => t.id === pane.activeTabId)?.route?.split("?")[0];
-		return path === "/virtues" || !!path?.startsWith("/virtues/");
-	});
-
 	function handleWikiOverview() {
 		windowShellStore.openTabFromRoute("/wiki", { label: "Wiki", focusExisting: true });
 	}
@@ -257,20 +249,15 @@
 	// sidebar glyph stands beside the buttons on its own glass (HeaderMark).
 	const reachesTop = $derived(!(isCollapsed && trafficLights.shown));
 	const glassTop = $derived(reachesTop ? "var(--chrome-control-top)" : "var(--chrome-row-h)");
-	/** Air below the rail's last glyph: Settings' row inset. */
+	/** Air below the rail's last glyph: a row's inset. */
 	const RAIL_END_PX = 4;
-	/** Air between the last project and Settings, with a short rule in it. */
-	const RAIL_SETTINGS_GAP_PX = 16;
-	/** A rail row: a 32px square. */
-	const RAIL_ROW_PX = RAIL_GLASS_PX - 8;
 	/** Where the rail's rows end (the doors, then the projects), in px from
-	 *  the window's top. Settings stands below them, inside the rail. */
+	 *  the window's top. The rail's glass ends just under them. */
 	let railContentEnd = $state(0);
 	/** True from a toggle until the sidebar has landed (the longer clock, opening's 240ms, plus air). */
 	let sidebarMoving = false;
 	const SIDEBAR_SETTLE_MS = 320;
-	const railSettingsTop = $derived(railContentEnd + RAIL_SETTINGS_GAP_PX);
-	const railBottom = $derived(railContentEnd > 0 ? railSettingsTop + RAIL_ROW_PX + RAIL_END_PX : 0);
+	const railBottom = $derived(railContentEnd > 0 ? railContentEnd + RAIL_END_PX : 0);
 	/** Where the rail's rows end in its closed layout, from the rows as they are now. */
 	function measureRail() {
 		const column = columnEl;
@@ -574,37 +561,6 @@
 		<SidebarFooter collapsed={isCollapsed} />
 	</div>
 
-	<!-- Settings is the rail's last row, under the projects, inside the
-	     rail's glass. The open sidebar has no Settings row: its top row's
-	     menu holds Settings (HeaderMark), so the row fades out as the
-	     sidebar opens and back in once it has closed. It is fixed to the
-	     window, like the glass. The window's air caps it, as max-height
-	     caps the glass. -->
-	<button
-		type="button"
-		class="sidebar-settings"
-		class:railed={isCollapsed}
-		class:unmeasured={isCollapsed && railBottom === 0}
-		class:selected={inSettings}
-		class:resizing={resizing || !glassSettled}
-		style:left="{SIDEBAR_INSET + 4}px"
-		style:width="{isCollapsed ? RAIL_ROW_PX : panelWidth - 8}px"
-		style:bottom={isCollapsed && railBottom > 0
-			? `max(calc(var(--window-air) + ${RAIL_END_PX}px), calc(100vh - ${railSettingsTop + RAIL_ROW_PX}px))`
-			: undefined}
-		onclick={openSettings}
-		aria-label="Settings"
-		aria-hidden={!isCollapsed}
-		tabindex={isCollapsed ? 0 : -1}
-		aria-current={inSettings ? "page" : undefined}
-		data-tip={isCollapsed ? "Settings" : undefined}
-		data-tip-key={isCollapsed ? "mod+," : undefined}
-		data-tip-side="right"
-	>
-		<AtlasIcon name="settings" size={ROW_GLYPH_PX} stroke={ROW_GLYPH_STROKE} bare fillable />
-		<span class="settings-row-label">Settings</span>
-	</button>
-
 	{#if !isCollapsed}
 		<!-- The seam is the handle: the gap between the sidebar and the
 		     page, with the grip centred in it, the way the gutter works
@@ -894,127 +850,6 @@
 	.sidebar-column {
 		position: relative;
 		z-index: 1;
-	}
-
-	/* Laid out as a sidebar row (HomePanel's .panel-row): the glyph 8px in,
-	   then the label. Closed, it is a rail row, a 32px square with the
-	   glyph in the middle. */
-	.sidebar-settings {
-		position: fixed;
-		bottom: calc(var(--window-air) + 4px);
-		z-index: 2;
-		display: flex;
-		align-items: center;
-		gap: var(--sidebar-interactive-gap);
-		height: var(--sidebar-interactive-height);
-		padding: 0 8px;
-		overflow: hidden;
-		border: none;
-		border-radius: var(--sidebar-interactive-radius);
-		background: transparent;
-		color: var(--sidebar-ink);
-		font-size: var(--chrome-label-font-size);
-		white-space: nowrap;
-		text-align: left;
-		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			bottom var(--motion-sidebar) var(--ease-sidebar),
-			opacity var(--motion-hover-out) var(--ease-premium),
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.sidebar-settings.unmeasured,
-	.sidebar-settings:not(.railed) {
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	/* Back once the rail has formed, after its glass has drawn in. */
-	.sidebar-settings.railed:not(.unmeasured) {
-		transition:
-			width var(--motion-sidebar) var(--ease-sidebar),
-			bottom var(--motion-sidebar) var(--ease-sidebar),
-			opacity 200ms var(--ease-premium) 160ms,
-			background-color var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	/* The short rule above Settings in the rail, in the middle of the 16px
-	   between it and the last project. */
-	.sidebar-settings::before {
-		content: "";
-		position: absolute;
-		top: -8px;
-		left: 8px;
-		width: 16px;
-		height: 1px;
-		background: var(--sidebar-rule);
-		opacity: 0;
-		transition: opacity 100ms ease-in;
-	}
-
-	.sidebar-settings.railed {
-		overflow: visible;
-	}
-
-	.sidebar-settings.railed::before {
-		opacity: 1;
-		transition: opacity 200ms var(--ease-premium) 160ms;
-	}
-
-	.sidebar-settings :global(.atlas-icon) {
-		flex: none;
-	}
-
-	.sidebar-settings:hover,
-	.sidebar-settings.selected {
-		color: var(--sidebar-ink-strong);
-		transition-duration: var(--motion-sidebar), var(--motion-sidebar), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
-	}
-
-	.sidebar-settings:not(.railed):hover {
-		background: var(--hover-bg);
-	}
-
-	/* Where you are, and a press: the rows' flat tint, open or closed. */
-	.sidebar-settings.selected,
-	.sidebar-settings:active {
-		background: var(--lq-row-selected);
-	}
-
-	.sidebar-settings :global(.glyph-solid) {
-		opacity: 0;
-	}
-
-	.sidebar-settings:is(:hover, .selected) :global(.glyph-solid) {
-		opacity: 1;
-	}
-
-	.sidebar-settings:is(:hover, .selected) :global(.glyph-outline) {
-		opacity: 0;
-	}
-
-	.sidebar-settings.resizing {
-		transition: none;
-	}
-
-	/* The label comes and goes with the sidebar's words. Its own class name:
-	   the settings pages style a global `.settings-label`. */
-	.settings-row-label {
-		opacity: 1;
-		transform: none;
-		transition:
-			opacity 240ms var(--ease-premium) 130ms,
-			transform 280ms var(--ease-premium) 130ms;
-	}
-
-	.railed .settings-row-label {
-		opacity: 0;
-		transform: translateX(-4px);
-		transition:
-			opacity 100ms ease-in,
-			transform 100ms ease-in;
 	}
 
 	/* Rows stand 4px apart, open or closed. */

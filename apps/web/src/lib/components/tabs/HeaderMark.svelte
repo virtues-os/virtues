@@ -10,8 +10,8 @@
 	 *
 	 * Closed, it is the top of the rail and shows the sidebar glyph, the
 	 * same icon that hid the sidebar, and shows the sidebar again (⌘B). The
-	 * server menu waits for the open sidebar; the rail's own Settings row
-	 * covers the rest.
+	 * server menu waits for the open sidebar. The rail has no Settings row;
+	 * ⌘, opens Settings from anywhere.
 	 *
 	 * In the Mac app, where the window's buttons take the start of the row,
 	 * the open sidebar shows the ∴ alone as a square before the row's icons,

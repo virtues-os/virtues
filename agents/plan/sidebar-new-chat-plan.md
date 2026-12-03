@@ -39,11 +39,13 @@ Sidebar
   the sidebar, "so it doesnt take up room in the sidebar vertical list". It
   opens the search palette the app has today. This replaced the Search row
   decided earlier the same day.
-- The top row is "∴ Virtues" with a chevron and opens a menu: your server's
-  name and version first, then Settings, Sources, Devices and Help (chosen
-  from canvas option "A with B inside it"). Settings has no row in the open
-  sidebar; the collapsed rail keeps its Settings glyph, since the rail has
-  no menu.
+- The top row is the ∴ and your assistant's name, with no chevron, and
+  opens a menu: Settings, Sources, Devices, Help, then the server's version
+  (first chosen from canvas option "A with B inside it", then changed by
+  the owner on 2026-12-03). Settings has no row in the sidebar, open or
+  closed: the owner removed the rail's Settings glyph on 2026-12-03 ("it
+  just lives in the menu dropdown"). The closed rail's top is the sidebar
+  glyph, which only shows the sidebar.
 - Projects and Recents are section rows with the same height, corner and
   hover fill as an item row. The label is "Recents".
 - There is no Pinned section ("no more pinned in sidebar, pinned things go
@@ -199,7 +201,7 @@ headline.
    Help. Search and Hide the sidebar are icons at the row's end. The ∴ and
    the name are in the rows' grey, the dots are r 2.5 rather than the app
    icon's 3, and the ∴ stands on the icons' column. Search left the doors.
-   The open sidebar's Settings row is gone; the rail keeps its glyph. In
+   The Settings row is gone from the open sidebar and from the rail. In
    the Mac app the ∴ is a square before the two icons, which was not run.
 7. **Dots. Built 2026-12-03.** Migration 0159 adds `app_project_seen` and
    `app_inbox_seen`. A project summary carries `has_unseen`: tracking is on
