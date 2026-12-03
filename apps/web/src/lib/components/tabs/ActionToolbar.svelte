@@ -115,6 +115,35 @@
 		};
 	}
 
+	/** Whether the view under the bar has scrolled, so content passes under it. */
+	let scrolled = $state(false);
+
+	/**
+	 * Watches scrolling anywhere in the view drawn under the bar. Scroll events
+	 * do not bubble, so this listens in the capture phase. A view can hold more
+	 * than one scroller, so each one scrolled away from its top is kept, and the
+	 * bar counts as scrolled while any of them is.
+	 */
+	function watchScroll(bar: HTMLElement) {
+		const view = bar.parentElement;
+		if (!view) return;
+		const away = new Set<Element>();
+		const onScroll = (e: Event) => {
+			const el = e.target;
+			if (!(el instanceof Element)) return;
+			if (el.scrollTop > 0) away.add(el);
+			else away.delete(el);
+			for (const other of away) if (!other.isConnected) away.delete(other);
+			scrolled = away.size > 0;
+		};
+		view.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		return {
+			destroy() {
+				view.removeEventListener("scroll", onScroll, { capture: true });
+			},
+		};
+	}
+
 	function renameKeydown(e: KeyboardEvent) {
 		if (e.key === "Enter") {
 			e.preventDefault();
@@ -248,7 +277,7 @@
 	}
 </script>
 
-<div class="action-toolbar" class:idle role="toolbar" aria-label="Page" use:watchHeading>
+<div class="action-toolbar" class:idle class:scrolled role="toolbar" aria-label="Page" use:watchHeading use:watchScroll>
 	<div class="history">
 		<button
 			class="action"
@@ -375,17 +404,22 @@
 		gap: 12px;
 		height: 48px;
 		padding: 0 12px;
-		/* A rule under the bar, edge to edge across the pane, divides the
-		   bar from the page below it. */
-		border-bottom: 1px solid var(--color-border);
+		/* At the top of the page the bar and the page are one sheet. Once the
+		   view scrolls, a rule edge to edge across the pane marks where the
+		   content passes under the bar. */
+		border-bottom: 1px solid transparent;
 		/* How strongly the bar's contents show. Every child takes it, the
 		   page's name included, so they fade as one. */
 		--bar-ink: 1;
 		transition: border-bottom-color var(--motion-layout) var(--ease-premium);
 	}
 
+	.action-toolbar.scrolled:not(.idle) {
+		border-bottom-color: var(--color-border);
+	}
+
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
-	   its rule clears, so the bar sinks into the page, and everything on it
+	   it shows no rule, so the bar sinks into the page, and everything on it
 	   fades together, the way a Mac window behind another greys its title.
 	   Pointing at it brings the ink back, since a click there still works;
 	   the rule stays clear, so hovering does not look like focusing. */
@@ -396,7 +430,6 @@
 
 	.action-toolbar.idle {
 		--bar-ink: 0.4;
-		border-bottom-color: transparent;
 	}
 
 	.action-toolbar.idle:hover {
