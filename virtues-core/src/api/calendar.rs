@@ -145,7 +145,8 @@ async fn projects_of(pool: &PgPool, ids: &[String]) -> Result<HashMap<String, St
              WHERE r.source_table = 'data_calendar_event' AND r.entity_type = 'person' AND r.source_id = ANY($1) \
                AND r.entity_id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1) \
          ) x \
-         JOIN app_project_items i ON i.url = x.url \
+         JOIN (SELECT project_id, url FROM app_project_items \
+               UNION ALL SELECT project_id, url FROM wiki_project_records) i ON i.url = x.url \
          JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL AND t.archived_at IS NULL \
          ORDER BY x.event_id, x.rank, t.sort_order, t.id",
     )

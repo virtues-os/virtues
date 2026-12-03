@@ -386,8 +386,8 @@ pub(crate) fn projects_block(projects: &[ProjectHint]) -> String {
 
 /// Add the conversation to the projects the model said it belongs in. Each
 /// is a project that is not archived ([`open_projects`]), and
-/// `projects::file_by_model` checks that again, so a project archived during
-/// the call gets nothing. A failure is logged; the title is already written.
+/// `project_records::file_by_model` checks that again, so a project archived
+/// during the call gets nothing. A failure is logged; the title is already written.
 async fn file_into_projects(
     pool: &PgPool,
     session_id: &str,
@@ -407,7 +407,7 @@ async fn file_into_projects(
             Some(ex) => format!("/conversation/{session_id}?exchange={}", ex.id),
             None => format!("/conversation/{session_id}"),
         };
-        if let Err(e) = crate::api::projects::file_by_model(pool, &t.id, &url, &m.reason).await {
+        if let Err(e) = crate::api::project_records::file_by_model(pool, &t.id, &url, &m.reason).await {
             tracing::warn!(project = %t.id, error = %e, "a conversation was not filed");
         }
     }
@@ -1452,9 +1452,12 @@ mod db_tests {
         file_into_projects(&pool, "msess_1", &matches, &projects, &exchanges).await;
 
         let filed: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = 't_auto'").fetch_all(&pool).await.unwrap();
+            sqlx::query_as("SELECT url || '?exchange=' || exchange_id, made_by, reason FROM wiki_project_records WHERE project_id = 't_auto'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         assert_eq!(filed, vec![("/conversation/msess_1?exchange=exch_1".into(), "model".into(), Some("about the deposit".into()))]);
-        let elsewhere: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id <> 't_auto'").fetch_one(&pool).await.unwrap();
+        let elsewhere: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_project_records WHERE project_id <> 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(elsewhere, 0, "nothing is added to a project the model did not name");
         let suggested: i64 = sqlx::query_scalar("SELECT count(*) FROM app_suggestions").fetch_one(&pool).await.unwrap();
         assert_eq!(suggested, 0, "and nothing is suggested");
@@ -1463,7 +1466,7 @@ mod db_tests {
         sqlx::query("UPDATE app_projects SET archived_at = now() WHERE id = 't_auto'").execute(&pool).await.unwrap();
         let whole = vec![ProjectMatch { project: "T1".into(), exchange: None, reason: "about the lease".into() }];
         file_into_projects(&pool, "msess_2", &whole, &projects, &exchanges).await;
-        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items").fetch_one(&pool).await.unwrap();
+        let after: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_project_records").fetch_one(&pool).await.unwrap();
         assert_eq!(after, 1, "an archived project gets nothing");
         sqlx::query("UPDATE app_projects SET archived_at = NULL WHERE id = 't_auto'").execute(&pool).await.unwrap();
 
@@ -1472,7 +1475,7 @@ mod db_tests {
         crate::api::projects::remove_project_item(&pool, "t_auto", "/conversation/msess_1?exchange=exch_1").await.unwrap();
         file_into_projects(&pool, "msess_1", &matches, &projects, &exchanges).await;
         file_into_projects(&pool, "msess_1", &whole, &projects, &exchanges).await;
-        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM app_project_items WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
+        let back: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_project_records WHERE project_id = 't_auto'").fetch_one(&pool).await.unwrap();
         assert_eq!(back, 0, "a filing you took out stays out, for any part of the conversation");
     }
 

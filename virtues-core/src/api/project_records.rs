@@ -24,6 +24,14 @@
 //!   something in common, and if so asks once in the Inbox whether to stop
 //!   adding records like them. Saying yes rewrites the note.
 //!
+//! A record in a project is kept the way a link to a person's page is: a
+//! `wiki_refs` row with the type `project`, the role `about`, the reason, and
+//! who made it (`made_by`: `model` when your server filed it, `you` when the
+//! person added it). What the person took out is in `wiki_ref_removals`.
+//! `app_project_items` keeps what has no record behind it or is theirs to
+//! place: pages, files, web links, chats and linked subjects. [`Source`]
+//! names a record by its table and id, and by the page it opens on.
+//!
 //! The look back covers the record types in [`RECORD_GROUPS`]: conversations,
 //! calendar events, transactions, saved links, documents and photo
 //! favorites. A single message, email or transcript line is covered by its
@@ -39,9 +47,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use virtues_registry::models::ModelSlot;
 
-use crate::api::projects::{self, Project};
+use crate::api::projects::{self, Project, ProjectItem};
 use crate::error::{Error, Result};
 use crate::search::query::{rrf_merge, SearchFilters, SearchResult, SemanticSearchEngine, RRF_K};
+use crate::sessionize::about::ROLE;
+use crate::types::Timestamp;
 use crate::virtues_api::completion::system_completion;
 use crate::virtues_api::request::Thinking;
 
@@ -123,7 +133,7 @@ impl Brief {
 /// A record the search found that may fit a project.
 #[derive(Debug, Clone)]
 struct Candidate {
-    url: String,
+    source: Source,
     record_type: String,
     title: String,
     /// What the judge reads: the title and the record's own words, or a
@@ -147,6 +157,269 @@ struct Judged {
     why: Option<String>,
 }
 
+// ── Where a project's records are kept ──────────────────────────────────────
+
+/// The type a project's link to a record has in `wiki_refs`.
+pub const PROJECT: &str = "project";
+
+/// The session tables, by the prefix their ids are made with. A session
+/// opens on `/conversation/<id>`.
+const SESSION_TABLES: [(&str, &str); 4] = [
+    ("msess_", "data_message_session"),
+    ("esess_", "data_email_session"),
+    ("csess_", "data_ai_chat_session"),
+    ("aud_", "data_audio_session"),
+];
+/// A run of browsing opens on `/browsing/<id>`.
+const BROWSING_TABLE: &str = "data_browsing_session";
+
+/// Where a project's records come after what the person placed, when both
+/// are listed together.
+const AFTER_ITEMS: i32 = i32::MAX;
+
+/// A record as a project's link names it: its table and id, and for a
+/// conversation the one exchange the link is about.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Source {
+    pub table: String,
+    pub id: String,
+    pub exchange: Option<String>,
+}
+
+impl Source {
+    /// The record of `record_type` with this id. A record type's table is
+    /// its name after `data_`.
+    pub fn of_record(record_type: &str, id: &str) -> Self {
+        Source { table: format!("data_{record_type}"), id: id.to_string(), exchange: None }
+    }
+
+    /// The page the record opens on, without the exchange.
+    pub fn page(&self) -> String {
+        if self.table == BROWSING_TABLE {
+            format!("/browsing/{}", self.id)
+        } else if SESSION_TABLES.iter().any(|(_, table)| *table == self.table) {
+            format!("/conversation/{}", self.id)
+        } else {
+            format!("/record/{}/{}", self.table.trim_start_matches("data_"), self.id)
+        }
+    }
+
+    /// The page with its exchange, as a project lists it.
+    pub fn url(&self) -> String {
+        match &self.exchange {
+            Some(exchange) => format!("{}?exchange={exchange}", self.page()),
+            None => self.page(),
+        }
+    }
+}
+
+/// Whether `url` is the page of a record, which a project keeps as a link,
+/// and not something the person places, which it keeps as an item.
+pub fn is_record_url(url: &str) -> bool {
+    ["/record/", "/conversation/", "/browsing/"].iter().any(|prefix| url.trim().starts_with(prefix))
+}
+
+/// The record a page names: `/record/<type>/<id>`, `/browsing/<id>`, or
+/// `/conversation/<id>` with an optional `?exchange=<id>`. A conversation's
+/// table is read from its id's prefix, or looked up when the id has none of
+/// them. None when the page names no record.
+pub async fn source_of(pool: &PgPool, url: &str) -> Result<Option<Source>> {
+    let url = url.trim();
+    let (page, query) = url.split_once('?').unwrap_or((url, ""));
+    let exchange = query.split('&').find_map(|part| part.strip_prefix("exchange=")).filter(|e| !e.is_empty()).map(str::to_string);
+    if let Some(id) = page.strip_prefix("/browsing/").filter(|id| !id.is_empty()) {
+        return Ok(Some(Source { table: BROWSING_TABLE.to_string(), id: id.to_string(), exchange: None }));
+    }
+    if let Some(id) = page.strip_prefix("/conversation/").filter(|id| !id.is_empty()) {
+        if let Some((_, table)) = SESSION_TABLES.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            return Ok(Some(Source { table: (*table).to_string(), id: id.to_string(), exchange }));
+        }
+        let table: Option<String> = sqlx::query_scalar(
+            "SELECT 'data_message_session' FROM data_message_session WHERE id = $1 \
+             UNION ALL SELECT 'data_email_session' FROM data_email_session WHERE id = $1 \
+             UNION ALL SELECT 'data_ai_chat_session' FROM data_ai_chat_session WHERE id = $1 \
+             UNION ALL SELECT 'data_audio_session' FROM data_audio_session WHERE id = $1 LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        return Ok(table.map(|table| Source { table, id: id.to_string(), exchange }));
+    }
+    if page.starts_with("/record/") {
+        return Ok(crate::api::record_refs::record_table(page).map(|(table, id)| Source { table, id, exchange: None }));
+    }
+    Ok(None)
+}
+
+/// The lock that makes taking a record out of a project and filing into it
+/// take turns, so a record removed while the model files cannot come back.
+async fn lock_filing(conn: &mut sqlx::PgConnection, project_id: &str) -> Result<()> {
+    crate::sessionize::carry::lock(conn, "project_filing", project_id).await
+}
+
+/// When the record happened, for the link's own time. None when its table
+/// has no time or the row is gone.
+async fn happened_at(pool: &PgPool, source: &Source) -> Result<Option<DateTime<Utc>>> {
+    let key = (source.table.clone(), source.id.clone());
+    Ok(crate::api::record_refs::record_facts(pool, std::slice::from_ref(&key)).await?.get(&key).and_then(|facts| facts.at))
+}
+
+/// File a record into a project as your server judged it: a link with
+/// `made_by = 'model'` and the one-line reason. Only into a project that is
+/// not archived, never over a link already there, yours or the model's, and
+/// never a record you took out of this project before. Returns whether it was
+/// filed.
+pub async fn link_by_model(
+    pool: &PgPool,
+    project_id: &str,
+    source: &Source,
+    reason: &str,
+    at: Option<DateTime<Utc>>,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    lock_filing(&mut tx, project_id).await?;
+    let filed = sqlx::query(
+        "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, occurred_at, reason, exchange_id, made_by) \
+         SELECT $1, $2, t.id, $4, $5, $6, $7, $8, $9, 'model' \
+         FROM app_projects t \
+         WHERE t.id = $3 AND t.deleted_at IS NULL AND t.archived_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM wiki_ref_removals x \
+                            WHERE x.entity_id = t.id AND x.source_table = $4 AND x.source_id = $5) \
+         ON CONFLICT (entity_id, source_table, source_id, role) DO NOTHING",
+    )
+    .bind(crate::ids::generate_id("eref", &[&source.id, project_id, ROLE]))
+    .bind(PROJECT)
+    .bind(project_id)
+    .bind(&source.table)
+    .bind(&source.id)
+    .bind(ROLE)
+    .bind(at)
+    .bind(reason)
+    .bind(&source.exchange)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if filed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if let Err(e) = projects::touch_project(pool, project_id).await {
+        tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+    }
+    Ok(true)
+}
+
+/// [`link_by_model`] for a record named by its page. A page that names no
+/// record files nothing.
+pub async fn file_by_model(pool: &PgPool, project_id: &str, url: &str, reason: &str) -> Result<bool> {
+    let Some(source) = source_of(pool, url).await? else { return Ok(false) };
+    let at = happened_at(pool, &source).await?;
+    link_by_model(pool, project_id, &source, reason, at).await
+}
+
+/// One of a project's records as the project lists it, with what the page
+/// reads for any item: its page, who added it, why, and when it happened.
+fn as_item(source: &Source, made_by: &str, reason: Option<String>, at: Option<DateTime<Utc>>, added_at: DateTime<Utc>) -> ProjectItem {
+    ProjectItem {
+        url: source.url(),
+        sort_order: AFTER_ITEMS,
+        role: "library".to_string(),
+        added_at: Timestamp::from(added_at),
+        added_by: if made_by == "you" { "user" } else { "model" }.to_string(),
+        reason,
+        title: None,
+        kind: None,
+        status: None,
+        occurred_at: at.map(Timestamp::from),
+    }
+}
+
+/// Add a record to a project because the person asked: a link with
+/// `made_by = 'you'`. A link your server made becomes theirs, and a record
+/// they took out before is theirs to put back.
+pub async fn add_by_person(pool: &PgPool, project_id: &str, source: &Source) -> Result<ProjectItem> {
+    let at = happened_at(pool, source).await?;
+    let mut tx = pool.begin().await?;
+    lock_filing(&mut tx, project_id).await?;
+    sqlx::query("DELETE FROM wiki_ref_removals WHERE entity_id = $1 AND source_table = $2 AND source_id = $3")
+        .bind(project_id)
+        .bind(&source.table)
+        .bind(&source.id)
+        .execute(&mut *tx)
+        .await?;
+    let row = sqlx::query(
+        "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, occurred_at, exchange_id, made_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'you') \
+         ON CONFLICT (entity_id, source_table, source_id, role) DO UPDATE SET made_by = 'you' \
+         RETURNING reason, exchange_id, occurred_at, created_at",
+    )
+    .bind(crate::ids::generate_id("eref", &[&source.id, project_id, ROLE]))
+    .bind(PROJECT)
+    .bind(project_id)
+    .bind(&source.table)
+    .bind(&source.id)
+    .bind(ROLE)
+    .bind(at)
+    .bind(&source.exchange)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let kept = Source { exchange: row.try_get("exchange_id")?, ..source.clone() };
+    Ok(as_item(&kept, "you", row.try_get("reason")?, row.try_get("occurred_at")?, row.try_get("created_at")?))
+}
+
+/// Take a record out of a project. A link your server made is remembered as
+/// removed, so it does not file the record there again; one the person added
+/// just goes. Ok(false) when the project had no such record.
+pub async fn remove(pool: &PgPool, project_id: &str, source: &Source) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    lock_filing(&mut tx, project_id).await?;
+    let made_by: Option<Option<String>> = sqlx::query_scalar(
+        "DELETE FROM wiki_refs WHERE entity_type = $1 AND entity_id = $2 AND source_table = $3 AND source_id = $4 AND role = $5 \
+         RETURNING made_by",
+    )
+    .bind(PROJECT)
+    .bind(project_id)
+    .bind(&source.table)
+    .bind(&source.id)
+    .bind(ROLE)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(made_by) = made_by else { return Ok(false) };
+    if made_by.as_deref() != Some("you") {
+        sqlx::query("INSERT INTO wiki_ref_removals (entity_id, source_table, source_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+            .bind(project_id)
+            .bind(&source.table)
+            .bind(&source.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// A project's records as items, newest first by when each happened. The
+/// caller fills in what each is called (`projects::name_items`).
+pub async fn records_of(pool: &PgPool, project_id: &str) -> Result<Vec<ProjectItem>> {
+    let rows = sqlx::query(
+        "SELECT source_table, source_id, exchange_id, made_by, reason, occurred_at, created_at FROM wiki_refs \
+         WHERE entity_type = $1 AND entity_id = $2 AND role = $3 \
+         ORDER BY COALESCE(occurred_at, created_at) DESC, id",
+    )
+    .bind(PROJECT)
+    .bind(project_id)
+    .bind(ROLE)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let source = Source { table: r.try_get("source_table")?, id: r.try_get("source_id")?, exchange: r.try_get("exchange_id")? };
+        let made_by: Option<String> = r.try_get("made_by")?;
+        // absent-ok: a link with no maker recorded is one your server made.
+        out.push(as_item(&source, made_by.as_deref().unwrap_or("model"), r.try_get("reason")?, r.try_get("occurred_at")?, r.try_get("created_at")?));
+    }
+    Ok(out)
+}
+
 // ── Search ──────────────────────────────────────────────────────────────────
 
 /// What a record type is called in a prompt.
@@ -162,15 +435,6 @@ fn kind_word(record_type: &str) -> &'static str {
         "content_document" => "Document",
         "content_photo" => "Photo",
         _ => "Record",
-    }
-}
-
-/// The page of a record the search found.
-fn url_for(record_type: &str, id: &str) -> String {
-    if CONVERSATION_TYPES.contains(&record_type) {
-        format!("/conversation/{id}")
-    } else {
-        format!("/record/{record_type}/{id}")
     }
 }
 
@@ -210,13 +474,13 @@ fn search_failed(e: anyhow::Error) -> Error {
 }
 
 /// The records that may fit, best first: each group of record types searched
-/// for each phrasing, within `since..until`, without the pages in `skip`.
+/// for each phrasing, within `since..until`, without the records in `skip`.
 async fn shortlist(
     pool: &PgPool,
     queries: &[String],
     since: Option<DateTime<Utc>>,
     until: DateTime<Utc>,
-    skip: &HashSet<String>,
+    skip: &HashSet<Source>,
     max: usize,
 ) -> Result<Vec<Candidate>> {
     let queries: Vec<String> = queries.iter().filter(|q| !q.trim().is_empty()).cloned().collect();
@@ -244,7 +508,7 @@ async fn shortlist(
             lists.push(hits);
         }
         let merged = if lists.len() == 1 { lists.remove(0) } else { rrf_merge(lists, RRF_K, PER_SEARCH as usize) };
-        groups.push(merged.into_iter().filter(|hit| !skip.contains(&url_for(&hit.record_type, &hit.record_id))).collect());
+        groups.push(merged.into_iter().filter(|hit| !skip.contains(&Source::of_record(&hit.record_type, &hit.record_id))).collect());
     }
     describe(pool, interleave(groups, max)).await
 }
@@ -286,7 +550,7 @@ async fn describe(pool: &PgPool, hits: Vec<SearchResult>) -> Result<Vec<Candidat
                 None => clip(&title, RECORD_CHARS),
             };
             Candidate {
-                url: url_for(&hit.record_type, &hit.record_id),
+                source: Source::of_record(&hit.record_type, &hit.record_id),
                 at: hit.timestamp.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc)),
                 record_type: hit.record_type,
                 title,
@@ -492,22 +756,23 @@ async fn judge(pool: &PgPool, brief: &Brief, records: &[&Candidate]) -> Result<V
 
 // ── The look back ───────────────────────────────────────────────────────────
 
-fn page_of(url: &str) -> String {
-    let url = url.trim();
-    url.split_once('?').map_or(url, |(page, _)| page).to_string()
-}
-
-/// The pages your server never offers for a project: what is in it already
+/// The records your server never offers for a project: what is in it already
 /// and what the person took out of it.
-async fn settled_pages(pool: &PgPool, project_id: &str) -> Result<HashSet<String>> {
-    let urls: Vec<String> = sqlx::query_scalar(
-        "SELECT url FROM app_project_items WHERE project_id = $1 \
-         UNION SELECT url FROM app_project_removals WHERE project_id = $1",
+async fn settled(pool: &PgPool, project_id: &str) -> Result<HashSet<Source>> {
+    let rows = sqlx::query(
+        "SELECT source_table, source_id FROM wiki_refs WHERE entity_type = $1 AND entity_id = $2 AND role = $3 \
+         UNION SELECT source_table, source_id FROM wiki_ref_removals WHERE entity_id = $2",
     )
+    .bind(PROJECT)
     .bind(project_id)
+    .bind(ROLE)
     .fetch_all(pool)
     .await?;
-    Ok(urls.iter().map(|u| page_of(u)).collect())
+    let mut out = HashSet::with_capacity(rows.len());
+    for r in rows {
+        out.insert(Source { table: r.try_get("source_table")?, id: r.try_get("source_id")?, exchange: None });
+    }
+    Ok(out)
 }
 
 /// A record the person took out of a project, as the model is shown it.
@@ -567,7 +832,7 @@ async fn claim(pool: &PgPool, project_id: &str) -> Result<Option<Claimed>> {
 }
 
 /// File the close matches into the project, each with the judge's reason.
-/// `file_by_model` leaves out what the person took out, and a project
+/// [`link_by_model`] leaves out what the person took out, and a project
 /// archived during the run gets nothing.
 async fn file_close(pool: &PgPool, project_id: &str, candidates: &[Candidate], judged: &[Judged]) -> Result<usize> {
     let mut filed = 0;
@@ -577,7 +842,7 @@ async fn file_close(pool: &PgPool, project_id: &str, candidates: &[Candidate], j
         }
         // absent-ok: a close match the judge gave no reason for is still filed.
         let why = answer.why.clone().unwrap_or_default();
-        if projects::file_by_model(pool, project_id, &candidate.url, &why).await? {
+        if link_by_model(pool, project_id, &candidate.source, &why, candidate.at).await? {
             filed += 1;
         }
     }
@@ -592,7 +857,7 @@ async fn file_close(pool: &PgPool, project_id: &str, candidates: &[Candidate], j
 /// that.
 pub async fn look_back(pool: &PgPool, project_id: &str) -> Result<Option<usize>> {
     let Some(Claimed { brief, asked_at }) = claim(pool, project_id).await? else { return Ok(None) };
-    let skip = settled_pages(pool, project_id).await?;
+    let skip = settled(pool, project_id).await?;
     let since = asked_at - Duration::days(LOOK_BACK_DAYS);
     let until = asked_at + Duration::days(AHEAD_DAYS);
     let candidates = shortlist(pool, &brief.queries(), Some(since), until, &skip, LOOK_BACK_MAX).await?;
@@ -779,7 +1044,7 @@ async fn new_records(pool: &PgPool, through: &ReadThrough) -> Result<(Vec<Search
 }
 
 /// File the filings: each record into each project the model named.
-/// `file_by_model` leaves out what is already in the project and what the
+/// [`link_by_model`] leaves out what is already in the project and what the
 /// person took out, and files nothing into an archived project.
 async fn file_filings(
     pool: &PgPool,
@@ -789,7 +1054,8 @@ async fn file_filings(
 ) -> Result<usize> {
     let mut filed = 0;
     for filing in filings {
-        if projects::file_by_model(pool, &projects[filing.project].id, &records[filing.record].url, &filing.why).await? {
+        let record = &records[filing.record];
+        if link_by_model(pool, &projects[filing.project].id, &record.source, &filing.why, record.at).await? {
             filed += 1;
         }
     }
@@ -899,12 +1165,12 @@ fn read_narrowing(reply: &str) -> Result<Option<(String, String)>> {
 
 /// Take the removals nobody has asked about, when there are enough of them,
 /// and mark them asked so one removal is considered once. Newest first.
-async fn take_removals(pool: &PgPool, project_id: &str) -> Result<Vec<String>> {
+async fn take_removals(pool: &PgPool, project_id: &str) -> Result<Vec<Source>> {
     let rows = sqlx::query(
-        "UPDATE app_project_removals SET asked_at = now() \
-         WHERE project_id = $1 AND asked_at IS NULL \
-           AND (SELECT count(*) FROM app_project_removals WHERE project_id = $1 AND asked_at IS NULL) >= $2 \
-         RETURNING url, created_at",
+        "UPDATE wiki_ref_removals SET asked_at = now() \
+         WHERE entity_id = $1 AND asked_at IS NULL \
+           AND (SELECT count(*) FROM wiki_ref_removals WHERE entity_id = $1 AND asked_at IS NULL) >= $2 \
+         RETURNING source_table, source_id, created_at",
     )
     .bind(project_id)
     .bind(REMOVALS_TO_ASK)
@@ -912,19 +1178,23 @@ async fn take_removals(pool: &PgPool, project_id: &str) -> Result<Vec<String>> {
     .await?;
     let mut taken = Vec::with_capacity(rows.len());
     for r in rows {
-        taken.push((r.try_get::<DateTime<Utc>, _>("created_at")?, r.try_get::<String, _>("url")?));
+        let source = Source { table: r.try_get("source_table")?, id: r.try_get("source_id")?, exchange: None };
+        taken.push((r.try_get::<DateTime<Utc>, _>("created_at")?, source));
     }
     taken.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(taken.into_iter().map(|(_, url)| url).collect())
+    Ok(taken.into_iter().map(|(_, source)| source).collect())
 }
 
 /// Give removals back, so a later removal considers them again.
-async fn give_back_removals(pool: &PgPool, project_id: &str, urls: &[String]) -> Result<()> {
-    sqlx::query("UPDATE app_project_removals SET asked_at = NULL WHERE project_id = $1 AND url = ANY($2)")
-        .bind(project_id)
-        .bind(urls)
-        .execute(pool)
-        .await?;
+async fn give_back_removals(pool: &PgPool, project_id: &str, removed: &[Source]) -> Result<()> {
+    for source in removed {
+        sqlx::query("UPDATE wiki_ref_removals SET asked_at = NULL WHERE entity_id = $1 AND source_table = $2 AND source_id = $3")
+            .bind(project_id)
+            .bind(&source.table)
+            .bind(&source.id)
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -979,7 +1249,7 @@ pub async fn ask_about_removals(pool: &PgPool, project_id: &str) -> Result<Optio
     if removed.is_empty() {
         return Ok(None);
     }
-    let shown: Vec<String> = removed.iter().take(REMOVALS_SHOWN).cloned().collect();
+    let shown: Vec<String> = removed.iter().take(REMOVALS_SHOWN).map(Source::page).collect();
     let asked = async {
         let brief = Brief { name: project.name.clone(), goal: project.goal.clone(), description: description.to_string() };
         let prompt = narrow_prompt(&brief, &removed_records(pool, &shown).await);
@@ -1024,8 +1294,18 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
+    /// A candidate for the record a page names: `/conversation/<id>` is a
+    /// session of `record_type`, and `/record/<type>/<id>` names its own.
     fn candidate(url: &str, record_type: &str, title: &str, when: Option<&str>) -> Candidate {
-        Candidate { url: url.into(), record_type: record_type.into(), title: title.into(), text: title.into(), at: when.map(at) }
+        let id = url.rsplit('/').next().unwrap();
+        let source = Source::of_record(record_type, id);
+        assert_eq!(source.page(), url, "the page and the record type name one record");
+        Candidate { source, record_type: record_type.into(), title: title.into(), text: title.into(), at: when.map(at) }
+    }
+
+    /// A project's records as (page, who added it, reason), in the order the project lists them.
+    async fn records(pool: &PgPool, project_id: &str) -> Vec<(String, String, Option<String>)> {
+        records_of(pool, project_id).await.unwrap().into_iter().map(|i| (i.url, i.added_by, i.reason)).collect()
     }
 
     fn named(name: &str) -> CreateProjectRequest {
@@ -1091,9 +1371,25 @@ mod tests {
         let groups = vec![vec!["m1", "m2", "m3", "m4"], vec![], vec!["t1"], vec!["l1", "l2"]];
         assert_eq!(interleave(groups.clone(), 10), ["m1", "t1", "l1", "m2", "l2", "m3", "m4"]);
         assert_eq!(interleave(groups, 4), ["m1", "t1", "l1", "m2"]);
-        assert_eq!(url_for("email_session", "es_1"), "/conversation/es_1");
-        assert_eq!(url_for("calendar_event", "ev_1"), "/record/calendar_event/ev_1");
-        assert_eq!(page_of(" /conversation/msess_1?exchange=exch_2 "), "/conversation/msess_1");
+    }
+
+    /// A record is named by its table and id, and by the page it opens on.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_page_names_its_record(pool: PgPool) {
+        let of = |url: &'static str| { let pool = pool.clone(); async move { source_of(&pool, url).await.unwrap() } };
+        let thread = of(" /conversation/msess_1?exchange=exch_2 ").await.unwrap();
+        assert_eq!((thread.table.as_str(), thread.id.as_str(), thread.exchange.as_deref()), ("data_message_session", "msess_1", Some("exch_2")));
+        assert_eq!((thread.page(), thread.url()), ("/conversation/msess_1".to_string(), "/conversation/msess_1?exchange=exch_2".to_string()));
+        assert_eq!(of("/conversation/esess_9").await.unwrap().table, "data_email_session");
+        assert_eq!(of("/conversation/aud_9").await.unwrap().table, "data_audio_session");
+        assert_eq!(of("/browsing/bsess_3").await.unwrap().page(), "/browsing/bsess_3");
+        let event = of("/record/calendar_event/ev_1").await.unwrap();
+        assert_eq!(event, Source::of_record("calendar_event", "ev_1"));
+        assert_eq!(event.url(), "/record/calendar_event/ev_1");
+        assert_eq!(Source::of_record("email_session", "es_1").page(), "/conversation/es_1");
+        assert!(of("/conversation/unknown_1").await.is_none(), "an id no session table holds names nothing");
+        assert!(of("/page/pg_1").await.is_none() && of("/conversation/").await.is_none());
+        assert!(is_record_url("/record/calendar_event/ev_1") && is_record_url("/browsing/b") && !is_record_url("/page/pg_1"));
     }
 
     /// A new project is asked to look back over the last year when it is
@@ -1149,7 +1445,7 @@ mod tests {
     async fn only_close_matches_are_filed(pool: PgPool) {
         let p = create_project(&pool, named("Kitchen remodel")).await.unwrap();
         // Your server added the dinner before, and you took it out.
-        assert!(projects::file_by_model(&pool, &p.id, "/record/calendar_event/ev_dinner", "At Nick's").await.unwrap());
+        assert!(file_by_model(&pool, &p.id, "/record/calendar_event/ev_dinner", "At Nick's").await.unwrap());
         projects::remove_project_item(&pool, &p.id, "/record/calendar_event/ev_dinner").await.unwrap();
 
         let candidates = vec![
@@ -1165,12 +1461,8 @@ mod tests {
             Judged { fit: Fit::Related, why: Some("Another remodel".into()) },
         ];
         assert_eq!(file_close(&pool, &p.id, &candidates, &judged).await.unwrap(), 2);
-        let filed: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT url, added_by, reason FROM app_project_items WHERE project_id = $1 ORDER BY sort_order")
-                .bind(&p.id)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let mut filed = records(&pool, &p.id).await;
+        filed.sort();
         assert_eq!(
             filed,
             vec![
@@ -1179,8 +1471,22 @@ mod tests {
             ]
         );
         assert_eq!(file_close(&pool, &p.id, &candidates, &judged).await.unwrap(), 0, "a second run adds nothing twice");
-        let skip = settled_pages(&pool, &p.id).await.unwrap();
-        assert!(candidates[..3].iter().all(|c| skip.contains(&c.url)) && !skip.contains(&candidates[3].url));
+        let skip = settled(&pool, &p.id).await.unwrap();
+        assert!(candidates[..3].iter().all(|c| skip.contains(&c.source)) && !skip.contains(&candidates[3].source));
+
+        // You add a record yourself: it is yours, and one your server filed becomes yours too.
+        let add = |url: &'static str| projects::AddProjectItemRequest { url: url.into() };
+        let own = projects::add_project_item(&pool, &p.id, add("/record/calendar_event/ev_dinner")).await.unwrap();
+        assert_eq!((own.url.as_str(), own.added_by.as_str()), ("/record/calendar_event/ev_dinner", "user"), "what you took out is yours to put back");
+        projects::add_project_item(&pool, &p.id, add("/conversation/msess_tile")).await.unwrap();
+        let mine: Vec<String> = records(&pool, &p.id).await.into_iter().filter(|r| r.1 == "user").map(|r| r.0).collect();
+        assert_eq!(mine.len(), 2);
+        // Taking out one you added is not remembered, so your server may file it later.
+        projects::remove_project_item(&pool, &p.id, "/record/calendar_event/ev_dinner").await.unwrap();
+        assert!(!settled(&pool, &p.id).await.unwrap().contains(&candidates[2].source));
+        let detail = projects::get_project(&pool, &p.id).await.unwrap();
+        assert_eq!(detail.items.len(), 2, "the project lists its records with what you placed");
+        assert!(projects::remove_project_item(&pool, &p.id, "/record/calendar_event/ev_gone").await.is_err());
 
         projects::archive_project(&pool, &p.id).await.unwrap();
         let late = [candidate("/conversation/msess_late", "message_session", "Grout color", None)];
@@ -1292,19 +1598,18 @@ mod tests {
             candidate("/record/financial_transaction/tx_cabin", "financial_transaction", "Lakeside Cabins", None),
         ];
         // Your server added the cabin to the trip before, and you took it out.
-        assert!(projects::file_by_model(&pool, &trip.id, &records[1].url, "The cabin").await.unwrap());
-        projects::remove_project_item(&pool, &trip.id, &records[1].url).await.unwrap();
+        assert!(link_by_model(&pool, &trip.id, &records[1].source, "The cabin", None).await.unwrap());
+        projects::remove_project_item(&pool, &trip.id, &records[1].source.page()).await.unwrap();
         let filings = [
             Filing { record: 0, project: at(&kitchen.id), why: "A visit for the kitchen tile".into() },
             Filing { record: 1, project: at(&trip.id), why: "The cabin deposit".into() },
         ];
         assert_eq!(file_filings(&pool, &folders, &records, &filings).await.unwrap(), 1);
-        let filed: Vec<(String, String, String, Option<String>)> =
-            sqlx::query_as("SELECT project_id, url, added_by, reason FROM app_project_items").fetch_all(&pool).await.unwrap();
         assert_eq!(
-            filed,
-            vec![(kitchen.id.clone(), "/record/calendar_event/ev_tile".to_string(), "model".to_string(), Some("A visit for the kitchen tile".to_string()))]
+            super::records_of(&pool, &kitchen.id).await.unwrap().into_iter().map(|i| (i.url, i.added_by, i.reason)).collect::<Vec<_>>(),
+            vec![("/record/calendar_event/ev_tile".to_string(), "model".to_string(), Some("A visit for the kitchen tile".to_string()))]
         );
+        assert!(super::records_of(&pool, &trip.id).await.unwrap().is_empty() && super::records_of(&pool, &trains.id).await.unwrap().is_empty());
     }
 
     #[test]
@@ -1338,7 +1643,7 @@ mod tests {
         note(&pool, &p.id, "Redoing your kitchen with Nick.").await;
         let receipts: Vec<String> = (1..=3).map(|n| format!("/record/financial_transaction/tx_{n}")).collect();
         for (n, url) in receipts.iter().enumerate() {
-            assert!(projects::file_by_model(&pool, &p.id, url, "A purchase").await.unwrap());
+            assert!(file_by_model(&pool, &p.id, url, "A purchase").await.unwrap());
             projects::remove_project_item(&pool, &p.id, url).await.unwrap();
             if n < 2 {
                 assert!(take_removals(&pool, &p.id).await.unwrap().is_empty(), "fewer than three is not considered");
@@ -1360,7 +1665,7 @@ mod tests {
         .await
         .unwrap();
         let project = projects::get_project(&pool, &p.id).await.unwrap().project;
-        let removed = vec!["/record/calendar_event/ev_store".to_string()];
+        let removed = vec![Source::of_record("calendar_event", "ev_store").page()];
         let rewritten = "Redoing your kitchen with Nick. Leave out hardware store runs.".to_string();
         let (made, retry) = propose_narrowing(&pool, &project, &removed, "hardware store runs", rewritten.clone()).await.unwrap();
         let id = made.expect("a question in the Inbox");
@@ -1388,7 +1693,7 @@ mod tests {
         // An archived project is asked nothing, and its removals are left untaken.
         for n in 7..=9 {
             let url = format!("/record/financial_transaction/tx_{n}");
-            projects::file_by_model(&pool, &p.id, &url, "A purchase").await.unwrap();
+            file_by_model(&pool, &p.id, &url, "A purchase").await.unwrap();
             projects::remove_project_item(&pool, &p.id, &url).await.unwrap();
         }
         projects::archive_project(&pool, &p.id).await.unwrap();

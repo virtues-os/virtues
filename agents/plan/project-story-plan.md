@@ -113,11 +113,13 @@ What that is in the code today, and what it changes:
   in it (`summaries::projects_block`, marks `P1`, `P2`), and the people,
   places, organizations and objects the conversation may be about
   (`sessionize::about`, marks `S1`, `S2`). Projects are printed first.
-- **The answers go to two places.** A project match becomes an item of
-  the project with a reason (`projects::file_by_model`,
-  `app_project_items`, removals in `app_project_removals`). A subject
-  match becomes an `about` link with a reason (`wiki_refs`, removals in
-  `wiki_ref_removals`).
+- **The answers go to one place** (migration 0164). A project match and
+  a subject match are both an `about` link with a reason in `wiki_refs`,
+  with removals in `wiki_ref_removals`. A project's link has the type
+  `project` and says who made it (`made_by`: `model` or `you`), and is
+  written by `project_records::link_by_model`. `app_project_items` keeps
+  what the person places: pages, files, web links, chats and linked
+  subjects.
 - **One list, projects first.** A project joins the subjects as a kind of
   its own. Like an object it is always offered, because projects are few,
   named by you, and spoken of in other words.
@@ -175,7 +177,7 @@ conversation (`sessionize::summaries`) and each batch of new calendar
 events, transactions, saved links, documents and photo favorites
 (`project_records::file_new_records`). It shows the Lite slot the list of
 projects and files each record into the ones it is clearly about, with a
-reason (`projects::file_by_model`). The list is only the projects with
+reason (`project_records::link_by_model`). The list is only the projects with
 Smart folder on before API 21, and every project that is not archived
 from API 21 (`summaries::open_projects`). Fit is judged against the
 project's name, its goal and a note the page does not show, which is
@@ -347,7 +349,7 @@ Records is a list the project page already has, shown by time:
   for search and the peek).
 - "In the story" comes from the story's sentences: a record a sentence
   rests on is marked.
-- A row can be taken out, and it stays out (`app_project_removals`).
+- A row can be taken out, and it stays out (`wiki_ref_removals`).
 
 The day page's own timeline is `EventTimeline.svelte`, with times in the
 left margin and one line down the column. Records should look like it.
@@ -371,7 +373,7 @@ a day's events, and Records draws many kinds of record across weeks.
   (`ProjectPage.svelte`, from `look_back` and `looked_back_at`).
 - From API 21 your server files records into every project that is not
   archived or deleted, and reads no switch (`summaries::open_projects`,
-  `projects::file_by_model`, `api/project_records.rs`). A project is judged
+  `api/project_records.rs`). A project is judged
   by its name, its goal and its note (`app_projects.instructions`), and by
   the name and the goal alone when it has no note.
 - A new project looks back over the last year by itself. Making the

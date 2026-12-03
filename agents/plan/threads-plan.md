@@ -249,8 +249,10 @@ line and a Tasks door, all of which are gone.
   (`api::project_records`, migration 0162, API 22). The read of a finished
   conversation files it, the `semantic-resolution` skill's second step
   files single records (`file_new_records`), and a new project looks back
-  once over the last year. Each record has a reason. One the person takes
-  out is a row in `app_project_removals`, which follows its session
+  once over the last year. Each record is a link to the project in
+  `wiki_refs` (type `project`, role `about`) with a reason and who made
+  it, as a link to a person's page is (migration 0164). One the person
+  takes out is a row in `wiki_ref_removals`, which follows its session
   through a merge, so it is not put back. After three or more similar
   removals `ask_about_removals` puts one question in the Inbox: "You took
   a few records out of Kitchen remodel. Stop adding transactions from Elm

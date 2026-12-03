@@ -438,13 +438,16 @@ pub async fn list_projects(
             COALESCE((SELECT COUNT(*) FROM app_project_items
                       WHERE project_id = s.id
               AND url NOT LIKE '/chat/%'
-              AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0) AS item_count,
+              AND NOT EXISTS (SELECT 1 FROM app_pages p WHERE url = '/page/' || p.id AND p.deleted_at IS NOT NULL)), 0)
+              + (SELECT COUNT(*) FROM wiki_refs r
+                  WHERE r.entity_type = 'project' AND r.entity_id = s.id AND r.role = 'about') AS item_count,
             COALESCE((SELECT COUNT(*) FROM app_chats
                       WHERE project_id = s.id AND deleted_at IS NULL), 0) AS chat_count,
             (s.is_tracking AND EXISTS (
-                SELECT 1 FROM app_project_items i
-                 WHERE i.project_id = s.id AND i.added_by <> 'user'
-                   AND i.added_at > COALESCE(
+                SELECT 1 FROM wiki_refs r
+                 WHERE r.entity_type = 'project' AND r.entity_id = s.id AND r.role = 'about'
+                   AND r.made_by IS DISTINCT FROM 'you'
+                   AND r.created_at > COALESCE(
                        (SELECT ps.seen_at FROM app_project_seen ps WHERE ps.project_id = s.id),
                        s.created_at)
             )) AS has_unseen,
@@ -453,6 +456,8 @@ pub async fn list_projects(
         WHERE s.deleted_at IS NULL AND ($1 OR s.archived_at IS NULL)
           AND ($2::text IS NULL OR EXISTS (
               SELECT 1 FROM app_project_items i WHERE i.project_id = s.id AND i.url = $2
+          ) OR EXISTS (
+              SELECT 1 FROM wiki_project_records r WHERE r.project_id = s.id AND r.url = $2
           ))
         ORDER BY s.sort_order ASC, s.updated_at DESC
         "#,
@@ -492,6 +497,8 @@ pub async fn get_project(pool: &PgPool, id: &str) -> Result<ProjectDetail> {
     .await
     .map_err(|e| Error::Database(format!("Failed to get project items: {}", e)))?;
 
+    // What the person placed, then the records linked to the project.
+    items.extend(crate::api::project_records::records_of(pool, id).await?);
     name_items(pool, &mut items).await?;
 
     let chats = sqlx::query_as::<_, ProjectChat>(
@@ -742,75 +749,10 @@ pub async fn touch_project(pool: &PgPool, id: &str) -> Result<()> {
 // Membership
 // ============================================================================
 
-/// The page a filing names, without the part of it (`?exchange=`): taking
-/// one exchange of a conversation out of a project takes the conversation out.
-fn filed_page(route: &str) -> &str {
-    let route = route.trim();
-    route.split_once('?').map_or(route, |(page, _)| page)
-}
-
-/// Remember that you took a filing out of a project, so your server does not
-/// put it back, for the whole page or any part of it (`app_project_removals`).
-/// It follows the session through a merge (`sessionize::carry`).
-pub(crate) async fn remember_removal(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<()> {
-    sqlx::query("INSERT INTO app_project_removals (project_id, url) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(project_id)
-        .bind(filed_page(route))
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-/// Whether you took any part of `route`'s page out of this project before.
-async fn was_removed(conn: &mut sqlx::PgConnection, project_id: &str, route: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_removals WHERE project_id = $1 AND url = $2)")
-        .bind(project_id)
-        .bind(filed_page(route))
-        .fetch_one(conn)
-        .await?)
-}
-
-/// The lock that makes taking a filing out of a project and the model filing
-/// into it take turns, so a filing removed while the model files cannot come
-/// back.
-async fn lock_filing(conn: &mut sqlx::PgConnection, project_id: &str) -> Result<()> {
-    crate::sessionize::carry::lock(conn, "project_filing", project_id).await
-}
-
-/// File a conversation (or one exchange of it) into a project as the Lite slot
-/// read it: `added_by = 'model'`, with the model's one-line reason. Only into
-/// a project that is not archived, and never over something already there,
-/// yours or the model's. Returns whether it was filed.
-pub async fn file_by_model(pool: &PgPool, project_id: &str, url: &str, reason: &str) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    lock_filing(&mut tx, project_id).await?;
-    // You took it out of this project before: the model does not put it back.
-    if was_removed(&mut tx, project_id, url).await? {
-        return Ok(false);
-    }
-    let filed = sqlx::query(
-        "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, reason) \
-         SELECT t.id, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM app_project_items WHERE project_id = t.id), \
-                'library', 'model', $3 \
-         FROM app_projects t \
-         WHERE t.id = $1 AND t.deleted_at IS NULL AND t.archived_at IS NULL \
-         ON CONFLICT (project_id, url) DO NOTHING",
-    )
-    .bind(project_id)
-    .bind(url)
-    .bind(reason)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    if filed.rows_affected() == 0 {
-        return Ok(false);
-    }
-    if let Err(e) = touch_project(pool, project_id).await {
-        tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
-    }
-    Ok(true)
-}
-
+/// Add something to a project. A record (a conversation, a run of browsing,
+/// or any `/record/` page) becomes a link to the project, marked as added by
+/// the person (`project_records::add_by_person`). Anything else is a member
+/// row: a page, a file, a web link, a chat or a subject. Idempotent.
 /// Add a member URL to a Project. Idempotent on (project_id, url).
 pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectItemRequest) -> Result<ProjectItem> {
     let url = req.url.trim();
@@ -839,6 +781,18 @@ pub async fn add_project_item(pool: &PgPool, project_id: &str, req: AddProjectIt
     // An archived project does not take new members; unarchive it first.
     if archived_at.is_some() {
         return Err(Error::InvalidInput("This project is archived. Unarchive it to add to it.".into()));
+    }
+
+    if crate::api::project_records::is_record_url(url) {
+        let Some(source) = crate::api::project_records::source_of(pool, url).await? else {
+            return Err(Error::NotFound(format!("No record at {url}")));
+        };
+        let mut item = crate::api::project_records::add_by_person(pool, project_id, &source).await?;
+        name_items(pool, std::slice::from_mut(&mut item)).await?;
+        if let Err(e) = touch_project(pool, project_id).await {
+            tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+        }
+        return Ok(item);
     }
 
     // A chat is filed by its own `project_id`, not by a member row: the
@@ -956,28 +910,36 @@ pub async fn remove_project_item(pool: &PgPool, project_id: &str, url: &str) -> 
             .map_err(|e| Error::Database(format!("Failed to detach chat from project: {}", e)))?;
     }
 
-    // Removing and setting aside commit together, under the lock the model's
-    // filing takes.
+    // A record leaves as a link. One your server filed is remembered as
+    // removed, so it does not file it here again.
+    if crate::api::project_records::is_record_url(url) {
+        let source = crate::api::project_records::source_of(pool, url).await?;
+        let removed = match &source {
+            Some(source) => crate::api::project_records::remove(pool, project_id, source).await?,
+            None => false,
+        };
+        if !removed {
+            return Err(Error::NotFound(format!("Member not found in project: {} / {}", project_id, url)));
+        }
+        if let Err(e) = touch_project(pool, project_id).await {
+            tracing::warn!(project = %project_id, error = %e, "could not mark the project as changed");
+        }
+        return Ok(());
+    }
+
     let mut tx = pool.begin().await?;
-    lock_filing(&mut tx, project_id).await?;
     let removed: Option<String> =
-        sqlx::query_scalar(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2 RETURNING added_by"#)
+        sqlx::query_scalar(r#"DELETE FROM app_project_items WHERE project_id = $1 AND url = $2 RETURNING url"#)
             .bind(project_id)
             .bind(url)
             .fetch_optional(&mut *tx)
             .await
             .map_err(|e| Error::Database(format!("Failed to remove project item: {}", e)))?;
-
-    let Some(added_by) = removed else {
+    if removed.is_none() {
         return Err(Error::NotFound(format!(
             "Member not found in project: {} / {}",
             project_id, url
         )));
-    };
-    // A conversation the model filed is read again after a re-cut, and that
-    // call would file it here again. Remembering the removal stops it.
-    if added_by == "model" {
-        remember_removal(&mut tx, project_id, url).await?;
     }
     // A subject no longer linked cannot stay the chosen main link.
     sqlx::query("UPDATE app_projects SET main_subject_url = NULL WHERE id = $1 AND main_subject_url = $2")
@@ -1549,13 +1511,14 @@ mod tests {
         list.projects.into_iter().find(|p| p.id == id).expect("listed").has_unseen
     }
 
-    async fn filed_by_server(pool: &PgPool, project: &str, url: &str) {
+    /// Your server filed the message conversation `session` a minute ago.
+    async fn filed_by_server(pool: &PgPool, project: &str, session: &str) {
         sqlx::query(
-            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
-             VALUES ($1, $2, 0, 'library', 'model', now() - interval '1 minute')",
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, made_by, created_at) \
+             VALUES ('r_' || $2, 'project', $1, 'data_message_session', $2, 'about', 'model', now() - interval '1 minute')",
         )
         .bind(project)
-        .bind(url)
+        .bind(session)
         .execute(pool)
         .await
         .expect("file");
@@ -1581,24 +1544,24 @@ mod tests {
             .expect("age plain");
         assert!(!unseen(&pool, &tracked.id).await);
 
-        filed_by_server(&pool, &tracked.id, "/conversation/conv_run").await;
-        filed_by_server(&pool, &plain.id, "/conversation/conv_soil").await;
+        filed_by_server(&pool, &tracked.id, "msess_run").await;
+        filed_by_server(&pool, &plain.id, "msess_soil").await;
         assert!(unseen(&pool, &tracked.id).await, "your server filed into a tracked project");
         assert!(!unseen(&pool, &plain.id).await, "a project without tracking never shows one");
 
         mark_project_seen(&pool, &tracked.id).await.expect("seen");
         assert!(!unseen(&pool, &tracked.id).await);
 
-        // What you file yourself is not news.
-        sqlx::query(
-            "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, added_at) \
-             VALUES ($1, '/page/page_plan', 0, 'library', 'user', now())",
-        )
-        .bind(&tracked.id)
-        .execute(&pool)
-        .await
-        .expect("add yours");
+        // What you add yourself is not news: a page, or a record.
+        for url in ["/page/page_plan", "/record/calendar_event/ev_race"] {
+            add_project_item(&pool, &tracked.id, AddProjectItemRequest { url: url.into() }).await.expect("add yours");
+        }
         assert!(!unseen(&pool, &tracked.id).await);
+        let listed = list_projects(&pool, false, None).await.expect("list");
+        let row = listed.projects.iter().find(|p| p.id == tracked.id).expect("listed");
+        assert_eq!(row.item_count, 3, "the count is what you placed and the records linked");
+        let holding = list_projects(&pool, false, Some("/record/calendar_event/ev_race")).await.expect("by member");
+        assert_eq!(holding.projects.len(), 1, "a record names the projects it is in");
     }
 
     #[sqlx::test(migrations = "./migrations")]

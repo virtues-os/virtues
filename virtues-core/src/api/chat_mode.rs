@@ -513,10 +513,12 @@ pub(crate) mod tests {
         // 900 more the same day with sql_query, show and pages. Rose 300 on
         // 2026-11-22 with the skills group. Rose 1,100 on 2026-12-01 for
         // `offer_skill` listing deep research, and 200 more the same day with
-        // show's next steps. Rose 300 on 2026-12-02 with sql_query. The rest
-        // sit just above their 2026-09-29 size.
+        // show's next steps. Rose 300 on 2026-12-02 with sql_query, and 50 on
+        // 2026-12-03, as did each mode with sql_query that was at its
+        // ceiling, for the view of a project's records. The rest sit just
+        // above their 2026-09-29 size.
         const MODES: &[(&str, usize)] = &[
-            ("chat", 33_350),
+            ("chat", 33_400),
             ("interview", 1_500),
             ("getting_started", 2_200),
             ("local", 0),
@@ -531,8 +533,8 @@ pub(crate) mod tests {
             // the same day (insight report also with show); deep research 100
             // more on 2026-11-16. Each mode with
             // create_page rose 150 more on 2026-11-18 for its `layout`.
-            ("clarity-review", 8_750),
-            ("deep-research", 15_100),
+            ("clarity-review", 8_800),
+            ("deep-research", 15_150),
             // sql_query, search and delete_data. Just above its size when it
             // shipped on 2026-11-18.
             // Rose 50 on 2026-11-28 with sql_query's projects columns.
@@ -547,8 +549,8 @@ pub(crate) mod tests {
             // Rose 50 on 2026-11-28 with sql_query.
             ("morning-brief", 10_200),
             ("new-skill", 3_850),
-            ("trip-planner", 10_750),
-            ("weekly-review", 10_450),
+            ("trip-planner", 10_800),
+            ("weekly-review", 10_500),
         ];
 
         let size = |t: &serde_json::Value| serde_json::to_string(t).unwrap().chars().count();

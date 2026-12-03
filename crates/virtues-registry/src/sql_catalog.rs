@@ -454,18 +454,25 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // a chat's columns (`server/faces.rs`), so key_columns stays inside
     // that grant, and a test checks every key column against it.
     m.insert("app_projects", TableMetadata {
-        description: "The owner's projects: a folder for something in their life, such as a remodel, a race, a class or an interest. A project holds tasks, chats, pages and records (app_project_items). instructions is its brief, the sentence that says what belongs in it; goal is what it aims for, optional, with an optional target date (target_on). A project has no state: archived_at is when the owner archived it, and an archived project is out of the working lists. The server adds the records clearly about a project to every project that is not archived. is_tracking is Virtues Tracking, on only with a goal. app_project_time holds spans of time spent in the app on the project",
+        description: "The owner's projects: a folder for something in their life, such as a remodel, a race, a class or an interest. A project holds tasks, chats and pages (app_project_items) and the records linked to it (wiki_project_records). instructions is its brief, the sentence that says what belongs in it; goal is what it aims for, optional, with an optional target date (target_on). A project has no state: archived_at is when the owner archived it, and an archived project is out of the working lists. The server adds the records clearly about a project to every project that is not archived. is_tracking is Virtues Tracking, on only with a goal. app_project_time holds spans of time spent in the app on the project",
         category: "projects",
         key_columns: &["name", "instructions", "goal", "archived_at"],
         join_hint: Some("its items: app_project_items WHERE project_id = app_projects.id; its tasks: app_tasks.project_id; its chats: app_chats.project_id"),
         note: Some("open: archived_at IS NULL AND deleted_at IS NULL"),
     });
     m.insert("app_project_items", TableMetadata {
-        description: "What is filed in a project, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, /record/<table>/<id>). role library grounds the project's chats, manuscript is the owner's own draft, pin is a link only; added_by magnet means the server filed it",
+        description: "What the owner placed in a project, one row per item, addressed by url (/chat/<id>, /page/<id>, /person/<id>, a web link). role library grounds the project's chats, manuscript is the owner's own draft, pin is a link only. A project's records are in wiki_project_records",
         category: "projects",
         key_columns: &["project_id", "url", "role", "added_by", "added_at"],
         join_hint: None,
         note: Some("url names the item, e.g. /page/<id>"),
+    });
+    m.insert("wiki_project_records", TableMetadata {
+        description: "The records linked to each project, one row per record: conversations, calendar events, transactions, saved links, documents and photos. made_by is model when the server filed it, with its reason, and you when the owner added it",
+        category: "projects",
+        key_columns: &["project_id", "url", "source_table", "source_id", "made_by", "reason"],
+        join_hint: Some("the record itself: the table named in source_table WHERE id = source_id; url is the page it opens on"),
+        note: None,
     });
     m.insert("app_chats", TableMetadata {
         description: "The owner's chats with the Virtues assistant, one row each. Chats in other AI apps are data_content_conversation",
@@ -600,7 +607,7 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // WIKI TABLES - References
     // ============================================================================
     m.insert("wiki_refs", TableMetadata {
-        description: "Junction table linking entities (people, places, orgs, objects) to records. Use for 'everything about entity X' queries.",
+        description: "Junction table linking entities (people, places, orgs, objects, projects) to records. Use for 'everything about entity X' queries.",
         category: "wiki_reference",
         key_columns: &["entity_type", "entity_id", "source_table", "source_id", "role", "occurred_at", "reason"],
         join_hint: None,
@@ -662,14 +669,14 @@ mod tests {
 
     /// The block sits in every turn. The budget is the size of the prose
     /// list it replaced plus the columns, a line for each table added since
-    /// (photos, listening, purchases, projects, chats, aliases) and the
-    /// `about` role on `wiki_refs` — if it grows past this, something is
-    /// being rendered that belongs in `get_schema`.
+    /// (photos, listening, purchases, projects, chats, aliases, a project's
+    /// records) and the `about` role on `wiki_refs` — if it grows past this,
+    /// something is being rendered that belongs in `get_schema`.
     #[test]
     fn prompt_block_stays_within_budget() {
         let block = prompt_block();
         assert!(
-            block.len() < 6_300,
+            block.len() < 6_400,
             "prompt block is {} bytes; descriptions or join hints leaking in?",
             block.len()
         );

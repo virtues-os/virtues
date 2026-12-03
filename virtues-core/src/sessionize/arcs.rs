@@ -81,8 +81,7 @@ pub async fn suggest(pool: &PgPool) -> Result<bool> {
     for chain in chains(&links).into_iter().filter(|c| c.len() >= MIN_CHAIN) {
         let routes: Vec<String> = chain.iter().map(|id| format!("/conversation/{id}")).collect();
         let filed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM app_project_items i, unnest($1::text[]) r(url) \
-                            WHERE i.url = r.url OR i.url LIKE r.url || '?%')",
+            "SELECT EXISTS (SELECT 1 FROM wiki_project_records i WHERE i.url = ANY($1))",
         )
         .bind(&routes)
         .fetch_one(pool)
@@ -218,7 +217,10 @@ mod tests {
             .unwrap();
         }
         sqlx::query("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Flats')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO app_project_items (project_id, url, sort_order, role, added_by) VALUES ('t_1', '/conversation/m2?exchange=x', 0, 'library', 'model')")
+        sqlx::query(
+            "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, exchange_id, made_by) \
+             VALUES ('r_t1', 'project', 't_1', 'data_message_session', 'm2', 'about', 'x', 'model')",
+        )
             .execute(&pool)
             .await
             .unwrap();

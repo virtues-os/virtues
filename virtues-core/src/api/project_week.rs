@@ -152,9 +152,9 @@ pub async fn week_at(pool: &PgPool, start: NaiveDate, now: DateTime<Utc>) -> Res
         "SELECT e.started_at, e.ended_at FROM data_calendar_event e
          WHERE e.started_at < $2 AND e.ended_at > $1 AND NOT e.is_all_day
            AND NOT EXISTS (
-               SELECT 1 FROM app_project_items i
+               SELECT 1 FROM wiki_project_records i
                JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL
-               WHERE i.url = '/record/calendar_event/' || e.id
+               WHERE i.source_table = 'data_calendar_event' AND i.source_id = e.id
            )",
     )
     .bind(week_start)
@@ -284,17 +284,15 @@ async fn filed_spans(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<Vec<(String, DateTime<Utc>, DateTime<Utc>)>> {
-    let items: Vec<(String, String)> = sqlx::query_as(
-        "SELECT project_id, url FROM app_project_items WHERE project_id = ANY($1) AND url LIKE '/record/%'",
+    let records: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT project_id, source_table, source_id FROM wiki_project_records WHERE project_id = ANY($1)",
     )
     .bind(projects)
     .fetch_all(pool)
     .await?;
     let mut by_table: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    for (project_id, url) in items {
-        if let Some((table, id)) = crate::api::record_refs::record_table(&url) {
-            by_table.entry(table).or_default().push((project_id, id));
-        }
+    for (project_id, table, id) in records {
+        by_table.entry(table).or_default().push((project_id, id));
     }
 
     let mut out = Vec::new();
@@ -304,7 +302,7 @@ async fn filed_spans(
             continue;
         }
         let record_ids: Vec<String> = members.iter().map(|(_, id)| id.clone()).collect();
-        // `table` is `data_` plus a checked name (`record_table`), and
+        // `table` is a record's table as its link stores it, and
         // information_schema found it above.
         let rows: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(&format!(
             "SELECT id, started_at, ended_at FROM {table}
@@ -393,11 +391,8 @@ mod tests {
         event(&pool, "ev_lunch", "2030-01-08T12:00:00Z", "2030-01-08T13:00:00Z").await;
         event(&pool, "ev_trip", "2030-01-10T00:00:00Z", "2030-01-11T00:00:00Z").await;
         for url in ["/record/calendar_event/ev_paint", "/record/calendar_event/ev_trip"] {
-            sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ('nb_hall', $1)")
-                .bind(url)
-                .execute(&pool)
-                .await
-                .unwrap();
+            let add = crate::api::projects::AddProjectItemRequest { url: url.to_string() };
+            crate::api::projects::add_project_item(&pool, "nb_hall", add).await.unwrap();
         }
 
         let task = |title: &str, due: Option<&str>| NewTask {

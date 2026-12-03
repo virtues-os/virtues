@@ -263,7 +263,7 @@ pub async fn note_at(pool: &PgPool, key: &str, now: DateTime<Utc>) -> Result<Not
             "SELECT DISTINCT ON (e.id) e.id, e.title, e.started_at, e.ended_at,
                     t.id AS project_id, t.name AS project_name, t.icon AS project_icon, t.accent_color AS project_color
              FROM data_calendar_event e
-             JOIN app_project_items i ON i.url = '/record/calendar_event/' || e.id
+             JOIN wiki_project_records i ON i.source_table = 'data_calendar_event' AND i.source_id = e.id
              JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL
              WHERE e.id = ANY($1)
              ORDER BY e.id, i.added_at",
@@ -425,9 +425,9 @@ async fn clashes(pool: &PgPool, now: DateTime<Utc>, tz: Option<chrono_tz::Tz>) -
     let rows: Vec<ClashRow> = sqlx::query_as(
         "WITH filed AS (
              SELECT i.project_id, t.name AS project_name, e.id, e.title, e.started_at, e.ended_at
-             FROM app_project_items i
+             FROM wiki_project_records i
              JOIN app_projects t ON t.id = i.project_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
-             JOIN data_calendar_event e ON i.url = '/record/calendar_event/' || e.id
+             JOIN data_calendar_event e ON i.source_table = 'data_calendar_event' AND i.source_id = e.id
              WHERE e.ended_at > $1 AND e.started_at < $2 AND NOT e.is_all_day
          )
          SELECT a.project_id, a.project_name, a.id, a.title, a.started_at,
@@ -486,8 +486,8 @@ async fn unplanned(pool: &PgPool, now: DateTime<Utc>, today: NaiveDate, zone: &s
         let (_, end_of_day) = day_bounds(due, Some(zone));
         let set_aside: bool = sqlx::query_scalar(
             "SELECT EXISTS (
-                 SELECT 1 FROM app_project_items i
-                 JOIN data_calendar_event e ON i.url = '/record/calendar_event/' || e.id
+                 SELECT 1 FROM wiki_project_records i
+                 JOIN data_calendar_event e ON i.source_table = 'data_calendar_event' AND i.source_id = e.id
                  WHERE i.project_id = $1 AND e.ended_at > $2 AND e.started_at < $3 AND NOT e.is_all_day
              )",
         )
@@ -536,12 +536,8 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app_project_items (project_id, url) VALUES ($1, '/record/calendar_event/' || $2)")
-            .bind(project)
-            .bind(id)
-            .execute(pool)
-            .await
-            .unwrap();
+        let add = crate::api::projects::AddProjectItemRequest { url: format!("/record/calendar_event/{id}") };
+        crate::api::projects::add_project_item(pool, project, add).await.unwrap();
     }
 
     /// Overlapping events in two projects make one note about both, a task

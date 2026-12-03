@@ -637,8 +637,9 @@ impl SemanticSearchEngine {
     /// Resolve an active project's members into the two buckets the search
     /// scope understands: direct record_ids (page/day/source/chat, plus the
     /// document CHUNKS of `/drive/file_` members — the uploaded_document
-    /// record type indexes per-chunk) and entity_ids (person/place/org —
-    /// matched via `wiki_refs`). Filters to `role='library'` (= grounds
+    /// record type indexes per-chunk) and entity_ids (person/place/org, and
+    /// the project itself for the records linked to it — matched via
+    /// `wiki_refs`). Filters to `role='library'` (= grounds
     /// chat; nav-only 'pin' rows are ignored, and 'manuscript' rows are the
     /// user's own draft — retrieving them would cite their unfinished prose
     /// back at them as a source). A link is searched through the bookmark it
@@ -698,6 +699,10 @@ impl SemanticSearchEngine {
             .await?;
             records.extend(chunk_ids);
         }
+        // The records linked to the project are `wiki_refs` rows about it, as
+        // a linked person's are about them, so the project is one more
+        // subject whose records are in scope.
+        entities.push(project_id.to_string());
         Ok((records, entities))
     }
 

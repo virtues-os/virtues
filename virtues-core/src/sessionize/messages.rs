@@ -1070,8 +1070,9 @@ mod tests {
             ),
             ("INSERT INTO app_projects (id, name) VALUES ('t_1', 'Dinners')", vec![]),
             (
-                "INSERT INTO app_project_items (project_id, url, sort_order, role, added_by, reason) VALUES ('t_1', $1, 0, 'library', 'model', 'about dinner')",
-                vec![route.clone()],
+                "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, reason, made_by) \
+                 VALUES ('r_t1', 'project', 't_1', 'data_message_session', $1, 'about', 'about dinner', 'model')",
+                vec![id.clone()],
             ),
         ] {
             let mut q = sqlx::query(sql);
@@ -1088,8 +1089,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(searchable, 0, "out of search until it is embedded again from what is left");
-        let reason: Option<String> = sqlx::query_scalar("SELECT reason FROM app_project_items").fetch_one(&pool).await.unwrap();
-        assert_eq!(reason, None, "the item stays, without the model's reason");
+        let reason: Option<String> =
+            sqlx::query_scalar("SELECT reason FROM wiki_refs WHERE entity_type = 'project'").fetch_one(&pool).await.unwrap();
+        assert_eq!(reason, None, "the project keeps the conversation, without the model's reason");
     }
 
     #[sqlx::test]
