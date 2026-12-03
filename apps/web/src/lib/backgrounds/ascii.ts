@@ -13,6 +13,7 @@
  */
 import type { AsciiParams } from './resolve';
 import { SCENES, SCENE_STILL_AT, clamp, groundShade, hash, skylines, type Shade } from './scenes';
+import { stillColors } from './tokens';
 
 /** A cell is this many times taller than the font size. */
 const LINE = 1.2;
@@ -80,7 +81,7 @@ export function drawAscii(
 				if (!layer.flat && top < hb + (1 + COVER) * dh) {
 					// The cell the skyline passes through.
 					const slope = (lines[k].S[c] * du) / dh;
-					const peak = top > (H[c - 1] ?? 0) + 0.2 * dh && top > (H[c + 1] ?? 0) + 0.2 * dh;
+					const peak = c > 0 && c < cols - 1 && top > H[c - 1] + 0.2 * dh && top > H[c + 1] + 0.2 * dh;
 					put(r, c, layer.boxy ? '_' : peak ? '^' : slope > STEEP ? '/' : slope < -STEEP ? '\\' : '_', far * PEAK);
 				} else if (!layer.flat && (open(c - 1) || open(c + 1))) {
 					// A cell on the layer's side, under a steep skyline.
@@ -131,7 +132,7 @@ const previews = new Map<string, string>();
 
 /**
  * A still of an ASCII picture as a `data:` URL, for a picker card: drawn on
- * the desk color, in the current theme. Cached per picture and theme.
+ * the desk color, in Light or Dark as asked. Cached per picture and theme.
  */
 export function asciiPreview(id: string, p: AsciiParams, dark: boolean, width = 320, height = 160): string {
 	const key = `${id}:${dark ? 'dark' : 'light'}`;
@@ -143,9 +144,7 @@ export function asciiPreview(id: string, p: AsciiParams, dark: boolean, width = 
 	canvas.height = height;
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return '';
-	const styles = getComputedStyle(document.documentElement);
-	const desk = styles.getPropertyValue('--desk').trim() || (dark ? '#141416' : '#f4f4f4');
-	const ink = styles.getPropertyValue('--color-foreground').trim() || (dark ? '#ededef' : '#1a2030');
+	const { desk, ink } = stillColors(dark);
 	// A card is small, so its characters are smaller and stronger than the field's to read at all.
 	drawAscii(ctx, width, height, { ...p, cell: 7 }, ASCII_STILL_AT / p.speed, ink, 1, dark);
 	ctx.globalCompositeOperation = 'destination-over';

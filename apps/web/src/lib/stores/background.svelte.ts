@@ -21,7 +21,7 @@ import { backendUrl } from '$lib/config/backend';
 import { getAssistantProfile, listSkills, request, updateUiPreferences } from '$lib/api/client';
 import { isYours } from '$lib/skills/kind';
 import { getTheme, isThemeDark } from '$lib/utils/theme';
-import { BUILTIN_STYLES, DEFAULT_STYLE, isBuiltin, isOffered, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
+import { BUILTIN_STYLES, DEFAULT_STYLE, WASH_STYLE, isBuiltin, isOffered, isStarter, starterFileUrl } from '$lib/backgrounds/builtin';
 import {
 	DIM_LUMINANCE,
 	dayNumber,
@@ -190,9 +190,13 @@ class BackgroundStore {
 		if (s.kind === 'plain' || s.kind === 'site') return this.setting;
 		if (s.kind === 'default' || !isOffered(s.style)) return DEFAULT_STYLE;
 		const loading = this.styles === null && !this.stylesUnavailable;
-		if (loading) return this.setting;
-		// A picture or a collection the style no longer has: the nearest
-		// part of the setting that still names pictures.
+		// A style the app draws itself is all here before the server
+		// answers, so a picture or a collection it no longer has falls
+		// back now. A style of files waits for the server's list, which
+		// may hold pictures the starter does not.
+		const drawnHere = isBuiltin(s.style) && !isStarter(s.style);
+		if (loading && !drawnHere) return this.setting;
+		// The nearest part of the setting that still names pictures.
 		return widen(this.allStyles, s) ?? DEFAULT_STYLE;
 	});
 
@@ -233,6 +237,12 @@ class BackgroundStore {
 			...installed.filter((s) => !isBuiltin(s.style) && isOffered(s.style)),
 		];
 	});
+
+	/**
+	 * The styles a picker lists by name. The washes are left out: they are
+	 * the tints under Plain (BackgroundPicker), never a style of their own.
+	 */
+	readonly listed = $derived.by((): StyleManifest[] => this.allStyles.filter((s) => s.style !== WASH_STYLE));
 
 	/** Every picture the setting covers. */
 	readonly pool = $derived.by((): Address[] => pool(this.allStyles, parseSetting(this.resolved)));

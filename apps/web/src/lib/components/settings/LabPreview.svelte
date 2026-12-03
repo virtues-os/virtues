@@ -50,7 +50,8 @@
 <div class="preview">
 	<Segmented label="Preview" value={surface} options={SURFACES} onchange={(v) => (surface = v)} />
 
-	<div class="stage" data-surface={surface} aria-label="Preview of your settings">
+	<!-- A picture of the app: its headings stay out of the page's outline and its link out of the tab order. -->
+	<div class="stage" data-surface={surface} inert>
 		{#if surface !== 'phone'}
 			<div class="scene" class:full={surface === 'home'} aria-hidden="true"><Background position="70% 100%" /></div>
 			<div class="rail lq" aria-hidden="true">

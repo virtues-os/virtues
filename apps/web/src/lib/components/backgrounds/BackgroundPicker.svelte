@@ -21,6 +21,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { DEFAULT_STYLE, WASH_STYLE } from '$lib/backgrounds/builtin';
+	import { radioKeys } from '$lib/actions/radioKeys';
 	import { parseSetting, pictureTitle, siteSetting, type Picture, type StyleManifest } from '$lib/backgrounds/resolve';
 	import { downloadNote, readStyles, startDownload, thumbnail } from '$lib/backgrounds/controls';
 
@@ -45,6 +46,7 @@
 	});
 	const style = $derived(styles.find((s) => s.style === styleId) ?? null);
 	const washes = $derived(styles.find((s) => s.style === WASH_STYLE) ?? null);
+	const listed = $derived(background.listed);
 	const collection = $derived(
 		style && setting.kind === 'path' && setting.collection ? (style.collections.find((c) => c.id === setting.collection) ?? null) : null,
 	);
@@ -53,8 +55,8 @@
 	// style, then the rest in the store's order.
 	const options = $derived([
 		{ value: PLAIN, label: 'Plain' },
-		...styles.filter((s) => s.style === DEFAULT_STYLE).map((s) => ({ value: s.style, label: s.title })),
-		...styles.filter((s) => s.style !== DEFAULT_STYLE && s.style !== WASH_STYLE).map((s) => ({ value: s.style, label: s.title })),
+		...listed.filter((s) => s.style === DEFAULT_STYLE).map((s) => ({ value: s.style, label: s.title })),
+		...listed.filter((s) => s.style !== DEFAULT_STYLE).map((s) => ({ value: s.style, label: s.title })),
 	]);
 
 	const thumb = (s: StyleManifest, p: Picture) => thumbnail(s.style, p);
@@ -67,8 +69,8 @@
 	const firsts = (s: StyleManifest) => s.collections.map((c) => c.pictures[0]).filter(Boolean);
 </script>
 
-{#snippet card(label: string, picked: boolean, onclick: () => void, images: string[], kind: 'one' | 'many' | 'site' = 'one', note = '')}
-	<button type="button" role="radio" class="card" class:picked aria-checked={picked} {onclick}>
+{#snippet card(label: string, picked: boolean, onclick: () => void, images: string[], kind: 'one' | 'many' | 'site' = 'one', note = '', choice = true)}
+	<button type="button" role={choice ? 'radio' : undefined} class="card" class:picked aria-checked={choice ? picked : undefined} {onclick}>
 		<span class="frame" class:many={kind === 'many'} class:site={kind === 'site'}>
 			{#if kind === 'site'}
 				<Icon icon="mynaui:grid" width="16" />
@@ -88,7 +90,7 @@
 	</div>
 
 	{#if styleId === PLAIN}
-		<div class="cards" role="radiogroup" aria-label="Tint">
+		<div class="cards" role="radiogroup" aria-label="Tint" use:radioKeys>
 			{@render card('No tint', setting.kind === 'plain', () => background.set(PLAIN), [])}
 			{#each washes?.collections ?? [] as c (c.id)}
 				{@render card(
@@ -102,7 +104,7 @@
 	{/if}
 
 	{#if style}
-		<div class="cards" role="radiogroup" aria-label="Collection">
+		<div class="cards" role="radiogroup" aria-label="Collection" use:radioKeys>
 			{@render card('Each day', setting.kind !== 'path' || !collection, () => background.set(style.style), mosaic(style, firsts(style)), 'many')}
 			{#each style.collections as c (c.id)}
 				{@render card(c.title, collection?.id === c.id, () => background.set(`${style.style}/${c.id}`), [thumb(style, c.pictures[0])])}
@@ -112,7 +114,7 @@
 
 	{#if style && collection && collection.pictures.length > 1}
 		<h3 class="step">{collection.title}</h3>
-		<div class="cards" role="radiogroup" aria-label="Picture">
+		<div class="cards" role="radiogroup" aria-label="Picture" use:radioKeys>
 			{@render card(
 				'Each day',
 				setting.kind === 'path' && !setting.picture,
@@ -136,14 +138,14 @@
 		<div class="cards">
 			{#each background.available as a (a.style)}
 				{@const preview = a.preview[background.appearance] ?? a.preview.light}
-				{@render card(a.title, false, () => void startDownload(a.style), preview ? [preview] : [], 'one', downloadNote(a))}
+				{@render card(a.title, false, () => void startDownload(a.style), preview ? [preview] : [], 'one', downloadNote(a), false)}
 			{/each}
 		</div>
 	{/if}
 
 	{#if background.sites?.length}
 		<h3 class="step">Your sites</h3>
-		<div class="cards" role="radiogroup" aria-label="Site">
+		<div class="cards" role="radiogroup" aria-label="Site" use:radioKeys>
 			{#each background.sites as s (s.id)}
 				{@render card(s.name, setting.kind === 'site' && setting.id === s.id, () => background.set(siteSetting(s.id)), [], 'site')}
 			{/each}

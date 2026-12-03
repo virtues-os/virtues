@@ -30,6 +30,12 @@ const background = vi.hoisted(() => {
 		// The app's own drawn style first, then the server's, as the store builds it.
 		allStyles: [
 			{ style: 'dots', title: 'Dots', collections: [] },
+			{ style: 'wash', title: 'Plain', collections: [] },
+			{ style: 'watercolors', title: 'Watercolors', collections: [] },
+		],
+		// The styles a picker names: every style but the washes, which are the tints under Plain.
+		listed: [
+			{ style: 'dots', title: 'Dots', collections: [] },
 			{ style: 'watercolors', title: 'Watercolors', collections: [] },
 		],
 		available: [

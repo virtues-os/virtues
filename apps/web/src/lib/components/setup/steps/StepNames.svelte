@@ -157,7 +157,7 @@
 	 *  server's, then the ones it can download. */
 	const BACKGROUNDS = $derived([
 		{ value: "plain", label: "None" },
-		...background.allStyles.map((s) => ({ value: s.style, label: s.title })),
+		...background.listed.map((s) => ({ value: s.style, label: s.title })),
 		...background.available.map((a) => ({ value: a.style, label: a.title })),
 	]);
 	/** The button focused last, which keeps the group's tab stop. */

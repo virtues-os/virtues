@@ -39,7 +39,8 @@ The button in the bottom right corner of a new chat does the same things
 from home. When your background changes daily, the arrows show the picture
 before or after for the rest of the day, and **Keep this picture** makes
 today's picture your setting. When you chose one picture, the arrows choose
-its neighbor in the collection instead. The row of collections switches
+its neighbor in the collection instead. A scene of Dots or ASCII and a tint
+of Plain stand alone, so there the arrows choose the next scene or tint. The row of collections switches
 between them. The button also sets Light, Dark, Match system or Follow the
 day, which is Light from sunrise to sunset.
 
@@ -67,8 +68,8 @@ laptop load these pictures from your server.
 
 ## What your server downloads
 
-Dots, ASCII and the first picture of each Watercolors collection are part
-of Virtues. Until you pick a style, home uses only those, so your server
+Dots, ASCII, the tints under Plain and the first picture of each Watercolors
+collection are part of Virtues. Until you pick a style, home uses only those, so your server
 asks Virtues for nothing to show it. Every other style is downloaded by your
 server the first time you pick it, and the card shows its size before you do.
 

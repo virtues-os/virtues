@@ -35,13 +35,17 @@ A setting that names a picture or a collection its style no longer has
 falls back to the nearest part that still names pictures: the collection,
 then the style (`widen` in `lib/backgrounds/resolve.ts`). The stored
 setting is left as it is. So a style's pictures can be redrawn without
-sending anyone back to the default.
+sending anyone back to the default. For a style the app draws itself this
+happens at once, before the server's list of styles arrives, so home is
+never blank while it waits.
 
 A setting that stops above one picture rotates daily (`pickForDay` in
 `lib/backgrounds/resolve.ts`): it changes at local midnight, shows every
 picture once per cycle in a seeded shuffle, and never shows one picture two
 days running. The arrows choose another picture for the rest of the day
-(`ui_preferences.background_today`).
+(`ui_preferences.background_today`). A collection that holds one picture is
+that picture, not a rotation: the arrows then step through the whole style
+and each step becomes the setting (`stepPool` in `controls.ts`).
 
 Ids are `[a-z0-9-]{1,64}`, because they are part of a stored setting.
 Renaming a style after release breaks every setting that names it. Renaming
@@ -115,7 +119,15 @@ and in `SCENE_TITLES` in `builtin.ts`, and both styles gain it.
 
 The washes (`wash`) are a gradient in a theme color (`--wash-<tint>` in
 `themes.css`) and never move, so `WashField.svelte` is a plain element and
-does not use `DrawnField`. The picker lists them under Plain.
+does not use `DrawnField`. The pickers list them under Plain and never as
+a style of their own: a picker that names styles reads `background.listed`,
+which leaves the washes out, and Setup offers no tints.
+
+A thumbnail is drawn in the appearance it is asked for (`thumbnail` in
+`controls.ts`), which need not be the one on screen: a look's card in
+Settings shows its background in the look's own theme. A canvas cannot
+resolve a CSS variable, so the stills read their colors through
+`lib/backgrounds/tokens.ts`.
 
 A renderer must:
 

@@ -12,6 +12,7 @@
  */
 import type { DotsParams } from './resolve';
 import { SCENES, SCENE_STILL_AT, clamp, groundShade, skylines } from './scenes';
+import { stillColors } from './tokens';
 
 /** Rows are this share of the gap apart, which packs the dots as a honeycomb. */
 const ROW = 0.866;
@@ -96,7 +97,7 @@ const previews = new Map<string, string>();
 
 /**
  * A still of a dots picture as a `data:` URL, for a picker card: drawn on
- * the desk color, in the current theme. Cached per picture and theme.
+ * the desk color, in Light or Dark as asked. Cached per picture and theme.
  */
 export function dotsPreview(id: string, p: DotsParams, dark: boolean, width = 320, height = 160): string {
 	const key = `${id}:${dark ? 'dark' : 'light'}`;
@@ -108,9 +109,7 @@ export function dotsPreview(id: string, p: DotsParams, dark: boolean, width = 32
 	canvas.height = height;
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return '';
-	const styles = getComputedStyle(document.documentElement);
-	const desk = styles.getPropertyValue('--desk').trim() || (dark ? '#141416' : '#f4f4f4');
-	const ink = styles.getPropertyValue('--color-foreground').trim() || (dark ? '#ededef' : '#1a2030');
+	const { desk, ink } = stillColors(dark);
 	// A card is small, so its grid is finer and darker than the field's to read at all.
 	drawDots(ctx, width, height, { ...p, gap: 5 }, DOTS_STILL_AT / p.speed, ink, Math.min(0.95, dotsOpacity(dark) * 1.4), dark);
 	ctx.globalCompositeOperation = 'destination-over';

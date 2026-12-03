@@ -55,7 +55,9 @@ export const WASH_STYLE = 'wash';
 export const WASH: WashStyle = {
 	version: 1,
 	style: WASH_STYLE,
-	title: 'Wash',
+	// Its name where a style is named beside one of its pictures (the home
+	// control): the tints are the ones under Plain.
+	title: 'Plain',
 	renderer: 'wash',
 	collections: WASH_TITLES.map(([tint, title]) => ({ id: tint, title, pictures: [{ id: tint, title, params: { tint } }] })),
 };

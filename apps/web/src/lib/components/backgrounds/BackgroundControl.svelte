@@ -18,6 +18,7 @@
 		getAvailableThemes,
 		getThemeChoice,
 		getThemeDisplayName,
+		getThemeShortName,
 		setTheme,
 		themeMetadata,
 		type ThemeChoice,
@@ -77,9 +78,6 @@
 	// an arrow shows its picture without waiting for the download.
 	const preload = $derived(isOpen && canStep ? neighbors() : []);
 
-	// Short names so each segment fits on one line. Settings › Appearance
-	// and the segment's tooltip keep the full ones.
-	const SHORT_NAMES: Partial<Record<ThemeChoice, string>> = { system: 'System', day: 'Day cycle' };
 
 	function chooseTheme(next: ThemeChoice) {
 		theme = next;
@@ -142,11 +140,11 @@
 						class:picked={theme === choice}
 						aria-checked={theme === choice}
 						aria-label={getThemeDisplayName(choice)}
-						title={SHORT_NAMES[choice] ? getThemeDisplayName(choice) : undefined}
+						title={getThemeShortName(choice) !== getThemeDisplayName(choice) ? getThemeDisplayName(choice) : undefined}
 						onclick={() => chooseTheme(choice)}
 					>
 						<Icon icon={themeMetadata[choice].icon} width="16" />
-						<span>{SHORT_NAMES[choice] ?? getThemeDisplayName(choice)}</span>
+						<span>{getThemeShortName(choice)}</span>
 					</button>
 				{/each}
 			</div>

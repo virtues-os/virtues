@@ -1,10 +1,11 @@
 /**
  * The wash style's thumbnail: the same tint WashField.svelte draws, as a
  * still for a picker card. The tints are theme colors (`--wash-<tint>` in
- * themes.css), read here from the page since a canvas cannot resolve a
- * variable.
+ * themes.css), read for the theme asked for since a canvas cannot resolve
+ * a variable.
  */
 import type { WashParams } from './resolve';
+import { themeTokens } from './tokens';
 
 const previews = new Map<string, string>();
 
@@ -19,9 +20,9 @@ export function washPreview(id: string, p: WashParams, dark: boolean, width = 32
 	canvas.height = height;
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return '';
-	const styles = getComputedStyle(document.documentElement);
-	const desk = styles.getPropertyValue('--desk').trim();
-	const tint = styles.getPropertyValue(`--wash-${p.tint}`).trim();
+	const tokens = themeTokens(dark, ['--desk', `--wash-${p.tint}`]);
+	const desk = tokens['--desk'];
+	const tint = tokens[`--wash-${p.tint}`];
 	if (!desk || !tint) return '';
 	ctx.fillStyle = desk;
 	ctx.fillRect(0, 0, width, height);

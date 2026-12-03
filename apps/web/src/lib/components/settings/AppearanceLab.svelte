@@ -6,8 +6,8 @@
 	 *
 	 * A look sets the theme, accent, both fonts, text size, background and
 	 * glass together (lib/appearance/looks.ts). When your settings match no
-	 * named look they are "Yours", which is kept in this browser so trying
-	 * another look does not lose them.
+	 * named look they are "Yours". They are kept in this browser at the
+	 * moment you pick another look, so trying one does not lose them.
 	 *
 	 * The theme, accent, background and saved looks are stored on the
 	 * profile and follow you to every device. The fonts, text size, glass
@@ -17,7 +17,7 @@
 	 * Each choice keeps its id from `lib/settings`, so search and links
 	 * still land on it (`data-setting`).
 	 */
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Input from '$lib/components/Input.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
@@ -44,15 +44,17 @@
 	import { glass, type GlassLevel } from '$lib/stores/glass.svelte';
 	import { pageBackground } from '$lib/stores/pageBackground.svelte';
 	import { motion } from '$lib/stores/motion.svelte';
-	import { background, fileUrl } from '$lib/stores/background.svelte';
+	import { background } from '$lib/stores/background.svelte';
 	import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
-	import { filesOf, isDrawn, parseSetting } from '$lib/backgrounds/resolve';
+	import { parseSetting } from '$lib/backgrounds/resolve';
+	import { radioKeys } from '$lib/actions/radioKeys';
 	import { thumbnail } from '$lib/backgrounds/controls';
 	import { titleOf, findSetting } from '$lib/settings';
 	import {
 		BUILTIN_LOOKS,
 		YOURS_ID,
 		activeLookId,
+		canonicalBackground,
 		exportLook,
 		importLook,
 		nameLook,
@@ -108,7 +110,7 @@
 		headingFont: pageDisplay.headingFont,
 		bodyFont: pageDisplay.fontMode,
 		textSize: pageDisplay.textSize,
-		background: background.setting === DEFAULT_STYLE ? '' : background.setting,
+		background: canonicalBackground(background.setting) ?? '',
 		glass: glass.level,
 	});
 
@@ -118,25 +120,18 @@
 	/** The Yours card: your settings now when they match no look, else the ones kept from before. */
 	const yoursCard = $derived(active === YOURS_ID ? now : yours && !looks.some((l) => sameLook(l, yours!)) ? yours : null);
 
-	// "Yours" is recorded only once the stored settings have arrived or you
-	// have touched the page, so a setting still loading is never kept as
-	// a look you made, and never while a look is being put on.
-	let armed = $state(false);
-	let applying = false;
+	/** Whether the saved looks have been read, or could not be. Until then your settings may be a saved look not yet listed. */
+	let looksSettled = $state(false);
 
-	$effect(() => {
-		const values = now;
-		const named = active !== YOURS_ID;
-		if (!armed || applying || named) return;
-		untrack(() => {
-			yours = values;
-			try {
-				localStorage.setItem(YOURS_KEY, JSON.stringify(values));
-			} catch {
-				// No storage: Yours lasts until the page reloads.
-			}
-		});
-	});
+	/** Keep your settings as Yours, in this browser. */
+	function keepYours(values: LookValues) {
+		yours = values;
+		try {
+			localStorage.setItem(YOURS_KEY, JSON.stringify(values));
+		} catch {
+			// No storage: Yours lasts until the page reloads.
+		}
+	}
 
 	function readYours(): LookValues | null {
 		try {
@@ -148,29 +143,41 @@
 
 	onMount(() => {
 		background.start();
+		// The theme and the accent can change outside this page: from the
+		// home control, another window, or the profile arriving.
+		const onTheme = () => (theme = getThemeChoice());
+		const onAccent = () => (accent = getAccent());
+		window.addEventListener('themechange', onTheme);
+		window.addEventListener('accentchange', onAccent);
 		void (async () => {
 			try {
-				const profile = await getAssistantProfile<{ ui_preferences?: { looks?: unknown; background?: unknown } }>();
+				const profile = await getAssistantProfile<{ ui_preferences?: { looks?: unknown } }>();
 				saved = parseLooks(profile.ui_preferences?.looks);
-				const stored = profile.ui_preferences?.background;
-				if (background.setting === (typeof stored === 'string' ? stored : '')) armed = true;
 			} catch {
 				// No server yet, or unreachable: the built-in looks still work.
 			}
+			looksSettled = true;
 		})();
+		return () => {
+			window.removeEventListener('themechange', onTheme);
+			window.removeEventListener('accentchange', onAccent);
+		};
 	});
 
-	/** Put a look on. Everything changes in one step, then the saves follow. */
+	/**
+	 * Put a look on. Settings that match no look are kept as Yours first,
+	 * which is the one moment they would otherwise be lost. Everything
+	 * changes in one step, then the saves follow.
+	 */
 	async function apply(values: LookValues) {
-		armed = true;
-		applying = true;
+		if (active === YOURS_ID && looksSettled) keepYours(now);
+		theme = values.theme;
+		accent = values.accent;
+		pageDisplay.setHeadingFont(values.headingFont);
+		pageDisplay.setFontMode(values.bodyFont);
+		pageDisplay.setTextSize(values.textSize);
+		glass.set(values.glass);
 		try {
-			theme = values.theme;
-			accent = values.accent;
-			pageDisplay.setHeadingFont(values.headingFont);
-			pageDisplay.setFontMode(values.bodyFont);
-			pageDisplay.setTextSize(values.textSize);
-			glass.set(values.glass);
 			const backgroundSaved = background.set(values.background);
 			await setTheme(values.theme);
 			await setAccent(values.accent);
@@ -179,8 +186,6 @@
 		} catch {
 			// The look is on in this window; the server did not take the background.
 			notice = "Your server couldn't save that look. Check that it is running, then pick it again.";
-		} finally {
-			applying = false;
 		}
 	}
 
@@ -191,23 +196,44 @@
 	let notice = $state('');
 	let fileInput: HTMLInputElement | undefined = $state();
 
-	async function store(next: Look[]) {
+	let lookActions: HTMLElement | undefined = $state();
+
+	/** Save the list of looks. False when the server did not take it; the list is then as it was. */
+	async function store(next: Look[]): Promise<boolean> {
 		const before = saved;
 		saved = next;
 		try {
 			await updateUiPreferences({ looks: next });
 			notice = '';
+			return true;
 		} catch {
 			saved = before;
 			notice = "Your server couldn't save that. Check that it is running, then try again.";
+			return false;
 		}
+	}
+
+	// The name field takes the focus when it opens, and the button that
+	// opened it gets it back when it closes.
+	async function startNaming() {
+		naming = true;
+		await tick();
+		lookActions?.querySelector<HTMLInputElement>('.naming input')?.focus();
+	}
+
+	async function stopNaming() {
+		naming = false;
+		name = '';
+		await tick();
+		// Save this look is off once the settings are a look, so the focus goes to the button before it.
+		const buttons = lookActions?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+		(lookActions?.querySelector<HTMLButtonElement>('[data-save-look] button:not(:disabled)') ?? buttons?.[buttons.length - 1])?.focus();
 	}
 
 	async function saveLook() {
 		const look = nameLook(name, now, saved);
 		if (!look) return;
-		naming = false;
-		name = '';
+		await stopNaming();
 		await store([...saved, look]);
 	}
 
@@ -225,19 +251,24 @@
 			notice = "That file isn't a look. Choose a file you exported from this page.";
 			return;
 		}
-		await store([...saved, look]);
-		await apply(look);
+		// A file with the choices of a look you already have puts that look on.
+		const same = looks.find((l) => sameLook(l, look));
+		if (same) return apply(same);
+		if (await store([...saved, look])) await apply(look);
 	}
 
 	function exportNow() {
 		const current = looks.find((l) => l.id === active);
 		const look: Look = current ?? { id: YOURS_ID, name: 'My look', ...now };
+		// TODO(2026-12-03): migrate to one download helper with
+		// `downloadMarkdown` (api/client.ts) and AssetView's `saveAs`.
 		const url = URL.createObjectURL(new Blob([exportLook(look)], { type: 'application/json' }));
 		const link = document.createElement('a');
 		link.href = url;
 		link.download = `${look.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.look.json`;
 		link.click();
-		URL.revokeObjectURL(url);
+		// WebKit reads the file after the click returns, so the link is kept for a while.
+		setTimeout(() => URL.revokeObjectURL(url), 60_000);
 	}
 
 	// ── A look's card ────────────────────────────────────────────────────────
@@ -249,22 +280,19 @@
 	};
 
 	/**
-	 * The strip of background a card shows: the first picture of the look's
-	 * style in the look's own theme, or none under Plain. A drawn style is
-	 * drawn in the theme on screen, so its strip shows only on a card of
-	 * that theme.
+	 * The strip of background a card shows, in the look's own theme: the
+	 * picture its setting names, or the first one under the collection or
+	 * the style it names. None under Plain or a site.
 	 */
 	function band(values: LookValues): string | null {
 		const setting = parseSetting(values.background);
 		if (setting.kind !== 'path' && setting.kind !== 'default') return null;
-		const id = setting.kind === 'path' ? setting.style : DEFAULT_STYLE;
-		const style = background.allStyles.find((s) => s.style === id);
-		const picture = style?.collections[0]?.pictures[0];
+		const named = setting.kind === 'path' ? setting : { style: DEFAULT_STYLE, collection: undefined, picture: undefined };
+		const style = background.allStyles.find((s) => s.style === named.style);
+		const collection = style?.collections.find((c) => c.id === named.collection) ?? style?.collections[0];
+		const picture = collection?.pictures.find((p) => p.id === named.picture) ?? collection?.pictures[0];
 		if (!style || !picture) return null;
-		const dark = isThemeDark(themeFor(values.theme));
-		if (isDrawn(picture)) return dark === (background.appearance === 'dark') ? thumbnail(style.style, picture) : null;
-		const file = filesOf(picture[dark ? 'dark' : 'light'])[0];
-		return file ? fileUrl(style.style)(file.rel) : null;
+		return thumbnail(style.style, picture, isThemeDark(themeFor(values.theme)) ? 'dark' : 'light');
 	}
 
 	const motionHelp = $derived(motion.device ? 'Your device already asks for less motion, so the app keeps still either way.' : '');
@@ -274,8 +302,8 @@
 	{@const colors = themePreviewColors[themeFor(values.theme)]}
 	{@const dark = isThemeDark(themeFor(values.theme))}
 	{@const strip = band(values)}
-	<button type="button" class="look" class:picked={active === id} role="radio" aria-checked={active === id} onclick={() => apply(values)}>
-		<span class="face" class:dark style:background={colors.background} style:color={colors.foreground}>
+	<button type="button" class="look" class:picked={active === id} role="radio" aria-checked={active === id} aria-label={label} onclick={() => apply(values)}>
+		<span class="face" class:dark aria-hidden="true" style:background={colors.background} style:color={colors.foreground}>
 			<span class="heading" style:font-family={FAMILY[values.headingFont]}>Aa</span>
 			<span class="body" style:font-family={FAMILY[values.bodyFont]} style:color={colors.foregroundMuted}>Aa</span>
 			{#if isCustomAccent(values.accent)}
@@ -289,12 +317,11 @@
 	</button>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="lab" onpointerdown={() => (armed = true)} onkeydown={() => (armed = true)}>
+<div class="lab">
 	<section class="looks" id="setting-looks" data-setting="looks">
 		<div class="looks-head">
 			<h2 class="label">Looks</h2>
-			<div class="actions">
+			<div class="actions" bind:this={lookActions}>
 				{#if naming}
 					<form
 						class="naming"
@@ -303,16 +330,18 @@
 							void saveLook();
 						}}
 					>
+						<label class="visually-hidden" for="look-name">Name this look</label>
 						<Input
+							id="look-name"
 							bind:value={name}
 							placeholder="Name this look"
 							delight={false}
 							onkeydown={(e: KeyboardEvent) => {
-								if (e.key === 'Escape') naming = false;
+								if (e.key === 'Escape') void stopNaming();
 							}}
 						/>
 						<Button variant="secondary" type="submit" disabled={!name.trim()}>Save</Button>
-						<Button variant="ghost" onclick={() => (naming = false)}>Cancel</Button>
+						<Button variant="ghost" onclick={() => stopNaming()}>Cancel</Button>
 					</form>
 				{:else}
 					{#if activeSaved}
@@ -320,13 +349,16 @@
 					{/if}
 					<Button variant="ghost" onclick={exportNow}>Export</Button>
 					<Button variant="secondary" onclick={() => fileInput?.click()}>Import a look</Button>
-					<Button variant="secondary" onclick={() => (naming = true)}>Save this look</Button>
+					<!-- There is something to save only while your settings match no look. -->
+					<span data-save-look data-tip={active === YOURS_ID ? undefined : 'These settings are already a look.'}>
+						<Button variant="secondary" disabled={active !== YOURS_ID} onclick={startNaming}>Save this look</Button>
+					</span>
 				{/if}
 				<input bind:this={fileInput} class="file" type="file" accept="application/json,.json" aria-label="Import a look" onchange={onImport} />
 			</div>
 		</div>
 		{#if notice}<p class="notice" role="alert">{notice}</p>{/if}
-		<div class="cards" role="radiogroup" aria-label="Looks">
+		<div class="cards" role="radiogroup" aria-label="Looks" use:radioKeys>
 			{#if yoursCard}{@render card(YOURS_ID, 'Yours', yoursCard)}{/if}
 			{#each looks as look (look.id)}
 				{@render card(look.id, look.name, look)}
@@ -447,6 +479,16 @@
 
 	.file {
 		display: none;
+	}
+
+	/* A label for screen readers where the field's placeholder is its only visible name. */
+	.visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	.notice {
