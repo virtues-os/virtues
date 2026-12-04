@@ -8,8 +8,9 @@
 	 * file, link, chat and record.
 	 *
 	 * A project's story, when it has one, gives the header its abstract and
-	 * the list its Story pill (`$lib/api/projectStory`, API 23). More has
-	 * Write its story for a project with records and no story.
+	 * the list its Story pill (`$lib/api/projectStory`, API 23). Your server
+	 * writes and revises stories at night. More has Write its story, or
+	 * Update its story, to ask for that now.
 	 *
 	 * A project with a goal has the Virtues Tracking rail beside the list
 	 * (`ProjectTracking`). In a narrow column (a phone, one side of a split,
@@ -166,6 +167,10 @@
 				toast('Nothing to write yet', { description: "This project's records show no step, decision or booking so far." });
 			} else if (answer.outcome === 'no_records') {
 				toast('Nothing to write yet', { description: 'No records are in this project.' });
+			} else if (answer.outcome === 'unchanged') {
+				toast('Nothing new to add', { description: 'No record that came in since shows a step, a decision or a booking.' });
+			} else if (answer.outcome === 'refused') {
+				toast("Your server left the story as it is", { description: 'Its update would have changed a sentence you wrote.' });
 			}
 		} catch (e) {
 			console.error('[ProjectPage] writing the story failed:', e);
@@ -434,7 +439,8 @@
 			onPick={(e) => openPicker(e)}
 			abstract={parsedStory?.abstract ?? []}
 			abstractAt={story?.updated_at}
-			onWriteStory={canStory && !embedded && !archived && !story && hasRecords ? () => void writeStory() : undefined}
+			hasStory={!!story}
+			onWriteStory={canStory && !embedded && !archived && hasRecords ? () => void writeStory() : undefined}
 			{writingStory}
 		/>
 		{#if lookingBack && watching}
@@ -513,10 +519,10 @@
 		height: 100%;
 		overflow-y: auto;
 	}
-	/* The cover runs edge to edge with no padding and stays short, so the
-	   list starts high on the page; the header's tile overlaps its bottom edge. */
+	/* The cover runs edge to edge with no padding, at the height every cover
+	   has; the header's tile overlaps its bottom edge. */
 	.cover {
-		height: clamp(96px, 16vh, 120px);
+		height: var(--cover-height);
 		background-size: cover;
 		background-position: center;
 	}

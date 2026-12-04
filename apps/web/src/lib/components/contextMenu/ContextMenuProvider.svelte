@@ -230,7 +230,7 @@
 		<div
 			bind:this={menuRef}
 			onpointermove={trackPointer}
-			class="context-menu"
+			class="context-menu menu-glass"
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"
 			style:transform-origin={origin}
@@ -258,7 +258,7 @@
 							// Then it gets a moment to arrive, and arriving keeps it open.
 							if (contextMenu.openSubmenuId && contextMenu.openSubmenuId !== item.id) {
 								if (headedForSubmenu()) contextMenu.scheduleSubmenuClose(300);
-								else contextMenu.closeSubmenu();
+								else contextMenu.leaveSubmenu();
 							}
 							// Update rect when hovering for submenu positioning
 							const wrapper = document.querySelector(`[data-item-id="${item.id}"]`);
@@ -303,10 +303,7 @@
 
 	.context-menu {
 		position: fixed;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
-		box-shadow: var(--shadow-float);
 		padding: 4px;
 		min-width: 180px;
 		max-width: 280px;

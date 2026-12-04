@@ -21,12 +21,19 @@ It changes at midnight and does not repeat until every picture in it has
 shown.
 
 **Dots** and **ASCII** are drawn by the app itself, so they need no
-download. Both draw the same five scenes along the bottom of the window:
-Mountains, Sea, Fields, Dunes and City. ASCII draws a scene in characters,
-and Dots draws it as dots of different sizes. The scenes move slowly: the
-mountains drift past, the waves roll, the grass leans in the wind and the
+download. Each draws a scene along the bottom of the window. ASCII draws
+it in characters and has five scenes: Mountains, Sea, Fields, Dunes and
+City. Dots draws it as dots of different sizes and has twelve: those five,
+Pines, Lake, Moonrise, Tree in a meadow, Ringed planet, Planetary system
+and Spaceship. The scenes move slowly: the mountains drift past, the waves
+roll, the grass leans in the wind, the planets go round their sun and the
 city's windows light up. Both use the color of your text and stay still
 when Reduce motion is on.
+
+**Gradients** are drawn by the app too. Each is soft color with a fine
+grain that fills the window with no fade, and none of them moves. There are
+eight: Ember, Tide, Apricot, Meadow, Orchid, Glacier, Twilight and Sand.
+Each has its own colors for Light and for Dark.
 
 One picture from each **Watercolors** collection comes with Virtues too, in
 Light and Dark, so you can pick Watercolors during setup, before your server
@@ -39,7 +46,8 @@ The button in the bottom right corner of a new chat does the same things
 from home. When your background changes daily, the arrows show the picture
 before or after for the rest of the day, and **Keep this picture** makes
 today's picture your setting. When you chose one picture, the arrows choose
-its neighbor in the collection instead. The row of collections switches
+its neighbor in the collection instead. A scene of Dots or ASCII and a tint
+of Plain stand alone, so there the arrows choose the next scene or tint. The row of collections switches
 between them. The button also sets Light, Dark, Match system or Follow the
 day, which is Light from sunrise to sunset.
 
@@ -67,8 +75,8 @@ laptop load these pictures from your server.
 
 ## What your server downloads
 
-Dots, ASCII and the first picture of each Watercolors collection are part
-of Virtues. Until you pick a style, home uses only those, so your server
+Dots, ASCII, Gradients, the tints under Plain and the first picture of each Watercolors
+collection are part of Virtues. Until you pick a style, home uses only those, so your server
 asks Virtues for nothing to show it. Every other style is downloaded by your
 server the first time you pick it, and the card shows its size before you do.
 
@@ -91,4 +99,4 @@ server the first time you pick it, and the card shows its size before you do.
 A downloaded style stays on your server until you delete its folder, and
 keeps showing while a newer version downloads. A server with no Virtues
 subscription cannot download styles; it keeps the ones it has and offers
-Plain and its tints, Dots, ASCII and the Watercolors that come with Virtues.
+Plain and its tints, Dots, ASCII, Gradients and the Watercolors that come with Virtues.

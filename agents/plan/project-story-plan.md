@@ -153,9 +153,9 @@ What that is in the code today, and what it changes:
   (`project_records::file_new_records`). Under one list a calendar event or a
   transaction could also be about an object or a person.
 - **"At the top" read two ways.** In the list the read is shown, which is
-  so today. And, as the designer reads it, in the editor's queue: a
-  project's story is taken up before a person's or a place's article when
-  a run can only write a few. The second is not confirmed.
+  so today. And in the editor's queue, which no longer arises: a
+  project's story has a pass and a limit of its own, so it does not wait
+  behind a person's or a place's article.
 
 Virtues Tracking keeps notes of its own and shows only a headline: "if the
 gather is needed for the virtues tracking, it should be a part of virtues
@@ -433,8 +433,25 @@ a day's events, and Records draws many kinds of record across weeks.
   Story lists the sections, each under its heading and the dates of the
   records it rests on. A sentence that rests on records is pressed to
   show them under its paragraph, and each one opens.
-- No schedule calls the first write, nothing revises a story, and nothing
-  turns the writing off. No project has an article outside a test.
+- A story is revised (`project_story::revise`): the editor is shown the
+  story with its links as marks and only the records filed since it last
+  looked that no sentence rests on yet. With none, no model is called.
+  What comes back goes through the editor's door (`revise_article`), so
+  the person's own sentences are kept word for word and the page keeps
+  its history. A revision that door refuses leaves the story as it was.
+- A pass runs in the small hours (`project_story::pass`, started by the
+  scheduler through `spawn`): between 2 and 5 in the person's time zone
+  it takes up each project that is not archived, has a record, was not
+  looked at in the last twenty hours, and whose records or goal have
+  moved since. It writes a first story or revises the one there, for ten
+  projects a run at most. What the editor last saw is on the project
+  (`story_fingerprint`, `story_checked_at`, migration 0166), and a look
+  that wrote nothing is recorded too.
+- A story the person edited in the last six hours, or whose upkeep is
+  switched off on its article (`wiki_articles.maintenance`), is left
+  alone. The project page has no control for that switch yet.
+- More has "Update its story" for a project that has one, which asks for
+  a revision now.
 
 ## Build order
 
@@ -461,8 +478,10 @@ a day's events, and Records draws many kinds of record across weeks.
    Left: something that calls it, and a first draft from real records.
 5. **Revision with the test,** the Story pill, and sources on sentences.
    The Story pill, the abstract in the heading and sources on sentences
-   are built on the web, with a route to write a story on request. Left:
-   revision, and a run each night.
+   are built on the web, with a route to write or revise a story on
+   request. Revision and the pass each night are built on the server.
+   Left: a control on the page that turns a project's story off, and a
+   run on real records.
 6. **The rule.** Virtues Tracking counts by it, counts first, and it files
    the sessions that have no words. Then the notable facts from those
    sessions reach the editor. Its plan is
@@ -507,9 +526,10 @@ a day's events, and Records draws many kinds of record across weeks.
   A project someone is working on changes faster. The owner asked: "Do we
   run a light agent every night to see if the record needs to be updated,
   and if there's enough dirty material or new material in the marginalia
-  or notes, then it is updated?" That is the pick: checked each night,
-  written only when the test passes. He has not confirmed it as a
-  decision.
+  or notes, then it is updated?" The pass is built that way: each night,
+  a project whose records have moved is looked at once, and the story
+  changes only when the new records show a step. He has not confirmed the
+  hours (2 to 5 in the morning) or the limit of ten projects a run.
 - **Whether a step at setup stays where the person corrects what fits.**
   The owner said earlier that they "can refine the gather a little bit
   more like our mockups show", and later that there should be no Smart

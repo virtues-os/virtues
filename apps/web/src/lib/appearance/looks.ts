@@ -10,6 +10,8 @@
  * no named look.
  */
 import { isAccent, isValidTheme, type Accent, type ThemeChoice } from '$lib/utils/theme';
+import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
+import { parseSetting } from '$lib/backgrounds/resolve';
 import type { FontMode, HeadingFont, TextSize } from '$lib/stores/pageDisplay.svelte';
 import type { GlassLevel } from '$lib/stores/glass.svelte';
 
@@ -69,11 +71,27 @@ export function activeLookId(now: LookValues, looks: readonly Look[]): string {
 }
 
 /**
+ * A background setting in the one spelling a look keeps, or null when it
+ * is not a setting. The default and the style it draws are one choice, so
+ * both are the empty setting. Two looks with the same background then
+ * compare equal however the setting was written.
+ */
+export function canonicalBackground(raw: unknown): string | null {
+	if (typeof raw !== 'string' || raw.length > 200) return null;
+	if (raw === '') return '';
+	const setting = parseSetting(raw);
+	if (setting.kind === 'default') return null;
+	if (setting.kind === 'plain') return 'plain';
+	if (setting.kind === 'site') return `site:${setting.id}`;
+	const path = [setting.style, setting.collection, setting.picture].filter(Boolean).join('/');
+	return path === DEFAULT_STYLE ? '' : path;
+}
+
+/**
  * Read a look's choices from stored or imported data. Anything that is not
- * a full set of valid choices is refused, so a file from elsewhere can only
- * pick among the options the page itself offers. The background is a path
- * the background store resolves, and a path it does not know draws the
- * default.
+ * a full set of valid choices is refused. The background is a setting the
+ * background store resolves, and one that names a style it does not have
+ * draws the default.
  */
 export function parseValues(raw: unknown): LookValues | null {
 	const o = raw as Record<string, unknown> | null;
@@ -84,7 +102,8 @@ export function parseValues(raw: unknown): LookValues | null {
 	if (typeof headingFont !== 'string' || !FONTS.includes(headingFont)) return null;
 	if (typeof bodyFont !== 'string' || !FONTS.includes(bodyFont)) return null;
 	if (typeof textSize !== 'string' || !SIZES.includes(textSize)) return null;
-	if (typeof background !== 'string' || background.length > 200 || !/^[a-z0-9:/_-]*$/i.test(background)) return null;
+	const place = canonicalBackground(background);
+	if (place === null) return null;
 	if (typeof glass !== 'string' || !GLASS.includes(glass)) return null;
 	return {
 		theme,
@@ -92,7 +111,7 @@ export function parseValues(raw: unknown): LookValues | null {
 		headingFont: headingFont as HeadingFont,
 		bodyFont: bodyFont as FontMode,
 		textSize: textSize as TextSize,
-		background,
+		background: place,
 		glass: glass as GlassLevel,
 	};
 }
@@ -110,7 +129,13 @@ export function parseLook(raw: unknown): Look | null {
 	return { id, name, ...values };
 }
 
-/** The saved looks in a profile's `ui_preferences.looks`, dropping any that do not parse. */
+/**
+ * The saved looks in a profile's `ui_preferences.looks`. One that does not
+ * parse is dropped, and so is one with the same choices as a built-in look
+ * or an earlier saved one: the page marks the first look your settings
+ * match, so a second with the same choices could never be picked or
+ * removed.
+ */
 export function parseLooks(raw: unknown): Look[] {
 	if (!Array.isArray(raw)) return [];
 	const seen = new Set<string>();
@@ -118,6 +143,7 @@ export function parseLooks(raw: unknown): Look[] {
 	for (const item of raw) {
 		const look = parseLook(item);
 		if (!look || seen.has(look.id) || isBuiltinId(look.id)) continue;
+		if (BUILTIN_LOOKS.some((l) => sameLook(l, look)) || out.some((l) => sameLook(l, look))) continue;
 		seen.add(look.id);
 		out.push(look);
 	}
@@ -153,7 +179,12 @@ export function exportLook(look: Look): string {
 	return JSON.stringify({ virtues_look: 1, name: look.name, ...valuesOf(look) }, null, '\t');
 }
 
-/** A look from an exported file's text, or null when the file is not one. */
+/**
+ * A look from an exported file's text, or null when the file is not one.
+ * A file can only pick among the choices the page offers everyone: a site
+ * as the background names something on one person's server, so an imported
+ * look gets the default background in its place.
+ */
 export function importLook(text: string, taken: readonly Look[]): Look | null {
 	let raw: unknown;
 	try {
@@ -164,5 +195,6 @@ export function importLook(text: string, taken: readonly Look[]): Look | null {
 	const values = parseValues(raw);
 	const name = (raw as { name?: unknown } | null)?.name;
 	if (!values || typeof name !== 'string') return null;
+	if (values.background.startsWith('site:')) values.background = '';
 	return nameLook(name, values, taken);
 }

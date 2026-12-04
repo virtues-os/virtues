@@ -3,9 +3,10 @@
 	The wiki room. Its sections are route-driven and deep-linkable, and this
 	view renders whatever the route names.
 
-	  /wiki           The front page (WikiFront): find, the sections with what
-	                  each holds, people, places, organizations and things,
-	                  this week's written days, and on this day.
+	  /wiki           The front page (WikiFront): find, the latest written day
+	                  with on this day beside it, the week's other days, the
+	                  chapters and years, and people, places, organizations
+	                  and objects.
 	  /wiki/days      Days: a year's heatmap and the chronicle.
 	  /wiki/entities  One index; person, place and organization are filters.
 	  /wiki/identity  Narrative identity, written by you.
@@ -65,12 +66,11 @@
 
 	let { tab, active }: { tab: Tab; active: boolean } = $props();
 
-	// The section list lives in one place: WIKI_MODE in `lib/sidebar/modes.ts`,
-	// whose Time and Subjects rows the front page links to. People, Places and
-	// Organizations stay their own rows there even though the content folds
-	// them into one Entities index: the legacy segment presets the index's type
-	// filter (see LEGACY_TYPE below). History has no row; the front page links
-	// to it at the bottom.
+	// The section list lives in one place: WIKI_MODE in `lib/sidebar/modes.ts`.
+	// People, Places and Organizations stay their own rows there even though
+	// the content folds them into one Entities index: the legacy segment
+	// presets the index's type filter (see LEGACY_TYPE below). History has no
+	// row; an article links to it.
 
 	type Section = 'overview' | 'things' | 'days' | 'years' | 'entities' | 'identity' | 'chapters' | 'history';
 

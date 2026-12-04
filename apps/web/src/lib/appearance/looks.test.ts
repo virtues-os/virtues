@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_LOOKS, YOURS_ID, activeLookId, exportLook, importLook, nameLook, parseLooks, parseValues, sameLook, valuesOf, type LookValues } from './looks';
+import {
+	BUILTIN_LOOKS,
+	YOURS_ID,
+	activeLookId,
+	canonicalBackground,
+	exportLook,
+	importLook,
+	nameLook,
+	parseLooks,
+	parseValues,
+	sameLook,
+	valuesOf,
+	type LookValues,
+} from './looks';
 
 const light = valuesOf(BUILTIN_LOOKS[0]);
 
@@ -60,8 +73,40 @@ describe('looks', () => {
 	});
 
 	it('drops stored looks that do not parse, repeat an id or shadow a built-in', () => {
-		const good = { id: 'evening', name: 'Evening', ...light };
-		const looks = parseLooks([good, { ...good }, { id: 'light', name: 'Mine', ...light }, { name: 'Broken' }, 7]);
+		const good = { id: 'evening', name: 'Evening', ...light, accent: 'teal' };
+		const looks = parseLooks([good, { ...good }, { id: 'light', name: 'Mine', ...light, accent: 'pink' }, { name: 'Broken' }, 7]);
 		expect(looks.map((l) => l.id)).toEqual(['evening']);
+	});
+
+	it('drops a stored look with the choices of a look already listed, since it could never be picked or removed', () => {
+		const evening = { id: 'evening', name: 'Evening', ...light, accent: 'teal' };
+		const looks = parseLooks([{ id: 'copy-of-light', name: 'Copy of Light', ...light }, evening, { ...evening, id: 'evening-again', name: 'Evening again' }]);
+		expect(looks.map((l) => l.id)).toEqual(['evening']);
+	});
+
+	it('keeps a background in one spelling, so the same background always compares equal', () => {
+		expect(canonicalBackground('')).toBe('');
+		expect(canonicalBackground('watercolors')).toBe('');
+		expect(canonicalBackground('watercolors/forest')).toBe('watercolors/forest');
+		expect(canonicalBackground('plain')).toBe('plain');
+		expect(canonicalBackground('site:garden-plan')).toBe('site:garden-plan');
+		expect(parseValues({ ...light, background: 'watercolors' })).toEqual(light);
+	});
+
+	it('refuses a background that is not a setting', () => {
+		expect(canonicalBackground('Watercolors')).toBeNull();
+		expect(canonicalBackground('dots/sea_side')).toBeNull();
+		expect(canonicalBackground('a/b/c/d')).toBeNull();
+		expect(canonicalBackground(7)).toBeNull();
+	});
+
+	it('gives an imported look the default background in place of a site', () => {
+		const file = JSON.stringify({ virtues_look: 1, name: 'From a friend', ...light, accent: 'teal', background: 'site:garden-plan' });
+		expect(importLook(file, [])?.background).toBe('');
+	});
+
+	it('keeps a site as the background of a look you saved yourself', () => {
+		const mine = { id: 'garden', name: 'Garden', ...light, background: 'site:garden-plan' };
+		expect(parseLooks([mine])[0]?.background).toBe('site:garden-plan');
 	});
 });

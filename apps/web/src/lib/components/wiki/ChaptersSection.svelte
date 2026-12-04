@@ -23,6 +23,7 @@
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { getArticle, getChapters, listYears, updateChapter, deleteChapter, type ChapterApi } from '$lib/wiki/api';
+	import { chapterEndMs, chapterRibbon, chapterSpan, chapterStartMs, shown } from '$lib/wiki/chapterRibbon';
 
 	let loading = $state(true);
 	let chapters = $state<ChapterApi[]>([]);
@@ -123,12 +124,6 @@
 
 	// --- Words ---
 
-	/** The owner's words with a capital first letter, for display only. */
-	function shown(s: string | null | undefined): string {
-		const t = (s ?? '').trim();
-		return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
-	}
-
 	/** Words compared without case, spacing or punctuation. */
 	function norm(s: string | null | undefined): string {
 		return (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -156,17 +151,9 @@
 	const YEAR_MS = 365.25 * 86_400_000;
 	const nowMs = Date.now();
 
-	function startMs(ch: ChapterApi): number {
-		return new Date(ch.started_at).getTime();
-	}
-
-	function endMs(ch: ChapterApi): number {
-		return ch.ended_at ? new Date(ch.ended_at).getTime() : nowMs;
-	}
-
-	function spanOf(ch: ChapterApi): string {
-		return `${ch.started_at.slice(0, 4)} - ${ch.ended_at ? ch.ended_at.slice(0, 4) : 'now'}`;
-	}
+	const startMs = chapterStartMs;
+	const endMs = (ch: ChapterApi) => chapterEndMs(ch, nowMs);
+	const spanOf = chapterSpan;
 
 	function lengthOf(ch: ChapterApi): string {
 		const years = (endMs(ch) - startMs(ch)) / YEAR_MS;
@@ -185,23 +172,12 @@
 
 	// --- The ribbon ---
 
-	/** The painting's hues, in an order that keeps neighbors apart. */
-	const HUES = ['yellow', 'emerald', 'indigo', 'rose', 'violet', 'orange', 'cyan', 'pink', 'purple'];
-
 	const first = $derived(chapters.length ? startMs(chapters[0]) : 0);
 	const last = $derived(chapters.length ? endMs(chapters[chapters.length - 1]) : 0);
 	const total = $derived(Math.max(1, last - first));
 
 	const ribbon = $derived(
-		chapters.map((ch, i) => ({
-			id: ch.id,
-			label: ch.title ? shown(ch.title) : '',
-			title: `${ch.title ? shown(ch.title) : 'An unnamed stretch'}, ${spanOf(ch)}`,
-			share: (endMs(ch) - startMs(ch)) / total,
-			hue: HUES[i % HUES.length],
-			named: !!ch.title,
-			ch,
-		})),
+		chapterRibbon(chapters, nowMs).map((seg) => ({ ...seg, title: `${seg.label || 'An unnamed stretch'}, ${seg.span}` })),
 	);
 
 	/** Years under the ribbon: the first, each decade inside it, and now, none crowding another. */

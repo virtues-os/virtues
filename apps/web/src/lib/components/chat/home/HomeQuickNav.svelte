@@ -42,16 +42,15 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 2px;
 		/* Pulled left so the first icon stands on the composer's left edge
 		   and the item's hover fill reaches past it. */
-		margin-left: -16px;
+		margin-left: -20px;
 		pointer-events: auto;
 	}
 
 	.go {
-		height: 28px;
-		padding: 0 10px 0 8px;
+		height: 36px;
+		padding: 0 14px 0 12px;
 		border-radius: var(--radius-md, 8px);
 		display: inline-flex;
 		align-items: center;

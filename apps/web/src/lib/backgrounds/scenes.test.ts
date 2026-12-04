@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { drawAscii } from './ascii';
-import { drawDots } from './dots';
+import { DOT_SCENES, type DotSceneId } from './dotScenes';
+import { drawDots, skylines as dotSkylines } from './dots';
 import { SCENES, skylines, type SceneId } from './scenes';
 
 const IDS = Object.keys(SCENES) as SceneId[];
+const DOT_IDS = Object.keys(DOT_SCENES) as DotSceneId[];
 
 /** A canvas context that records what is drawn and paints nothing. */
 function recorder() {
@@ -23,10 +25,11 @@ function recorder() {
 }
 
 class FakePath {
-	arcs = 0;
+	/** The radius of every dot drawn since this was last emptied. */
+	static sizes: number[] = [];
 	moveTo() {}
-	arc() {
-		this.arcs++;
+	arc(_x: number, _y: number, radius: number) {
+		FakePath.sizes.push(radius);
 	}
 }
 
@@ -38,6 +41,17 @@ describe('the scenes', () => {
 				for (const line of skylines(SCENES[id], us, t)) {
 					expect(line.H.every(Number.isFinite)).toBe(true);
 					expect(line.S.every(Number.isFinite)).toBe(true);
+				}
+			}
+		}
+	});
+
+	it('gives every layer of a dots scene a finite skyline at every moment', () => {
+		const us = Array.from({ length: 80 }, (_, i) => i * 0.05);
+		for (const id of DOT_IDS) {
+			for (const t of [0, 20, 3600]) {
+				for (const line of dotSkylines(DOT_SCENES[id], us, t)) {
+					expect([...line.H, ...line.S, ...line.B].every(Number.isFinite)).toBe(true);
 				}
 			}
 		}
@@ -66,12 +80,15 @@ describe('the scenes', () => {
 		const original = globalThis.Path2D;
 		globalThis.Path2D = FakePath as unknown as typeof Path2D;
 		try {
-			for (const scene of IDS) {
+			for (const scene of DOT_IDS) {
 				for (const dark of [false, true]) {
 					const { ctx, fills } = recorder();
-					drawDots(ctx, 660, 240, { scene, gap: 7, speed: 1 }, 20, '#000', 0.6, dark);
-					// One fill for the sky and one per layer.
-					expect(fills()).toBe(SCENES[scene].layers.length + 1);
+					drawDots(ctx, 660, 240, { scene, gap: 6, speed: 1 }, 20, '#000', 0.6, dark);
+					// One fill for the sky, one per layer, and one for a figure in front.
+					expect(fills()).toBe(DOT_SCENES[scene].layers.length + (DOT_SCENES[scene].front ? 2 : 1));
+					expect(FakePath.sizes.every((size) => Number.isFinite(size) && size >= 0)).toBe(true);
+					expect(FakePath.sizes.length).toBeGreaterThan(40);
+					FakePath.sizes = [];
 				}
 			}
 		} finally {

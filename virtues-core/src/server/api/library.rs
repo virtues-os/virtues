@@ -425,10 +425,11 @@ pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path
     )
 }
 
-/// POST /api/projects/:id/story - Write the project's story now. It answers
-/// when the editor has finished, which takes as long as one model call.
+/// POST /api/projects/:id/story - Write the project's story now, or revise
+/// the one it has. It answers when the editor has finished, which takes as
+/// long as a model call.
 pub async fn write_project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::wiki_editor::project_story::write_now(state.db.pool(), &id).await)
+    api_response(crate::api::wiki_editor::project_story::write_now(state.db.pool(), &state.yjs_state, &id).await)
 }
 
 /// POST /api/projects - Create a project

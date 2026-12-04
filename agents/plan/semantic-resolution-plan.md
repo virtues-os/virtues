@@ -94,8 +94,9 @@ Read from the code on 2026-11-30.
   model writes (`2026-12-04T17:00`), a home such as a thread, and notes, and
   records the task as made by the run (migration 0122). Its source was always
   the chat it came from.
-- **A task already shows where it came from.** `TaskSource.svelte` draws the
-  source record with its time under "Where it came from".
+- **A task already shows where it came from.** Its description ends with a
+  line that links to the source (`lib/tasks/source.ts`). The record's own
+  words and its time are on the record's page, which the link opens.
 - **Deleting a record** goes through `api::deletions`, which also takes the
   record's quoted lines out of suggestions (`forget_quotes`). Tasks were not
   covered.
@@ -158,8 +159,8 @@ request already made as a task in the last hour is skipped.
 
 - **A task**, for every task request. Its source is the transcript
   (`source_url = /record/communication_transcription/<id>`), its notes hold
-  the quote, and "Where it came from" reads "From what you said at 5:40 pm"
-  above the transcript (decision 2). The run's record lists it as made.
+  the quote, and its description ends with a line that links to the
+  transcript (decision 2). The run's record lists it as made.
 - **A note**, for every note request. It goes into that day's notes on the
   day page, the ones "Write a note" writes (`wiki_notes` on the day), as your
   note in your words. It keeps the recording it was said in, which the day
@@ -652,7 +653,7 @@ will wake it sometimes.
    the line on the Audio card. Built: the skill (trigger, gate, prompt), the
    runner handing the prompt only a gate's rows when the gate reads
    `new_rows`, `create_task` taking a record as its source, deletion clearing
-   task sources, "From what you said" in "Where it came from", the spelling
+   task sources, the source's line at the end of a task's description, the spelling
    rule, the privacy row. Before it ships: an invented set of utterances,
    positive and negative, scored for missed and wrong tasks, and latency
    measured on a phone.

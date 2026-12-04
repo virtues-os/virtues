@@ -1,316 +1,227 @@
 <script lang="ts">
 	/**
-	 * The preview in Settings, Appearance: the app drawn small, with your
-	 * settings on it. It is built from the same tokens, glass and background
-	 * the app uses, so a change shows here the moment you make it. The
-	 * surfaces are the places a setting shows differently: Home has the
-	 * background in full, Chat and Page have reading text over it, Day is an
-	 * article in the serif, and Phone is the narrow layout.
+	 * The preview in Settings, Appearance: home as the app draws it, small,
+	 * with your settings on it. It is laid out at a window's real size and
+	 * scaled to fit, so the sidebar, the headline, the composer and the
+	 * background keep the proportions they have in the window.
 	 *
-	 * Everything written in it is invented.
+	 * The headline and the row under the composer are home's own components
+	 * (HomeHero, HomeQuickNav). The sidebar and the composer are drawn here
+	 * from the same tokens and glass, since the real ones carry your data
+	 * and a live editor. The whole preview is inert: it is a picture.
+	 *
+	 * The names in its sidebar are invented.
 	 */
 	import Background from '$lib/components/Background.svelte';
-	import Segmented from '$lib/components/Segmented.svelte';
+	import Icon from '$lib/components/Icon.svelte';
+	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
+	import HomeHero from '$lib/components/chat/home/HomeHero.svelte';
+	import HomeQuickNav from '$lib/components/chat/home/HomeQuickNav.svelte';
 
-	type Surface = 'home' | 'chat' | 'page' | 'day' | 'phone';
+	let { assistantName }: { assistantName: string } = $props();
 
-	const SURFACES = [
-		{ value: 'home', label: 'Home' },
-		{ value: 'chat', label: 'Chat' },
-		{ value: 'page', label: 'Page' },
-		{ value: 'day', label: 'Day' },
-		{ value: 'phone', label: 'Phone' },
-	] as const satisfies readonly { value: Surface; label: string }[];
+	/** The window the preview is laid out as, in CSS pixels before scaling. */
+	const WIDTH = 1040;
+	const HEIGHT = 660;
 
-	let surface = $state<Surface>('home');
+	let stageWidth = $state(0);
+	const scale = $derived(stageWidth / WIDTH);
 
-	/** Thirty nights for the chart in the chat reply, as bar heights in percent. */
-	const NIGHTS = [58, 68, 62, 46, 72, 80, 70, 61, 66, 43, 71, 78, 74, 65, 60, 70, 47, 72, 82, 75, 68, 62, 71, 44, 74, 79, 70, 66, 72, 78];
+	const DOORS = [
+		{ label: 'New', glyph: 'plus' },
+		{ label: 'Inbox', glyph: 'inbox' },
+		{ label: 'Wiki', glyph: 'wiki' },
+	];
+
+	/** Projects for the sidebar, each tile in one of the accent swatches. */
+	const PROJECTS = [
+		{ label: 'Half marathon', accent: 'teal' },
+		{ label: 'Kitchen plan', accent: 'purple' },
+		{ label: 'Garden notes', accent: 'pink' },
+	];
 </script>
 
-{#snippet reply()}
-	<div class="turn"><span class="said">How did I sleep this month?</span></div>
-	<div class="prose">
-		<h3>Your sleep in November</h3>
-		<p>You slept 7 h 10 m on an average night, about 20 minutes more than in October. The short nights fell after late runs on Thursdays.</p>
-	</div>
-	<div class="chart" aria-hidden="true">
-		<div class="bars">
-			{#each NIGHTS as height, i (i)}
-				<span class="bar" class:now={i === NIGHTS.length - 1} style:height="{height}%"></span>
-			{/each}
-		</div>
-		<div class="axis"><span>Nov 1</span><span>Nov 30</span></div>
-	</div>
-	<div class="prose">
-		<p>Your best week was the one before the race, when you were in bed by 10:30 most nights. <a href="#top" onclick={(e) => e.preventDefault()}>See every night</a></p>
-	</div>
-{/snippet}
+<!-- A picture of the app: nothing in it takes the focus or joins the page's outline. -->
+<div class="stage" bind:clientWidth={stageWidth} style:height="{HEIGHT * scale}px" inert>
+	{#if stageWidth > 0}
+		<div class="window" style:width="{WIDTH}px" style:height="{HEIGHT}px" style:transform="scale({scale})">
+			<div class="scene" aria-hidden="true"><Background position="70% 100%" /></div>
 
-<div class="preview">
-	<Segmented label="Preview" value={surface} options={SURFACES} onchange={(v) => (surface = v)} />
-
-	<div class="stage" data-surface={surface} aria-label="Preview of your settings">
-		{#if surface !== 'phone'}
-			<div class="scene" class:full={surface === 'home'} aria-hidden="true"><Background position="70% 100%" /></div>
-			<div class="rail lq" aria-hidden="true">
-				<span class="mark">Virtues</span>
-				<span class:here={surface === 'home'}>New</span>
-				<span>Inbox</span>
-				<span>Wiki</span>
-				<span class="group">Recents</span>
-				<span class:here={surface === 'chat'}>Sleep this month</span>
-				<span class:here={surface === 'page'}>Kitchen plan</span>
+			<div class="sidebar lq">
+				<div class="top">
+					<svg class="mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+						<circle cx="8" cy="3.6" r="2" /><circle cx="3.4" cy="12" r="2" /><circle cx="12.6" cy="12" r="2" />
+					</svg>
+					<span class="name">{assistantName}</span>
+					<AtlasIcon name="search" />
+					<AtlasIcon name="sidebar" />
+				</div>
+				{#each DOORS as door (door.label)}
+					<div class="row"><AtlasIcon name={door.glyph} />{door.label}</div>
+				{/each}
+				<div class="row head">Projects</div>
+				{#each PROJECTS as project (project.label)}
+					<div class="row"><span class="tile" data-accent={project.accent}></span>{project.label}</div>
+				{/each}
+				<div class="row head">Recents</div>
 			</div>
-		{/if}
 
-		{#if surface === 'home'}
+			<div class="tabs"><Icon icon="mynaui:plus" width="16" /></div>
+
 			<div class="home">
-				<p class="greeting">Good afternoon, Nick</p>
-				<div class="composer lq">Ask anything</div>
-			</div>
-		{:else if surface === 'chat'}
-			<div class="sheet">
-				<div class="column">{@render reply()}</div>
-				<div class="composer lq docked">Ask a follow-up</div>
-			</div>
-		{:else if surface === 'page'}
-			<div class="sheet">
-				<div class="column prose">
-					<h2>Kitchen plan</h2>
-					<p>The cabinets arrive on the 14th, and David Okafor can start the tiling the Monday after. The counter is the last open choice.</p>
-					<h3>Still to decide</h3>
-					<p>Oak or walnut for the shelves, and whether the old table stays. Both can wait until the floor is down.</p>
+				<HomeHero />
+				<div class="composer lq">
+					<span class="placeholder">Ask anything, or type @ to add context</span>
+					<Icon icon="mynaui:plus" width="18" />
+					<span class="mic"><Icon icon="mynaui:microphone" width="17" /></span>
 				</div>
+				<HomeQuickNav />
 			</div>
-		{:else if surface === 'day'}
-			<div class="sheet">
-				<div class="column prose prose--article">
-					<h2>Tuesday, December 3</h2>
-					<p>You started with a slow run along the river, then spent most of the day on the kitchen plan. In the evening you called your sister and read for an hour before bed.</p>
-				</div>
-			</div>
-		{:else}
-			<div class="phone">
-				<div class="column">{@render reply()}</div>
-			</div>
-		{/if}
-	</div>
+		</div>
+	{/if}
 </div>
 
 <style>
-	.preview {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 12px;
-		min-width: 0;
-	}
-
 	.stage {
 		position: relative;
 		isolation: isolate;
-		align-self: stretch;
-		height: 560px;
 		overflow: hidden;
-		container-type: inline-size;
 		border-radius: var(--radius-xl);
 		background: var(--desk);
 		outline: 1px solid var(--color-border);
 		outline-offset: -1px;
 	}
 
+	.window {
+		position: absolute;
+		top: 0;
+		left: 0;
+		transform-origin: 0 0;
+	}
+
 	/* The background, placed as the window places it: along the bottom at
-	   full strength on home, and at the Background on pages strength
-	   behind anything else. */
+	   full strength, as on home. */
 	.scene {
 		--strip-height: 44%;
 		--strip-mask: var(--window-scene-mask);
 		position: absolute;
 		inset: 0;
 		z-index: -1;
-		opacity: var(--page-scene-opacity, 0.5);
-		transition: opacity 700ms var(--ease-premium);
 	}
 
-	.scene.full {
-		opacity: 1;
-	}
-
-	.rail {
+	/* The open sidebar: a full-height panel of glass, its rows 32px tall
+	   and 2px apart, 4px in from the glass with 8px of padding. */
+	.sidebar {
 		position: absolute;
-		top: 8px;
-		bottom: 8px;
-		left: 8px;
+		top: 10px; /* design-ok: the sidebar's own inset in the window header */
+		bottom: 12px;
+		left: 12px;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
-		width: 136px;
+		gap: 2px; /* design-ok: the sidebar's rows stand 2px apart */
+		width: 224px;
 		box-sizing: border-box;
-		padding: 8px 4px;
-		border-radius: var(--radius-lg);
-		font-size: var(--text-caption);
+		padding: 6px 4px;
+		border-radius: var(--radius-xl);
+		font-size: var(--text-label);
 		color: var(--sidebar-ink);
 	}
 
-	.rail span {
-		overflow: hidden;
-		padding: 4px 8px;
-		border-radius: var(--radius-sm);
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.top,
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 10px; /* design-ok: the gap between a sidebar row's icon and its label */
+		height: 32px;
+		padding: 0 8px;
 	}
 
-	.rail .mark {
-		margin-bottom: 4px;
+	.top {
+		height: 34px;
+		margin-bottom: 8px;
 	}
 
-	.rail .group {
+	.top .name {
+		flex: 1;
+	}
+
+	.mark {
+		flex: none;
+		fill: var(--sidebar-ink);
+	}
+
+	.sidebar :global(.atlas-icon) {
+		flex: none;
+		opacity: var(--sidebar-icon-opacity);
+	}
+
+	.row.head {
 		margin-top: 8px;
 		opacity: 0.72;
 	}
 
-	.rail .here {
-		background: var(--lq-row-selected);
-		color: var(--sidebar-ink-strong);
+	/* A project's tile, tinted 16% in its color. The swatch's own rule gives
+	   the color for the theme on screen. */
+	.tile {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--accent-light) 16%, transparent);
 	}
 
+	:global([data-theme='asgard']) .tile {
+		background: color-mix(in srgb, var(--accent-dark) 16%, transparent);
+	}
+
+	.tabs {
+		position: absolute;
+		top: 10px; /* design-ok: the tab strip's place in the window header */
+		left: 244px;
+		display: grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		color: var(--sidebar-ink);
+	}
+
+	/* Home: the headline, the composer and the row under it, in a column
+	   centered in the space beside the sidebar, a little above the middle. */
 	.home {
 		position: absolute;
-		top: 30%;
+		top: 38%;
 		right: 0;
-		left: 152px;
+		left: 244px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 16px;
-		padding: 0 24px;
-	}
-
-	.greeting {
-		margin: 0;
-		font-family: var(--font-serif);
-		font-size: var(--text-title);
-		line-height: 1.2;
-		text-align: center;
+		gap: 12px;
 	}
 
 	.composer {
-		width: min(100%, 400px);
-		box-sizing: border-box;
-		padding: 12px 16px;
-		border-radius: var(--radius-xl);
-		font-size: var(--text-label);
-		color: var(--color-foreground-subtle);
-	}
-
-	.composer.docked {
-		position: absolute;
-		bottom: 16px;
-		left: 50%;
-		width: min(calc(100% - 48px), 400px);
-		transform: translateX(-50%);
-	}
-
-	.sheet {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-		bottom: 8px;
-		left: 152px;
-		overflow: hidden;
-		border-radius: var(--radius-lg);
-		background: var(--color-page);
-	}
-
-	.column {
-		box-sizing: border-box;
-		max-width: 480px;
-		margin: 0 auto;
-		padding: 32px 24px 0;
-	}
-
-	.turn {
 		display: flex;
-		justify-content: flex-end;
-		margin-bottom: 20px;
+		align-items: center;
+		gap: 12px;
+		width: min(var(--reading-measure, 38rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
+		height: 48px;
+		box-sizing: border-box;
+		padding: 0 8px 0 20px;
+		border-radius: 26px; /* design-ok: the composer's own round ends, as ChatInput draws them */
+		color: var(--color-foreground-muted);
 	}
 
-	.said {
-		max-width: 80%;
-		padding: 8px 12px;
-		border-radius: var(--radius-xl);
-		background: var(--fill-bg);
-		font-size: var(--md-body-size, var(--text-body));
-	}
-
-	.chart {
-		margin: 16px 0;
-	}
-
-	.bars {
-		display: flex;
-		align-items: flex-end;
-		gap: 2px; /* design-ok: the space between a chart's bars */
-		height: 64px;
-	}
-
-	.bar {
+	.placeholder {
 		flex: 1;
-		border-radius: var(--radius-xs);
-		background: color-mix(in srgb, var(--color-foreground) 22%, transparent);
-	}
-
-	/* Today's bar: the accent means now. */
-	.bar.now {
-		background: var(--color-primary);
-	}
-
-	.axis {
-		display: flex;
-		justify-content: space-between;
-		margin-top: 4px;
-		font-family: var(--font-mono); /* design-ok: a chart axis */
-		font-size: 10px; /* design-ok: a chart's own tick labels may sit under the type scale */
+		font-size: var(--text-body);
 		color: var(--color-foreground-subtle);
 	}
 
-	.phone {
-		position: absolute;
-		top: 16px;
-		bottom: 0;
-		left: 50%;
-		width: min(300px, calc(100% - 32px));
-		overflow: hidden;
-		transform: translateX(-50%);
-		border-radius: 28px 28px 0 0; /* design-ok: the corner of a phone's screen, not a control */
-		background: var(--color-page);
-		outline: 1px solid var(--color-border);
-	}
-
-	.phone .column {
-		padding: 32px 20px 0;
-	}
-
-	/* A narrow pane drops the rail and gives the page the width. */
-	@container (max-width: 480px) {
-		.rail {
-			display: none;
-		}
-
-		.home,
-		.sheet {
-			left: 8px;
-		}
-
-		.home {
-			left: 0;
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.scene {
-			transition: none;
-		}
+	.mic {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+		background: var(--fill-bg);
 	}
 </style>

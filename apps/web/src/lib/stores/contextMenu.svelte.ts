@@ -21,6 +21,11 @@ export interface ContextMenuItem {
 	iconColor?: string;
 	action?: () => void | Promise<void>;
 	submenu?: ContextMenuItem[];
+	/**
+	 * A field at the top of the submenu, for a list too long to show whole.
+	 * `submenu` is what shows while the field is empty.
+	 */
+	search?: ContextMenuSearch;
 	disabled?: boolean;
 	checked?: boolean;
 	/**
@@ -35,6 +40,24 @@ export interface ContextMenuItem {
 	shortcut?: string;
 	onMouseEnter?: () => void;
 	onMouseLeave?: () => void;
+}
+
+export interface ContextMenuSearch {
+	placeholder: string;
+	/** The rows for what is typed, best match first. The menu shows the first `SEARCH_ROWS_SHOWN`. */
+	results: (query: string) => ContextMenuItem[];
+	/** What the menu says when nothing matches. */
+	empty: string;
+}
+
+/** How many search results a menu draws. Past this, typing more is quicker than scrolling. */
+export const SEARCH_ROWS_SHOWN = 50;
+
+/** The rows a searchable submenu shows for what is typed in its field. */
+export function searchRows(item: ContextMenuItem, query: string): ContextMenuItem[] {
+	const q = query.trim();
+	if (!item.search || !q) return item.submenu ?? [];
+	return item.search.results(q).slice(0, SEARCH_ROWS_SHOWN);
 }
 
 export interface ContextMenuPosition {
@@ -151,7 +174,20 @@ class ContextMenuStore {
 	 */
 	private submenuCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
+	/**
+	 * The open submenu has a query typed in its search field. The pointer
+	 * leaving it, its row or crossing a sibling row then closes nothing:
+	 * Escape, Left in an empty field or a choice does.
+	 */
+	submenuHeld = $state(false);
+
+	/** The pointer moved off the open submenu: close it now, unless it is kept. */
+	leaveSubmenu() {
+		if (!this.submenuHeld) this.closeSubmenu();
+	}
+
 	scheduleSubmenuClose(delayMs = 150) {
+		if (this.submenuHeld) return;
 		this.cancelSubmenuClose();
 		this.submenuCloseTimer = setTimeout(() => {
 			this.submenuCloseTimer = null;

@@ -44,8 +44,7 @@ link is in [threads-plan.md](threads-plan.md#the-rule-for-task-homes).
 - **The web app.** `/tasks` is `TasksView`, which draws `InboxView` with
   `home="tasks"`: List, Table, Calendar and Map over every open task.
   `/task/{id}` is `TaskView` around `TaskDetail`. New task is one dialog
-  (`NewTaskDialog`), opened by ⌘⇧E. Notes use the chat composer's editor
-  (`tasks/TaskComposer.svelte`), and dates take plain language
+  (`NewTaskDialog`), opened by ⌘⇧E. Dates take plain language
   (`tasks/due.ts`). In the list, j and k move, x finishes, c adds.
 - **Order.** A task dragged within a section of the list keeps its place
   (`reorderValues` in `lib/inbox/items.ts`, `moveTask` in

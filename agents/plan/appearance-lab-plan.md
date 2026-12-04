@@ -23,8 +23,8 @@ order and what is still open.
 | Part | What it is |
 |---|---|
 | Looks | A row of cards across the top. A look sets the theme, accent, both fonts, text size, background and glass together. |
-| Yours | The look you have made by changing things. Trying another look does not lose it: the Yours card puts it back. It appears once your settings match no named look. |
-| Preview | The app drawn small with your settings on it: Home, Chat, Page, Day and Phone. |
+| Yours | The look you have made by changing things. It appears once your settings match no named look, and it is kept in the browser at the moment you pick another look, so the Yours card puts it back. A saved or imported look with the same choices as one already listed is not added. |
+| Preview | Home as the app draws it, small, with your settings on it: the sidebar, the headline, the composer and the background, laid out at a window's size and scaled to fit. The owner had the other surfaces (Chat, Page, Day, Phone) removed on 2026-12-03, so the text size has nothing to show on. |
 | Color | Theme as four swatches (Light, Dark, System, Daylight) and the accent. |
 | Type | Headings, Body and Size. |
 | Background | The style, its pictures, how strong it is on pages, and Glass. |

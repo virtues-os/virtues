@@ -7,16 +7,21 @@
  */
 import { request } from '$lib/api/client';
 import { background, fileUrl } from '$lib/stores/background.svelte';
-import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type AsciiParams, type WashParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
+import { find, formatAddress, isDrawn, parseSetting, pictureTitle, pool, srcset, widest, type Address, type Appearance, type AsciiParams, type GradientParams, type WashParams, type AvailableStyle, type DotsParams, type Picture } from './resolve';
 import { narrowest, stepFrom } from './browse';
 import { asciiPreview } from './ascii';
 import { dotsPreview } from './dots';
+import { gradientPreview } from './gradients';
 import { washPreview } from './wash';
 
-/** Whether the setting changes picture each day. */
+/**
+ * Whether the setting changes picture each day: it stops above one
+ * picture and covers more than one. A collection that holds a single
+ * picture (a scene, a tint) is that picture.
+ */
 export function isRotating(): boolean {
-	const s = parseSetting(background.setting);
-	return s.kind === 'path' && !s.picture;
+	const s = parseSetting(background.resolved);
+	return s.kind === 'path' && !s.picture && background.pool.length > 1;
 }
 
 /** Today's picture with the names of its collection, or null when there is none. */
@@ -24,19 +29,25 @@ export function current(): { address: string; title: string; collectionTitle: st
 	const today = background.today;
 	if (!today) return null;
 	const [style, collection] = today.address.split('/');
-	const c = background.allStyles.find((s) => s.style === style)?.collections.find((x) => x.id === collection);
-	return { address: today.address, title: pictureTitle(today.picture, background.appearance), collectionTitle: c?.title ?? collection };
+	const manifest = background.allStyles.find((s) => s.style === style);
+	const c = manifest?.collections.find((x) => x.id === collection);
+	// A collection of one picture has that picture's name (a scene, a tint), so the style names it.
+	const alone = c?.pictures.length === 1 && manifest;
+	return { address: today.address, title: pictureTitle(today.picture, background.appearance), collectionTitle: alone ? manifest.title : (c?.title ?? collection) };
 }
 
 /**
  * The pictures the arrows step through: today's pool under a rotating
- * setting, the chosen picture's collection under one picture.
+ * setting, the chosen picture's collection under one picture, and the
+ * whole style when that collection holds only the one.
  */
 function stepPool(): Address[] {
 	if (isRotating()) return background.pool;
-	const setting = parseSetting(background.setting);
+	const setting = parseSetting(background.resolved);
 	if (setting.kind !== 'path') return [];
-	return pool(background.allStyles, { kind: 'path', style: setting.style, collection: setting.collection });
+	const { style, collection } = setting;
+	const inCollection = pool(background.allStyles, { kind: 'path', style, collection });
+	return inCollection.length > 1 ? inCollection : pool(background.allStyles, { kind: 'path', style });
 }
 
 /**
@@ -84,9 +95,8 @@ export async function keep(): Promise<void> {
  * lib/backgrounds/renderers.ts has its thumbnail here, so the drawing code
  * for thumbnails loads with the pickers and not at launch.
  */
-function drawnThumbnail(style: string, id: string, params: unknown): string {
+function drawnThumbnail(style: string, id: string, params: unknown, dark: boolean): string {
 	const renderer = background.allStyles.find((s) => s.style === style)?.renderer;
-	const dark = background.appearance === 'dark';
 	switch (renderer) {
 		case 'dots':
 			return dotsPreview(`${style}/${id}`, params as DotsParams, dark);
@@ -94,15 +104,17 @@ function drawnThumbnail(style: string, id: string, params: unknown): string {
 			return asciiPreview(`${style}/${id}`, params as AsciiParams, dark);
 		case 'wash':
 			return washPreview(`${style}/${id}`, params as WashParams, dark);
+		case 'gradient':
+			return gradientPreview(`${style}/${id}`, params as GradientParams, dark);
 		default:
 			return '';
 	}
 }
 
-/** A small picture for a thumbnail, in the current appearance. */
-export function thumbnail(style: string, picture: Picture): string {
-	if (isDrawn(picture)) return drawnThumbnail(style, picture.id, picture.params);
-	return narrowest(picture[background.appearance], fileUrl(style));
+/** A small picture for a thumbnail, in the current appearance or the one asked for. */
+export function thumbnail(style: string, picture: Picture, appearance: Appearance = background.appearance): string {
+	if (isDrawn(picture)) return drawnThumbnail(style, picture.id, picture.params, appearance === 'dark');
+	return narrowest(picture[appearance], fileUrl(style));
 }
 
 /** How often a picker asks the server how a download is going. */

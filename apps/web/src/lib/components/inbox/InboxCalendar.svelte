@@ -53,8 +53,6 @@
 		projects,
 		now,
 		stateKey = 'default',
-		lit = null,
-		onLink,
 		minutes = $bindable(),
 	}: {
 		items: InboxItem[];
@@ -66,10 +64,6 @@
 		now: Date;
 		/** Which Inbox tab this calendar belongs to, so two tabs keep their own range and day. */
 		stateKey?: string;
-		/** What the pointer is on, here or in the List: `k:` and a task's key, or `t:` and a project's id. Its blocks light and the rest dim. */
-		lit?: string | null;
-		/** The pointer moved onto a block, or off one (null). */
-		onLink?: (id: string | null) => void;
 		/** Each project's time in the range shown, in minutes, for the List's headings. */
 		minutes?: ReadonlyMap<string, number>;
 	} = $props();
@@ -268,21 +262,14 @@
 	function monthThings(day: string): Block[] {
 		return [...allDayOn(day), ...[...timedOn(day), ...(proposedOn.get(day) ?? [])].sort((a, b) => a.start - b.start)];
 	}
-	// ── a block and its row light together ─────────────────────────────────
 	/** The project a block is in: an event's own, or its task's. */
 	const projectIdOf = (b: Block): string | null => b.projectId ?? (b.item ? (projectOf(b.item)?.id ?? null) : null);
-	const linkOf = (b: Block): string | null => (b.item ? `k:${b.item.key}` : b.projectId ? `t:${b.projectId}` : null);
-	const litOn = (b: Block) => !!lit && ((!!b.item && lit === `k:${b.item.key}`) || (!!projectIdOf(b) && lit === `t:${projectIdOf(b)}`));
 	const allDayBlock = (it: InboxItem, day: string): Block => ({ key: it.key, day, start: -1, end: -1, title: it.title, item: it, projectId: it.projectId });
 	const inRange = $derived(range === 'month' ? days.filter(inMonth) : shown);
 	const rangeBlocks = $derived(inRange.flatMap(timedOn));
-	/** Something in the range is lit, so everything else steps back. A lit task that is not on the calendar dims nothing. */
-	const dimming = $derived(!!lit && (rangeBlocks.some(litOn) || inRange.some((d) => allDayOn(d).some(litOn))));
 	$effect(() => {
 		minutes = projectMinutes(rangeBlocks.map((b) => ({ ...b, projectId: projectIdOf(b) })));
 	});
-	const enter = (b: Block) => () => onLink?.(linkOf(b));
-	const leave = () => onLink?.(null);
 
 	// ── a plan, proposed until you keep it ─────────────────────────────────
 	let plan = $state<Plan | null>(null);
@@ -536,11 +523,11 @@
 {#snippet chip(b: Block)}
 	{@const color = colorOf(b)}
 	{#if b.item || b.url}
-		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:edged={!!color} style:--edge={color} class:on={!!b.item && b.item.key === picked} class:past={isPast(b) && !isProposed(b)} class:prop={isProposed(b)} class:ghost={isMoving(b)} class:carried={isCarried(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-inbox-key={isProposed(b) ? undefined : b.item?.key} onpointerdown={(e) => pressBlock(e, b)} onclick={(e) => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b, e.currentTarget))} onmouseenter={enter(b)} onmouseleave={leave} data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}>
+		<button type="button" class="chip" class:event={!b.item} class:task={!!b.item} class:edged={!!color} style:--edge={color} class:on={!!b.item && b.item.key === picked} class:past={isPast(b) && !isProposed(b)} class:prop={isProposed(b)} class:ghost={isMoving(b)} class:carried={isCarried(b)} data-inbox-key={isProposed(b) ? undefined : b.item?.key} onpointerdown={(e) => pressBlock(e, b)} onclick={(e) => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b, e.currentTarget))} data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}>
 			<span class="label">{b.title}</span>
 		</button>
 	{:else}
-		<span class="chip event" class:edged={!!color} style:--edge={color} class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
+		<span class="chip event" class:edged={!!color} style:--edge={color} class:past={isPast(b)} data-tip={b.title}><span class="label">{b.title}</span></span>
 	{/if}
 {/snippet}
 
@@ -665,14 +652,10 @@
 											class:prop={isProposed(b)}
 											class:ghost={isMoving(b)}
 											class:carried={isCarried(b)}
-											class:lit={dimming && litOn(b)}
-											class:dim={dimming && !litOn(b)}
 											data-inbox-key={isProposed(b) ? undefined : b.item?.key}
 											{style}
 											onpointerdown={(e) => pressBlock(e, b)}
 											onclick={(e) => (isProposed(b) && b.item ? leaveOut(b.item.key) : openBlock(b, e.currentTarget))}
-											onmouseenter={enter(b)}
-											onmouseleave={leave}
 											data-tip={isProposed(b) ? 'Proposed. Click to leave it out' : b.title}
 										>
 											<span class="label">{b.title}</span>
@@ -683,7 +666,7 @@
 											{/if}
 										</button>
 									{:else}
-										<div class="blk event" class:edged={!!color} style:--edge={color} style:--lines={lines} class:past={isPast(b)} class:lit={dimming && litOn(b)} class:dim={dimming && !litOn(b)} {style} data-tip={b.title}>
+										<div class="blk event" class:edged={!!color} style:--edge={color} style:--lines={lines} class:past={isPast(b)} {style} data-tip={b.title}>
 											<span class="label">{b.title}</span>
 											{#if timed}<span class="time">{span(b.start, b.end)}</span>{/if}
 										</div>
@@ -1003,7 +986,6 @@
 	/* What a thing belongs to is its left edge, in its project's color. An event
 	   keeps its wash and a task its paper, so the edge only says which project. */
 	.edged,
-	.edged.lit,
 	.edged.on {
 		border-left: 3px solid var(--edge);
 		padding-left: 5px;
@@ -1085,14 +1067,6 @@
 		align-items: center;
 		gap: 8px;
 		margin-top: 6px;
-	}
-	/* The pointer is on a task or a project, here or in the List: its time lights and the rest steps back. */
-	.dim {
-		opacity: 0.28;
-	}
-	.lit {
-		opacity: 1;
-		border-color: var(--color-foreground);
 	}
 	.label {
 		min-width: 0;

@@ -284,6 +284,13 @@ export function getThemeDisplayName(choice: ThemeChoice): string {
 	return DISPLAY_NAMES[choice];
 }
 
+const SHORT_NAMES: Partial<Record<ThemeChoice, string>> = { system: 'System', day: 'Daylight' };
+
+/** A choice's name where the full one does not fit: under a swatch, in a segment. The full name stays in the tooltip. */
+export function getThemeShortName(choice: ThemeChoice): string {
+	return SHORT_NAMES[choice] ?? DISPLAY_NAMES[choice];
+}
+
 /** Preview colors for the theme cards. The accent is the chosen swatch's
  * tuning for each theme, so the cards follow the Accent setting. */
 export const themePreviewColors: Record<

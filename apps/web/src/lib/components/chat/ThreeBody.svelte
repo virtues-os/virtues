@@ -4,6 +4,8 @@
 	The empty chat's hidden figure. Send "∴" or "therefore" into a new chat and
 	nothing is sent; the mark's three dots come loose instead and orbit one
 	another under real gravity (`threeBody.ts`), starting in the figure-eight.
+	"Next orbit" and the arrow keys step through the other starting states:
+	Lagrange's triangle, Euler's line, and a close pair with a third body.
 
 	Drag a body and let go to throw it: the drag becomes a change in its
 	velocity, in whatever direction the camera is facing, so a throw can lift
@@ -11,7 +13,8 @@
 	empty space to turn the view. Esc or "Close" puts the mark back.
 
 	Drawn like a figure in an old physics book: ink on the page's own paper,
-	no color, a caption in the serif. A reduced-motion preference gets one
+	no color, a caption in the serif. The bodies move over a ruled floor and
+	cast shadows on it, so a body that leaves the plane can be seen to. A reduced-motion preference gets one
 	still plate of the orbit instead of the animation.
 -->
 
@@ -21,10 +24,9 @@
 	import { fade } from "$lib/utils/transitions";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import {
-		FIGURE_EIGHT_PERIOD,
+		ARRANGEMENTS,
 		advance,
 		centerOfMass,
-		figureEight,
 		type Bodies,
 		type Vec3,
 	} from "./threeBody";
@@ -35,25 +37,45 @@
 	let { onClose }: Props = $props();
 
 	const SIM_SPEED = 0.7; // time units per second: one loop of the eight ≈ 9s
-	const TRAIL = 900;
+	const TRAIL = 1400;
+	/** How far under the bodies' plane the floor lies, in the same units as the orbit. */
+	const FLOOR = 0.75;
+	/** The floor's rings: their radii, and how many straight pieces draw each. */
+	const RINGS = [0.5, 1, 1.5, 2, 2.5, 3];
+	/** Rings are drawn out to this many times the bodies' reach. */
+	const RING_REACH = 1.25;
+	const RING_STEPS = 72;
 	const BANDS = 10;
 	const GRAB_RADIUS = 28;
 
 	let canvas: HTMLCanvasElement;
 	let caption: HTMLDivElement;
 	let thrown = $state(false);
+	/** Which of `ARRANGEMENTS` is on show. */
+	let index = $state(0);
+	const shown = $derived(ARRANGEMENTS[index]);
 
-	let bodies: Bodies = figureEight();
+	let bodies: Bodies = ARRANGEMENTS[0].start();
 	let trails: Vec3[][] = [[], [], []];
 	let yaw = 0;
 	let tilt = 0.95;
 	let scale = 0;
 	let reach = 1.1;
 
+	/** Called after the bodies are set down again, so a still plate is drawn anew. */
+	let afterStart: () => void = () => {};
+
 	function restart() {
-		bodies = figureEight();
+		bodies = shown.start();
 		trails = [[], [], []];
 		thrown = false;
+		afterStart();
+	}
+
+	/** Step to the next arrangement, or the one before with -1. */
+	function step(by: number) {
+		index = (index + by + ARRANGEMENTS.length) % ARRANGEMENTS.length;
+		restart();
 	}
 
 	/** World → camera: turn about z by yaw, then tip back about x by tilt. */
@@ -113,13 +135,18 @@
 			const floor = (composer ? composer.top - top : height) - 16;
 			band = [ceiling, Math.max(floor, ceiling + 120)];
 		}
-		const center = (): [number, number] => [width / 2, (band[0] + band[1]) / 2];
+		// The floor hangs below the bodies, so the middle of the three sits a
+		// little above the band's middle and the two together fill it.
+		const center = (): [number, number] => [width / 2, (band[0] + band[1]) / 2 - (FLOOR * Math.sin(tilt) * scale) / 2];
 
 		function project(p: Vec3, com: Vec3): { x: number; y: number; depth: number; k: number } {
 			const c = toCamera([p[0] - com[0], p[1] - com[1], p[2] - com[2]]);
-			const k = 5 / (5 - c[2] / reach);
+			// Seen from above: what is higher on the screen, or lower in the
+			// world, is farther away and drawn smaller.
+			const depth = -c[2];
+			const k = 5 / (5 - depth / reach);
 			const [cx, cy] = center();
-			return { x: cx + c[0] * scale * k, y: cy - c[1] * scale * k, depth: c[2], k };
+			return { x: cx + c[0] * scale * k, y: cy - c[1] * scale * k, depth, k };
 		}
 
 		function draw() {
@@ -139,11 +166,42 @@
 			reach += (Math.min(Math.max(far, 1.1), 6) - reach) * 0.02;
 			// Tipped back by `tilt`, the eight's height on screen is its reach
 			// foreshortened, whichever way the slow turn has it pointing.
+			// The widest ring and the floor's drop are fitted too, so neither
+			// runs under the caption or the composer.
 			const target = Math.min(
-				(width * 0.36) / reach,
-				(band[1] - band[0]) / 2 / (reach * Math.cos(tilt) + 0.15),
+				(width * 0.42) / (reach * RING_REACH),
+				(band[1] - band[0]) / 2 / (reach * RING_REACH * Math.cos(tilt) + (FLOOR * Math.sin(tilt)) / 2 + 0.1),
 			);
 			scale = scale === 0 || still ? target : scale + (target - scale) * 0.05;
+
+			// The floor: rings about the middle of the three, and each body's
+			// shadow on it with a line down to it.
+			ctx.lineWidth = 1;
+			ctx.globalAlpha = 0.07;
+			for (const radius of RINGS) {
+				if (radius > reach * RING_REACH) break;
+				ctx.beginPath();
+				for (let i = 0; i <= RING_STEPS; i++) {
+					const a = (i / RING_STEPS) * Math.PI * 2;
+					const q = project([com[0] + radius * Math.cos(a), com[1] + radius * Math.sin(a), com[2] + FLOOR], com);
+					if (i === 0) ctx.moveTo(q.x, q.y);
+					else ctx.lineTo(q.x, q.y);
+				}
+				ctx.stroke();
+			}
+			for (const p of bodies.pos) {
+				const body = project(p, com);
+				const under = project([p[0], p[1], com[2] + FLOOR], com);
+				ctx.globalAlpha = 0.1;
+				ctx.beginPath();
+				ctx.moveTo(body.x, body.y);
+				ctx.lineTo(under.x, under.y);
+				ctx.stroke();
+				ctx.globalAlpha = 0.16;
+				ctx.beginPath();
+				ctx.ellipse(under.x, under.y, 7 * under.k, Math.max(1, 7 * under.k * Math.cos(tilt)), 0, 0, Math.PI * 2);
+				ctx.fill();
+			}
 
 			ctx.lineWidth = 1.25;
 			ctx.lineCap = "round";
@@ -200,14 +258,20 @@
 			raf = requestAnimationFrame(frame);
 		}
 
-		if (still) {
-			// One loop of the eight, laid down as a plate.
+		// One turn of the arrangement, laid down as a plate.
+		const plate = () => {
 			const steps = TRAIL;
 			for (let s = 0; s < steps; s++) {
-				advance(bodies, FIGURE_EIGHT_PERIOD / steps);
+				advance(bodies, shown.period / steps);
 				record();
 			}
+			draw();
+		};
+
+		if (still) {
 			resize();
+			plate();
+			afterStart = plate;
 		} else {
 			resize();
 			raf = requestAnimationFrame(frame);
@@ -259,7 +323,15 @@
 		};
 
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
+			// The composer is still under the figure: its arrow keys move its caret.
+			const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea"));
+			if (e.key === "Escape") return onClose();
+			// ⌘, Ctrl and Alt with an arrow are the browser's and the app's.
+			if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+			if (e.key === "ArrowRight") step(1);
+			else if (e.key === "ArrowLeft") step(-1);
+			else return;
+			e.preventDefault();
 		};
 
 		canvas.addEventListener("pointerdown", onDown);
@@ -270,6 +342,7 @@
 
 		return () => {
 			cancelAnimationFrame(raf);
+			afterStart = () => {};
 			observer.disconnect();
 			canvas.removeEventListener("pointerdown", onDown);
 			canvas.removeEventListener("pointermove", onMove);
@@ -284,21 +357,19 @@
 	<canvas
 		bind:this={canvas}
 		role="img"
-		aria-label="Three equal masses orbiting one another in a figure-eight"
+		aria-label={shown.label}
 	></canvas>
 	<div class="caption" bind:this={caption}>
 		{#if thrown}
 			<p>Chaotic now. The smallest change in a throw gives a different future.</p>
 		{:else}
-			<p>
-				Three equal masses, one figure-eight orbit (Chenciner and Montgomery, 2000). Drag a
-				body to throw it.
-			</p>
+			<p>{shown.caption} Drag a body to throw it.</p>
 		{/if}
 		<div class="actions">
 			{#if thrown}
 				<TextAction onclick={restart}>Start over</TextAction>
 			{/if}
+			<TextAction onclick={() => step(1)}>Next orbit</TextAction>
 			<TextAction quiet onclick={onClose}>Close</TextAction>
 		</div>
 	</div>

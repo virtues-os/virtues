@@ -1,10 +1,15 @@
 <script lang="ts">
 	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
 	/**
-	 * Every Settings page has the same top: a link back, the title, one
-	 * sentence. Section pages (SettingsSection) and the pages a row opens
-	 * (Keys, Devices, What AI has cost…) all use this, so the room reads as
-	 * one place, at one width (`--page-settings`, this room's Reading).
+	 * Every Settings page has the same top: the title and one sentence.
+	 * Section pages (SettingsSection) and the pages a row opens (Keys,
+	 * Devices, What AI has cost…) all use this, so the room reads as one
+	 * place, at one width (`--page-settings`, this room's Reading).
+	 *
+	 * On the phone a link back stands above the title, since the phone has
+	 * no page bar. On a computer the page bar goes back, its page name
+	 * opens the path up to Settings, and ⌘, opens Settings, so the link
+	 * would only take height.
 	 * `width` is `medium` for a page that holds a table and `full` for
 	 * Appearance, which draws a preview beside its settings. You can change a
 	 * page's width from the page bar (stores/pageWidth.svelte.ts).
@@ -12,6 +17,7 @@
 	import type { Snippet } from 'svelte';
 	import { openSettingsPage } from '$lib/settings/focus';
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 
 	let {
 		title,
@@ -24,7 +30,7 @@
 	}: {
 		title: string;
 		lede?: string;
-		/** Where the link at the top goes: Settings, or the page this one opens from. */
+		/** Where the phone's link at the top goes: Settings, or the page this one opens from. */
 		back?: { route: string; label: string };
 		/** For the tab label of the page the back link opens. */
 		assistantName?: string;
@@ -38,12 +44,14 @@
 </script>
 
 <div class="page" style:max-width={pageWidth.css}>
-	<button type="button" class="back" onclick={() => openSettingsPage(back.route, assistantName)}>
-		<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
-			<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M15 6l-6 6l6 6" />
-		</svg>
-		{back.label}
-	</button>
+	{#if mobileLayout.isMobile}
+		<button type="button" class="back" onclick={() => openSettingsPage(back.route, assistantName)}>
+			<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+				<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M15 6l-6 6l6 6" />
+			</svg>
+			{back.label}
+		</button>
+	{/if}
 	<div class="head">
 		<h1 data-page-heading>{title}</h1>
 		{#if actions}<div class="actions">{@render actions()}</div>{/if}

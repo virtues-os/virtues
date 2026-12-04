@@ -12,10 +12,11 @@
  * tools/backgrounds/build.py through GET /api/backgrounds.
  */
 
+import type { DotSceneId } from './dotScenes';
 import type { SceneId } from './scenes';
 
-/** The scenes Dots and ASCII draw (lib/backgrounds/scenes.ts). */
-export type { SceneId };
+/** The scenes ASCII draws (lib/backgrounds/scenes.ts) and the ones Dots draws (lib/backgrounds/dotScenes.ts). */
+export type { DotSceneId, SceneId };
 
 export type Appearance = 'light' | 'dark';
 
@@ -91,10 +92,10 @@ export interface DrawnPicture<P = unknown> {
 }
 
 /** The renderers that draw a style themselves, by manifest `renderer`. */
-export type DrawnRenderer = 'dots' | 'ascii' | 'wash';
+export type DrawnRenderer = 'dots' | 'ascii' | 'wash' | 'gradient';
 
 export interface DotsParams {
-	scene: SceneId;
+	scene: DotSceneId;
 	/** Space between dots on the grid, in CSS pixels. */
 	gap: number;
 	/** How fast the scene moves; 1 is its natural pace. */
@@ -114,6 +115,13 @@ export type WashTint = 'dawn' | 'sage' | 'slate' | 'dusk';
 
 export interface WashParams {
 	tint: WashTint;
+}
+
+/** The gradients the gradient renderer draws (lib/backgrounds/gradients.ts). */
+export type GradientId = 'ember' | 'tide' | 'apricot' | 'meadow' | 'orchid' | 'glacier' | 'twilight' | 'sand';
+
+export interface GradientParams {
+	gradient: GradientId;
 }
 
 export type Picture = ImagePicture | DrawnPicture;
@@ -155,6 +163,7 @@ export interface DrawnStyle<R extends DrawnRenderer = DrawnRenderer, P = unknown
 export type DotsStyle = DrawnStyle<'dots', DotsParams>;
 export type AsciiStyle = DrawnStyle<'ascii', AsciiParams>;
 export type WashStyle = DrawnStyle<'wash', WashParams>;
+export type GradientStyle = DrawnStyle<'gradient', GradientParams>;
 
 export type StyleManifest = ImageStyle | DrawnStyle;
 

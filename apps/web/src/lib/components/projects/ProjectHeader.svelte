@@ -1,23 +1,25 @@
 <script lang="ts">
 	/**
 	 * The top of a project's page, under its cover: the tile, the name edited
-	 * in place, the property table (Goal and Links, labels on the left in
+	 * in place, the property table (Goal, End date and Links, labels on the left in
 	 * muted text), and under it the abstract of the project's story when it
 	 * has one: a few sentences on where the project stands, with the day
 	 * they were written.
 	 *
-	 * - **Goal** is the goal in your words, and after them the end
-	 *   date (a day, week, month or season, `$lib/projects/target`) as a
-	 *   pill. Once there is a goal and no date, the pill is an outlined
-	 *   "End date". A date past is a plain date.
+	 * - **Goal** is the goal in your words.
+	 * - **End date** is a day, week, month or season
+	 *   (`$lib/projects/target`), with or without a goal. Pressing it opens
+	 *   its picker: the kind of span, a date inside it, and a line that
+	 *   says which span that is. A choice is saved as it is made. A date
+	 *   past is a plain date.
 	 * - **Links** are the people, places, organizations and objects its items
 	 *   link, the main one first in darker text. A name opens its menu: open
 	 *   it, make it the main link, or take it out of the project when the
 	 *   project holds it directly.
 	 *
 	 * The controls are Ask (a chat about the project, beside it), Add, and
-	 * More, which holds the cover, icon and color, Write its story (for a
-	 * project with records and no story yet),
+	 * More, which holds the cover, icon and color, Write its story or Update
+	 * its story (for a project with records),
 	 * whether chats answer only from this project, Archive and Delete. In a
 	 * project's own tab they sit in the page bar, or on a phone in its top
 	 * bar (`usePageActions`); inside another view (`inBar` false: the Inbox)
@@ -37,12 +39,14 @@
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import { Button, IconButton, Input } from '$lib';
+	import Segmented from '$lib/components/Segmented.svelte';
 	import { Popover } from '$lib/floating';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { TARGET_MIN_API, targetChoices, targetLabel, targetOf, type ProjectTarget } from '$lib/projects/target';
-	import { getLocalDateSlug } from '$lib/utils/dateUtils';
+	import { TARGET_MIN_API, spanEnd, spanStart, targetLabel, targetOf, type ProjectTarget, type TargetSpan } from '$lib/projects/target';
+	import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
+	import { untrack } from 'svelte';
 	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -65,6 +69,7 @@
 		onPick,
 		abstract = [],
 		abstractAt,
+		hasStory = false,
 		onWriteStory,
 		writingStory = false,
 	}: {
@@ -89,9 +94,11 @@
 		abstract?: StorySentence[][];
 		/** When the story was last written. */
 		abstractAt?: string;
-		/** Asks your server to write the story now. Given only when the project has records and no story. */
+		/** The project has a story, so asking for one updates it. */
+		hasStory?: boolean;
+		/** Asks your server to write or update the story now. Given only when the project has records. */
 		onWriteStory?: () => void;
-		/** Your server is writing the story. */
+		/** Your server is writing or updating the story. */
 		writingStory?: boolean;
 	} = $props();
 
@@ -190,18 +197,51 @@
 	});
 
 	// ── the properties ───────────────────────────────────────────────────
-	// The end date: a date you set, shown as written. The picker starts on
-	// the date's day, or today, and offers the four spans that day sits in.
+	// The end date: a date you set, shown as written. Its picker holds a
+	// kind of span and a day inside it, and saves each change as it is made.
 	const target = $derived(targetOf(project));
 	const targetText = $derived(target ? `${target.span === 'day' ? 'By ' : ''}${targetLabel(target)}` : '');
 	const canTarget = $derived(!ended && boxApi >= TARGET_MIN_API);
+	const SPANS: { value: TargetSpan; label: string }[] = [
+		{ value: 'day', label: 'Day' },
+		{ value: 'week', label: 'Week' },
+		{ value: 'month', label: 'Month' },
+		{ value: 'season', label: 'Season' },
+	];
 	let targetDay = $state(getLocalDateSlug());
+	let targetSpan = $state<TargetSpan>('day');
 	let targetOpen = $state(false);
+	// The picker starts from the saved date each time it opens, and only
+	// then: a project read again while it is open must not put back what
+	// you are changing.
 	$effect(() => {
-		if (targetOpen) targetDay = target?.on ?? getLocalDateSlug();
+		if (!targetOpen) return;
+		untrack(() => {
+			targetDay = target?.on ?? getLocalDateSlug();
+			targetSpan = target?.span ?? 'day';
+		});
 	});
-	/** A date field can be cleared; the choices need a whole date. */
-	const choices = $derived(/^\d{4}-\d{2}-\d{2}$/.test(targetDay) ? targetChoices(targetDay) : []);
+	/** The span the picker's day and kind make, or null while the date field is cleared or half typed. */
+	const picked = $derived.by((): ProjectTarget | null => {
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDay)) return null;
+		return { on: getLocalDateSlug(spanStart(parseDateSlug(targetDay), targetSpan)), span: targetSpan };
+	});
+	/** What the picked span covers, in words: "Spring 2027, Mar 1 to May 31". */
+	const pickedText = $derived.by(() => {
+		if (!picked) return '';
+		const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+		const name = targetLabel(picked);
+		return picked.span === 'day' ? name : `${name}, ${short(parseDateSlug(picked.on))} to ${short(spanEnd(picked))}`;
+	});
+	function saveTarget() {
+		if (!picked) return;
+		if (target && target.on === picked.on && target.span === picked.span) return;
+		void save({ target_on: picked.on, target_span: picked.span });
+	}
+	function chooseSpan(span: TargetSpan) {
+		targetSpan = span;
+		saveTarget();
+	}
 
 	/** Who and what it is about can be added: in words while there is none, and as a plus after the names once there is. */
 	const canLink = $derived(!ended && linksReady && !!onAddLink);
@@ -336,7 +376,7 @@
 						/>
 					{/if}
 					{#if onWriteStory && !ended}
-						<MenuItem icon="mynaui:pen" label="Write its story" disabled={writingStory} onclick={() => choose(close, onWriteStory)} />
+						<MenuItem icon="mynaui:pen" label={hasStory ? 'Update its story' : 'Write its story'} disabled={writingStory} onclick={() => choose(close, onWriteStory)} />
 					{/if}
 					<div class="gap rule"></div>
 					{#if !ended}
@@ -412,13 +452,7 @@
 		{#if inline}{@render controls()}{/if}
 	</div>
 
-	<!-- The cover picker hangs from the header's right edge, wherever the menu that opened it is. -->
-	<Popover bind:open={coverOpen} placement="bottom-end" offset={4}>
-		{#snippet trigger()}<span class="cover-anchor" aria-hidden="true"></span>{/snippet}
-		{#snippet children({ close }: { close: () => void })}
-			<CoverImagePicker value={project.cover_url ?? null} onSelect={(url) => save({ cover_url: url })} {close} />
-		{/snippet}
-	</Popover>
+	<CoverImagePicker open={coverOpen} value={project.cover_url ?? null} onSelect={(url) => save({ cover_url: url })} close={() => (coverOpen = false)} />
 </header>
 
 <!-- The property table. A field is always its own field, so a click puts
@@ -427,7 +461,7 @@
 <dl class="props" aria-label="Properties">
 	<div class="prop">
 		<dt>Goal</dt>
-		<dd class="goal-cell">
+		<dd>
 			{#if !ended}
 				<textarea
 					class="field"
@@ -451,45 +485,38 @@
 			{:else}
 				<p class="field">{project.goal ?? ''}</p>
 			{/if}
-			<!-- An end date is offered once there is a goal for it to end. -->
-			{#if target || (canTarget && goalDraft.trim())}
-				<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
-					{#snippet trigger({ toggle }: { toggle: () => void })}
-						{#if target && canTarget}
-							<button type="button" class="date" aria-haspopup="dialog" aria-expanded={targetOpen} aria-label={`End date: ${targetText}. Press to change`} onclick={toggle}>{targetText}</button>
-						{:else if target}
-							<span class="date">{targetText}</span>
-						{:else}
-							<button type="button" class="date empty" aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}
-								><Icon icon="mynaui:plus" width="12" />End date</button
-							>
-						{/if}
-					{/snippet}
-					{#snippet children({ close }: { close: () => void })}
-						<div class="menu aim" role="dialog" aria-label="End date">
-							<div class="menu-label">End date</div>
-							<div class="aim-day">
-								<Input type="date" bind:value={targetDay} id={`target-${project.id}`} />
-							</div>
-							{#each choices as c (c.span)}
-								<MenuItem
-									role="menuitemradio"
-									checked={target?.span === c.span && target.on === c.target.on}
-									label={c.kind}
-									shortcut={c.label}
-									onclick={() => choose(close, () => save({ target_on: c.target.on, target_span: c.span }))}
-								/>
-							{/each}
-							{#if target}
-								<div class="gap"></div>
-								<MenuItem label="No end date" onclick={() => choose(close, () => save({ target_on: null }))} />
-							{/if}
-						</div>
-					{/snippet}
-				</Popover>
-			{/if}
 		</dd>
 	</div>
+	{#if target || canTarget}
+		<div class="prop">
+			<dt>End date</dt>
+			<dd>
+				{#if canTarget}
+					<Popover bind:open={targetOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle }: { toggle: () => void })}
+							<button type="button" class="field date" class:unset={!target} aria-haspopup="dialog" aria-expanded={targetOpen} onclick={toggle}
+								>{target ? targetText : 'Add an end date'}</button
+							>
+						{/snippet}
+						{#snippet children({ close }: { close: () => void })}
+							<div class="aim" role="dialog" aria-label="End date">
+								<Segmented value={targetSpan} options={SPANS} label="The end date is a" onchange={chooseSpan} />
+								<Input type="date" bind:value={targetDay} id={`target-${project.id}`} onchange={saveTarget} />
+								<p class="aim-says" aria-live="polite">{pickedText || 'Choose a date.'}</p>
+								{#if target}
+									<div class="aim-foot">
+										<Button variant="ghost" onclick={() => choose(close, () => save({ target_on: null }))}>Remove end date</Button>
+									</div>
+								{/if}
+							</div>
+						{/snippet}
+					</Popover>
+				{:else}
+					<p class="field">{targetText}</p>
+				{/if}
+			</dd>
+		</div>
+	{/if}
 	<div class="prop">
 		<dt>Links</dt>
 		<dd class="links">
@@ -523,8 +550,13 @@
 		{/each}
 		{#if abstractAt}<div class="as-of">As of {day(abstractAt)}</div>{/if}
 	</div>
-{:else if writingStory}
-	<p class="writing"><Icon icon="mynaui:spinner" width="14" class="spin" />Your server is writing this project's story.</p>
+{/if}
+{#if writingStory}
+	<p class="writing">
+		<Icon icon="mynaui:spinner" width="14" class="spin" />{hasStory
+			? "Your server is reading what came in since it wrote this project's story."
+			: "Your server is writing this project's story."}
+	</p>
 {/if}
 
 {#if ended}
@@ -720,64 +752,18 @@
 	.field::placeholder {
 		color: var(--color-foreground-subtle);
 	}
-	/* The date drops under the goal when both do not fit on one line, so the goal keeps its words together. */
-	.goal-cell {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 0 12px;
-	}
-	/* The goal is as wide as its words, so the end date follows them. Where
-	   the browser cannot size a field by its text, the goal fills the row
-	   and the date sits at its end. */
-	.goal-cell .field {
-		flex: 0 1 auto;
+	/* The end date reads as the goal does: plain text in the row, which opens its picker when pressed. */
+	button.date {
 		width: auto;
-		min-width: 12ch;
-	}
-	@supports not (field-sizing: content) {
-		.goal-cell .field {
-			flex: 1 1 auto;
-		}
-	}
-	.goal-cell :global(.popover-trigger) {
-		display: inline-flex;
-		flex: none;
-	}
-	/* The end date: a pill after the goal's words, as a link is a pill, so
-	   it reads as a thing to press and not as more of the goal. Before it is
-	   set it is the outline with a plus, as Add a link is. */
-	.date {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 24px;
-		margin-top: 4px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		font: inherit;
-		font-size: var(--text-small);
-		white-space: nowrap;
-		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
+		border-radius: var(--radius-sm);
 	}
-	span.date {
-		cursor: default;
-	}
-	.date.empty {
-		padding-left: 8px;
-		background: transparent;
-		outline: 1px solid var(--color-border);
-		outline-offset: -1px;
+	.date.unset {
+		color: var(--color-foreground-subtle);
 	}
 	button.date:hover,
 	.date[aria-expanded='true'] {
-		background: var(--hover-bg);
 		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
 	}
 	.links {
 		display: flex;
@@ -826,18 +812,31 @@
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}
-	.cover-anchor {
-		position: absolute;
-		top: 0;
-		right: 0;
-		width: 1px;
-		height: 1px;
-	}
+	/* The end date's picker: the kind of span, a day in it, and what that makes. */
 	.aim {
-		min-width: 280px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		width: 320px;
+		padding: 12px;
 	}
-	.aim-day {
-		padding: 4px 8px 8px;
+	.aim :global(.segmented) {
+		display: flex;
+		width: 100%;
+	}
+	.aim :global(.segmented button) {
+		flex: 1 1 0;
+	}
+	.aim-says {
+		margin: 0;
+		font-size: var(--text-small);
+		line-height: 20px;
+		color: var(--color-foreground-muted);
+	}
+	.aim-foot {
+		display: flex;
+		justify-content: flex-end;
+		margin: 0 -4px -4px;
 	}
 	.menu {
 		display: flex;
@@ -847,11 +846,6 @@
 		max-height: 520px;
 		overflow-y: auto;
 		padding: 4px;
-	}
-	.menu-label {
-		padding: 8px 12px 4px;
-		font-size: var(--text-caption);
-		color: var(--color-foreground-muted);
 	}
 	.gap {
 		height: 4px;
@@ -897,8 +891,7 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.tile,
-		.link,
-		.date {
+		.link {
 			transition: none;
 		}
 	}

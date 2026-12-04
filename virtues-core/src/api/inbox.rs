@@ -327,6 +327,7 @@ async fn emails(pool: &PgPool, now: DateTime<Utc>, rules: &[Rule]) -> Result<Vec
 async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
         "SELECT e.id, e.title, e.started_at, e.ended_at, e.is_all_day, e.location_name, e.organizer_identifier, e.external_url,
+                NULLIF(trim(e.metadata->'organizer'->>'displayName'), '') AS organizer_name,
                 p.id AS person_id, p.name AS person_name
          FROM data_calendar_event e
          LEFT JOIN LATERAL (
@@ -345,16 +346,24 @@ async fn invites(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     for r in rows {
         let person_id: Option<String> = r.try_get("person_id")?;
         let sender: String = r.try_get::<Option<String>, _>("organizer_identifier")?.unwrap_or_default().trim().to_lowercase();
+        // An event on a shared calendar has the calendar as its organizer.
+        // The calendar's address is a long id, so it is never shown as a name.
+        let address = Some(sender.clone()).filter(|s| !s.is_empty() && !s.ends_with("calendar.google.com"));
         let who: String = r
             .try_get::<Option<String>, _>("person_name")?
-            .or(r.try_get::<Option<String>, _>("organizer_identifier")?.filter(|o| !o.trim().is_empty()))
-            .unwrap_or_else(|| "Someone".into());
+            .or(r.try_get("organizer_name")?)
+            .or(address)
+            .unwrap_or_else(|| if sender.is_empty() { "Someone".into() } else { "A shared calendar".into() });
         out.push(Waiting {
             key: format!("invite:{}", r.try_get::<String, _>("id")?),
             kind: "invite",
             title: r.try_get::<Option<String>, _>("title")?.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "An invite".into()),
             occurred_at: r.try_get("started_at")?,
-            why: format!("Here because {who} invited you and you have not answered."),
+            why: if who == "A shared calendar" {
+                "Here because this is on a shared calendar and you have not answered.".into()
+            } else {
+                format!("Here because {who} invited you and you have not answered.")
+            },
             brought: false,
             open_url: r.try_get("external_url")?,
             project_id: home(pool, person_id.as_deref()).await?,
@@ -801,12 +810,33 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        // Two events on shared calendars: one calendar has a name, one has only its address.
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, response_status, organizer_identifier,
+                                              metadata, source_stream_id, source_table, source_provider)
+             VALUES ('ev_club', 'Book club', '2030-01-13T19:00:00Z', '2030-01-13T20:00:00Z', 'needsAction',
+                     'c_0a1b2c@group.calendar.google.com',
+                     '{\"organizer\": {\"email\": \"c_0a1b2c@group.calendar.google.com\", \"displayName\": \"Book club\"}}',
+                     'stream_ev4', 'google_calendar', 'google'),
+                    ('ev_bare', 'Choir', '2030-01-14T19:00:00Z', '2030-01-14T20:00:00Z', 'needsAction',
+                     'c_3d4e5f@group.calendar.google.com', '{}', 'stream_ev5', 'google_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let got = waiting_at(&pool, now).await.unwrap();
         let keys: Vec<&str> = got.iter().map(|w| w.key.as_str()).collect();
-        assert_eq!(keys, vec!["invite:ev_dinner", "email:t_lease:e2"]);
-        assert_eq!(got[1].who, "David Okafor");
-        assert_eq!(got[1].open_url.as_deref(), Some("https://mail.google.com/mail/u/0/#all/e2"));
+        assert_eq!(keys, vec!["invite:ev_bare", "invite:ev_club", "invite:ev_dinner", "email:t_lease:e2"]);
+        let of = |key: &str| got.iter().find(|w| w.key == key).unwrap();
+        assert_eq!(of("invite:ev_dinner").who, "nick@example.com");
+        assert_eq!(of("invite:ev_club").who, "Book club");
+        assert_eq!(of("invite:ev_club").sender, "c_0a1b2c@group.calendar.google.com");
+        assert_eq!(of("invite:ev_bare").who, "A shared calendar");
+        assert_eq!(of("invite:ev_bare").why, "Here because this is on a shared calendar and you have not answered.");
+        let mail = &got[3];
+        assert_eq!(mail.who, "David Okafor");
+        assert_eq!(mail.open_url.as_deref(), Some("https://mail.google.com/mail/u/0/#all/e2"));
     }
 
     #[sqlx::test(migrations = "./migrations")]

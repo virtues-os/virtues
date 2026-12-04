@@ -18,6 +18,8 @@ export interface WeekDay {
 	date: string;
 	/** The day article's opening paragraph, as markdown (DayLede draws it). */
 	lede: string;
+	/** The zone the day was windowed in; null reads it in this device's zone. */
+	timezone: string | null;
 }
 
 export interface FrontData {
@@ -45,7 +47,7 @@ export async function loadFront(today = getLocalDateSlug()): Promise<FrontData> 
 	]);
 
 	const week: WeekDay[] = days
-		.map((d) => ({ date: d.date, lede: lede(d.article) }))
+		.map((d) => ({ date: d.date, lede: lede(d.article), timezone: d.start_timezone }))
 		.filter((d): d is WeekDay => !!d.lede)
 		.sort((a, b) => b.date.localeCompare(a.date));
 
@@ -74,4 +76,64 @@ export function whenLabel(slug: string, today = getLocalDateSlug()): string {
 	const d = new Date(`${slug}T12:00:00`);
 	if (slug > addDays(today, -WEEK_DAYS)) return d.toLocaleDateString('en-US', { weekday: 'long' });
 	return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** One drawn stretch of the latest day's bar. */
+export interface BarSegment {
+	id: string;
+	/** Where it starts and how wide it is, as parts of the day, 0 to 1. */
+	at: number;
+	width: number;
+	label: string;
+	travel: boolean;
+	/** Its place in the key (0 is the longest), or -1 when the key leaves it out. */
+	rank: number;
+}
+
+/** One line of the key under the bar: a label and the time it took in all. */
+export interface BarKey {
+	label: string;
+	ms: number;
+	travel: boolean;
+	rank: number;
+}
+
+/** The most labels the key names. The rest are drawn in the bar's quietest tint. */
+export const BAR_KEY_MAX = 4;
+
+/**
+ * The latest day as one bar: its recorded stretches placed on the day, and a
+ * key of the labels that took the most time. Travel is one line of the key
+ * whatever each trip was called. Hours with nothing recorded are left bare.
+ */
+export function dayBar(
+	stretches: { id: string; start: number; end: number; label: string; travel: boolean; unknown: boolean }[],
+	dayStart: number,
+	dayEnd: number,
+): { segments: BarSegment[]; key: BarKey[] } {
+	const span = Math.max(1, dayEnd - dayStart);
+	const recorded = stretches.filter((s) => !s.unknown);
+	const name = (s: { label: string; travel: boolean }) => (s.travel ? 'Traveling' : s.label);
+
+	const totals = new Map<string, { ms: number; travel: boolean }>();
+	for (const s of recorded) {
+		const t = totals.get(name(s)) ?? { ms: 0, travel: s.travel };
+		t.ms += s.end - s.start;
+		totals.set(name(s), t);
+	}
+	const key: BarKey[] = [...totals]
+		.sort((a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]))
+		.slice(0, BAR_KEY_MAX)
+		.map(([label, t], rank) => ({ label, ms: t.ms, travel: t.travel, rank }));
+	const rankOf = new Map(key.map((k) => [k.label, k.rank]));
+
+	const segments = recorded.map((s) => ({
+		id: s.id,
+		at: (s.start - dayStart) / span,
+		width: (s.end - s.start) / span,
+		label: name(s),
+		travel: s.travel,
+		rank: rankOf.get(name(s)) ?? -1,
+	}));
+	return { segments, key };
 }

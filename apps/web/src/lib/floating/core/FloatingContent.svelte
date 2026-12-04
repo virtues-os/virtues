@@ -48,7 +48,7 @@
 
 <div
 	bind:this={floatingEl}
-	class="floating-content {className}"
+	class="floating-content menu-glass {className}"
 	style={floating.style}
 	data-placement={floating.state.placement}
 	style:transform-origin={originFor(floating.state.placement)}
@@ -64,10 +64,8 @@
 <style>
 	.floating-content {
 		z-index: var(--z-floating, var(--z-overlay));
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
+		/* Its surface is the menu glass (`.menu-glass`, app.css). */
 		border-radius: var(--card-radius);
-		box-shadow: var(--shadow-float);
 		animation: floating-enter var(--motion-enter) var(--ease-premium);
 	}
 

@@ -148,7 +148,14 @@ reply draws.
 - **"Show it as a list"** opens the same stretches as rows, with the
   unrecorded hours named. A day with more stretches than
   `DAYLINE_MAX_ROWS` (60) shows the list alone.
-- **With names hidden** the chart and the list are blurred and inert.
+- **The map of the day** sits under the day line on every day with
+  location (`DayRouteMaps.svelte`, from `lib/wiki/dayRoute.ts`): the day's
+  city, a second map beside it on a day with a long move, and a dashed line
+  where the phone went quiet. It pans and zooms with a mouse and stays still
+  under a finger. A day with no location has no map. It is the page's one
+  map of the day: the story carries no route figure, and a `route` figure
+  on an older page draws nothing.
+- **With names hidden** the chart, the list and the map are blurred and inert.
 - **Novelty is not drawn here.** The event
   timeline badges the event furthest from your usual. Sleep, heart rate and
   `autonomic_z` are drawn nowhere.

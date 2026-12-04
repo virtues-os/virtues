@@ -10,9 +10,8 @@
 	import { onMount } from 'svelte';
 	import 'leaflet/dist/leaflet.css';
 	import type * as Leaflet from 'leaflet';
-	import { atlasLayer, compactCredit } from '$lib/map/atlas';
+	import { compactCredit, themedBasemap } from '$lib/map/atlas';
 	import { FRAME, type GeoBox, type Project } from '$lib/inbox/route';
-	import { isDarkTheme } from '$lib/sidebar/pin-colors';
 
 	let { box, onProject }: { box: GeoBox; onProject: (project: Project | null) => void } = $props();
 
@@ -41,21 +40,6 @@
 		});
 	}
 
-	/** Put on the basemap for the current theme, in place of the last one. */
-	async function dress() {
-		const layer = await atlasLayer(isDarkTheme() ? 'dark' : 'light');
-		if (!map) return;
-		basemap?.remove();
-		basemap = layer;
-		shown = !!layer;
-		if (layer) {
-			layer.addTo(map);
-			fit();
-		} else {
-			onProject(null);
-		}
-	}
-
 	// The day's ground grows as the day goes; the map follows it.
 	const ground = $derived(`${box.lat0},${box.lat1},${box.lng0},${box.lng1}`);
 	$effect(() => {
@@ -65,6 +49,7 @@
 
 	onMount(() => {
 		let gone = false;
+		let unfollow: (() => void) | null = null;
 		void (async () => {
 			const leaflet = await import('leaflet');
 			const L = ((leaflet as { default?: typeof Leaflet }).default ?? leaflet) as typeof Leaflet;
@@ -84,13 +69,16 @@
 			});
 			map.attributionControl.setPrefix(false);
 			compactCredit(map);
-			await dress();
+			unfollow = themedBasemap(map, (layer) => {
+				basemap = layer;
+				shown = !!layer;
+				if (layer) fit();
+				else onProject(null);
+			});
 		})();
-		const restyle = () => void dress();
-		window.addEventListener('themechange', restyle);
 		return () => {
 			gone = true;
-			window.removeEventListener('themechange', restyle);
+			unfollow?.();
 			map?.remove();
 			map = null;
 			basemap = null;

@@ -4,10 +4,11 @@
 	 * one row of four swatches. Each is a flat fill in its theme's page
 	 * color: Match system is split corner to corner, and Follow the day
 	 * runs from Light at the top to Dark at the bottom. The two long names
-	 * are shortened under the swatch and kept whole in its tooltip and
-	 * accessible name.
+	 * are shortened under the swatch (`getThemeShortName`); the tooltip has
+	 * the full name, and the spoken name has both.
 	 */
-	import { getAvailableThemes, getThemeDisplayName, setTheme, themePreviewColors, type ThemeChoice } from '$lib/utils/theme';
+	import { getAvailableThemes, getThemeDisplayName, getThemeShortName, setTheme, themePreviewColors, type ThemeChoice } from '$lib/utils/theme';
+	import { radioKeys } from '$lib/actions/radioKeys';
 
 	interface Props {
 		value: ThemeChoice;
@@ -27,30 +28,29 @@
 		day: `linear-gradient(180deg, ${light}, ${dark})`,
 	};
 
-	/** The name under a swatch, where the full one does not fit. */
-	const SHORT: Partial<Record<ThemeChoice, string>> = { system: 'System', day: 'Daylight' };
-
-	async function select(choice: ThemeChoice) {
-		await setTheme(choice);
+	// The caller hears of the choice at once; the save follows.
+	function select(choice: ThemeChoice) {
 		onchange?.(choice);
+		void setTheme(choice);
 	}
 </script>
 
-<div class="choices" role="radiogroup" aria-label="Theme">
+<div class="choices" role="radiogroup" aria-label="Theme" use:radioKeys>
 	{#each choices as choice (choice)}
 		{@const name = getThemeDisplayName(choice)}
+		{@const short = getThemeShortName(choice)}
 		<button
 			type="button"
 			class="choice"
 			role="radio"
 			aria-checked={value === choice}
-			aria-label={name}
-			data-tip={SHORT[choice] ? name : undefined}
+			aria-label={short === name ? undefined : `${short}: ${name}`}
+			data-tip={short === name ? undefined : name}
 			class:selected={value === choice}
 			onclick={() => select(choice)}
 		>
 			<span class="swatch" style:background={FILL[choice]}></span>
-			<span class="name">{SHORT[choice] ?? name}</span>
+			<span class="name">{short}</span>
 		</button>
 	{/each}
 </div>

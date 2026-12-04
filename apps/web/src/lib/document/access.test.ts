@@ -1575,7 +1575,7 @@ describe('printing', () => {
 		]) {
 			expect(read(file), file).toMatch(/<FloatingContent\b/);
 		}
-		expect(read('../floating/core/FloatingContent.svelte')).toMatch(/class="floating-content \{className\}"/);
+		expect(read('../floating/core/FloatingContent.svelte')).toMatch(/class="floating-content [^"]*\{className\}"/);
 	});
 
 	// The print dialog drops backgrounds by default: a done to-do printed as

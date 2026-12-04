@@ -2,21 +2,19 @@
 	/**
 	 * One task, whole, laid out as a page: on its own page (TaskView) and
 	 * beside a list (the Inbox, the Projects door), the same everywhere. Its
-	 * check and title, its properties, a row each (Status, Due with how it
-	 * repeats, Duration, Reminder, Project, Links), and the body: the
-	 * description, written in the pages editor. The properties are always under the title and above the
-	 * description, at any width: the page is one column. Each property's
-	 * value opens its choices.
-	 * The check finishes the task, and Status holds the other moves. Its
-	 * history from
-	 * `app_task_events` is last and closed until you open it, since a task
-	 * that is worked on gathers many lines. A closed task is read-only until
-	 * it is reopened.
+	 * check and title, its properties, a row each (Due with how it repeats,
+	 * Planned, Duration, Project), and under a rule the description, written
+	 * in the pages editor. Where the task came from is the description's last
+	 * line. The page is one column at any width, and each property's value
+	 * opens its choices.
+	 *
+	 * The check finishes the task. A right-click on the title holds the other
+	 * moves: Later, Put away, Reopen. A closed task is read-only until it is
+	 * reopened.
 	 */
-	import type { Task, TaskEvent, TaskPatch } from '$lib/api/client';
-	import { addTaskReminder, ApiError, getTask, listTaskEvents, removeTaskReminder, updateTask } from '$lib/api/client';
+	import type { Task, TaskPatch } from '$lib/api/client';
+	import { addTaskReminder, ApiError, getTask, removeTaskReminder, updateTask } from '$lib/api/client';
 	import { dueLabel, plannedDay } from '$lib/tasks/due';
-	import TextAction from '$lib/components/TextAction.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import PageParent from '$lib/components/tabs/PageParent.svelte';
 	import type { CrumbPath } from '$lib/tabs/crumbs';
@@ -25,24 +23,18 @@
 	import TaskDescription from '$lib/components/tasks/TaskDescription.svelte';
 	import DuePicker from '$lib/components/tasks/DuePicker.svelte';
 	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
-	import RemindChoices from '$lib/components/tasks/RemindChoices.svelte';
-	import LaterClock from '$lib/components/tasks/LaterClock.svelte';
-	import { remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
-	import { slide } from '$lib/utils/transitions';
+	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
+	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
-	import TaskAlsoAbout from '$lib/components/tasks/TaskAlsoAbout.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import { homeOf, subjectName } from '$lib/tasks/homes';
-	import TaskSource from '$lib/components/tasks/TaskSource.svelte';
-	import NoteBox from '$lib/components/projects/NoteBox.svelte';
-	import { notesStore } from '$lib/stores/notes.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
 	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { withSource, withoutSource } from '$lib/tasks/source';
 	import { RECUR_CHOICES, recurLabel, recurrenceOf, type Recurrence } from '$lib/tasks/recur';
-	import { eventLine, eventTime } from '$lib/tasks/history';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 
@@ -89,24 +81,16 @@
 		current = task;
 	});
 	let error = $state<string | null>(null);
-	let history = $state<TaskEvent[]>([]);
-
-	let historyFailed = $state(false);
 
 	/**
-	 * The task, then its history. A failed history leaves the task on show
-	 * and says so where the history goes. Beside a list the task changes as
-	 * you move down it, so a late answer for the last one is dropped.
+	 * Read the task when the list does not have it. Beside a list the task
+	 * changes as you move down it, so a late answer for the last one is
+	 * dropped.
 	 */
 	let loadedId: string | null = null;
 	async function load(id: string) {
 		error = null;
-		// The same task again (after an edit) keeps its activity on show while it reloads.
-		if (id !== loadedId) {
-			history = [];
-			historyFailed = false;
-			loadedId = id;
-		}
+		loadedId = id;
 		try {
 			if (!untrack(() => tasksStore.find(id))) {
 				const read = await getTask(id);
@@ -122,34 +106,17 @@
 					: "Your server couldn't open this task. Check that it's running, then try again.";
 			return;
 		}
-		await reloadHistory(id);
-	}
-
-	async function reloadHistory(id = task?.id) {
-		if (!id) return;
-		try {
-			const events = await listTaskEvents(id);
-			if (id !== taskId) return;
-			history = events;
-			historyFailed = false;
-		} catch (e) {
-			if (id !== taskId) return;
-			console.error('[TaskDetail] history failed:', e);
-			historyFailed = true;
-		}
 	}
 
 	$effect(() => {
 		if (taskId) void load(taskId);
 	});
 
+	// The project's name and color, for the path and the home.
 	$effect(() => {
-		notesStore.start();
-		// The project's name and color, for the path and the home.
 		untrack(() => {
 			if (!projectStore.loaded) void projectStore.load();
 		});
-		return () => notesStore.stop();
 	});
 
 	/**
@@ -169,8 +136,6 @@
 			toast.error(failure, { description: e instanceof Error ? e.message : undefined });
 			return false;
 		}
-		// The change is made; a history that fails to reload says so in its own place.
-		if (id === taskId) await reloadHistory(id);
 		return true;
 	}
 
@@ -215,10 +180,8 @@
 
 	async function toggle() {
 		if (!task) return;
-		if (tasksStore.find(task.id)) {
-			await toggleTaskDone(task);
-			await reloadHistory();
-		} else await save({ status: isClosed(task) ? 'open' : 'done' });
+		if (tasksStore.find(task.id)) await toggleTaskDone(task);
+		else await save({ status: isClosed(task) ? 'open' : 'done' });
 	}
 
 	/** Open a closed task again. */
@@ -245,7 +208,8 @@
 	 * closes, and by then this view may show the next task.
 	 */
 	async function saveDescription(id: string, markdown: string): Promise<boolean> {
-		const notes = markdown.trim() || null;
+		const of = tasksStore.find(id) ?? (fetched?.id === id ? fetched : null);
+		const notes = withoutSource(markdown, of?.source_url ?? null).trim() || null;
 		try {
 			if (tasksStore.find(id)) await tasksStore.update(id, { notes });
 			else {
@@ -256,11 +220,11 @@
 			toast.error("Your server couldn't save that description", { description: e instanceof Error ? e.message : undefined });
 			return false;
 		}
-		if (id === taskId) await reloadHistory(id);
 		return true;
 	}
 
-	const notes = $derived(task ? notesStore.about(`/task/${task.id}`).slice(0, 2) : []);
+	/** The description as the editor shows it: what you wrote, then where the task came from (lib/tasks/source.ts). */
+	const described = $derived(task ? withSource(task.notes, task.source_url, task.source_url ? identityOf(task.source_url)?.title : null) : '');
 
 	let dueOpen = $state(false);
 	let plannedOpen = $state(false);
@@ -295,41 +259,45 @@
 		);
 	}
 
-	const sourceTitle = $derived(task?.source_url ? identityOf(task.source_url)?.title : undefined);
 	const recurs = $derived(task ? recurrenceOf(task) : null);
 
-	// ── beside a list ──────────────────────────────────────────────────────
-
-	let statusOpen = $state(false);
 	let timeOpen = $state(false);
-	let remindOpen = $state(false);
-	/** The Later menu has moved on from its two choices to picking a new time. */
-	let changing = $state(false);
-	/** The history is closed until you open it. */
-	let historyOpen = $state(false);
 	$effect(() => {
 		void taskId;
-		historyOpen = false;
 		dueOpen = false;
 		plannedOpen = false;
 		projectOpen = false;
 		shownAt = Date.now();
 	});
 
-	/** Where the task stands, as its Status row says it. */
-	function standing(t: Task): string {
-		if (t.status === 'done') return 'Done';
-		if (t.status === 'dismissed') return 'Put away';
-		return 'Open';
-	}
-
-	type Move = { label: string; description?: string; icon?: string; run: () => void };
-
-	/** What the Status row offers, by where the task stands. */
-	function statusMoves(t: Task): Move[] {
-		if (isClosed(t)) return [{ label: 'Reopen', run: () => void reopen() }];
-		const putAway: Move = { label: 'Put away', description: "You won't do it. It leaves your lists.", run: dismiss };
-		return [{ label: 'Mark done', description: 'You finished it.', run: () => void toggle() }, putAway];
+	/**
+	 * The moves the title's right-click holds. An open task can be set for
+	 * later, which takes it out of the Inbox until then, or brought back if it
+	 * already is; it can be marked done or put away. A closed one reopens.
+	 */
+	function titleMenu(e: MouseEvent, t: Task) {
+		e.preventDefault();
+		const at = { x: e.clientX, y: e.clientY };
+		if (isClosed(t)) return contextMenu.show(at, [{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => void reopen() }]);
+		const now = new Date();
+		const upcoming = reminderState(t, now).upcoming;
+		const others = upcoming.map((r) => r.id);
+		const times: ContextMenuItem[] = remindChoices(now).map((c) => ({ id: `later:${c.name}`, label: c.name, shortcut: c.at, action: () => void remind(c.when, others) }));
+		const menu: ContextMenuItem[] = [{ id: 'later', label: upcoming.length ? 'Change when it comes back' : 'Later', icon: 'mynaui:clock-circle', submenu: times }];
+		if (upcoming.length) {
+			menu.push({
+				id: 'back',
+				label: 'Bring it back now',
+				description: `Set for ${remindLabel(new Date(upcoming[0].remind_at), now)}.`,
+				icon: 'mynaui:inbox',
+				action: () => void unremind(others),
+			});
+		}
+		menu.push(
+			{ id: 'done', label: 'Mark done', icon: 'mynaui:check', dividerBefore: true, action: () => void toggle() },
+			{ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: dismiss },
+		);
+		contextMenu.show(at, menu);
 	}
 
 	function dismiss() {
@@ -354,7 +322,8 @@
 
 {#snippet titleRow(task: Task)}
 	{#if page}<PageParent path={page} />{/if}
-	<div class="head">
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="head" oncontextmenu={(e) => titleMenu(e, task)}>
 		<span class="head-check">
 			<TaskCheck done={isClosed(task)} label={isClosed(task) ? `Reopen ${task.title}` : `Complete ${task.title}`} onclick={() => void toggle()} />
 		</span>
@@ -379,64 +348,15 @@
 	</div>
 {/snippet}
 
-{#snippet historyList()}
-	{#if historyFailed}
-		<p class="quiet">
-			Your server couldn't load its activity. <TextAction inline onclick={() => reloadHistory()}>Try again</TextAction>
-		</p>
-	{:else if history.length > 0}
-		<ol class="history">
-			{#each history as e (e.id)}
-				{#if e.kind === 'note' && e.author === 'owner'}
-					<li class="own">
-						<span class="dot" aria-hidden="true"></span>
-						<span class="line">You wrote</span>
-						<span class="when">{eventTime(e)}</span>
-						<p class="own-text">{String(e.body.text ?? '')}</p>
-					</li>
-				{:else}
-					<li>
-						<span class="dot" aria-hidden="true"></span>
-						<span class="line">{eventLine(e, sourceTitle)}</span>
-						<span class="when">{eventTime(e)}</span>
-					</li>
-				{/if}
-			{/each}
-		</ol>
-	{/if}
-{/snippet}
-
 {#snippet asPage(task: Task)}
 	{@const closed = isClosed(task)}
 	{@const home = homeOf(task)}
-	{@const moves = statusMoves(task)}
-	{@const upcoming = reminderState(task, new Date()).upcoming}
 	<article class="as-page" aria-label={task.title}>
 		{@render titleRow(task)}
 
 		<!-- The task's properties, a row each. A value that can change opens
 		     its choices. -->
 		<dl class="props">
-			<dt>Status</dt>
-			<dd>
-				{#if moves.length > 0}
-					<Popover bind:open={statusOpen} placement="bottom-start" offset={4}>
-						{#snippet trigger({ toggle: toggleStatus })}
-							<button type="button" class="val" onclick={toggleStatus}>{standing(task)}</button>
-						{/snippet}
-						{#snippet children({ close })}
-							<div class="menu" role="menu" aria-label="Where this task stands">
-								{#each moves as m (m.label)}
-									<MenuItem label={m.label} description={m.description} onclick={() => { close(); m.run(); }} />
-								{/each}
-							</div>
-						{/snippet}
-					</Popover>
-				{:else}
-					<span class="plain">{standing(task)}</span>
-				{/if}
-			</dd>
-
 			<!-- A day gone by shows as its date. A count of days since reads as
 			     an alarm. -->
 			<dt>Due</dt>
@@ -534,35 +454,6 @@
 				</dd>
 			{/if}
 
-			{#if !closed}
-				<!-- When the task comes back to the Inbox, if you set it for later.
-				     It has one time: a menu changes it or brings the task back now. -->
-				{@const until = upcoming.length > 0 ? new Date(upcoming[0].remind_at) : null}
-				<dt>Later</dt>
-				<dd>
-					<Popover bind:open={remindOpen} placement="bottom-start" offset={4} onClose={() => (changing = false)}>
-						{#snippet trigger({ toggle: toggleRemind })}
-							<button type="button" class="val" class:unset={!until} onclick={toggleRemind}>
-								{#if until}<LaterClock size={14} />{remindLabel(until, new Date())}{:else}None{/if}
-							</button>
-						{/snippet}
-						{#snippet children({ close })}
-							{#if until && !changing}
-								<div class="menu" role="menu" aria-label="Later">
-									<MenuItem label="Change the time…" onclick={() => (changing = true)} />
-									<MenuItem label="Bring it back now" onclick={() => { close(); void unremind(upcoming.map((r) => r.id)); }} />
-								</div>
-							{:else}
-								<div class="menu">
-									<RemindChoices onPick={(when) => { close(); void remind(when, upcoming.map((r) => r.id)); }} />
-									<p class="menu-note">It leaves the Inbox until then.</p>
-								</div>
-							{/if}
-						{/snippet}
-					</Popover>
-				</dd>
-			{/if}
-
 			<dt>Project</dt>
 			<dd>
 				{#if closed}
@@ -574,45 +465,18 @@
 				{/if}
 			</dd>
 
-			<!-- What else the task is about: people, places, other projects. The
-			     project above is the one it is filed in. -->
-			<dt>Links</dt>
-			<dd><TaskAlsoAbout {task} onSave={(p) => save(p)} readonly={closed} plain /></dd>
 		</dl>
 
-		<!-- The task's body: what you wrote. -->
+		<!-- The task's body: what you wrote, then where it came from. -->
 		<div class="page-body">
 			{#if closed}
-				{#if task.notes}<Markdown content={task.notes} />{/if}
+				{#if described}<Markdown content={described} />{/if}
 			{:else}
 				{#key task.id}
-					<TaskDescription taskId={task.id} value={task.notes ?? ''} onSave={saveDescription} />
+					<TaskDescription taskId={task.id} value={described} written={(markdown) => withoutSource(markdown, task.source_url)} onSave={saveDescription} />
 				{/key}
 			{/if}
 		</div>
-
-		{#each notes as n (n.key)}
-			<NoteBox note={n} here={`/task/${task.id}`} />
-		{/each}
-
-		{#if task.source_url}
-			<section class="block">
-				<h2 class="block-title">Where it came from</h2>
-				<TaskSource url={task.source_url} />
-			</section>
-		{/if}
-
-		{#if history.length > 0 || historyFailed}
-			<section class="block history-block">
-				<button type="button" class="fold" aria-expanded={historyOpen} onclick={() => (historyOpen = !historyOpen)}>
-					<Icon icon="mynaui:chevron-right" width="14" />
-					History
-				</button>
-				{#if historyOpen}
-					<div transition:slide>{@render historyList()}</div>
-				{/if}
-			</section>
-		{/if}
 	</article>
 {/snippet}
 
@@ -633,7 +497,7 @@
 
 <style>
 	/* Beside a list, the task reads as a page: one column at a reading
-	   measure, the title, its properties, the body, then its history. */
+	   measure, the title, its properties, then the body. */
 	/* A task's own tab sets `--task-page-width` (the medium width, as a
 	   project's page has); beside the Inbox's list it keeps the reading measure. */
 	.as-page {
@@ -766,36 +630,6 @@
 		font-size: var(--text-body);
 		line-height: 24px;
 	}
-	.history-block {
-		margin-top: 40px;
-	}
-	/* The history's heading, which opens and closes it. */
-	.fold {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		margin-left: -6px;
-		padding: 4px 8px 4px 6px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: none;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.fold:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-	/* The arrow turns to point at what it opened. */
-	.fold :global(svg) {
-		transition: transform var(--motion-state) var(--ease-premium);
-	}
-	.fold[aria-expanded='true'] :global(svg) {
-		transform: rotate(90deg);
-	}
-
 	.state {
 		display: flex;
 		align-items: center;
@@ -826,62 +660,6 @@
 		text-decoration: line-through;
 		text-decoration-thickness: 1px;
 	}
-	.block-title {
-		margin: 0 0 8px;
-		font-family: var(--font-serif);
-		font-weight: 400;
-		font-size: var(--md-h2-size);
-		line-height: 28px;
-		color: var(--color-foreground);
-	}
-	.quiet {
-		margin: 0;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-	.history {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.history li {
-		display: grid;
-		grid-template-columns: 16px minmax(0, 1fr) auto;
-		align-items: baseline;
-		column-gap: 8px;
-		padding: 4px 0;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground);
-	}
-	/* Your own note: who and when on the line, the words under it. */
-	.own-text {
-		grid-column: 2 / -1;
-		margin: 4px 0 4px;
-		font-family: var(--font-serif);
-		font-size: var(--text-body);
-		line-height: 24px;
-		color: var(--color-foreground);
-		white-space: pre-wrap;
-	}
-	.history li.own .line {
-		color: var(--color-foreground-muted);
-	}
-	.dot {
-		justify-self: center;
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--color-foreground-subtle);
-		transform: translateY(-2px);
-	}
-	.when {
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
-	}
 	.menu {
 		display: flex;
 		flex-direction: column;
@@ -897,8 +675,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.val,
 		.chip,
-		.title,
-		.fold :global(svg) {
+		.title {
 			transition: none;
 		}
 	}

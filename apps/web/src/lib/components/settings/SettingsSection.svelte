@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { DEFAULT_ASSISTANT_NAME } from '$lib/settings';
 	/**
-	 * One section of Settings on its own page: a link back to Settings, the
+	 * One section of Settings on its own page: on the phone a link back to Settings, the
 	 * title, one sentence, then its rows (`lib/settings`, agents/plan/settings
 	 * -search-plan.md). Anything that is a list, a chart, a table or a long
 	 * form opens a page of its own from a row (LinkRow).
