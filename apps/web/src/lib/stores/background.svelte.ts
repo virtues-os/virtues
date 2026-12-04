@@ -66,15 +66,17 @@ export type Shown =
 
 /**
  * Whether it fades up out of the bottom of the window. Watercolors are
- * painted for that, with their own top left unpainted, and drawn styles keep
- * their marks clear of the words. The styles that fill the window are no
- * longer offered (`isOffered`, lib/backgrounds/builtin.ts).
- * TODO(2026-12-02): migrate Background.svelte's full-window branch and
- * onScene.svelte.ts away once no offered style fills the window for good;
- * every offered picture is a strip today.
+ * painted for that, with their own top left unpainted, and the drawn styles
+ * with marks (Dots, ASCII, the washes) keep them clear of the words. A
+ * gradient fills the window with no fade: it is soft color in tones the
+ * theme's ink reads over. The pictures that fill the window are no longer
+ * offered (`isOffered`, lib/backgrounds/builtin.ts).
+ * TODO(2026-12-02): migrate the picture half of Background.svelte's
+ * full-window branch and onScene.svelte.ts away once no offered picture
+ * fills the window for good.
  */
 export function isStrip(s: Shown): boolean {
-	return s.kind === 'drawn' || (s.kind === 'picture' && s.strip);
+	return s.kind === 'drawn' ? s.renderer !== 'gradient' : s.kind === 'picture' && s.strip;
 }
 
 /** A site that can be the background: its skill id and its name. */

@@ -31,7 +31,7 @@ city's windows light up. Both use the color of your text and stay still
 when Reduce motion is on.
 
 **Gradients** are drawn by the app too. Each is soft color with a fine
-grain along the bottom of the window, and none of them moves. There are
+grain that fills the window with no fade, and none of them moves. There are
 eight: Ember, Tide, Apricot, Meadow, Orchid, Glacier, Twilight and Sand.
 Each has its own colors for Light and for Dark.
 

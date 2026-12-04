@@ -133,7 +133,8 @@ a few blurred ellipses on it, placed as fractions of the picture's width and
 height. Each gradient carries its own colors for Light and for Dark, mid
 tones in Light and deep ones in Dark, so the theme's ink reads over both.
 They are a picture's colors and follow no theme token. A gradient never
-moves, so `GradientField.svelte` draws it once for a size, a theme and a
+moves and fills the window with no fade (`isStrip` in the store), so
+`GradientField.svelte` draws it once for a size, a theme and a
 picture and does not use `DrawnField`. A new gradient goes in `GRADIENTS`,
 in `GradientId` and in `GRADIENT_TITLES` in `builtin.ts`.
 
@@ -161,13 +162,15 @@ A renderer must:
 
 ## Where a picture goes
 
-The window shows a picture only along its bottom edge, 44% of its height
+The window shows a picture along its bottom edge, 44% of its height
 (`--strip-height` on `.window-scene`), fading up into the desk under
 `--window-scene-mask`. The fade is the top third of the strip and the rest
 is the picture in full. A picture whose manifest says `fade: top`
-(Watercolors, painted with the top unpainted) and every drawn style stand
-there (`isStrip` in the store). A new style must be painted or cropped for
-the bottom edge, or it is not offered (`isOffered`).
+(Watercolors, painted with the top unpainted) and the drawn styles with
+marks (Dots, ASCII, the washes) stand there (`isStrip` in the store). A
+gradient is the exception: it fills the window with no fade. A new style of
+pictures must be painted or cropped for the bottom edge, or it is not
+offered (`isOffered`).
 
 `Background.svelte` still has a branch that fills the window with a picture
 that lacks `fade: top`, cropped around its `focus`. No offered style uses
