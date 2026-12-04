@@ -8,8 +8,8 @@
 //!
 //! A project's `goal` is what it aims for, in the person's words, and is
 //! optional, as is its end date. `is_tracking` is Virtues Tracking. It needs
-//! a goal and turns on by itself when a project is given one ([`tracking`]).
-//! Nothing reads it yet: progress and insights are not built. One step is a
+//! a goal and is off until a request turns it on ([`tracking`]). Nothing
+//! reads it yet: progress and insights are not built. One step is a
 //! task.
 //!
 //! Your server files the records that are clearly about a project into it,
@@ -252,21 +252,20 @@ pub struct CreateProjectRequest {
 /// What a request to turn tracking on for a project with no goal is told.
 const TRACKING_NEEDS_A_GOAL: &str = "Virtues Tracking needs a goal. Add one, then turn it on.";
 
-/// Whether Virtues Tracking is on after a change, from what it was, the goal
-/// before and after the change, and what the request asked for (`None` is
-/// left alone).
+/// Whether Virtues Tracking is on after a change, from what it was, whether
+/// the project has a goal after the change, and what the request asked for
+/// (`None` is left alone).
 ///
-/// - A project given a goal, where it had none, turns tracking on.
+/// - It is off until a request turns it on. A goal does not turn it on: the
+///   apps hide tracking until its setup is built
+///   (agents/plan/project-shaping-plan.md).
 /// - Tracking needs a goal: asking for it without one is refused, and taking
 ///   the goal away turns it off.
-///
-/// A new project starts with it off, as if it had no goal before.
-pub fn tracking(before: bool, had_goal: bool, has_goal: bool, want: Option<bool>) -> Result<bool> {
+pub fn tracking(before: bool, has_goal: bool, want: Option<bool>) -> Result<bool> {
     if want == Some(true) && !has_goal {
         return Err(Error::InvalidInput(TRACKING_NEEDS_A_GOAL.into()));
     }
-    let given_goal = has_goal && !had_goal;
-    Ok(has_goal && want.unwrap_or(before || given_goal))
+    Ok(has_goal && want.unwrap_or(before))
 }
 
 /// The four values of `app_projects.target_span`.
@@ -341,8 +340,7 @@ pub struct UpdateProjectRequest {
     pub sort_order: Option<i32>,
     pub answers_from: Option<f32>,
     /// What it aims for. `null` or blank removes the goal, which also turns
-    /// tracking off. A goal on a project that had none turns tracking on,
-    /// unless the request sets it.
+    /// tracking off.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub goal: Option<Option<String>>,
     /// Virtues Tracking. True is refused for a project without a goal. See
@@ -547,7 +545,7 @@ pub async fn create_project(pool: &PgPool, req: CreateProjectRequest) -> Result<
     let timestamp = chrono::Utc::now().to_rfc3339();
     let id = generate_id(PROJECT_PREFIX, &[name, &timestamp]);
     let goal = req.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
-    let is_tracking = tracking(false, false, goal.is_some(), None)?;
+    let is_tracking = tracking(false, goal.is_some(), None)?;
 
     let project = sqlx::query_as::<_, Project>(&format!(
         // A new project is asked to look back once over the last year
@@ -612,7 +610,7 @@ pub async fn update_project(pool: &PgPool, id: &str, req: UpdateProjectRequest) 
         Some(val) => val.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()),
         None => existing.goal.clone(),
     };
-    let is_tracking = tracking(existing.is_tracking, existing.goal.is_some(), goal.is_some(), req.is_tracking)?;
+    let is_tracking = tracking(existing.is_tracking, goal.is_some(), req.is_tracking)?;
     let answers_from = req.answers_from.unwrap_or(existing.answers_from);
     if !(0.0..=1.0).contains(&answers_from) {
         return Err(Error::InvalidInput("answers_from runs from 0 to 1".into()));
@@ -1773,36 +1771,35 @@ mod tests {
 
     /// The rule for tracking, on its own.
     #[test]
-    fn tracking_follows_the_goal() {
-        // A goal given where there was none turns it on, with no date.
-        assert!(tracking(false, false, true, None).unwrap());
-        // A goal that only changes its words leaves it as it was.
-        assert!(!tracking(false, true, true, None).unwrap());
-        assert!(tracking(true, true, true, None).unwrap());
-        // The request wins over the goal's turning it on.
-        assert!(!tracking(false, false, true, Some(false)).unwrap());
+    fn tracking_is_off_until_asked_for() {
+        // A goal leaves it as it was, whether the goal is new or reworded.
+        assert!(!tracking(false, true, None).unwrap());
+        assert!(tracking(true, true, None).unwrap());
         // It needs a goal, and taking the goal away turns it off.
-        assert!(tracking(false, false, false, Some(true)).is_err());
-        assert!(!tracking(true, true, false, None).unwrap());
+        assert!(tracking(false, false, Some(true)).is_err());
+        assert!(!tracking(true, false, None).unwrap());
         // On and off by request, with a goal.
-        assert!(tracking(false, true, true, Some(true)).unwrap());
-        assert!(!tracking(true, true, true, Some(false)).unwrap());
+        assert!(tracking(false, true, Some(true)).unwrap());
+        assert!(!tracking(true, true, Some(false)).unwrap());
     }
 
-    /// A goal turns tracking on, at creation or later, and needs no end
-    /// date. The person can turn it off. Taking the goal away turns it off.
+    /// A goal does not turn tracking on, at creation or later. A request
+    /// turns it on and off, and it needs no end date. Taking the goal away
+    /// turns it off.
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_goal_turns_tracking_on(pool: PgPool) {
+    async fn a_goal_leaves_tracking_off_until_asked_for(pool: PgPool) {
         let made = CreateProjectRequest { goal: Some("  Hold a ten minute conversation  ".into()), ..named("Spanish lessons") };
         let p = create_project(&pool, made).await.unwrap();
         assert_eq!(p.goal.as_deref(), Some("Hold a ten minute conversation"));
-        assert!(p.target_on.is_none() && p.is_tracking, "a goal with no date turns it on");
+        assert!(p.target_on.is_none() && !p.is_tracking, "a goal does not turn it on");
         assert_eq!(p.look_back.as_deref(), Some("year"), "a new project is asked to look back");
 
         let later = create_project(&pool, named("Repaint the hallway")).await.unwrap();
         let goal = UpdateProjectRequest { goal: Some(Some("Both coats on before the guests come".into())), ..Default::default() };
-        assert!(update_project(&pool, &later.id, goal).await.unwrap().is_tracking, "a goal given later turns it on");
+        assert!(!update_project(&pool, &later.id, goal).await.unwrap().is_tracking, "a goal given later does not turn it on");
 
+        let on = UpdateProjectRequest { is_tracking: Some(true), ..Default::default() };
+        assert!(update_project(&pool, &later.id, on).await.unwrap().is_tracking, "a request turns it on, with no end date");
         let off = UpdateProjectRequest { is_tracking: Some(false), ..Default::default() };
         assert!(!update_project(&pool, &later.id, off).await.unwrap().is_tracking);
         let reworded = UpdateProjectRequest { goal: Some(Some("Two coats on before the guests come".into())), ..Default::default() };
@@ -1830,7 +1827,7 @@ mod tests {
         let old: UpdateProjectRequest =
             serde_json::from_str(r#"{"goal": "Run the loop for an hour", "is_adding_automatic": false}"#).unwrap();
         let t = update_project(&pool, &p.id, old).await.unwrap();
-        assert!(t.goal.is_some() && t.is_tracking, "the old switch is not read, and the goal turns tracking on");
+        assert!(t.goal.is_some() && !t.is_tracking, "the old switch is not read, and tracking stays off");
     }
 
     /// A project is archived and unarchived. Archived, it leaves the working
@@ -1855,7 +1852,7 @@ mod tests {
 
         unarchive_project(&pool, &p.id).await.unwrap();
         let open = get_project(&pool, &p.id).await.unwrap().project;
-        assert!(open.archived_at.is_none() && open.is_tracking);
+        assert!(open.archived_at.is_none() && !open.is_tracking);
         assert!(archive_project(&pool, "nb_missing").await.is_err());
         assert!(unarchive_project(&pool, "nb_missing").await.is_err());
     }

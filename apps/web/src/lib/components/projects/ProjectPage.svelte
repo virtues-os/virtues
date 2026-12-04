@@ -40,6 +40,7 @@
 	import ProjectHeader from '$lib/components/projects/ProjectHeader.svelte';
 	import ProjectList from '$lib/components/projects/ProjectList.svelte';
 	import ProjectTracking from '$lib/components/projects/ProjectTracking.svelte';
+	import { TRACKING_SHOWN } from '$lib/projects/tracking';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -124,8 +125,8 @@
 	});
 
 	const archived = $derived(!!detail?.archived_at);
-	/** The Virtues Tracking rail is for a project with a goal. */
-	const hasRail = $derived(!!detail?.goal);
+	/** The Virtues Tracking rail is for a project with a goal, while the app shows tracking. */
+	const hasRail = $derived(TRACKING_SHOWN && !!detail?.goal);
 
 	// ── the story ────────────────────────────────────────────────────────
 	/** A project's story came with API 23. */
