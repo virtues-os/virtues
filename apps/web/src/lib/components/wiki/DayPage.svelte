@@ -2006,17 +2006,18 @@
 	.adjacent {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 2rem;
+		gap: 3rem;
 		max-width: var(--day-col);
-		margin-top: 3rem;
-		padding-top: 1.4rem;
+		margin-top: 4rem;
+		padding-top: 2rem;
 		border-top: 1px solid var(--color-border);
 	}
 
 	.adjacent-day {
 		display: flex;
 		flex-direction: column;
-		gap: 0.3rem;
+		justify-content: center;
+		gap: 0.5rem;
 		border: none;
 		background: none;
 		padding: 0;
@@ -2032,19 +2033,21 @@
 	   outer side, so the two days' words meet in the middle. */
 	.adjacent-day.pictured {
 		display: grid;
-		grid-template-columns: 3.5rem minmax(0, 1fr);
-		column-gap: 0.875rem;
-		row-gap: 0.3rem;
-		align-content: start;
+		grid-template-columns: 4.5rem minmax(0, 1fr);
+		column-gap: 1.25rem;
+		row-gap: 0.5rem;
+		/* The words sit level with the middle of the card. */
+		align-content: center;
 	}
 
 	.adjacent-next.pictured {
-		grid-template-columns: minmax(0, 1fr) 3.5rem;
+		grid-template-columns: minmax(0, 1fr) 4.5rem;
 	}
 
 	.adjacent-cover {
 		grid-column: 1;
-		grid-row: 1 / span 3;
+		grid-row: 1 / span 2;
+		align-self: center;
 		transform: rotate(-1.5deg);
 	}
 
@@ -2069,17 +2072,20 @@
 	.adjacent-none {
 		font-family: var(--font-sans);
 		font-size: 0.8125rem;
+		line-height: 1.25rem;
 		color: var(--color-foreground-subtle);
 	}
 
+	/* Two lines, so the words stay shorter than the card beside them. */
 	.adjacent-abstract {
 		font-family: var(--font-serif);
-		font-size: 1rem;
-		line-height: 1.45;
+		font-size: 0.9375rem;
+		line-height: 1.5;
+		text-wrap: pretty;
 		color: var(--color-foreground-muted);
 		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
