@@ -2971,12 +2971,13 @@
 		color: var(--color-foreground);
 	}
 
-	/* The row of places, 12px under the composer. */
+	/* The row of places. Its links are 36px tall, so their words sit where
+	   a 12px gap under the composer puts them. */
 	.home-nav {
 		position: absolute;
 		left: 0;
 		right: 0;
-		top: calc(50% + 36px - var(--home-lift));
+		top: calc(50% + 32px - var(--home-lift));
 		z-index: 2;
 		display: flex;
 		justify-content: center;
@@ -3309,6 +3310,12 @@
 		   show through instead of a solid surface block around the composer. */
 		background-color: transparent;
 		background-image: none;
+		/* Its padding under the card reaches over the top of the row of
+		   places, so the box itself takes no pointer and its contents do. */
+		pointer-events: none;
+	}
+	.chat-input-wrapper.is-empty > :global(*) {
+		pointer-events: auto;
 	}
 
 	/* Phones dock the composer PERMANENTLY — no centered empty state, no

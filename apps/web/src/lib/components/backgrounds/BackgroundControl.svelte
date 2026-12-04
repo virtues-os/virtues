@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
-	 * The glass button in the bottom right corner of home (on the phone, the
-	 * chat's ⋯ menu instead), and the popover it opens: today's picture with
-	 * arrows to the one before and after, the collections of the current
-	 * style to swipe through, and Light, Dark, Match system and Follow the
-	 * day. Settings › Appearance has the full
+	 * The glass label in the bottom right corner of home, which names the
+	 * picture behind it (on the phone, the chat's ⋯ menu instead), and the
+	 * popover it opens: the picture with arrows to the one before and
+	 * after, the collections of the current style as a grid, and the theme
+	 * as one segmented row. Settings › Appearance has the full
 	 * picker (agents/plan/backgrounds-plan.md, "The home control").
 	 */
 	import Icon from '$lib/components/Icon.svelte';
-	import AtlasIcon, { ROW_GLYPH_PX } from '$lib/components/sidebar/AtlasIcon.svelte';
+	import Segmented from '$lib/components/Segmented.svelte';
 	import { Popover } from '$lib/floating';
 	import { background } from '$lib/stores/background.svelte';
 	import { parseSetting } from '$lib/backgrounds/resolve';
@@ -17,10 +17,8 @@
 	import {
 		getAvailableThemes,
 		getThemeChoice,
-		getThemeDisplayName,
 		getThemeShortName,
 		setTheme,
-		themeMetadata,
 		type ThemeChoice,
 	} from '$lib/utils/theme';
 	import { openSetting } from '$lib/settings/focus';
@@ -44,7 +42,7 @@
 	});
 
 	let theme = $state<ThemeChoice>(getThemeChoice());
-	const themes = getAvailableThemes();
+	const themes = getAvailableThemes().map((value) => ({ value, label: getThemeShortName(value) }));
 
 	$effect(() => {
 		if (!isOpen) return;
@@ -131,34 +129,19 @@
 				</div>
 			{/if}
 
-			<div class="themes" role="radiogroup" aria-label="Appearance">
-				{#each themes as choice (choice)}
-					<button
-						type="button"
-						role="radio"
-						class="theme"
-						class:picked={theme === choice}
-						aria-checked={theme === choice}
-						aria-label={getThemeDisplayName(choice)}
-						title={getThemeShortName(choice) !== getThemeDisplayName(choice) ? getThemeDisplayName(choice) : undefined}
-						onclick={() => chooseTheme(choice)}
-					>
-						<Icon icon={themeMetadata[choice].icon} width="16" />
-						<span>{getThemeShortName(choice)}</span>
-					</button>
-				{/each}
+			<div class="themes">
+				<Segmented value={theme} options={themes} label="Theme" onchange={chooseTheme} />
 			</div>
 
 			<button
 				type="button"
-				class="more"
+				class="all"
 				onclick={() => {
 					setOpen(false);
 					openSetting('background', DEFAULT_ASSISTANT_NAME);
 				}}
 			>
-				<span>All backgrounds</span>
-				<Icon icon="mynaui:chevron-right" width="14" />
+				All backgrounds
 			</button>
 
 			{#each preload as p (p.key)}
@@ -184,12 +167,12 @@
 				<button
 					type="button"
 					class="lq corner-button"
-					aria-label="Background and appearance"
+					aria-label={`Background: ${caption.title}. Change the background or theme`}
 					aria-expanded={isOpen}
 					aria-haspopup="dialog"
 					onclick={toggle}
 				>
-					<AtlasIcon name="media" size={ROW_GLYPH_PX} bare />
+					{caption.title}
 				</button>
 			{/snippet}
 			{#snippet children()}
@@ -208,18 +191,22 @@
 	}
 
 
-	/* The closed sidebar's Settings square (UnifiedSidebar's
-	   .sidebar-settings.railed), so the window's two bottom corners match:
-	   a rail row's width, its radius, a row's glyph and ink, and glass that
-	   brightens under the pointer and sinks under a press. */
+	/* A glass label as tall as the closed sidebar's Settings square across
+	   the window, so the two bottom corners sit on one line. It names the
+	   picture, brightens under the pointer and sinks under a press. */
 	.corner-button {
-		display: grid;
-		place-items: center;
-		width: calc(var(--rail-w) - 8px);
+		display: inline-flex;
+		align-items: center;
+		max-width: 240px;
 		height: calc(var(--rail-w) - 8px);
-		padding: 0;
+		padding: 0 14px;
+		overflow: hidden;
 		border: none;
 		border-radius: var(--radius-lg);
+		font: inherit;
+		font-size: var(--text-small);
+		white-space: nowrap;
+		text-overflow: ellipsis;
 		color: color-mix(in srgb, var(--color-foreground) 84%, transparent);
 		cursor: pointer;
 		transition:
@@ -236,7 +223,7 @@
 	}
 
 	.corner-button:active {
-		transform: scale(0.92);
+		transform: scale(0.97);
 	}
 
 	@media (prefers-reduced-motion: reduce) {
@@ -249,11 +236,13 @@
 		}
 	}
 
+	/* One column with the same 12px between its parts and 16px at its sides. */
 	.panel {
 		display: flex;
 		flex-direction: column;
-		width: 312px;
-		padding: 6px 0 4px;
+		gap: 12px;
+		width: 336px;
+		padding: 12px 0 4px;
 	}
 	/* In the phone's sheet it takes the sheet's width. */
 	.panel.phone {
@@ -266,7 +255,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		padding: 8px 10px 12px 16px;
+		padding: 0 10px 0 16px;
 	}
 
 	.caption {
@@ -351,27 +340,23 @@
 		cursor: default;
 	}
 
-	/* The collections of the current style, to swipe through. The picked one
-	   carries a ring that stands off the thumbnail. */
+	/* The collections of the current style, three to a row, all in view;
+	   a long list scrolls inside the panel. The picked one carries a ring
+	   that stands off the thumbnail. */
 	.collections {
-		display: flex;
-		gap: 10px;
-		padding: 2px 16px 14px;
-		overflow-x: auto;
-		scroll-snap-type: x mandatory;
-		scroll-padding: 0 16px;
-		scrollbar-width: none;
-	}
-
-	.collections::-webkit-scrollbar {
-		display: none;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 10px 8px;
+		max-height: 276px;
+		padding: 2px 16px;
+		overflow-y: auto;
 	}
 
 	.collection {
 		display: flex;
-		flex: 0 0 84px;
 		flex-direction: column;
 		gap: 6px;
+		min-width: 0;
 		padding: 0;
 		font-size: var(--text-caption);
 		color: var(--color-foreground-muted);
@@ -379,7 +364,6 @@
 		background: none;
 		border: none;
 		cursor: pointer;
-		scroll-snap-align: start;
 	}
 
 	.thumb {
@@ -395,7 +379,7 @@
 	.thumb img {
 		display: block;
 		width: 100%;
-		height: 52px;
+		height: 56px;
 		object-fit: cover;
 		border-radius: var(--radius-md);
 		outline: 1px solid var(--color-border-subtle);
@@ -421,72 +405,38 @@
 		outline-color: var(--color-primary);
 	}
 
-	/* Light, Dark, Match system and Follow the day as one segmented track,
-	   drawn like Segmented. */
+	/* The theme, as the same segmented control Settings uses, filling the row. */
 	.themes {
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: 2px;
-		margin: 0 12px;
-		padding: 2px; /* design-ok: the segments sit 2px inside the track, as in Segmented */
-		border-radius: calc(var(--radius-md) + 2px);
-		background: var(--fill-bg);
+		padding: 0 16px;
 	}
-
-	.theme {
+	.themes :global(.segmented) {
 		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 3px;
-		min-height: 48px;
-		padding: 6px 2px;
-		font-size: var(--text-caption);
-		line-height: 1.15;
-		white-space: nowrap;
-		color: var(--color-foreground-muted);
-		text-align: center;
-		background: none;
-		border: 1px solid transparent;
-		border-radius: var(--radius-md);
-		cursor: pointer;
-		transition:
-			color var(--motion-hover-out) var(--ease-premium),
-			background-color var(--motion-hover-out) var(--ease-premium);
+		width: 100%;
+	}
+	.themes :global(.segmented button) {
+		flex: 1 1 0;
+		padding-inline: 0;
 	}
 
-	.theme:hover:not(.picked) {
-		color: var(--color-foreground);
-	}
-
-	.theme.picked {
-		color: var(--color-foreground);
-		background: var(--color-surface);
-		border-color: var(--color-border);
-		cursor: default;
-	}
-
-	.more {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
+	/* The way to the full picker, under a hairline. */
+	.all {
 		height: 34px;
-		margin: 10px 4px 0;
-		padding: 0 12px;
+		margin: 0 8px;
+		padding: 0 8px;
+		border: none;
+		border-top: 1px solid var(--color-border-subtle);
+		border-radius: 0;
+		font: inherit;
 		font-size: var(--text-small);
+		text-align: left;
 		color: var(--color-foreground-muted);
 		background: none;
-		border: none;
-		border-radius: var(--radius-md);
 		cursor: pointer;
-		transition:
-			color var(--motion-hover-out) var(--ease-premium),
-			background-color var(--motion-hover-out) var(--ease-premium);
+		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.more:hover {
+	.all:hover {
 		color: var(--color-foreground);
-		background: var(--hover-bg);
 	}
 
 	/* Loaded, never shown. */
@@ -498,8 +448,7 @@
 		.arrow,
 		.keep,
 		.thumb,
-		.theme,
-		.more {
+		.all {
 			transition: none;
 		}
 	}
