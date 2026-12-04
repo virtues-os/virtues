@@ -215,11 +215,11 @@
 }
 
 :root:not([data-glass]) {
-	--lq-see: 1.4;
+	--lq-see: 2.1;
 }
 
 :root[data-glass="high"] {
-	--lq-see: 3.4;
+	--lq-see: 3.7;
 	--lq-filter: var(--lq-filter-high);
 	--lq-rim: var(--lq-rim-high);
 	--lq-lift: var(--lq-lift-high);
