@@ -68,9 +68,9 @@
 		overflow: hidden;
 	}
 
-	/* A project's cover height, so the two read as one kind of page. */
+	/* The height every cover has (`--cover-height`, app.css), so a page and a project read as one kind of page. */
 	.cover-image {
-		height: clamp(96px, 16vh, 120px);
+		height: var(--cover-height);
 		background-size: cover;
 		background-position: center;
 	}

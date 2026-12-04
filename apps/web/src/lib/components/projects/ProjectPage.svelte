@@ -519,10 +519,10 @@
 		height: 100%;
 		overflow-y: auto;
 	}
-	/* The cover runs edge to edge with no padding and stays short, so the
-	   list starts high on the page; the header's tile overlaps its bottom edge. */
+	/* The cover runs edge to edge with no padding, at the height every cover
+	   has; the header's tile overlaps its bottom edge. */
 	.cover {
-		height: clamp(96px, 16vh, 120px);
+		height: var(--cover-height);
 		background-size: cover;
 		background-position: center;
 	}

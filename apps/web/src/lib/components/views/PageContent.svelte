@@ -990,9 +990,7 @@
 					{/if}
 					<!-- Header -->
 					<div bind:this={headerEl} class="page-header" class:covered={(!!coverUrl || coverLeaving) && !!icon}>
-						<!-- Add an icon or a cover, over the title as the pointer
-						     nears it. The cover's picker opens here for a change
-						     too (PageCoverImage), so its trigger always renders. -->
+						<!-- Add an icon or a cover, over the title as the pointer nears it. -->
 						<div class="page-adders" data-print="hide">
 							{#if !icon}
 								<Popover bind:open={showIconPicker} placement="bottom-start">
@@ -1013,32 +1011,27 @@
 									{/snippet}
 								</Popover>
 							{/if}
-							<Popover bind:open={showCoverPicker} placement="bottom-start">
-								{#snippet trigger({ toggle })}
-									<button
-										class="page-adder"
-										class:hidden-adder={!!coverUrl}
-										class:is-open={showCoverPicker}
-										onclick={toggle}
-										aria-haspopup="dialog"
-										aria-expanded={showCoverPicker}
-										tabindex={coverUrl ? -1 : 0}
-									>
-										<Icon icon="mynaui:image" width="14" />
-										Add cover
-									</button>
-								{/snippet}
-								{#snippet children({ close })}
-									<CoverImagePicker
-										value={coverUrl}
-										onSelect={(url) => {
-											coverUrl = url;
-											save();
-										}}
-										{close}
-									/>
-								{/snippet}
-							</Popover>
+							<button
+								class="page-adder"
+								class:hidden-adder={!!coverUrl}
+								class:is-open={showCoverPicker}
+								onclick={() => (showCoverPicker = true)}
+								aria-haspopup="dialog"
+								aria-expanded={showCoverPicker}
+								tabindex={coverUrl ? -1 : 0}
+							>
+								<Icon icon="mynaui:image" width="14" />
+								Add cover
+							</button>
+							<CoverImagePicker
+								open={showCoverPicker}
+								value={coverUrl}
+								onSelect={(url) => {
+									coverUrl = url;
+									save();
+								}}
+								close={() => (showCoverPicker = false)}
+							/>
 						</div>
 						{#if icon}
 							<Popover placement="bottom-start">
