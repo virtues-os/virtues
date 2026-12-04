@@ -60,6 +60,7 @@
 		type DayFactsApi,
 		type DaySourceApi,
 		type TimelineDayLocationChunk,
+		type TimelineDayView,
 		type WikiDayApi,
 	} from "$lib/wiki/api";
 	import { apiToDayEvent } from "$lib/wiki/converters";
@@ -76,6 +77,7 @@
 	import DaySources from "./DaySources.svelte";
 	import DayPictureCard, { CARD_STOCKS, cardStock, type CardStock } from "./DayPictureCard.svelte";
 	import DayHours from "./DayHours.svelte";
+	import { dayRoute } from "$lib/wiki/dayRoute";
 	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences, restoreTrashed } from "$lib/api/client";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
 	import { pagesStore } from "$lib/stores/pages.svelte";
@@ -231,9 +233,14 @@
 		[],
 	);
 
+	/** The day line's map, read from the same answer as the Places section. */
+	let movementView = $state<TimelineDayView | null>(null);
+	const dayMap = $derived(dayRoute(movementView, page.start_timezone));
+
 	const loadMovement = makeLoader(
 		(slug) => getDayTimeline(slug),
 		(view) => {
+			movementView = view;
 			movementStops = view
 				? view.chunks.filter(
 						(c): c is TimelineDayLocationChunk =>
@@ -1701,6 +1708,7 @@
 						date={currentDateSlug}
 						timezone={page.start_timezone}
 						kinds={sourceTypeChips.map((c) => ({ name: c.name, count: c.count }))}
+						route={dayMap}
 						onrecords={showRecord}
 					/>
 

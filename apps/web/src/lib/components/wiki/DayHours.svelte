@@ -5,6 +5,10 @@
 	drawn from the day's timeline events: a stretch for each event, a thin
 	line for travel, bare track where nothing was recorded. "Show it as a
 	list" opens the same stretches as rows, with the unrecorded hours named.
+	Under the day line is the map of the day (DayRouteMaps), the page's one
+	map of where the phone was. It pans and zooms with a mouse and stays
+	still under a finger, so a touch on it scrolls the page. A day with no
+	location has no map.
 	Under it is the way on to every record of the day, with how many there
 	are of each kind. A day with records and no events (a day still to come,
 	with its calendar) has the link alone, and a day with more stretches than
@@ -15,9 +19,10 @@
 	list gives the time it really took. On today, the hours still to come are
 	not counted as unrecorded.
 
-	With names hidden the chart and the list are blurred and taken out of
-	reach: an event's name can hold a person's or a place's, and the chart
-	draws on a canvas, with a spoken label, that the veil cannot reach.
+	With names hidden the chart, the list and the map are blurred and taken
+	out of reach: an event's name can hold a person's or a place's, the chart
+	draws on a canvas, with a spoken label, that the veil cannot reach, and
+	the map shows where you were.
 -->
 <script lang="ts">
 	import ShowMark from "$lib/components/chat/show/ShowMark.svelte";
@@ -27,8 +32,10 @@
 	import { dayStartIn } from "$lib/wiki/dayArticle";
 	import { DAYLINE_MAX_ROWS, dayStretches, daylineRows, lengthWords, wallClock } from "$lib/wiki/dayHours";
 	import { usableZone } from "$lib/wiki/dayLine";
+	import type { DayRoute } from "$lib/wiki/dayRoute";
 	import type { DayEvent } from "$lib/wiki/types";
 	import DayCard from "./DayCard.svelte";
+	import DayRouteMaps from "./DayRouteMaps.svelte";
 
 	interface Props {
 		events: DayEvent[];
@@ -38,11 +45,17 @@
 		timezone: string | null;
 		/** How many records the day has of each kind, as the records table names them. */
 		kinds: { name: string; count: number }[];
+		/** Where the phone was this day; null on a day with no location. */
+		route?: DayRoute | null;
 		/** Open every record of the day. */
 		onrecords: () => void;
 	}
 
-	let { events, date, timezone, kinds, onrecords }: Props = $props();
+	let { events, date, timezone, kinds, route = null, onrecords }: Props = $props();
+
+	const mapped = $derived(!!route && (!!route.city || !!route.long));
+	/** A map that pans under a finger would hold the page's scroll. */
+	const finePointer = typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches;
 
 	/** A zone this device does not know reads as this device's, as a missing one does. */
 	const zone = $derived(usableZone(timezone) ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -88,10 +101,12 @@
 	}
 </script>
 
-{#if rows.length || total}
-	<section class="day-hours" aria-labelledby={rows.length ? "day-hours-title" : undefined} aria-label={rows.length ? undefined : "This day's records"}>
-		{#if rows.length}
+{#if rows.length || mapped || total}
+	<section class="day-hours" aria-labelledby={rows.length || mapped ? "day-hours-title" : undefined} aria-label={rows.length || mapped ? undefined : "This day's records"}>
+		{#if rows.length || mapped}
 			<h2 id="day-hours-title">The day, hour by hour</h2>
+		{/if}
+		{#if rows.length}
 			<DayCard>
 				<div class:hidden-names={veil.hiding} inert={veil.hiding} aria-hidden={veil.hiding ? "true" : undefined}>
 					{#if drawn}<ShowMark out={line} />{/if}
@@ -113,6 +128,11 @@
 					</button>
 				{/if}
 			</DayCard>
+		{/if}
+		{#if route && mapped}
+			<div class="map" role="group" aria-label="Where you were this day" class:hidden-names={veil.hiding} inert={veil.hiding} aria-hidden={veil.hiding ? "true" : undefined}>
+				<DayRouteMaps {route} height={300} interactive={finePointer} />
+			</div>
 		{/if}
 		<p class="records">
 			<button type="button" class="all" bind:this={all} onclick={onrecords}
@@ -143,6 +163,11 @@
 	.hidden-names {
 		filter: blur(4px);
 		user-select: none;
+	}
+
+	/* Under the day line; first under the heading on a day with no events. */
+	.map:not(:first-of-type) {
+		margin-top: 0.75rem;
 	}
 
 	.list {

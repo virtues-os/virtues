@@ -32,9 +32,9 @@
 //!    the day's record, or the sentence goes.
 //! 6. **Figures**: the writer may end with one quote or exchange from a light
 //!    moment; code keeps it only if the record holds it word for word, or as
-//!    messages in a row from one thread. Code adds the day's route when the
-//!    day travelled. Each is a fenced `figure` block at the end of the section
-//!    that holds its time.
+//!    messages in a row from one thread. It is a fenced `figure` block at the
+//!    end of the section that holds its time. The page carries no route
+//!    figure: the day page draws the day's map under its day line.
 //! 7. **Render** markdown: the Abstract first, sections after, evidence as
 //!    footnotes that close the sentence they support (`[^ev-N]`, opened in a
 //!    card when the sentence is clicked), section time spans as context
@@ -915,12 +915,9 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
         one_message_sentence_a_section(&items, &mut verdicts, &input);
     }
     let names = known_names(&input);
-    let mut figures: Vec<Figure> = chosen.as_ref().and_then(|f| verify_figure(f, &input)).into_iter().collect();
+    let figures: Vec<Figure> = chosen.as_ref().and_then(|f| verify_figure(f, &input)).into_iter().collect();
     if chosen.is_some() && figures.is_empty() {
         tracing::debug!(figure = ?chosen, "day article figure did not match the record - dropped");
-    }
-    if let Some(t) = route_moment(&day_fixes(pool, start, end).await?) {
-        figures.push(Figure::route(hm(&t, tz)));
     }
     let md = render(&items, &verdicts, &input, &names, &figures);
     tracing::info!(
@@ -1110,11 +1107,6 @@ pub(crate) struct Figure {
 }
 
 impl Figure {
-    /// The day's route, placed at its longest movement.
-    fn route(at: String) -> Self {
-        Figure { at, fields: vec![("kind", "route".into())] }
-    }
-
     fn markdown(&self) -> String {
         figure_block(self.fields.iter().map(|(k, v)| (*k, v.as_str())))
     }
@@ -1313,114 +1305,6 @@ fn verify_exchange(tags: &[String], input: &DayInput) -> Option<Figure> {
     }
     let refs: Vec<String> = picked.iter().map(|&i| format!("data_communication_message:{}", in_thread[i].id)).collect();
     Some(Figure { at: in_thread[first].hm.clone(), fields: vec![("kind", "thread".into()), ("refs", refs.join(", "))] })
-}
-
-// ── The route ──────────────────────────────────────────────────────────────
-
-/// A day that moved this far in all has a route worth drawing...
-const ROUTE_MIN_TOTAL_M: f64 = 20_000.0;
-/// ...and so does one whose fixes lie this far apart: a flight, a long drive.
-const ROUTE_MIN_SPAN_M: f64 = 200_000.0;
-/// A fix the phone rates at or worse than this is a cell tower's guess, not
-/// GPS: the Timeline's rule (`apps/web/src/lib/timeline/track.ts`).
-const GPS_ACCURACY_MAX_M: f64 = 100.0;
-/// A fix this far from both its neighbours, while they sit together, is a
-/// spike: the Timeline's rule too.
-const SPIKE_M: f64 = 300.0;
-/// Distance counts in hops of at least this, so a still phone's jitter adds
-/// nothing.
-const HOP_M: f64 = 200.0;
-/// Hops further apart in time than this are two movements with a stay between.
-const MOVEMENT_GAP_MIN: i64 = 10;
-/// A hop slower than this, in metres a second, is a phone waking up somewhere
-/// new rather than travel.
-const MOVING_MIN_MPS: f64 = 0.5;
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Fix {
-    pub at: DateTime<Utc>,
-    pub lat: f64,
-    pub lon: f64,
-}
-
-fn metres(a: &Fix, b: &Fix) -> f64 {
-    crate::geo::haversine_distance(a.lat, a.lon, b.lat, b.lon)
-}
-
-/// The day's GPS fixes, in time order.
-async fn day_fixes(pool: &PgPool, start: &str, end: &str) -> Result<Vec<Fix>> {
-    let rows: Vec<(DateTime<Utc>, f64, f64)> = sqlx::query_as(
-        "SELECT occurred_at, latitude, longitude FROM data_location_point \
-         WHERE occurred_at >= $1::timestamptz AND occurred_at < $2::timestamptz \
-           AND deleted_at_source IS NULL AND NOT is_archived \
-           AND (horizontal_accuracy IS NULL OR horizontal_accuracy < $3) \
-         ORDER BY occurred_at",
-    )
-    .bind(start)
-    .bind(end)
-    .bind(GPS_ACCURACY_MAX_M)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().map(|(at, lat, lon)| Fix { at, lat, lon }).collect())
-}
-
-/// The middle of the day's longest movement, when the day went far enough to
-/// draw: 20 km in all, or fixes 200 km apart. `None` otherwise.
-pub(crate) fn route_moment(fixes: &[Fix]) -> Option<DateTime<Utc>> {
-    let fixes: Vec<Fix> = fixes
-        .iter()
-        .enumerate()
-        .filter(|&(i, f)| match (i.checked_sub(1).map(|j| &fixes[j]), fixes.get(i + 1)) {
-            (Some(p), Some(n)) => !(metres(p, f) > SPIKE_M && metres(f, n) > SPIKE_M && metres(p, n) < SPIKE_M),
-            _ => true,
-        })
-        .map(|(_, f)| *f)
-        .collect();
-    let first = *fixes.first()?;
-
-    // How far apart the fixes lie: the farthest from the first, then the
-    // farthest from that.
-    let farthest = |from: &Fix| fixes.iter().copied().max_by(|a, b| metres(from, a).total_cmp(&metres(from, b)));
-    let a = farthest(&first)?;
-    let span = farthest(&a).map_or(0.0, |b| metres(&a, &b));
-
-    // Hops from an anchor to the first fix HOP_M away. A hop starts at the
-    // last fix before it, so a stay is never inside the hop that leaves it.
-    let mut hops: Vec<(f64, DateTime<Utc>, DateTime<Utc>)> = Vec::new();
-    let mut anchor = first;
-    for w in fixes.windows(2) {
-        let m = metres(&anchor, &w[1]);
-        if m >= HOP_M {
-            hops.push((m, w[0].at, w[1].at));
-            anchor = w[1];
-        }
-    }
-    let total: f64 = hops.iter().map(|h| h.0).sum();
-    if total < ROUTE_MIN_TOTAL_M && span < ROUTE_MIN_SPAN_M {
-        return None;
-    }
-
-    // Movements: moving hops with no stay between them.
-    let mut moves: Vec<(f64, DateTime<Utc>, DateTime<Utc>)> = Vec::new();
-    let mut open = false;
-    for &(m, from, to) in &hops {
-        let secs = (to - from).num_seconds().max(1) as f64;
-        if m / secs < MOVING_MIN_MPS {
-            open = false;
-            continue;
-        }
-        match moves.last_mut() {
-            Some(mv) if open && (from - mv.2).num_minutes() <= MOVEMENT_GAP_MIN => {
-                mv.0 += m;
-                mv.2 = to;
-            }
-            _ => moves.push((m, from, to)),
-        }
-        open = true;
-    }
-    let longest = |v: &[(f64, DateTime<Utc>, DateTime<Utc>)]| v.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0));
-    let (_, s, e) = longest(&moves).or_else(|| longest(&hops))?;
-    Some(s + (e - s) / 2)
 }
 
 /// The section a moment belongs to: the one whose span holds it, else the
@@ -2020,7 +1904,7 @@ pub async fn similar_days(pool: &PgPool, date: NaiveDate, limit: i64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Timelike};
+    use chrono::TimeZone;
 
     fn input() -> DayInput {
         let t = |h, m| Utc.with_ymd_and_hms(2026, 1, 7, h, m, 0).unwrap();
@@ -2424,6 +2308,11 @@ mod tests {
         assert!(verify_figure(&exchange(&["msg 21:44"]), &inp).is_none(), "one message is no exchange");
     }
 
+    /// A figure at a time of its own, to check where a figure is placed.
+    fn placed(at: &str) -> Figure {
+        Figure { at: at.into(), fields: vec![("kind", "thread".into()), ("refs", "data_communication_message:msg_1".into())] }
+    }
+
     #[test]
     fn figures_close_the_section_that_holds_their_time() {
         let draft = "Abstract: A day. [17:14]\n\n## The corner\n\nYou crossed Fifth and Main. [17:14]\n\n## Home\n\nYou got home. [msg 19:40] Nick asked how it went. [msg 21:44]\n\nQuote: \"Did you get home safe?\" [msg 21:44]";
@@ -2432,16 +2321,16 @@ mod tests {
         let keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
         let inp = input();
         let quote = verify_figure(&chosen.expect("a figure"), &inp).expect("verbatim");
-        let md = render(&items, &keep, &inp, &known_names(&inp), &[quote, Figure::route("17:30".into())]);
+        let md = render(&items, &keep, &inp, &known_names(&inp), &[quote, placed("17:30")]);
         let at = |s: &str| md.find(s).unwrap_or_else(|| panic!("{s} missing: {md}"));
         // 17:30 is after the corner's last time and before home began: the corner holds it.
-        assert!(at("## The corner") < at("kind: route") && at("kind: route") < at("## Home"), "{md}");
+        assert!(at("## The corner") < at("kind: thread") && at("kind: thread") < at("## Home"), "{md}");
         assert!(at("## Home") < at("kind: quote") && at("kind: quote") < at("[^ev-1]:"), "{md}");
         assert!(
             md.contains("Nick asked how it went.[^ev-3]\n\n```figure\nkind: quote\ntext: Did you get home safe?\nwho: Nick\nref: data_communication_message:msg_2\ntime: 9:44 PM\n```\n\n[^cx-1]: 5:14 PM\n[^ev-1]:"),
             "{md}"
         );
-        assert!(md.contains("You crossed Fifth and Main.[^ev-1]\n\n```figure\nkind: route\n```\n\n## Home"), "{md}");
+        assert!(md.contains("You crossed Fifth and Main.[^ev-1]\n\n```figure\nkind: thread\nrefs: data_communication_message:msg_1\n```\n\n## Home"), "{md}");
     }
 
     #[test]
@@ -2449,8 +2338,8 @@ mod tests {
         let items = split_items("Abstract: A walk. [17:14]\n\nYou walked the dog. [msg 19:40]");
         let keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
         let inp = input();
-        let md = render(&items, &keep, &inp, &known_names(&inp), &[Figure::route("12:00".into())]);
-        assert!(md.contains("You walked the dog.[^ev-1]\n\n```figure\nkind: route\n```\n\n[^ev-1]: Message"), "{md}");
+        let md = render(&items, &keep, &inp, &known_names(&inp), &[placed("12:00")]);
+        assert!(md.contains("You walked the dog.[^ev-1]\n\n```figure\nkind: thread\nrefs: data_communication_message:msg_1\n```\n\n[^ev-1]: Message"), "{md}");
     }
 
     #[test]
@@ -2472,57 +2361,6 @@ mod tests {
         let words = |md: &str| earlier_page(md).split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(words(export), words(written));
         assert_eq!(words(export), "You met Nick at the R&B night. Your user_name was [Dad] on the list. A list: milk and eggs.");
-    }
-
-    fn fix(h: u32, m: u32, lat: f64, lon: f64) -> Fix {
-        Fix { at: Utc.with_ymd_and_hms(2026, 1, 7, h, m, 0).unwrap(), lat, lon }
-    }
-
-    /// A still phone, one fix every three minutes from midnight, jittering
-    /// some 20 m around one spot.
-    fn home_day() -> Vec<Fix> {
-        (0..480u32).map(|i| fix(i * 3 / 60, i * 3 % 60, 38.7 + 0.0001 * ((i % 5) as f64 - 2.0), -9.14)).collect()
-    }
-
-    #[test]
-    fn a_day_at_home_has_no_route() {
-        assert_eq!(route_moment(&home_day()), None);
-        assert_eq!(route_moment(&[]), None);
-        // Spikes out and back (bad fixes the phone rated as good) are no trips,
-        // though ten of them would add 40 km.
-        let mut spiky = home_day();
-        for k in 0..10 {
-            spiky[40 * k + 20].lat += 0.02;
-        }
-        assert_eq!(route_moment(&spiky), None);
-    }
-
-    #[test]
-    fn a_drive_across_town_is_a_route_and_a_short_one_is_not() {
-        let drive = |km: u32| {
-            let mut day: Vec<Fix> = home_day().into_iter().filter(|f| f.at.hour() < 14).collect();
-            // One kilometre a minute, north from home, from 14:00.
-            day.extend((1..=km).map(|k| fix(14 + k / 60, k % 60, 38.7 + 0.009 * k as f64, -9.14)));
-            day
-        };
-        assert_eq!(route_moment(&drive(8)), None, "8 km in all");
-        let mid = route_moment(&drive(25)).expect("25 km");
-        // From the last fix at home (13:57) to the last on the road (14:25).
-        assert_eq!((mid.hour(), mid.minute()), (14, 11), "the middle of the drive: {mid}");
-    }
-
-    #[test]
-    fn a_flight_puts_the_route_in_the_middle_of_the_long_move() {
-        let mut day: Vec<Fix> = home_day().into_iter().filter(|f| f.at.hour() < 10).collect();
-        // A 3 km walk in the morning, then the afternoon at the airport.
-        day.extend((1..=20).map(|k| fix(10, 2 * k, 38.7 + 0.0013 * k as f64, -9.14)));
-        day.extend((0..=16).map(|k| fix(17 + 5 * k / 60, 5 * k % 60, 38.774, -9.134)));
-        // Nothing in the air; the phone wakes up a long way off, then drives home.
-        day.push(fix(20, 45, 60.194, 11.100));
-        day.extend((1..=15u32).map(|k| fix(20 + (45 + k) / 60, (45 + k) % 60, 60.194 + 0.009 * k as f64, 11.100)));
-        let mid = route_moment(&day).expect("a flight");
-        // From the last fix at the airport (18:20) to the end of the drive (21:00).
-        assert_eq!((mid.hour(), mid.minute()), (19, 40), "{mid}");
     }
 
     #[test]

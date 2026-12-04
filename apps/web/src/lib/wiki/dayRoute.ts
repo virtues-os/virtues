@@ -1,5 +1,5 @@
 /**
- * dayRoute.ts - the route figure on a day page: where the phone was, as one
+ * dayRoute.ts - the map under a day page's day line: where the phone was, as one
  * map of the day's city and, when the day crossed a long way, a second map of
  * the long move itself.
  *
@@ -117,7 +117,7 @@ function cityPanel(track: RoutePoint[], stops: RoutePoint[]): RoutePanel | null 
 	return track.length < 2 && !stops.length ? null : { track, stops };
 }
 
-/** The route figure's maps for a day, or null when the day has no location. */
+/** The day's maps, or null when the day has no location. */
 export function dayRoute(view: TimelineDayView | null, timeZone: string | null): DayRoute | null {
 	if (!view) return null;
 	const fixes = dropSpikes(toFixes(view.points ?? []));

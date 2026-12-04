@@ -1,13 +1,10 @@
 <!--
-	DayFigure: one figure set into a day's Article. The writer, or the server
-	for a route, emits a fenced `figure` block; DayArticleBody parses it into
+	DayFigure: one figure set into a day's Article. The writer emits a
+	fenced `figure` block; DayArticleBody parses it into
 	`fields` and places this in the text column.
 
 	- quote: words from the record at the prose's size on a quiet ground,
 	  with who said them and when.
-	- route: where the phone was (lib/wiki/dayRoute.ts), one map of the day's
-	  city when it has anything to frame, and a second of the long move when
-	  the day crossed one.
 	- thread: messages from one conversation set as dialogue.
 	- picture: a painting of a place the page names (api/day_picture.rs), with
 	  its caption. The caption veils the place as the page does.
@@ -16,7 +13,10 @@
 	  its caption under it. It fetches nothing, as a report's chart figure
 	  does (FigureNode).
 
-	A map and a chart sit on the page's card (DayCard).
+	A chart sits on the page's card (DayCard).
+
+	A `route` figure draws nothing. Pages written before the day line had
+	its map carry one, and that map (DayHours) is the day's route now.
 
 	A quote, a thread, or a figure with a `ref` opens its record through
 	`oncite`. With the veil on, the record's words and the names in them are
@@ -27,14 +27,12 @@
 	import { getRecord, type TypedRecord } from "$lib/api/client";
 	import Show from "$lib/components/chat/show/Show.svelte";
 	import { keptShowOutput } from "$lib/components/chat/show/show";
-	import MovementMap from "$lib/components/timeline/MovementMap.svelte";
 	import DayCard from "./DayCard.svelte";
 	import { backendUrl } from "$lib/config/backend";
 	import { veiled } from "$lib/actions/veil";
 	import { veil } from "$lib/stores/veil.svelte";
-	import { getDayTimeline } from "$lib/wiki/api";
 	import { figureRefs, veilMarks } from "$lib/wiki/dayArticle";
-	import { clock, dayRoute, type DayRoute } from "$lib/wiki/dayRoute";
+	import { clock } from "$lib/wiki/dayRoute";
 	import { messageBody } from "$lib/wiki/recordWords";
 
 	interface Props {
@@ -69,26 +67,6 @@
 	// ── chart ──
 	/** The chart's kept rows, or null when they are missing or unreadable. */
 	const chart = $derived(kind === "chart" ? keptShowOutput(fields.data) : null);
-
-	// ── route ──
-	let route = $state<DayRoute | null>(null);
-	$effect(() => {
-		if (kind !== "route") return;
-		const zone = timezone;
-		let live = true;
-		route = null;
-		getDayTimeline(date)
-			.then((view) => {
-				if (live) route = dayRoute(view, zone);
-			})
-			.catch(() => {
-				// No location to draw: the figure stays empty rather than claiming a route.
-				if (live) route = null;
-			});
-		return () => {
-			live = false;
-		};
-	});
 
 	// ── thread ──
 	type Line = { ref: string; who: string; words: string; time: string };
@@ -160,20 +138,6 @@
 			{/if}
 		{/snippet}
 		{@render hit(quote)}
-	</figure>
-{:else if kind === "route" && route}
-	<figure class="day-figure fig-route">
-		<DayCard flush>
-			<div class="panels" class:two={!!route.city && !!route.long}>
-				{#if route.city}
-					<MovementMap track={route.city.track} stops={route.city.stops} height={220} interactive={false} />
-				{/if}
-				{#if route.long}
-					<MovementMap track={route.long.track} stops={route.long.stops} height={220} interactive={false} />
-				{/if}
-			</div>
-		</DayCard>
-		<figcaption>Where your phone was.{#if route.quiet}{" "}Dashed where it went quiet.{/if}</figcaption>
 	</figure>
 {:else if kind === "thread" && lines.length}
 	<figure class="day-figure fig-thread">
@@ -266,25 +230,6 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	/* ── route ── */
-	.panels {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 1px;
-		background: var(--color-border);
-	}
-
-	/* The card is the map's frame, so the map brings no edge of its own. */
-	.panels :global(.movement-map) {
-		border: none;
-		border-radius: 0;
-	}
-
-	.panels.two {
-		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-	}
-
-	.fig-route figcaption,
 	.fig-chart figcaption,
 	.fig-picture figcaption {
 		margin-top: 0.5rem;
@@ -365,11 +310,5 @@
 
 	.kicker {
 		color: var(--color-foreground-muted);
-	}
-
-	@media (max-width: 560px) {
-		.panels.two {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 </style>
