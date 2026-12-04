@@ -6,18 +6,34 @@
  * source clears `source_url`, and the line goes with it.
  */
 
-const SOURCE_LINE = /(?:^|\n+)From \[[^\n]*\]\(([^)\n]*)\)\s*$/;
+/** The line, and whatever was typed after it on the same line. */
+const SOURCE_LINE = /^(?:From )?\[.*?\]\(<?([^)<>]*)>?\)[ \t]*(.*)$/;
 
 /** The line that links to `url`, named `title` when the source has a name. */
 export function sourceLine(url: string, title?: string | null): string {
-	const name = (title?.trim() || 'where this came from').replace(/[[\]\\]/g, '\\$&');
-	return `From [${name}](${url})`;
+	const name = title?.trim().replace(/[[\]\\]/g, '\\$&');
+	return name ? `From [${name}](${url})` : `[Where this came from](${url})`;
 }
 
-/** `markdown` without its last line, when that line is the link to `url`. */
+/**
+ * `markdown` without the line that links to `url`, wherever it stands.
+ * Text written under the line, or after it on the same line, is kept as
+ * what you wrote; left in place it would store the line and draw a second.
+ */
 export function withoutSource(markdown: string, url: string | null | undefined): string {
-	const m = url ? SOURCE_LINE.exec(markdown) : null;
-	return m && m[1].replace(/^<|>$/g, '') === url ? markdown.slice(0, m.index) : markdown;
+	if (!url) return markdown;
+	let found = false;
+	const kept = markdown.split('\n').flatMap((line) => {
+		const m = SOURCE_LINE.exec(line);
+		if (m?.[1] !== url) return [line];
+		found = true;
+		return m[2] ? [m[2]] : [];
+	});
+	if (!found) return markdown;
+	return kept
+		.join('\n')
+		.replace(/\n{3,}/g, '\n\n')
+		.trim();
 }
 
 /** The description as the page shows it: what was written, then the source's line. */

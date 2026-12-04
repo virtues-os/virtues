@@ -17,6 +17,22 @@ describe("a task's source line", () => {
 		expect(withoutSource('From [Gift ideas](</page/page_abc>)', url)).toBe('');
 	});
 
+	it('comes off from the middle too, so text written under it does not store it', () => {
+		const edited = `Notes\n\n${sourceLine(url, 'Gift ideas')}\n\nMore notes`;
+		expect(withoutSource(edited, url)).toBe('Notes\n\nMore notes');
+		expect(withSource(edited, url, 'Gift ideas')).toBe('Notes\n\nMore notes\n\nFrom [Gift ideas](/page/page_abc)');
+		expect(withoutSource(`${sourceLine(url, 'Gift ideas')} and wrap it`, url)).toBe('and wrap it');
+	});
+
+	it('is a plain link when the source has no name, and that comes off too', () => {
+		expect(sourceLine(url)).toBe('[Where this came from](/page/page_abc)');
+		expect(withoutSource(withSource('Notes', url), url)).toBe('Notes');
+	});
+
+	it("comes off the editor's own spelling of the line, which escapes more of a name", () => {
+		expect(withoutSource('Notes\n\nFrom [Q4\\_plan](/page/page_abc)', url)).toBe('Notes');
+	});
+
 	it('is not added twice, and a link to somewhere else is left alone', () => {
 		const once = withSource('Notes', url, 'Gift ideas');
 		expect(withSource(once, url, 'Gift ideas')).toBe(once);

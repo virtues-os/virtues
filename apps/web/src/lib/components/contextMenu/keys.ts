@@ -11,8 +11,8 @@
  * list item, Backspace join two blocks, a letter type. So every key that
  * edits or moves the caret is the menu's while it is open; a letter with
  * ⌘ or Ctrl is left to the app, as its shortcut. The one exception is a
- * submenu's search field (`[data-menu-search]`), which takes the focus and
- * handles its own keys.
+ * submenu's search field (`[data-menu-search]`, in the submenu and in the
+ * phone's sheet), which has the focus and handles its own keys.
  */
 
 import { inComposition } from '$lib/utils/ime';

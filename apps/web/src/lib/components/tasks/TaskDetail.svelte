@@ -473,7 +473,7 @@
 				{#if described}<Markdown content={described} />{/if}
 			{:else}
 				{#key task.id}
-					<TaskDescription taskId={task.id} value={described} onSave={saveDescription} />
+					<TaskDescription taskId={task.id} value={described} written={(markdown) => withoutSource(markdown, task.source_url)} onSave={saveDescription} />
 				{/key}
 			{/if}
 		</div>

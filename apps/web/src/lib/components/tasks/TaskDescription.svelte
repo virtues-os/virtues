@@ -26,12 +26,19 @@
 		taskId,
 		value = '',
 		placeholder = 'Add a description, or press / for commands',
+		written: yours = (markdown: string) => markdown,
 		onSave,
 	}: {
 		taskId: string;
 		/** The task's description as markdown. */
 		value?: string;
 		placeholder?: string;
+		/**
+		 * The part of the markdown that is the task's own text. A line the
+		 * host draws into `value` (a task's source) is spelled differently by
+		 * the editor, and that difference is not a change from elsewhere.
+		 */
+		written?: (markdown: string) => string;
 		/** Save the markdown. Answers whether your server kept it. */
 		onSave: (taskId: string, markdown: string) => Promise<boolean>;
 	} = $props();
@@ -120,7 +127,7 @@
 	// A description changed elsewhere is taken when nothing here is unsaved.
 	$effect(() => {
 		const next = value.trim();
-		if (!editor || editor.isDestroyed || next === settled) return;
+		if (!editor || editor.isDestroyed || yours(next).trim() === yours(settled).trim()) return;
 		if (written() !== null) return;
 		show(editor, next);
 	});

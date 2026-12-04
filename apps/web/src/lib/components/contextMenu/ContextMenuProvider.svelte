@@ -258,7 +258,7 @@
 							// Then it gets a moment to arrive, and arriving keeps it open.
 							if (contextMenu.openSubmenuId && contextMenu.openSubmenuId !== item.id) {
 								if (headedForSubmenu()) contextMenu.scheduleSubmenuClose(300);
-								else contextMenu.closeSubmenu();
+								else contextMenu.leaveSubmenu();
 							}
 							// Update rect when hovering for submenu positioning
 							const wrapper = document.querySelector(`[data-item-id="${item.id}"]`);

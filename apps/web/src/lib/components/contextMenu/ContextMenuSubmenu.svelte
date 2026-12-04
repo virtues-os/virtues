@@ -46,7 +46,16 @@
 	// Typing starts over on the best match. An empty field reaches no row,
 	// so Enter there cannot pick one unseen.
 	$effect(() => {
-		active = query.trim() ? 0 : -1;
+		active = query.trim() && rows.length ? 0 : -1;
+	});
+
+	// A query typed keeps the submenu open while the pointer wanders
+	// (`submenuHeld` in the store).
+	$effect(() => {
+		contextMenu.submenuHeld = !!query;
+		return () => {
+			contextMenu.submenuHeld = false;
+		};
 	});
 
 	$effect(() => {
@@ -143,10 +152,7 @@
 
 	// Leaving the submenu closes it, unless the pointer is headed back to
 	// its own row, which cancels the close on arrival.
-	// A submenu with a query typed stays: the pointer drifting off it
-	// should not throw the query away.
 	function handleMouseLeave() {
-		if (query) return;
 		if (contextMenu.openSubmenuId === item.id) contextMenu.scheduleSubmenuClose();
 	}
 </script>

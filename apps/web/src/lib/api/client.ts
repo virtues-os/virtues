@@ -2908,10 +2908,6 @@ export function addTaskNote(id: string, text: string): Promise<TaskEvent> {
 	return apiSend('POST', `/tasks/${id}/notes`, { text });
 }
 
-export function listTaskEvents(id: string): Promise<TaskEvent[]> {
-	return apiGet(`/tasks/${id}/events`);
-}
-
 export interface RefSearchResult {
 	id: string;
 	name: string;

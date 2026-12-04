@@ -174,7 +174,20 @@ class ContextMenuStore {
 	 */
 	private submenuCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
+	/**
+	 * The open submenu has a query typed in its search field. The pointer
+	 * leaving it, its row or crossing a sibling row then closes nothing:
+	 * Escape, Left in an empty field or a choice does.
+	 */
+	submenuHeld = $state(false);
+
+	/** The pointer moved off the open submenu: close it now, unless it is kept. */
+	leaveSubmenu() {
+		if (!this.submenuHeld) this.closeSubmenu();
+	}
+
 	scheduleSubmenuClose(delayMs = 150) {
+		if (this.submenuHeld) return;
 		this.cancelSubmenuClose();
 		this.submenuCloseTimer = setTimeout(() => {
 			this.submenuCloseTimer = null;

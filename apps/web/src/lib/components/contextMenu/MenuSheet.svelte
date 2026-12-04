@@ -61,7 +61,7 @@
 		</button>
 	{/if}
 	{#if open?.search}
-		<div class="search">
+		<div class="search" data-menu-search>
 			<SearchField bind:value={query} placeholder={open.search.placeholder} />
 		</div>
 		{#if query.trim() && current.length === 0}
