@@ -174,9 +174,11 @@ describe('the built-in ASCII style', () => {
 		expect(ASCII.collections.map((c) => c.id)).toEqual(['mountains', 'sea', 'fields', 'dunes', 'city']);
 	});
 
-	it('draws the same scenes as Dots, so the two styles are one family', async () => {
+	it('shares its five scene ids with Dots, so a setting keeps its meaning in either style', async () => {
 		const { ASCII, DOTS } = await import('./builtin');
-		expect(DOTS.collections.map((c) => c.id)).toEqual(ASCII.collections.map((c) => c.id));
+		const dots = DOTS.collections.map((c) => c.id);
+		expect(ASCII.collections.every((c) => dots.includes(c.id))).toBe(true);
+		expect(dots.length).toBe(12);
 	});
 });
 

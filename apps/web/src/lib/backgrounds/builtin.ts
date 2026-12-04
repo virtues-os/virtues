@@ -11,10 +11,26 @@
  * anything. Once the server has the whole style, the server's copy takes the
  * starter's place (agents/build/backgrounds.md, "The starter set").
  */
-import { filesOf, type AsciiStyle, type DotsStyle, type ImageStyle, type SceneId, type StyleManifest, type WashStyle, type WashTint } from './resolve';
+import { filesOf, type AsciiStyle, type DotSceneId, type DotsStyle, type ImageStyle, type SceneId, type StyleManifest, type WashStyle, type WashTint } from './resolve';
 import watercolorsStarter from './watercolors-starter.json';
 
-/** The scenes Dots and ASCII both draw, in the order the pickers list them. */
+/** The scenes Dots draws, in the order the pickers list them. */
+const DOT_SCENE_TITLES: readonly (readonly [DotSceneId, string])[] = [
+	['ringed', 'Ringed planet'],
+	['system', 'Planetary system'],
+	['spaceship', 'Spaceship'],
+	['tree', 'Tree in a meadow'],
+	['moonrise', 'Moonrise'],
+	['pines', 'Pines'],
+	['lake', 'Lake'],
+	['mountains', 'Mountains'],
+	['sea', 'Sea'],
+	['fields', 'Fields'],
+	['dunes', 'Dunes'],
+	['city', 'City'],
+];
+
+/** The scenes ASCII draws, in the order the pickers list them. */
 const SCENE_TITLES: readonly (readonly [SceneId, string])[] = [
 	['mountains', 'Mountains'],
 	['sea', 'Sea'],
@@ -30,7 +46,7 @@ export const DOTS: DotsStyle = {
 	style: 'dots',
 	title: 'Dots',
 	renderer: 'dots',
-	collections: SCENE_TITLES.map(([scene, title]) => ({ id: scene, title, pictures: [{ id: scene, title, params: { scene, gap: 7, speed: 1 } }] })),
+	collections: DOT_SCENE_TITLES.map(([scene, title]) => ({ id: scene, title, pictures: [{ id: scene, title, params: { scene, gap: 6, speed: 1 } }] })),
 };
 
 export const ASCII: AsciiStyle = {

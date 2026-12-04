@@ -12,10 +12,11 @@
  * tools/backgrounds/build.py through GET /api/backgrounds.
  */
 
+import type { DotSceneId } from './dotScenes';
 import type { SceneId } from './scenes';
 
-/** The scenes Dots and ASCII draw (lib/backgrounds/scenes.ts). */
-export type { SceneId };
+/** The scenes ASCII draws (lib/backgrounds/scenes.ts) and the ones Dots draws (lib/backgrounds/dotScenes.ts). */
+export type { DotSceneId, SceneId };
 
 export type Appearance = 'light' | 'dark';
 
@@ -94,7 +95,7 @@ export interface DrawnPicture<P = unknown> {
 export type DrawnRenderer = 'dots' | 'ascii' | 'wash';
 
 export interface DotsParams {
-	scene: SceneId;
+	scene: DotSceneId;
 	/** Space between dots on the grid, in CSS pixels. */
 	gap: number;
 	/** How fast the scene moves; 1 is its natural pace. */

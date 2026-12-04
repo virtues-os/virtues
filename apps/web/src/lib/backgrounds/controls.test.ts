@@ -55,7 +55,7 @@ describe('the home control over the drawn styles', () => {
 	});
 
 	it('steps back from the first scene to the last', async () => {
-		choose('dots/mountains/mountains');
+		choose('dots/ringed/ringed');
 		await step(-1);
 		expect(background.set).toHaveBeenCalledWith('dots/city/city');
 	});

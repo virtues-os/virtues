@@ -21,10 +21,12 @@ It changes at midnight and does not repeat until every picture in it has
 shown.
 
 **Dots** and **ASCII** are drawn by the app itself, so they need no
-download. Both draw the same five scenes along the bottom of the window:
-Mountains, Sea, Fields, Dunes and City. ASCII draws a scene in characters,
-and Dots draws it as dots of different sizes. The scenes move slowly: the
-mountains drift past, the waves roll, the grass leans in the wind and the
+download. Each draws a scene along the bottom of the window. ASCII draws
+it in characters and has five scenes: Mountains, Sea, Fields, Dunes and
+City. Dots draws it as dots of different sizes and has twelve: those five,
+Pines, Lake, Moonrise, Tree in a meadow, Ringed planet, Planetary system
+and Spaceship. The scenes move slowly: the mountains drift past, the waves
+roll, the grass leans in the wind, the planets go round their sun and the
 city's windows light up. Both use the color of your text and stay still
 when Reduce motion is on.
 

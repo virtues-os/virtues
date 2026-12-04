@@ -110,12 +110,16 @@ launch:
 | `lib/backgrounds/renderers.ts` | the loader for its component; `Background.svelte` loads it the first time a setting needs it |
 | `lib/backgrounds/controls.ts` | its thumbnail in `drawnThumbnail`, which loads with the pickers |
 
-Dots and ASCII draw the same scenes, which live in
-`lib/backgrounds/scenes.ts`: a scene is layers from far to near, each a
-skyline, and a sky. ASCII outlines each skyline in characters and leaves
-the ground mostly open; Dots draws the scene as halftone, where a dot's
-size is how dark the scene is at its place. A new scene goes in `SCENES`
-and in `SCENE_TITLES` in `builtin.ts`, and both styles gain it.
+Dots and ASCII each draw their own scenes. A scene is layers from far to
+near, each a skyline, and a sky. ASCII's five are in
+`lib/backgrounds/scenes.ts`: it outlines each skyline in characters and
+leaves the ground mostly open. Dots' twelve are in
+`lib/backgrounds/dotScenes.ts`: it draws a scene as halftone, where a
+dot's size is how dark the scene is at its place, and a scene may also
+have a figure in front of every layer (a tree, a rocket). The five scenes
+both styles have share their ids. A new ASCII scene goes in `SCENES` and
+`SCENE_TITLES` in `builtin.ts`; a new Dots scene goes in `DOT_SCENES` and
+`DOT_SCENE_TITLES`.
 
 The washes (`wash`) are a gradient in a theme color (`--wash-<tint>` in
 `themes.css`) and never move, so `WashField.svelte` is a plain element and

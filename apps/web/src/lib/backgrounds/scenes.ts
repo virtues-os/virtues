@@ -1,9 +1,9 @@
 /**
- * The scenes the drawn styles share. A scene is a landscape that stands
- * along the bottom of the window: layers from far to near, each a skyline
- * `h(u, t)`, and a sky above them. ASCII draws a scene as characters
- * (lib/backgrounds/ascii.ts) and Dots draws the same scene as halftone
- * (lib/backgrounds/dots.ts).
+ * The scenes the ASCII style draws (lib/backgrounds/ascii.ts), and the
+ * noise the drawn styles share. A scene is a landscape that stands along
+ * the bottom of the window: layers from far to near, each a skyline
+ * `h(u, t)`, and a sky above them. Dots draws its own scenes
+ * (lib/backgrounds/dotScenes.ts).
  *
  * Everything is a function of the place and the time alone, so a frame
  * needs nothing from the one before (agents/build/backgrounds.md,
@@ -54,11 +54,11 @@ export interface Scene {
 }
 
 export const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
-const smooth = (a: number, b: number, x: number) => {
+export const smooth = (a: number, b: number, x: number) => {
 	x = clamp((x - a) / (b - a));
 	return x * x * (3 - 2 * x);
 };
-const fract = (x: number) => x - Math.floor(x);
+export const fract = (x: number) => x - Math.floor(x);
 
 /** A stable number in [0, 1) for a pair of integers. */
 export function hash(x: number, y: number): number {
@@ -67,7 +67,7 @@ export function hash(x: number, y: number): number {
 	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function noise(x: number, y: number): number {
+export function noise(x: number, y: number): number {
 	const xi = Math.floor(x);
 	const yi = Math.floor(y);
 	const xf = x - xi;
@@ -81,7 +81,7 @@ function noise(x: number, y: number): number {
 	return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-function fbm(x: number, y: number, octaves = 4): number {
+export function fbm(x: number, y: number, octaves = 4): number {
 	let sum = 0;
 	let amp = 0.5;
 	let f = 1;
@@ -108,7 +108,7 @@ function range(u: number, seed: number, w: number, lo: number, hi: number): numb
 }
 
 /** A dune's profile across one wavelength: a long rise to the crest, then a short fall. */
-const crest = (s: number) => (s < 0.7 ? Math.pow(Math.sin(((s / 0.7) * Math.PI) / 2), 1.3) : Math.cos((((s - 0.7) / 0.3) * Math.PI) / 2));
+export const crest = (s: number) => (s < 0.7 ? Math.pow(Math.sin(((s / 0.7) * Math.PI) / 2), 1.3) : Math.cos((((s - 0.7) / 0.3) * Math.PI) / 2));
 
 /** A sun or a moon: 1 inside the disk, 2 on its rim, 0 outside. */
 function disk(u: number, hb: number, cu: number, ch: number, r: number, edge: number): 0 | 1 | 2 {
