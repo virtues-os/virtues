@@ -56,7 +56,6 @@
 	import QuestionDetail from '$lib/components/inbox/QuestionDetail.svelte';
 	import SuggestionDetail from '$lib/components/inbox/SuggestionDetail.svelte';
 	import ChangeDetail from '$lib/components/inbox/ChangeDetail.svelte';
-	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 	import InboxCalendar from '$lib/components/inbox/InboxCalendar.svelte';
 	import CalendarPopover from '$lib/components/inbox/CalendarPopover.svelte';
 	import { calendarState } from '$lib/inbox/calendar-state.svelte';
@@ -1549,12 +1548,6 @@
 							<p class="para">Nothing needs you today.</p>
 						{/if}
 					</div>
-				{/if}
-				<!-- A place question is the map alone: its callout takes a name, so no chat sits under it. -->
-				{#if current && !current.task && !current.note && !current.question}
-					<ReaderChat about={current.key} placeholder="Ask about this" inset />
-				{:else if !current && project}
-					<ReaderChat about={`project:${project.id}`} placeholder="Ask about this project" inset />
 				{/if}
 			</section>
 		{/if}

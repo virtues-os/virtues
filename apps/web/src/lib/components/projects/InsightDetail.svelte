@@ -34,7 +34,6 @@
 	import PaneColumns from '$lib/components/PaneColumns.svelte';
 	import SideGroup from '$lib/components/SideGroup.svelte';
 	import PreviewRow from '$lib/components/projects/PreviewRow.svelte';
-	import ReaderChat from '$lib/components/inbox/ReaderChat.svelte';
 
 	let {
 		key,
@@ -332,9 +331,9 @@
 			</section>
 			{@render whyBlock(detail)}
 			{@render remedyBlock(detail)}
-			<section class="block">
-				<h2 class="block-title">What happened</h2>
-				{#if detail.history.length}
+			{#if detail.history.length}
+				<section class="block">
+					<h2 class="block-title">What happened</h2>
 					<ol class="history">
 						{#each detail.history as h, i (i)}
 							<li>
@@ -344,11 +343,8 @@
 							</li>
 						{/each}
 					</ol>
-				{/if}
-				<div class="write">
-					<ReaderChat about={`note:${detail.key}`} placeholder="Ask about this insight" />
-				</div>
-			</section>
+				</section>
+			{/if}
 		{/snippet}
 
 		<!-- The properties, all in one place. -->
@@ -500,9 +496,6 @@
 		font-size: var(--text-lead);
 		line-height: 26px;
 		color: var(--color-foreground);
-	}
-	.write {
-		margin-top: 16px;
 	}
 	.main {
 		min-width: 0;
