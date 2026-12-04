@@ -147,7 +147,7 @@
 
 	   How much shows through is the owner's (Settings · Appearance ·
 	   Glass). Each fill thins the surface by its share times `--lq-see`:
-	   0.75 for Low, 1.4 for Medium, 2.1 for High (app.css). max() keeps
+	   0.75 for Low, 1.4 for Medium, 3.4 for High (app.css). max() keeps
 	   High from going below clear. None replaces the fills with the plain
 	   surface (app.css).
 
@@ -159,7 +159,7 @@
 	   filter never pushes the desk to pure white (see --lq-filter). */
 	--lq-see: 1;
 	/* Dense enough that a label stays readable where the picture is behind
-	   it, at every level: about 86% white at Low, 73% at Medium and 60% at
+	   it, at every level: about 86% white at Low, 73% at Medium and 35% at
 	   High. One flat layer: a fade down a surface as tall as the sidebar
 	   draws as visible bands, because the browser does not dither
 	   gradients. The sheen lights the top instead. Over the plain desk the
@@ -185,6 +185,24 @@
 	/* A hairline and a contact shadow, so the glass sits flat on the desk.
 	   A longer drop makes it look like a card lifted off the window. */
 	--lq-lift: 0 0 0 1px rgb(16 24 40 / 0.05), 0 1px 2px rgb(16 24 40 / 0.04);
+	/* Glass at High (app.css) is thinner, about 35% white, and it is meant
+	   to be seen as glass: the color behind it comes through at full
+	   strength, its edge is brighter with a soft light inside it, and it
+	   casts a soft shadow. Labels stay readable because every offered
+	   background is soft where glass sits over it. */
+	--lq-filter-high: blur(28px) saturate(1.7) brightness(1.04);
+	--lq-rim-high:
+		inset 0 1px 0 rgb(255 255 255 / 0.9),
+		inset 0 0 0 1px rgb(255 255 255 / 0.5),
+		inset 0 0 16px rgb(255 255 255 / 0.3);
+	--lq-lift-high: 0 0 0 1px rgb(16 24 40 / 0.04), 0 1px 2px rgb(16 24 40 / 0.04), 0 6px 18px -8px rgb(16 24 40 / 0.09);
+	/* A menu or a popover is the same glass at half the thinning, about
+	   93% white at Low, 87% at Medium and 69% at High, because it holds a
+	   list of words and can open over a page of text (`.menu-glass` in
+	   app.css). */
+	--lq-fill-menu: linear-gradient(
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 9% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface) max(0%, 100% - 9% * var(--lq-see)), transparent));
 	/* Glass you can press brightens under the pointer: a wash across the
 	   whole pane, and a glint of light where the pointer is (app.css). */
 	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.16);
@@ -710,11 +728,20 @@
 	--lq-fill: linear-gradient(
 		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent),
 		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 8% * var(--lq-see)), transparent));
+	--lq-fill-menu: linear-gradient(
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 4% * var(--lq-see)), transparent),
+		color-mix(in srgb, var(--color-surface-elevated) max(0%, 100% - 4% * var(--lq-see)), transparent));
 	--lq-filter: blur(20px) brightness(0.9);
 	--lq-sheen: linear-gradient(transparent, transparent);
 	--lq-rim: inset 0 0 0 1px var(--color-border);
 	--lq-specular: none;
 	--lq-lift: 0 1px 2px rgb(0 0 0 / 0.3);
+	/* High changes only how thin the glass is in Dark, so these repeat the
+	   three values above. They cannot point at them: app.css sets those
+	   from these at High, and the two would name each other. */
+	--lq-filter-high: blur(20px) brightness(0.9);
+	--lq-rim-high: inset 0 0 0 1px var(--color-border);
+	--lq-lift-high: 0 1px 2px rgb(0 0 0 / 0.3);
 	--lq-row-selected: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 	--lq-hover-wash: inset 0 0 0 100vmax rgb(255 255 255 / 0.04);
 	--lq-glint: rgb(255 255 255 / 0.1);

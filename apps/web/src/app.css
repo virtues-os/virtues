@@ -194,6 +194,18 @@
 	transition-duration: var(--motion-hover-in);
 }
 
+/* A menu, a dropdown or a popover: the same glass, denser, so its list
+   reads over a picture and over a page of text (--lq-fill-menu in
+   themes.css). It follows the Glass setting and is a plain surface at
+   None. FloatingContent and the context menu wear it. */
+.menu-glass {
+	border: 1px solid transparent;
+	background: var(--lq-sheen), var(--lq-fill-menu);
+	-webkit-backdrop-filter: var(--lq-filter);
+	backdrop-filter: var(--lq-filter);
+	box-shadow: var(--lq-rim), var(--shadow-float); /* design-ok: a menu floats over what it opened from */
+}
+
 /* Settings · Appearance · Glass (stores/glass.svelte.ts): how much the
    glass fills thin the surface (themes.css). Medium, the default, has no
    attribute; it outranks themes.css's base value of 1 here. None is a plain
@@ -207,11 +219,15 @@
 }
 
 :root[data-glass="high"] {
-	--lq-see: 2.1;
+	--lq-see: 3.4;
+	--lq-filter: var(--lq-filter-high);
+	--lq-rim: var(--lq-rim-high);
+	--lq-lift: var(--lq-lift-high);
 }
 
 :root[data-glass="none"] {
 	--lq-fill: linear-gradient(var(--color-surface), var(--color-surface));
+	--lq-fill-menu: linear-gradient(var(--color-surface), var(--color-surface));
 	--lq-filter: none;
 }
 
@@ -219,6 +235,7 @@
 @media (prefers-reduced-transparency: reduce) {
 	:root:root {
 		--lq-fill: linear-gradient(var(--color-surface), var(--color-surface));
+		--lq-fill-menu: linear-gradient(var(--color-surface), var(--color-surface));
 		--lq-filter: none;
 	}
 }

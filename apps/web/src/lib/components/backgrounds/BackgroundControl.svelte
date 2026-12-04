@@ -162,7 +162,7 @@
 	{/if}
 {:else}
 	<div class="corner">
-		<Popover bind:open={() => isOpen, setOpen} placement="top-end" offset={10} glass>
+		<Popover bind:open={() => isOpen, setOpen} placement="top-end" offset={10}>
 			{#snippet trigger({ toggle })}
 				<button
 					type="button"
@@ -187,7 +187,8 @@
 		position: absolute;
 		right: 16px;
 		bottom: 16px;
-		z-index: 3;
+		/* Above the composer (10 in ChatView), which its open panel can reach. */
+		z-index: 11;
 	}
 
 

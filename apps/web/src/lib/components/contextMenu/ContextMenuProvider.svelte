@@ -230,7 +230,7 @@
 		<div
 			bind:this={menuRef}
 			onpointermove={trackPointer}
-			class="context-menu"
+			class="context-menu menu-glass"
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"
 			style:transform-origin={origin}
@@ -303,10 +303,7 @@
 
 	.context-menu {
 		position: fixed;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
-		box-shadow: var(--shadow-float);
 		padding: 4px;
 		min-width: 180px;
 		max-width: 280px;
