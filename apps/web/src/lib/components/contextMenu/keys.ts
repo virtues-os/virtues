@@ -10,7 +10,9 @@
  * would split the line under the caret while the menu acted, Tab nest the
  * list item, Backspace join two blocks, a letter type. So every key that
  * edits or moves the caret is the menu's while it is open; a letter with
- * ⌘ or Ctrl is left to the app, as its shortcut.
+ * ⌘ or Ctrl is left to the app, as its shortcut. The one exception is a
+ * submenu's search field (`[data-menu-search]`), which takes the focus and
+ * handles its own keys.
  */
 
 import { inComposition } from '$lib/utils/ime';
@@ -47,6 +49,9 @@ function rowStarting(menu: MenuKeyTarget, char: string): number {
 export function listenForMenuKeys(menu: MenuKeyTarget, target: Window = window): () => void {
 	const onKeydown = (e: KeyboardEvent) => {
 		if (!menu.visible || inComposition(e)) return;
+		// A submenu's search field answers its own keys: what is typed there
+		// is a query, and its arrows move through the results.
+		if (e.target instanceof Element && e.target.closest('[data-menu-search]')) return;
 		switch (e.key) {
 			case 'Escape':
 				if (menu.openSubmenuId) menu.closeSubmenu();

@@ -6,17 +6,22 @@
 	typed like the drawer's rows (16px label, 12px hint, 18px icon),
 	grouped into cards where the menu draws its dividers, and a destructive
 	row stands in a card of its own. A row with a submenu opens it in place,
-	with a way back at the top. A light haptic tap marks each pick.
+	with a way back at the top, and a search field under that when the
+	submenu has one. A light haptic tap marks each pick.
 -->
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
 	import BottomSheet from "$lib/components/mobile/BottomSheet.svelte";
-	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
+	import SearchField from "$lib/components/SearchField.svelte";
+	import { contextMenu, searchRows, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { tapHaptic } from "$lib/utils/haptics";
 
 	// The submenus opened, deepest last.
 	let trail = $state<ContextMenuItem[]>([]);
-	const current = $derived(trail.length ? (trail[trail.length - 1].submenu ?? []) : contextMenu.items);
+	/** What is typed in the open submenu's search field, when it has one. */
+	let query = $state("");
+	const open = $derived(trail.at(-1));
+	const current = $derived(open ? searchRows(open, query) : contextMenu.items);
 
 	/** Cards: a divider starts a new one, and a destructive row gets its own. */
 	const groups = $derived.by(() => {
@@ -41,6 +46,7 @@
 		tapHaptic();
 		if (item.submenu) {
 			trail = [...trail, item];
+			query = "";
 			return;
 		}
 		void contextMenu.executeAction(item);
@@ -53,6 +59,14 @@
 			<Icon icon="mynaui:chevron-left" width={18} />
 			<span>{trail[trail.length - 1].label}</span>
 		</button>
+	{/if}
+	{#if open?.search}
+		<div class="search">
+			<SearchField bind:value={query} placeholder={open.search.placeholder} />
+		</div>
+		{#if query.trim() && current.length === 0}
+			<p class="empty">{open.search.empty}</p>
+		{/if}
 	{/if}
 	<div class="groups" role="menu">
 		{#each groups as group, g (g)}
@@ -100,6 +114,17 @@
 		font: inherit;
 		font-size: 1rem;
 		cursor: pointer;
+	}
+
+	.search {
+		display: flex;
+		margin-bottom: 12px;
+	}
+
+	.empty {
+		margin: 0;
+		padding: 0 4px;
+		color: var(--color-foreground-muted);
 	}
 
 	.groups {

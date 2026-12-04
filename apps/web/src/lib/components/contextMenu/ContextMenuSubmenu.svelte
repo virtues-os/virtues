@@ -1,6 +1,8 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
-	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import SearchField from '$lib/components/SearchField.svelte';
+	import { contextMenu, searchRows, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
+	import { inComposition } from '$lib/utils/ime';
 	import { onMount, onDestroy } from 'svelte';
 
 	interface Props {
@@ -14,9 +16,90 @@
 	let position = $state({ x: 0, y: 0 });
 	let openDirection = $state<'right' | 'left'>('right');
 
+	// A searchable submenu (`item.search`): a field above the rows. The field
+	// takes the focus as the submenu opens, so typing is a query at once, and
+	// its arrows and Enter work the rows through `active`.
+	let query = $state('');
+	let field = $state<HTMLInputElement | null>(null);
+	/** The row the arrows have reached; -1 for none. */
+	let active = $state(-1);
+	const rows = $derived(searchRows(item, query));
+	const rowId = (index: number) => `context-submenu-row-${index}`;
+	/** Where the focus was before the field took it. */
+	let focusBefore: HTMLElement | null = null;
+
+	onMount(() => {
+		if (!item.search) return;
+		focusBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		field?.focus({ preventScroll: true });
+	});
+
+	/** Give the focus back, if the field still has it or nothing does. */
+	function returnFocus() {
+		const now = document.activeElement;
+		const ours = !now || now === document.body || now === field;
+		if (ours && focusBefore?.isConnected) focusBefore.focus({ preventScroll: true });
+		focusBefore = null;
+	}
+	onDestroy(returnFocus);
+
+	// Typing starts over on the best match. An empty field reaches no row,
+	// so Enter there cannot pick one unseen.
+	$effect(() => {
+		active = query.trim() ? 0 : -1;
+	});
+
+	$effect(() => {
+		if (active >= 0) document.getElementById(rowId(active))?.scrollIntoView({ block: 'nearest' });
+	});
+
+	/** The next row that can be chosen from `active`, wrapping; -1 for none. */
+	function step(by: 1 | -1): number {
+		const n = rows.length;
+		for (let i = 1; i <= n; i++) {
+			const at = (((active < 0 && by < 0 ? n : active) + by * i) % n + n) % n;
+			if (!rows[at].disabled) return at;
+		}
+		return -1;
+	}
+
+	function onFieldKeydown(e: KeyboardEvent) {
+		if (inComposition(e)) return;
+		switch (e.key) {
+			case 'ArrowDown':
+				active = step(1);
+				break;
+			case 'ArrowUp':
+				active = step(-1);
+				break;
+			case 'Tab':
+				active = step(e.shiftKey ? -1 : 1);
+				break;
+			case 'Enter':
+				if (rows[active]) handleItemClick(rows[active]);
+				break;
+			case 'Escape':
+				returnFocus();
+				contextMenu.closeSubmenu();
+				break;
+			case 'ArrowLeft':
+				// Left closes the submenu only when there is no text to move through.
+				if (query) return;
+				returnFocus();
+				contextMenu.closeSubmenu();
+				break;
+			default:
+				return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	}
+
 	// Calculate submenu position
 	$effect(() => {
 		if (!parentRect || !submenuRef) return;
+		// The results change the submenu's height, so it is placed again.
+		void rows.length;
 
 		const submenuRect = submenuRef.getBoundingClientRect();
 		const viewportWidth = window.innerWidth;
@@ -54,12 +137,16 @@
 
 	function handleItemClick(subItem: ContextMenuItem) {
 		if (subItem.disabled || subItem.submenu) return;
+		returnFocus();
 		contextMenu.executeAction(subItem);
 	}
 
 	// Leaving the submenu closes it, unless the pointer is headed back to
 	// its own row, which cancels the close on arrival.
+	// A submenu with a query typed stays: the pointer drifting off it
+	// should not throw the query away.
 	function handleMouseLeave() {
+		if (query) return;
 		if (contextMenu.openSubmenuId === item.id) contextMenu.scheduleSubmenuClose();
 	}
 </script>
@@ -69,19 +156,43 @@
 	class="submenu"
 	data-context-submenu
 	class:open-left={openDirection === 'left'}
+	class:searchable={!!item.search}
 	style="top: {position.y}px; left: {position.x}px"
 	role="menu"
 	aria-label={item.label}
+	tabindex="-1"
 	onmouseenter={() => contextMenu.cancelSubmenuClose()}
 	onmouseleave={handleMouseLeave}
 >
-	{#each item.submenu ?? [] as subItem (subItem.id)}
+	{#if item.search}
+		<div class="search" data-menu-search>
+			<SearchField
+				bind:value={query}
+				bind:input={field}
+				placeholder={item.search.placeholder}
+				onkeydown={onFieldKeydown}
+				role="combobox"
+				aria-expanded="true"
+				aria-controls="context-submenu-rows"
+				aria-activedescendant={active >= 0 ? rowId(active) : undefined}
+			/>
+		</div>
+	{/if}
+
+	<div class="rows" id="context-submenu-rows">
+	{#each rows as subItem, index (subItem.id)}
 		{#if subItem.dividerBefore}
 			<div class="divider"></div>
 		{/if}
 
 		<button
 			class="menu-item"
+			id={rowId(index)}
+			tabindex={item.search ? -1 : undefined}
+			class:reached={index === active}
+			onmouseenter={() => {
+				if (item.search) active = index;
+			}}
 			class:checked={subItem.checked}
 			class:disabled={subItem.disabled}
 			class:destructive={subItem.variant === 'destructive'}
@@ -121,6 +232,10 @@
 			<div class="divider"></div>
 		{/if}
 	{/each}
+	{#if item.search && query.trim() && rows.length === 0}
+		<p class="empty">{item.search.empty}</p>
+	{/if}
+	</div>
 </div>
 
 <style>
@@ -142,6 +257,32 @@
 		overflow-y: auto;
 		z-index: var(--z-context-submenu);
 		animation: submenu-fade-in var(--motion-enter) var(--ease-premium);
+	}
+
+	/* One width, so the submenu does not change size as the results do. The
+	   field stays put and the rows scroll under it. */
+	.submenu.searchable {
+		display: flex;
+		flex-direction: column;
+		width: 280px;
+		overflow-y: visible;
+	}
+
+	.search {
+		display: flex;
+		padding: 2px 2px 6px;
+	}
+
+	.submenu.searchable .rows {
+		max-height: min(320px, 50dvh);
+		overflow-y: auto;
+	}
+
+	.empty {
+		margin: 0;
+		padding: 6px 10px;
+		font-size: var(--chrome-label-font-size);
+		color: var(--color-foreground-muted);
 	}
 
 	.submenu.open-left {
@@ -186,7 +327,8 @@
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 
-	.menu-item:hover:not(.disabled) {
+	.menu-item:hover:not(.disabled),
+	.menu-item.reached:not(.disabled) {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
 	}
