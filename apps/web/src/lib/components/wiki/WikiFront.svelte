@@ -1,19 +1,23 @@
 <!--
 	WikiFront.svelte
-	The wiki's front page, at /wiki. A person comes here to look something up,
-	to see what the wiki holds, and to read what was written about the last
-	few days. The page leads with those, in that order: the finder, one row
-	of sections with what each holds, then the people, places, organizations
-	and things that come up most, each with when it last came up or what it
-	is, then this week's written days and the same date in earlier years.
+	The wiki's front page, at /wiki. It opens on the latest written day: its
+	opening paragraph set large, a bar of where the day's hours went, and the
+	same date in earlier years beside it. Under that are the rest of the
+	week's written days, the chapters as one band with the recorded years
+	under it, and the people, places, organizations and objects that come up
+	most, each with when it last came up or what it is. The finder is in the
+	header beside the way to your own page.
 
 	A day with no article has no line, so the page never opens on an empty
 	row. A lede is the article's own markdown and is drawn by DayLede, so
-	its names are links.
+	its names are links. Nothing on the page says how many of anything the
+	wiki has.
+
+	With names hidden the bar and its key are blurred and taken out of
+	reach, as the day page's are: a stretch's label can be a place's name.
 
 	On the phone the finder is pinned to the bottom of the room, above the
-	door bar, the section links are a two-column grid of full-size rows, and
-	no section shows how many it holds.
+	door bar.
 -->
 <script lang="ts">
 	import { usePageWidth } from '$lib/stores/pageWidth.svelte';
@@ -21,12 +25,13 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { prefetchOnHover } from '$lib/tabs/prefetch';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
-	import { WIKI_MODE } from '$lib/sidebar/modes';
+	import { veil } from '$lib/stores/veil.svelte';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import DayLede from './DayLede.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
 	import {
 		getChapters,
+		getDayEvents,
 		listOnThisDay,
 		listYears,
 		type ChapterApi,
@@ -34,8 +39,15 @@
 		type ThingApi,
 		type YearSummaryApi,
 	} from '$lib/wiki/api';
+	import { chapterRibbon } from '$lib/wiki/chapterRibbon';
+	import { apiToDayEvent } from '$lib/wiki/converters';
+	import { dayStartIn } from '$lib/wiki/dayArticle';
+	import { dayStretches, lengthWords } from '$lib/wiki/dayHours';
+	import { usableZone } from '$lib/wiki/dayLine';
+	import { stepDay } from '$lib/timeline/day';
+	import type { DayEvent } from '$lib/wiki/types/day';
 	import { getLocalDateSlug } from '$lib/utils/dateUtils';
-	import { loadFront, whenLabel, type FrontData } from '$lib/wiki/front';
+	import { dayBar, loadFront, whenLabel, type FrontData } from '$lib/wiki/front';
 
 	interface Findable {
 		name: string;
@@ -56,25 +68,27 @@
 	const phone = $derived(mobileLayout.isMobile);
 
 	let front = $state<FrontData | null>(null);
-	let chapters = $state<ChapterApi[] | null>(null);
-	let years = $state<YearSummaryApi[] | null>(null);
+	let chapters = $state<ChapterApi[]>([]);
+	let years = $state<YearSummaryApi[]>([]);
 	let onThisDay = $state<OnThisDayApi[]>([]);
+	let latestEvents = $state<DayEvent[]>([]);
 
 	onMount(async () => {
 		void thingsStore.load();
-		const [data, chs, ys, otd] = await Promise.all([
-			loadFront(today).catch((e) => {
-				console.error('[WikiFront] week failed:', e);
-				return null;
-			}),
-			getChapters().catch(() => null),
-			listYears().catch(() => null),
-			listOnThisDay().catch(() => []),
-		]);
-		front = data;
-		chapters = chs;
-		years = ys;
-		onThisDay = otd.filter((d) => d.lede).slice(0, 2);
+		// absent-ok: each part of the page is left out when its request fails.
+		void getChapters().then((c) => (chapters = c)).catch(() => {});
+		void listYears().then((y) => (years = y)).catch(() => {});
+		void listOnThisDay().then((d) => (onThisDay = d.filter((x) => x.lede).slice(0, 3))).catch(() => {});
+		front = await loadFront(today).catch((e) => {
+			console.error('[WikiFront] week failed:', e);
+			return null;
+		});
+		const day = front?.week[0];
+		if (day) {
+			latestEvents = await getDayEvents(day.date)
+				.then((evs) => evs.map(apiToDayEvent))
+				.catch(() => []);
+		}
 	});
 
 	// --- Finding ---
@@ -106,31 +120,39 @@
 		open(`/day/day_${date}`);
 	}
 
-	// --- What the wiki holds ---
+	// --- The latest written day ---
+
+	const latest = $derived(front?.week[0] ?? null);
+	const earlier = $derived(front?.week.slice(1) ?? []);
+
+	const bar = $derived.by(() => {
+		if (!latest || !latestEvents.length) return null;
+		const zone = usableZone(latest.timezone) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+		const start = dayStartIn(latest.date, zone);
+		const end = dayStartIn(stepDay(latest.date, 1), zone);
+		const drawn = dayBar(dayStretches(latestEvents, start, end), start, end);
+		return drawn.segments.length ? drawn : null;
+	});
+
+	// --- Chapters and years ---
+
+	const ribbon = $derived(chapterRibbon(chapters, Date.now()));
+
+	const YEARS_MAX = 11;
+	/** The years with a recorded day, newest first. */
+	const recordedYears = $derived(
+		years
+			.filter((y) => y.days_recorded > 0)
+			.sort((a, b) => b.year - a.year)
+			.slice(0, YEARS_MAX),
+	);
+
+	// --- Subjects ---
 
 	const people = $derived(entities.filter((e) => e.type === 'person' && !e.isSelf));
 	const places = $derived(entities.filter((e) => e.type === 'place'));
 	const orgs = $derived(entities.filter((e) => e.type === 'org'));
 	const things = $derived(thingsStore.things);
-
-	/** How much is behind each section link. Null until it is known, so a
-	 *  section never shows a 0 it has not counted. */
-	const counts = $derived<Record<string, number | null>>({
-		days: years ? years.reduce((n, y) => n + y.days_recorded, 0) : null,
-		years: years ? years.filter((y) => y.days_recorded > 0).length : null,
-		chapters: chapters ? chapters.filter((c) => c.kind === 'chapter').length : null,
-		people: entitiesLoaded ? people.length : null,
-		places: entitiesLoaded ? places.length : null,
-		orgs: entitiesLoaded ? orgs.length : null,
-		things: thingsStore.loaded ? things.length : null,
-	});
-
-	/** Time and subjects, as the sidebar's wiki rows list them. Today has a
-	 *  door of its own in the sidebar, and its line is the first of This week. */
-	const timeRows = WIKI_MODE.rows.filter((r) => r.group === 'Time' && r.id !== 'today');
-	const subjectRows = WIKI_MODE.rows.filter((r) => r.group === 'Subjects');
-
-	// --- The lists ---
 
 	const LIST_MAX = 5;
 
@@ -146,13 +168,10 @@
 	}
 
 	/** When it last came up, in the two weeks the page can see, else what it is. */
-	function entityRows(list: Findable[], seenWord: string): ListRow[] {
+	function entityRows(list: Findable[]): ListRow[] {
 		return list.slice(0, LIST_MAX).map((e) => {
 			const last = front?.lastSeen.get(e.route);
-			const when = last ? whenLabel(last, today) : null;
-			// "Seen yesterday", "Seen Monday", "Seen Nov 3".
-			const said = when === 'Today' || when === 'Yesterday' ? when.toLowerCase() : when;
-			return { name: e.name, route: e.route, meta: said ? `${seenWord} ${said}` : capitalized(e.subtitle) };
+			return { name: e.name, route: e.route, meta: last ? whenLabel(last, today) : capitalized(e.subtitle) };
 		});
 	}
 
@@ -169,13 +188,15 @@
 	}
 
 	const lists = $derived([
-		{ id: 'people', title: 'People', href: '/wiki/people', rows: entityRows(people, 'Seen') },
-		{ id: 'places', title: 'Places', href: '/wiki/places', rows: entityRows(places, 'Visited') },
-		{ id: 'orgs', title: 'Organizations', href: '/wiki/orgs', rows: entityRows(orgs, 'Came up') },
+		{ id: 'people', title: 'People', glyph: 'people', href: '/wiki/people', loaded: entitiesLoaded, rows: entityRows(people) },
+		{ id: 'places', title: 'Places', glyph: 'places', href: '/wiki/places', loaded: entitiesLoaded, rows: entityRows(places) },
+		{ id: 'orgs', title: 'Organizations', glyph: 'organizations', href: '/wiki/orgs', loaded: entitiesLoaded, rows: entityRows(orgs) },
 		{
 			id: 'things',
 			title: 'Objects',
+			glyph: 'things',
 			href: '/wiki/things',
+			loaded: thingsStore.loaded,
 			rows: things.slice(0, LIST_MAX).map((t) => ({ name: t.title, route: `/object/${t.id}`, meta: thingMeta(t) })),
 		},
 	]);
@@ -183,14 +204,16 @@
 	// --- Days ---
 
 	function dayName(date: string): string {
-		if (date === today) return 'Today';
-		return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
+		const when = whenLabel(date, today);
+		return when === 'Today' || when === 'Yesterday'
+			? when
+			: new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
 	}
 
 	function dayDate(date: string, long = false): string {
 		return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', {
 			weekday: long ? 'long' : undefined,
-			month: 'short',
+			month: long ? 'long' : 'short',
 			day: 'numeric',
 		});
 	}
@@ -227,34 +250,142 @@
 {/snippet}
 
 <div style:max-width={width.css} class="front" class:phone>
-	<h1 data-page-heading>Wiki</h1>
-
-	{#if !phone}{@render find()}{/if}
-
-	{#snippet door(row: (typeof WIKI_MODE.rows)[number])}
-		{@const n = phone ? null : counts[row.id]}
-		<button type="button" class="door" onclick={() => go(row.href, row.label)}>
-			{#if row.glyph}<AtlasIcon name={row.glyph} size={phone ? 18 : 16} bare />{/if}{row.label}{#if n != null}<span class="door-count">{n.toLocaleString('en-US')}</span>{/if}
+	<header class="mast">
+		<h1 data-page-heading>Wiki</h1>
+		{#if !phone}{@render find()}{/if}
+		<button type="button" class="you" onclick={() => go('/wiki/identity', 'You')}>
+			<AtlasIcon name="identity" size={16} bare />You
 		</button>
-	{/snippet}
+	</header>
 
-	<nav class="doors" aria-label="Wiki sections">
-		<div class="door-group">
-			{#each timeRows as row (row.id)}{@render door(row)}{/each}
+	{#if latest || onThisDay.length}
+		<div class="lead">
+			{#if latest}
+				<article class="latest">
+					<button type="button" class="when" onclick={() => openDay(latest.date)} {@attach prefetchOnHover(`/day/day_${latest.date}`)}>
+						<span class="when-name">{dayName(latest.date)}</span>
+						<span class="when-date">{dayDate(latest.date, true)}</span>
+					</button>
+					<p class="latest-lede"><DayLede markdown={latest.lede} /></p>
+					{#if bar}
+						<div class="hours" class:hidden-names={veil.hiding} inert={veil.hiding} aria-hidden={veil.hiding ? 'true' : undefined}>
+							<div class="bar" role="img" aria-label="Where the day's hours went">
+								{#each bar.segments as seg (seg.id)}
+									<span
+										class="seg"
+										class:travel={seg.travel}
+										data-rank={seg.rank}
+										title={seg.label}
+										style:left="{seg.at * 100}%"
+										style:width="{seg.width * 100}%"
+									></span>
+								{/each}
+							</div>
+							<div class="bar-ticks" aria-hidden="true">
+								<span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span><span>12 AM</span>
+							</div>
+							<ul class="bar-key">
+								{#each bar.key as k (k.label)}
+									<li>
+										<span class="swatch" class:travel={k.travel} data-rank={k.rank} aria-hidden="true"></span>
+										<span class="key-label">{k.label}</span>
+										<span class="key-time">{lengthWords(k.ms)}</span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					<button type="button" class="read" onclick={() => openDay(latest.date)}>Read the day →</button>
+				</article>
+			{/if}
+
+			{#if onThisDay.length}
+				<aside class="past" aria-labelledby="front-past">
+					<h2 id="front-past" class="quiet-head">On this day</h2>
+					{#each onThisDay as d (d.date)}
+						<div class="past-day">
+							<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
+								<span class="past-year">{d.date.slice(0, 4)}</span>
+								<span class="when-date">{dayDate(d.date.slice(0, 10))}</span>
+							</button>
+							<p class="past-lede"><DayLede markdown={d.lede ?? ''} /></p>
+						</div>
+					{/each}
+				</aside>
+			{/if}
 		</div>
-		<div class="door-group">
-			{#each subjectRows as row (row.id)}{@render door(row)}{/each}
-		</div>
-	</nav>
+	{/if}
+
+	{#if earlier.length}
+		<section class="block">
+			<header class="block-head">
+				<h2>This week</h2>
+				<button type="button" class="more" onclick={() => go('/wiki/days', 'Days')}>All days</button>
+			</header>
+			<div class="week">
+				{#each earlier as d (d.date)}
+					<div class="week-day">
+						<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
+							<span class="when-name">{dayName(d.date)}</span>
+							<span class="when-date">{dayDate(d.date)}</span>
+						</button>
+						<p class="lede"><DayLede markdown={d.lede} /></p>
+					</div>
+				{/each}
+			</div>
+		</section>
+	{:else if front}
+		<p class="alone"><button type="button" class="more" onclick={() => go('/wiki/days', 'Days')}>All days</button></p>
+	{/if}
+
+	{#if ribbon.length || recordedYears.length}
+		<section class="block">
+			{#if ribbon.length}
+				<header class="block-head">
+					<h2>Chapters</h2>
+					<button type="button" class="more" onclick={() => go('/wiki/chapters', 'Chapters')}>All chapters</button>
+				</header>
+				<div class="ribbon-scroll">
+					<div class="ribbon">
+						{#each ribbon as seg (seg.id)}
+							<button
+								type="button"
+								class="chapter"
+								tabindex="-1"
+								class:unnamed={!seg.named}
+								style:flex-grow={seg.share}
+								style:--hue="var(--cat-{seg.hue})"
+								title="{seg.label || 'An unnamed stretch'}, {seg.span}"
+								onclick={() => go('/wiki/chapters', 'Chapters')}
+							>
+								<span class="chapter-band" aria-hidden="true"></span>
+								<span class="chapter-name">{seg.label || 'Unnamed'}</span>
+								<span class="chapter-span">{seg.span}</span>
+							</button>
+						{/each}
+					</div>
+				</div>
+			{/if}
+			{#if recordedYears.length}
+				<nav class="years" class:ruled={ribbon.length > 0} aria-label="Years">
+					<span class="years-word">Years</span>
+					{#each recordedYears as y (y.id)}
+						<button type="button" class="year" onclick={() => open(`/year/${y.id}`)}>{y.year}</button>
+					{/each}
+					<button type="button" class="more years-all" onclick={() => go('/wiki/years', 'Years')}>All years</button>
+				</nav>
+			{/if}
+		</section>
+	{/if}
 
 	<div class="lists">
 		{#each lists as list (list.id)}
-			{@const n = counts[list.id]}
 			<section class="list">
-				<header class="list-head">
-					<h2>{list.title}{#if n != null && !phone}<span class="list-count">{n.toLocaleString('en-US')}</span>{/if}</h2>
-					<button type="button" class="see-all" onclick={() => go(list.href, list.title)}>See all</button>
-				</header>
+				<h2 class="list-title">
+					<button type="button" class="list-head" onclick={() => go(list.href, list.title)}>
+						<AtlasIcon name={list.glyph} size={16} bare />{list.title}
+					</button>
+				</h2>
 				{#if list.rows.length}
 					<ul>
 						{#each list.rows as row (row.route)}
@@ -266,53 +397,12 @@
 							</li>
 						{/each}
 					</ul>
-				{:else if n === 0}
+				{:else if list.loaded}
 					<p class="list-empty">None yet.</p>
 				{/if}
 			</section>
 		{/each}
 	</div>
-
-	{#if front?.week.length}
-		<section class="recent">
-			<h2>This week</h2>
-			<div class="days">
-				{#each front.week as d (d.date)}
-					<div class="row day">
-						<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
-							<span class="when-name">{dayName(d.date)}</span>
-							<span class="when-date">{dayDate(d.date, d.date === today)}</span>
-						</button>
-						<p class="lede"><DayLede markdown={d.lede} /></p>
-					</div>
-				{/each}
-			</div>
-			<button type="button" class="more" onclick={() => go('/wiki/days', 'Days')}>All days →</button>
-		</section>
-	{/if}
-
-	{#if onThisDay.length}
-		<section class="recent">
-			<h2>On this day</h2>
-			<div class="days">
-				{#each onThisDay as d (d.date)}
-					<div class="row day">
-						<button type="button" class="when" onclick={() => openDay(d.date)} {@attach prefetchOnHover(`/day/day_${d.date}`)}>
-							<span class="when-name">{d.date.slice(0, 4)}</span>
-							<span class="when-date">{dayDate(d.date, true)}</span>
-						</button>
-						<p class="lede"><DayLede markdown={d.lede ?? ''} /></p>
-					</div>
-				{/each}
-			</div>
-		</section>
-	{/if}
-
-	<footer>
-		<button type="button" class="more quiet-link" onclick={() => go('/wiki/history', 'History')}>
-			<AtlasIcon name="history" size={16} bare />History
-		</button>
-	</footer>
 
 	{#if phone}{@render find()}{/if}
 </div>
@@ -321,6 +411,7 @@
 	.front {
 		margin: 0 auto;
 		padding-bottom: 2rem;
+		font-family: var(--font-sans);
 	}
 
 	h1 {
@@ -328,7 +419,7 @@
 		font-weight: 400;
 		font-size: var(--text-title);
 		line-height: 1.1;
-		margin: 0 0 1.375rem;
+		margin: 0;
 		color: var(--color-foreground);
 	}
 
@@ -336,6 +427,7 @@
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: 1.5625rem;
+		line-height: 1.3;
 		margin: 0;
 		color: var(--color-foreground);
 	}
@@ -356,16 +448,38 @@
 		padding: 0;
 	}
 
+	/* The header: the title, the finder and the way to your own page. */
+	.mast {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 1rem 2rem;
+	}
+
+	.you {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--control-h);
+		font-size: 0.875rem;
+		color: var(--color-foreground-muted);
+	}
+
+	.you:hover {
+		color: var(--color-foreground);
+	}
+
 	/* Finding */
 	.find {
 		position: relative;
+		flex: 1 1 20rem;
 	}
 
 	.find-box {
 		display: flex;
 		align-items: center;
 		gap: 0.625rem;
-		height: 3rem;
+		height: 2.75rem;
 		padding: 0 1rem;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
@@ -388,12 +502,22 @@
 		color: var(--color-foreground);
 	}
 
-	.find-results {
-		margin: 0.375rem 0 0;
-		padding: 0.25rem;
+	/* Matches open over the page, so the header does not grow under a query. */
+	.find-results,
+	.find-none {
+		position: absolute;
+		top: calc(100% + 0.375rem);
+		left: 0;
+		right: 0;
+		z-index: 2;
+		margin: 0;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
 		background: var(--color-surface);
+	}
+
+	.find-results {
+		padding: 0.25rem;
 	}
 
 	.find-results button {
@@ -418,85 +542,392 @@
 	}
 
 	.find-none {
-		margin: 0.5rem 0 0 0.25rem;
+		padding: 0.625rem 1rem;
 	}
 
-	/* Section links: time, then subjects, each group on its own run so a
-	   wrap never strands one link of a group beside the other group. */
-	.doors {
+	/* The latest written day, with the same date in earlier years beside it.
+	   The page can sit in a narrow pane of a wide window, so the pair stacks
+	   by this box's own width (the container query below). */
+	.lead {
+		container-type: inline-size;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.625rem 2.25rem;
-		margin-top: 1.125rem;
+		align-items: flex-start;
+		gap: 2.5rem 3rem;
+		margin-top: 3.5rem;
 	}
 
-	.door-group {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.625rem 1.375rem;
+	.latest {
+		flex: 1 1 30rem;
+		min-width: 0;
 	}
 
-	.door {
+	.when {
 		display: inline-flex;
-		align-items: center;
-		gap: 0.4375rem;
-		font-size: 0.9375rem;
-		color: var(--color-foreground-muted);
+		align-items: baseline;
+		gap: 0.5rem;
+		font-size: 0.8125rem;
+		line-height: 1.5;
 	}
 
-	.door:hover {
+	.when-name {
 		color: var(--color-foreground);
 	}
 
-	.door-count,
-	.list-count {
-		font-size: 0.8125rem;
+	.when:hover .when-name,
+	.when:hover .past-year {
+		color: var(--color-primary);
+	}
+
+	.when-date {
 		color: var(--color-foreground-subtle);
-		font-variant-numeric: tabular-nums;
 	}
 
-	.door-count {
-		margin-left: 0.125rem;
+	.latest-lede {
+		margin: 0.75rem 0 0;
+		font-family: var(--font-serif);
+		font-size: 1.6875rem;
+		line-height: 1.4;
+		color: var(--color-foreground);
+		text-wrap: pretty;
 	}
 
-	/* People, places, organizations and things, two to a row. */
-	.lists {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 3rem 3.5rem;
-		margin-top: 3rem;
+	.hours {
+		margin-top: 1.75rem;
 	}
 
-	.list-head {
+	.hidden-names {
+		filter: blur(4px);
+		user-select: none;
+	}
+
+	/* The day from midnight to midnight. Hours with nothing recorded show
+	   the bare track. */
+	.bar {
+		position: relative;
+		height: 0.625rem;
+		border-radius: var(--radius-xs);
+		overflow: hidden;
+		background: var(--color-border-subtle);
+	}
+
+	.seg {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		min-width: 1px;
+		box-shadow: 1px 0 0 var(--color-background);
+	}
+
+	/* The key's four labels. The one that took the most time is the lightest,
+	   so the shorter stretches away from it stand out; anything outside the
+	   key takes the quietest tint. The steps differ in lightness, so they
+	   read without hue. */
+	.seg,
+	.swatch {
+		background: color-mix(in oklab, var(--color-primary) 14%, var(--color-background));
+	}
+
+	[data-rank='0'] {
+		background: color-mix(in oklab, var(--color-primary) 30%, var(--color-background));
+	}
+
+	[data-rank='1'] {
+		background: color-mix(in oklab, var(--color-primary) 50%, var(--color-background));
+	}
+
+	[data-rank='2'] {
+		background: color-mix(in oklab, var(--color-primary) 72%, var(--color-background));
+	}
+
+	[data-rank='3'] {
+		background: var(--color-primary);
+	}
+
+	/* Travel is a thin line through the middle of the track. */
+	.seg.travel {
+		top: 40%;
+		bottom: 40%;
+		background: var(--color-foreground-muted);
+	}
+
+	.bar-ticks {
 		display: flex;
-		align-items: baseline;
 		justify-content: space-between;
-		gap: 1rem;
-		padding-bottom: 0.5rem;
-		margin-bottom: 0.375rem;
-		border-bottom: 1px solid var(--color-border);
+		margin-top: 0.375rem;
+		/* design-ok: the hour labels of the bar's axis, a chart's own labels. */
+		font-family: var(--font-mono);
+		font-size: var(--text-caption);
+		line-height: 1.4;
+		color: var(--color-foreground-subtle);
 	}
 
-	.list-count {
-		margin-left: 0.625rem;
-		font-family: var(--font-sans);
+	.bar-key {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem 1.125rem;
+		margin-top: 0.75rem;
+		font-size: 0.8125rem;
+		line-height: 1.5;
 	}
 
-	.see-all {
+	.bar-key li {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		min-width: 0;
+	}
+
+	.swatch {
+		flex: none;
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: var(--radius-xs);
+	}
+
+	.swatch.travel {
+		height: 2px;
+		border-radius: 0;
+		background: var(--color-foreground-muted);
+	}
+
+	.key-label {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-foreground);
+	}
+
+	.key-time {
+		font-size: var(--text-caption);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-subtle);
+	}
+
+	.read {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--control-h);
+		margin-top: 1.125rem;
 		font-size: 0.875rem;
 		color: var(--color-primary);
 	}
 
-	.see-all:hover {
+	.read:hover {
 		text-decoration: underline;
+	}
+
+	.past {
+		flex: 1 1 16rem;
+		max-width: 20rem;
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+		padding-left: 2rem;
+		border-left: 1px solid var(--color-border-subtle);
+	}
+
+	.quiet-head {
+		font-family: var(--font-sans);
+		font-size: 0.8125rem;
+		line-height: 1.5;
+		color: var(--color-foreground-subtle);
+	}
+
+	.past-year {
+		font-family: var(--font-serif);
+		font-size: 1.375rem;
+		line-height: 1.25;
+		color: var(--color-foreground);
+	}
+
+	.past-lede {
+		margin: 0.25rem 0 0;
+		font-family: var(--font-serif);
+		font-size: 1.0625rem;
+		line-height: 1.47;
+		color: var(--color-foreground);
+	}
+
+	/* A titled part of the page: its heading, and the way to all of it. */
+	.block {
+		margin-top: 3.5rem;
+	}
+
+	.block-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 1.25rem;
+	}
+
+	.more {
+		font-size: 0.875rem;
+		color: var(--color-foreground-muted);
+	}
+
+	.more:hover {
+		color: var(--color-foreground);
+	}
+
+	.alone {
+		margin: 2.5rem 0 0;
+	}
+
+	/* The rest of the week's written days. */
+	.week {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+		gap: 1.75rem 2.5rem;
+	}
+
+	.lede {
+		margin: 0.375rem 0 0;
+		font-family: var(--font-serif);
+		font-size: 1.125rem;
+		line-height: 1.45;
+		color: var(--color-foreground);
+	}
+
+	/* The chapters as one band, each as wide as its years, with its name
+	   and years under it. On a narrow page the band scrolls sideways. Every
+	   chapter opens the Chapters page, as "All chapters" does, so the keyboard
+	   stops at that link once and not at each chapter. */
+	.ribbon-scroll {
+		overflow-x: auto;
+	}
+
+	.ribbon {
+		display: flex;
+		gap: 3px;
+		min-width: 40rem;
+	}
+
+	.chapter {
+		flex-basis: 0;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+	}
+
+	.chapter-band {
+		height: 1.75rem;
+		margin-bottom: 0.375rem;
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--hue) 28%, var(--color-background));
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
+	}
+
+	.chapter:hover .chapter-band {
+		background: color-mix(in srgb, var(--hue) 42%, var(--color-background));
+	}
+
+	.chapter.unnamed .chapter-band {
+		background: var(--color-border-subtle);
+	}
+
+	.chapter-name {
+		font-family: var(--font-serif);
+		font-size: 1.125rem;
+		line-height: 1.25;
+		color: var(--color-foreground);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.chapter.unnamed .chapter-name {
+		color: var(--color-foreground-subtle);
+	}
+
+	.chapter-span {
+		font-size: 0.75rem;
+		line-height: 1.35;
+		color: var(--color-foreground-subtle);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.years {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 1.375rem;
+	}
+
+	.years.ruled {
+		margin-top: 1.25rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--color-border-subtle);
+	}
+
+	.years-word {
+		font-size: 0.8125rem;
+		color: var(--color-foreground-subtle);
+	}
+
+	.year {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--control-h);
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-foreground-muted);
+	}
+
+	.year:hover {
+		color: var(--color-primary);
+	}
+
+	.years-all {
+		margin-left: auto;
+	}
+
+	/* People, places, organizations and objects. */
+	.lists {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+		gap: 2rem 2.5rem;
+		margin-top: 3.5rem;
+	}
+
+	.list {
+		min-width: 0;
+	}
+
+	.list-title {
+		font-size: 1.25rem;
+		padding-bottom: 0.5rem;
+		margin-bottom: 0.25rem;
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.list-head {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		width: 100%;
+	}
+
+	.list-head :global(svg) {
+		flex: none;
+		color: var(--color-foreground-muted);
+	}
+
+	.list-head:hover {
+		color: var(--color-primary);
 	}
 
 	.ent {
 		display: flex;
 		align-items: baseline;
-		gap: 1rem;
+		gap: 0.75rem;
 		width: 100%;
-		padding: 0.5rem 0;
+		padding: 0.4375rem 0;
 	}
 
 	.ent-name {
@@ -514,7 +945,7 @@
 	}
 
 	.ent-meta {
-		font-size: 0.8125rem;
+		font-size: 0.75rem;
 		color: var(--color-foreground-subtle);
 		white-space: nowrap;
 	}
@@ -522,86 +953,6 @@
 	.list-empty {
 		margin: 0.5rem 0 0;
 		font-size: 0.875rem;
-		color: var(--color-foreground-subtle);
-	}
-
-	/* Day rows */
-	.recent {
-		margin-top: 3.5rem;
-	}
-
-	.recent h2 {
-		margin-bottom: 0.375rem;
-	}
-
-	.row {
-		display: grid;
-		grid-template-columns: 7.5rem minmax(0, 1fr);
-		gap: 1.25rem;
-		width: 100%;
-	}
-
-	.day {
-		padding: 0.9375rem 0;
-		border-bottom: 1px solid var(--color-border-subtle);
-	}
-
-	.days .day:last-child {
-		border-bottom: none;
-	}
-
-	.when {
-		display: block;
-		align-self: start;
-	}
-
-	.when-name {
-		display: block;
-		font-size: 0.9375rem;
-		line-height: 1.3;
-		color: var(--color-foreground);
-	}
-
-	.when:hover .when-name {
-		color: var(--color-primary);
-	}
-
-	.when-date {
-		display: block;
-		margin-top: 0.125rem;
-		font-size: 0.8125rem;
-		color: var(--color-foreground-subtle);
-	}
-
-	.lede {
-		margin: 0;
-		font-family: var(--font-serif);
-		font-size: 1.15625rem;
-		line-height: 1.42;
-		color: var(--color-foreground);
-	}
-
-	.more {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.375rem;
-		margin-top: 0.875rem;
-		font-size: 0.875rem;
-		color: var(--color-foreground-muted);
-	}
-
-	.more:hover {
-		color: var(--color-foreground);
-	}
-
-	footer {
-		margin-top: 4rem;
-		padding-top: 1.25rem;
-		border-top: 1px solid var(--color-border-subtle);
-	}
-
-	.quiet-link {
-		margin-top: 0;
 		color: var(--color-foreground-subtle);
 	}
 
@@ -614,15 +965,18 @@
 		white-space: nowrap;
 	}
 
-	@media (max-width: 767px) {
-		.lists {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 2.5rem;
+	/* Under 49rem the two no longer fit side by side (30rem + 16rem + the gap). */
+	@container (max-width: 49rem) {
+		.past {
+			max-width: none;
+			padding-left: 0;
+			border-left: none;
 		}
+	}
 
-		.row {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 0.375rem;
+	@container (max-width: 30rem) {
+		.latest-lede {
+			font-size: 1.375rem;
 		}
 	}
 
@@ -636,35 +990,20 @@
 	.front.phone h1 {
 		font-size: 1.875rem;
 		line-height: 2.25rem;
-		margin-bottom: 0.5rem;
 	}
 
-	/* The section links are one grid, two to a row. The groups dissolve so
-	   the links fill it in order. */
-	.front.phone .doors {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0 16px;
-		margin-top: 0;
+	.front.phone .mast {
+		justify-content: space-between;
 	}
 
-	.front.phone .door-group {
-		display: contents;
+	.front.phone .you,
+	.front.phone .ent,
+	.front.phone .list-head {
+		min-height: 44px;
 	}
 
-	.front.phone .door {
-		display: flex;
-		gap: 12px;
-		width: 100%;
-		height: 44px;
-		font-size: 1rem;
-		color: var(--color-foreground);
-		-webkit-tap-highlight-color: transparent;
-	}
-
-	.front.phone .door :global(svg) {
-		flex: none;
-		color: var(--color-foreground-muted);
+	.front.phone .lead {
+		margin-top: 1.5rem;
 	}
 
 	/* The finder is pinned to the bottom of the room (WikiView's
@@ -695,8 +1034,12 @@
 		pointer-events: none;
 	}
 
+	.front.phone .find-results,
+	.front.phone .find-none {
+		position: static;
+	}
+
 	.front.phone .find-results {
-		margin: 0;
 		max-height: 15rem;
 		overflow-y: auto;
 	}
@@ -704,9 +1047,5 @@
 	.front.phone .find-results button {
 		align-items: center;
 		min-height: 44px;
-	}
-
-	.front.phone .find-none {
-		margin: 0 4px;
 	}
 </style>
