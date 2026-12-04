@@ -90,6 +90,12 @@ def update_assignments(txt):
 WRITTEN_BY_DDL = {
     # wiki_day_prose is a VIEW; its columns are projections, not writes.
     ("wiki_day_prose", "day_id"), ("wiki_day_prose", "date"), ("wiki_day_prose", "prose"),
+    # wiki_project_records is a VIEW over wiki_refs: a project's records,
+    # one row each. Its columns are projections of the link's own, which
+    # `api::project_records` writes on wiki_refs.
+    ("wiki_project_records", "project_id"), ("wiki_project_records", "url"),
+    ("wiki_project_records", "source_table"), ("wiki_project_records", "source_id"),
+    ("wiki_project_records", "made_by"), ("wiki_project_records", "reason"),
 }
 
 # The catalog moved out of `virtues-core/src/tools/sql_query.rs` into its own
