@@ -667,8 +667,6 @@
 	const listLeft = $derived(view === 'list' || ((view === 'calendar' || view === 'map') && wide));
 	/** The Table's rows in the order it has them sorted, which it reports. */
 	let tableOrder = $state<InboxItem[]>([]);
-	/** While the calendar sits beside the List, what the pointer is on in either (`k:` a task, `t:` a project), so both light it. */
-	let link = $state<string | null>(null);
 	/** Each project's time on that calendar, in minutes, for the List's headings. */
 	let calMinutes = $state<ReadonlyMap<string, number>>(new Map());
 	/** What J and K walk: the things the view shows, in the order it shows them. */
@@ -769,12 +767,9 @@
 	});
 	/** The calendar is beside the List only while nothing is open on the right. */
 	const linked = $derived(view === 'calendar' && wide && !current && !project);
-	// Opening a task takes the calendar away under the pointer, so no mouseleave comes; the light goes with it.
+	// A popover is open beside the calendar, so it closes when the calendar goes.
 	$effect(() => {
-		if (!linked) {
-			link = null;
-			pop = null;
-		}
+		if (!linked) pop = null;
 	});
 
 	/**
@@ -791,9 +786,6 @@
 		const p = pop;
 		return p?.kind === 'project' ? (everyProject.find((t) => t.id === p.id) ?? null) : null;
 	});
-	/** While a popover is open, what it is about lights on the calendar and in the List. */
-	const popLit = $derived(pop ? (pop.kind === 'item' ? `k:${pop.key}` : `t:${pop.id}`) : null);
-	const shownLit = $derived(popLit ?? link);
 	/** Open the popover's thing or project on the right, where Escape brings the calendar back. */
 	function openPop() {
 		const p = pop;
@@ -1438,8 +1430,6 @@
 						onDone={finish}
 						onMenu={rowMenu}
 						under={wide ? undefined : rowUnder}
-						lit={linked ? shownLit : null}
-						onLink={linked ? (id) => (link = id) : undefined}
 						minutes={linked ? calMinutes : undefined}
 					/>
 				</div>
@@ -1530,7 +1520,7 @@
 				{:else if view === 'calendar'}
 					<!-- The list is on the left, so the right side holds the calendar until you choose something. -->
 					<div class="cal-pane">
-						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {projectOf} projects={activeProjects} {now} lit={shownLit} onLink={(id) => (link = id)} bind:minutes={calMinutes} />
+						<InboxCalendar stateKey={tab.id} {items} picked={popItem?.key ?? null} onPick={pick} {projectOf} projects={activeProjects} {now} bind:minutes={calMinutes} />
 					</div>
 				{:else if view === 'list'}
 					<!-- The list is already on the left, so the right side does not repeat it. -->

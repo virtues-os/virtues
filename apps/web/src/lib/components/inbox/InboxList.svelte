@@ -108,8 +108,6 @@
 		onAnswer,
 		onMenu,
 		under,
-		lit = null,
-		onLink,
 		minutes,
 		projectNames = false,
 	}: {
@@ -161,10 +159,6 @@
 		onMenu?: (e: MouseEvent, it: InboxItem) => void;
 		/** Drawn under a chosen question or suggestion, where the page has no room beside the list. */
 		under?: Snippet<[InboxItem]>;
-		/** What the pointer is on, here or on the calendar beside: `k:` and a task's key, or `t:` and a project's id. */
-		lit?: string | null;
-		/** Given, a row or a project's heading says when the pointer is on it (null when it leaves), so the calendar can light its time. */
-		onLink?: (id: string | null) => void;
 		/** A project's time on the calendar beside, in minutes, shown at the end of its heading. */
 		minutes?: ReadonlyMap<string, number>;
 		/** Name each task's project at the end of its row, before its day: All tasks and Done, where every task is listed. */
@@ -495,13 +489,7 @@
 	<section aria-label={s.name} data-project-section={s.project} class:lifted={drag?.kind === 'project' && drag.id === s.project}>
 		<!-- A section with no name is the whole list, as the Inbox's is: it has no heading to fold. -->
 		{#if s.name}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<h3
-			class="group"
-			class:lit={!!head && lit === `t:${head.id}`}
-			onmouseenter={() => head && onLink?.(`t:${head.id}`)}
-			onmouseleave={() => head && onLink?.(null)}
-		>
+		<h3 class="group">
 			{#if head}
 				<button
 					type="button"
@@ -574,13 +562,10 @@
 							class:answers={!!answer}
 							class:later-open={laterOpen(it.key)}
 							class:sweeping={sweeping === it.key}
-							class:lit={lit === `k:${it.key}`}
 							class:pulled={!!pulled}
 							class:settling={pulled?.settling}
 							style:--pull={pulled ? `${pulled.dx}px` : undefined}
 							data-inbox-key={it.key}
-							onmouseenter={() => onLink?.(`k:${it.key}`)}
-							onmouseleave={() => onLink?.(null)}
 							oncontextmenu={(e) => onMenu?.(e, it)}
 							onpointerdown={(e) => {
 								press(e, { kind: 'task', key: it.key, section: s.key }, movable);
@@ -835,10 +820,6 @@
 	}
 	.row.on {
 		background: var(--active-bg);
-	}
-	/* Its block on the calendar beside is under the pointer. */
-	.row.lit {
-		background: var(--hover-bg);
 	}
 	/* A project's time on the calendar beside, at the far end of its heading. */
 	.total {
