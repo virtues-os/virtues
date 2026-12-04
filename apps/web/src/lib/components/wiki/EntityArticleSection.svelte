@@ -15,8 +15,7 @@
 <script lang="ts">
 	import Markdown from '$lib/components/Markdown.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import { writeArticle, setArticleMaintenance, getArticle } from '$lib/wiki/api';
-	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import { writeArticle, setArticleMaintenance } from '$lib/wiki/api';
 
 	interface Props {
 		// `| null` because these come straight off the wire now, where an
@@ -85,21 +84,6 @@
 		}
 	}
 
-	// An article IS a page — Edit opens the page editor. Editing does NOT take
-	// the record's pen away: both keep writing the one document, and what
-	// protects the person's words is that the server refuses any machine edit
-	// that would lose them. The one-pen rule this comment used to describe was
-	// overruled — see agents/record/article-resolution.md.
-	async function openInEditor() {
-		if (!subjectType || !subjectId) return;
-		try {
-			const a = await getArticle(subjectType, subjectId);
-			if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
-		} catch (e) {
-			failed = e instanceof Error ? e.message : 'Could not open the article';
-		}
-	}
-
 	const revisedLabel = $derived(
 		articleUpdatedAt
 			? articleUpdatedAt.toLocaleDateString('en-US', {
@@ -136,14 +120,6 @@
 				>
 					{maintained ? 'Keeping this updated' : 'Keep this updated'}
 				</TextAction>
-				<span class="colophon-sep">·</span>
-				<TextAction
-					inline
-					onclick={openInEditor}
-					title={maintained
-						? 'Edit freely. The wiki editor keeps your sentences as you wrote them and edits around them.'
-						: 'Open in the editor.'}
-				>Edit</TextAction>
 			{/if}
 		</p>
 		{#if maintained && canWrite}

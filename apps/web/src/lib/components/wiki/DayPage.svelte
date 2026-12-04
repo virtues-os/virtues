@@ -14,8 +14,7 @@
 	opens it, and so does a sentence's source, on its own record; Back
 	returns to the story.
 
-	Write a note writes in the margin about the whole day (nothing reads day
-	notes yet); Edit opens the article page. The ⋯ menu holds the rest.
+	The ⋯ menu holds the day's actions.
 	Rewrite this page, there on a past day with a page, asks your server to
 	write the page again from the day's record; it keeps the current page in
 	History, asks before replacing changes you made, and says how it went in
@@ -40,7 +39,6 @@
 		getDayByDate,
 		getSimilarDays,
 		listNotes,
-		createNote,
 		resolveNote,
 		type WikiNote,
 		type SimilarDayApi,
@@ -83,7 +81,6 @@
 	import { pagesStore } from "$lib/stores/pages.svelte";
 	import { toast } from "svelte-sonner";
 	import { messageBody, nearTurns } from "$lib/wiki/recordWords";
-	import type { NoteAnchor } from "$lib/wiki/dayNotes";
 	import DayGloss from "./DayGloss.svelte";
 	import { parseDayArticle, abstractOf, veilMarks } from "$lib/wiki/dayArticle";
 	import {
@@ -138,7 +135,7 @@
 	const titleLabel = $derived(
 		date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }),
 	);
-	/** The phone's breadcrumb ends "Mar 14, 2026"; the title has the weekday. */
+	/** The short path ends "Mar 14, 2026"; the title has the weekday. */
 	const crumbLabel = $derived(
 		date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
 	);
@@ -149,14 +146,19 @@
 	/**
 	 * Whether the page is drawn under the desktop's page bar. On a phone the
 	 * day's controls go to the top bar too, but the page keeps its phone
-	 * layout: the short path at its top and the cover under the bar.
+	 * layout, with the cover under the bar.
 	 */
 	const underPageBar = $derived(dayToolbar.inToolbar && !mobileLayout.isMobile);
+	/**
+	 * On a phone the top bar holds the day's controls and Back, so the page
+	 * draws no bar and no path of its own.
+	 */
+	const onPhoneBar = $derived(dayToolbar.inToolbar && mobileLayout.isMobile);
 
 	/**
 	 * Below Wiki. On the desktop the path climbs through the year, a page of
 	 * its own, to the day's title. A month has no page, so it is left out.
-	 * The phone's line is shorter.
+	 * Outside a tab the line is shorter.
 	 */
 	const crumbPath = $derived(
 		underPageBar
@@ -444,8 +446,8 @@
 	// ─────────────────────────────────────────────────────────────────────────
 	// The day's prose (read-only here)
 	// ─────────────────────────────────────────────────────────────────────────
-	// READ-ONLY here. The day's prose lives on its article page, and `Edit`
-	// (openDayArticle, below) opens that page in the real editor.
+	// READ-ONLY here. The day's prose lives on its article page, which the
+	// page editor opens.
 	//
 	// Don't add an inline editor that writes the page's `content`. Once a page
 	// has been opened, its live Yjs document wins, and a plain content write
@@ -462,19 +464,6 @@
 	$effect(() => {
 		summaryText = (page.article ?? "") || "";
 	});
-
-	// The day article IS a page: Edit opens the page editor. The nightly writes
-	// a day's page once, and never over changes you made or over a page you've
-	// opened. After that, Rewrite this page writes it again when you ask, and
-	// asks before replacing changes you made.
-	async function openDayArticle() {
-		try {
-			const a = await getArticle("day", page.id);
-			if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
-		} catch {
-			toast.error("Your server couldn't open this day's page", { description: "Try again" });
-		}
-	}
 
 	// ── Remove this day's page ───────────────────────────────────────────────
 	// Removing takes the written page out of the day and sends it to Recently
@@ -897,12 +886,6 @@
 		if (browser && page?.id) loadNotes(currentDateSlug);
 	});
 
-	async function writeNote(body: string, anchor: NoteAnchor | null): Promise<WikiNote> {
-		const n = await createNote("day", page.id, body, { anchor: anchor ?? undefined });
-		dayNotes = [n, ...dayNotes];
-		return n;
-	}
-
 	/** Removing waits a few seconds, with an Undo, before the note is dismissed. */
 	const UNDO_MS = 5000;
 	let removing = $state<number[]>([]);
@@ -933,8 +916,6 @@
 		removeTimers.delete(id);
 		removing = removing.filter((x) => x !== id);
 	}
-
-	let body: { writeAboutDay: () => void } | null = $state(null);
 
 	/** No hover and a coarse pointer: a phone or tablet, where "hold V" means nothing. */
 	const touchOnly = browser && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
@@ -1353,18 +1334,6 @@
 {/snippet}
 
 {#snippet dayControls()}
-	{#if view === "article" && currentDateSlug <= todaySlug}
-		<button type="button" class="bar-action" title="Write in the margin about the whole day" onclick={() => body?.writeAboutDay()}>Write a note</button>
-	{/if}
-	{#if showAutobiography}
-		<button
-			type="button"
-			class="bar-action"
-			disabled={rewriteRunning}
-			title={rewriteRunning ? "Your server is writing this page again." : undefined}
-			onclick={openDayArticle}
-		>Edit</button>
-	{/if}
 	<IconButton
 		icon={veil.on ? "mynaui:eye-off" : "mynaui:eye"}
 		label={veil.on ? "Show names and sensitive passages" : "Hide names and sensitive passages"}
@@ -1545,7 +1514,7 @@
 {#snippet dayCard()}
 	{#if parsed.cover?.src}
 		{@const src = parsed.cover.src}
-		<div class="day-card-place" class:flat={stock === "none"}>
+		<div class="day-card-place" class:flat={stock === "none"} class:menu-open={cardMenuOpen}>
 			<DayPictureCard
 				src={backendUrl(src)}
 				caption={coverCaption}
@@ -1592,7 +1561,7 @@
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if underPageBar}
 				<WikiCrumbs path={crumbPath} />
-			{:else}
+			{:else if !onPhoneBar}
 				<div class="day-bar" role="toolbar" aria-label="Day">
 					{#if view === "record"}
 						{@render backToStory()}
@@ -1643,7 +1612,6 @@
 							</div>
 						{/snippet}
 						<DayArticleBody
-							bind:this={body}
 							blocks={parsed.blocks}
 							{lead}
 							keepLead={carded}
@@ -1653,7 +1621,6 @@
 							notes={dayNotes}
 							oncite={openCitation}
 							person={personGloss}
-							onwrite={writeNote}
 							onremove={removeNote}
 							onundo={undoRemove}
 							{removing}
@@ -1663,12 +1630,10 @@
 						{#if currentDateSlug <= todaySlug}
 							<!-- No page yet, but the day still has your notes. -->
 							<DayArticleBody
-								bind:this={body}
 								blocks={[]}
 								date={currentDateSlug}
 								timezone={page.start_timezone}
 								notes={dayNotes}
-								onwrite={writeNote}
 								onremove={removeNote}
 								onundo={undoRemove}
 								{removing}
@@ -1842,8 +1807,8 @@
 </div>
 
 <style>
-	/* ── the toolbar: the breadcrumb (or Back) on the left, then Write a note,
-	   Edit, and ⋯ for the rest. ── */
+	/* ── the toolbar: the breadcrumb (or Back) on the left, then the day's
+	   controls and ⋯ for the rest. ── */
 	.day-bar {
 		display: flex;
 		align-items: center;
@@ -2232,6 +2197,13 @@
 		float: right;
 		margin: 0.25rem -0.375rem 1.25rem 2.5rem;
 		transform: rotate(1.2deg);
+	}
+
+	/* The tilt makes the card its own layer, which traps its menu under the
+	   text that follows. While the menu is open the card sits above it. */
+	.day-card-place.menu-open {
+		position: relative;
+		z-index: var(--z-dropdown);
 	}
 
 	.card-menu {

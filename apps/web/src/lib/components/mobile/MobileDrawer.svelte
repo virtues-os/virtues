@@ -168,7 +168,7 @@
 			</svg>
 			Virtues
 		</span>
-		<button class="square" onclick={() => go("/virtues/devices/this", "Settings")} aria-label="Settings">
+		<button class="square" onclick={() => go("/virtues", "Settings")} aria-label="Settings">
 			<AtlasIcon name="settings" size={20} bare />
 		</button>
 		<button class="square" onclick={newChat} aria-label="New chat">

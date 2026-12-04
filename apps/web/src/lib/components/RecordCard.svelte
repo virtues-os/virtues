@@ -113,8 +113,6 @@
 		openLabel?: string;
 		/** Open a source: the record, or a query's rows. */
 		onopen: (ref: string) => void;
-		/** Write in the margin beside this sentence. */
-		onnote?: () => void;
 		/** Go to the previous (-1) or next (1) stop. */
 		onstep?: (by: -1 | 1) => void;
 		/** Close the card; `returnFocus` when the card was reached from the keyboard. */
@@ -134,7 +132,6 @@
 		focus = false,
 		openLabel = "Open beside",
 		onopen,
-		onnote,
 		onstep,
 		onclose,
 	}: Props = $props();
@@ -354,9 +351,7 @@
 					<button type="button" class="step" aria-label="Next source" disabled={position.n >= position.total} onclick={() => onstep?.(1)}>→</button>
 				</span>
 			{/if}
-			<span class="slot end">
-				{#if onnote}<button type="button" class="act" onclick={() => onnote?.()}>Write a note</button>{/if}
-			</span>
+			<span class="slot end"></span>
 		</div>
 	</div>
 {/snippet}

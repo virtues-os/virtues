@@ -18,7 +18,6 @@
 		lost?: string | null;
 		/** The sentence it sits beside, for screen readers (the bracket only shows it). */
 		about?: string | null;
-		drawing?: boolean;
 		/** Removed, and waiting out its few seconds of Undo. */
 		removing?: boolean;
 		/** The last removal failed. */
@@ -27,14 +26,14 @@
 		onundo?: () => void;
 	}
 
-	let { text, written, lost = null, about = null, drawing = false, removing = false, failed = false, onremove, onundo }: Props = $props();
+	let { text, written, lost = null, about = null, removing = false, failed = false, onremove, onundo }: Props = $props();
 
 	const short = $derived(text.length > 40 ? `${text.slice(0, 40)}…` : text);
 </script>
 
 <div class="hand" class:removing>
 	{#if lost}<span class="about">On “{lost}”</span>{:else if about}<span class="sr-only">On “{about}”</span>{/if}
-	<span class="words" class:drawing>{text}</span>
+	<span class="words">{text}</span>
 	<span class="meta">
 		{#if removing}
 			Removed<span aria-hidden="true">{" · "}</span><button type="button" class="act" onclick={onundo}>Undo</button>
@@ -76,19 +75,6 @@
 		text-decoration: line-through;
 	}
 
-	.words.drawing {
-		animation: write 0.85s cubic-bezier(0.3, 0.7, 0.4, 1) both;
-	}
-
-	@keyframes write {
-		from {
-			clip-path: inset(-20% 100% -20% 0);
-		}
-		to {
-			clip-path: inset(-20% -5% -20% 0);
-		}
-	}
-
 	.meta {
 		font-family: var(--font-sans);
 		font-size: 0.75rem;
@@ -111,8 +97,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.words,
-		.words.drawing {
+		.words {
 			animation: none;
 			transition: none;
 		}
