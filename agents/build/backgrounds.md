@@ -14,7 +14,7 @@ file     = picture × appearance (Light or Dark)
 ```
 
 - **Style**: one renderer and one art direction. Its manifest names the
-  renderer (`image`, `dots`, `ascii`, `wash`) and lists its collections.
+  renderer (`image`, `dots`, `ascii`, `gradient`, `wash`) and lists its collections.
 - **Collection**: a curated set inside a style.
 - **Picture**: one entry in a collection. An image style's picture is a file
   set per appearance; a drawn style's picture is parameters.
@@ -55,7 +55,7 @@ a collection or a picture sends those settings up to the style.
 
 | Kind | Where it lives | Offered now |
 |---|---|---|
-| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII, the washes |
+| Built in | `lib/backgrounds/builtin.ts`, shipped with the app | Dots, ASCII, Gradients, the washes |
 | Starter | a part of a downloaded style: manifest in `lib/backgrounds/<style>-starter.json`, files in `static/backgrounds/<style>/` | Watercolors |
 | Downloaded | the server's `/var/lib/virtues/backgrounds/<style>/`, fetched once from the catalog when picked | Watercolors |
 
@@ -106,7 +106,7 @@ launch:
 
 | Where | What |
 |---|---|
-| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`, `AsciiParams`, `WashParams`) |
+| `lib/backgrounds/resolve.ts` | its id in `DrawnRenderer`, and a type for its parameters (`DotsParams`, `AsciiParams`, `GradientParams`, `WashParams`) |
 | `lib/backgrounds/renderers.ts` | the loader for its component; `Background.svelte` loads it the first time a setting needs it |
 | `lib/backgrounds/controls.ts` | its thumbnail in `drawnThumbnail`, which loads with the pickers |
 
@@ -126,6 +126,16 @@ The washes (`wash`) are a gradient in a theme color (`--wash-<tint>` in
 does not use `DrawnField`. The pickers list them under Plain and never as
 a style of their own: a picker that names styles reads `background.listed`,
 which leaves the washes out, and Setup offers no tints.
+
+Gradients (`gradient`) are soft fields of color under a fine grain, in
+`lib/backgrounds/gradients.ts`: a ground that changes from top to bottom and
+a few blurred ellipses on it, placed as fractions of the picture's width and
+height. Each gradient carries its own colors for Light and for Dark, mid
+tones in Light and deep ones in Dark, so the theme's ink reads over both.
+They are a picture's colors and follow no theme token. A gradient never
+moves, so `GradientField.svelte` draws it once for a size, a theme and a
+picture and does not use `DrawnField`. A new gradient goes in `GRADIENTS`,
+in `GradientId` and in `GRADIENT_TITLES` in `builtin.ts`.
 
 A thumbnail is drawn in the appearance it is asked for (`thumbnail` in
 `controls.ts`), which need not be the one on screen: a look's card in

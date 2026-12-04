@@ -30,6 +30,11 @@ roll, the grass leans in the wind, the planets go round their sun and the
 city's windows light up. Both use the color of your text and stay still
 when Reduce motion is on.
 
+**Gradients** are drawn by the app too. Each is soft color with a fine
+grain along the bottom of the window, and none of them moves. There are
+eight: Ember, Tide, Apricot, Meadow, Orchid, Glacier, Twilight and Sand.
+Each has its own colors for Light and for Dark.
+
 One picture from each **Watercolors** collection comes with Virtues too, in
 Light and Dark, so you can pick Watercolors during setup, before your server
 can download anything. Once your Virtues subscription lets it download, your
@@ -70,7 +75,7 @@ laptop load these pictures from your server.
 
 ## What your server downloads
 
-Dots, ASCII, the tints under Plain and the first picture of each Watercolors
+Dots, ASCII, Gradients, the tints under Plain and the first picture of each Watercolors
 collection are part of Virtues. Until you pick a style, home uses only those, so your server
 asks Virtues for nothing to show it. Every other style is downloaded by your
 server the first time you pick it, and the card shows its size before you do.
@@ -94,4 +99,4 @@ server the first time you pick it, and the card shows its size before you do.
 A downloaded style stays on your server until you delete its folder, and
 keeps showing while a newer version downloads. A server with no Virtues
 subscription cannot download styles; it keeps the ones it has and offers
-Plain and its tints, Dots, ASCII and the Watercolors that come with Virtues.
+Plain and its tints, Dots, ASCII, Gradients and the Watercolors that come with Virtues.

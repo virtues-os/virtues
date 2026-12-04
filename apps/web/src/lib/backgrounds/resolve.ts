@@ -92,7 +92,7 @@ export interface DrawnPicture<P = unknown> {
 }
 
 /** The renderers that draw a style themselves, by manifest `renderer`. */
-export type DrawnRenderer = 'dots' | 'ascii' | 'wash';
+export type DrawnRenderer = 'dots' | 'ascii' | 'wash' | 'gradient';
 
 export interface DotsParams {
 	scene: DotSceneId;
@@ -115,6 +115,13 @@ export type WashTint = 'dawn' | 'sage' | 'slate' | 'dusk';
 
 export interface WashParams {
 	tint: WashTint;
+}
+
+/** The gradients the gradient renderer draws (lib/backgrounds/gradients.ts). */
+export type GradientId = 'ember' | 'tide' | 'apricot' | 'meadow' | 'orchid' | 'glacier' | 'twilight' | 'sand';
+
+export interface GradientParams {
+	gradient: GradientId;
 }
 
 export type Picture = ImagePicture | DrawnPicture;
@@ -156,6 +163,7 @@ export interface DrawnStyle<R extends DrawnRenderer = DrawnRenderer, P = unknown
 export type DotsStyle = DrawnStyle<'dots', DotsParams>;
 export type AsciiStyle = DrawnStyle<'ascii', AsciiParams>;
 export type WashStyle = DrawnStyle<'wash', WashParams>;
+export type GradientStyle = DrawnStyle<'gradient', GradientParams>;
 
 export type StyleManifest = ImageStyle | DrawnStyle;
 
