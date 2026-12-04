@@ -78,11 +78,13 @@ const SCOUT_FEATURE: &str = "day_article_scout";
 const WRITER_FEATURE: &str = "day_article";
 /// One call per batch of sentences, so a page can record several.
 const CHECK_FEATURE: &str = "day_article_check";
+/// One call per page whose sections changed after the check.
+const TITLE_FEATURE: &str = "day_article_titles";
 
 /// Every `app_ai_calls.feature` that writing a day's page records. What a set
 /// of pages cost the wallet is the sum of `cost_micros` over these on
 /// `route = 'wallet'`; a BYO row records tokens and no price.
-pub const AI_FEATURES: [&str; 3] = [SCOUT_FEATURE, WRITER_FEATURE, CHECK_FEATURE];
+pub const AI_FEATURES: [&str; 4] = [SCOUT_FEATURE, WRITER_FEATURE, CHECK_FEATURE, TITLE_FEATURE];
 
 // ── What the writer reads ───────────────────────────────────────────────────
 
@@ -261,6 +263,12 @@ pub(crate) async fn assemble(
         c.session = spans.iter().find(|(_, s, e)| *s <= c.start && c.start <= *e).map(|(id, _, _)| id.clone());
     }
 
+    // ── who "you" is ──
+    let owner = match &self_id {
+        Some(id) => owner_names(pool, id).await?,
+        None => Vec::new(),
+    };
+
     // ── people ──
     let people_rows = sqlx::query(
         "SELECT p.id, p.name, p.metadata->'ios_relations' AS relations, \
@@ -286,7 +294,10 @@ pub(crate) async fn assemble(
             continue;
         }
         let name = clean_name(&r.try_get::<String, _>("name")?);
-        if name.is_empty() {
+        // A second person row under the owner's own name is the owner, made
+        // again by resolution. Listed here, the writer reads it as someone
+        // else in the day and writes "you and <the owner>".
+        if name.is_empty() || is_owner_name(&name, &owner) {
             continue;
         }
         people_block.push_str(&format!("- {name} (href: /person/{id})"));
@@ -332,7 +343,10 @@ pub(crate) async fn assemble(
     .await?;
     let mut thread_names: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (t, n) in participants {
-        thread_names.entry(t).or_default().insert(clean_name(&n));
+        let n = clean_name(&n);
+        if !is_owner_name(&n, &owner) {
+            thread_names.entry(t).or_default().insert(n);
+        }
     }
 
     struct Raw {
@@ -491,12 +505,6 @@ pub(crate) async fn assemble(
     // ── identity ──
     let identity = crate::api::wiki::get_narrative_identity(pool).await?.content;
 
-    // ── who "you" is ──
-    let owner = match &self_id {
-        Some(id) => owner_names(pool, id).await?,
-        None => Vec::new(),
-    };
-
     // ── the timeline: where the day went, as segmentation cut it ──
     let events: Vec<(DateTime<Utc>, DateTime<Utc>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT e.started_at, e.ended_at, COALESCE(e.user_label, e.auto_label), e.event_summary \
@@ -552,6 +560,30 @@ pub(crate) async fn assemble(
     }
 
     Ok(DayInput { user_prompt: p, writer_context: w, chunks, messages, people, owner, thread_with })
+}
+
+/// Whether a person's name is the owner's full name, whatever its case.
+pub(crate) fn is_owner_name(name: &str, owner: &[String]) -> bool {
+    owner.first().is_some_and(|full| full.eq_ignore_ascii_case(name.trim()))
+}
+
+/// The owner's name in a sentence, where the page only ever says "you": the
+/// writer took a voice saying the owner's name for another person in the
+/// room. The full name always counts. The first name and the aliases count
+/// as whole words, unless someone else in the day has that name too.
+fn names_owner(sentence: &str, input: &DayInput) -> Option<String> {
+    let Some(full) = input.owner.first() else { return None };
+    let plain: String = sentence.chars().filter(|c| !matches!(c, '⟦' | '⟧')).collect();
+    if plain.contains(full.as_str()) {
+        return Some(full.clone());
+    }
+    let word = regex::Regex::new(r"[\w'’\-]+").expect("static regex");
+    let shared = |n: &str| input.people.iter().any(|p| word.find_iter(&p.name).any(|w| w.as_str().eq_ignore_ascii_case(n)));
+    input.owner[1..]
+        .iter()
+        .filter(|n| !n.contains(' ') && !shared(n))
+        .find(|n| word.find_iter(&plain).any(|w| w.as_str().trim_end_matches("'s").trim_end_matches("’s") == n.as_str()))
+        .cloned()
 }
 
 /// The owner's names: their person record's name, its first word and their
@@ -909,7 +941,7 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
     // the record it cites.
     let mut verdicts = match size {
         Size::Short => sourced(&items, &input),
-        Size::Full => check(pool, &items, &input).await?,
+        Size::Full => check(pool, &items, &input, &brief.shape).await?,
     };
     if size == Size::Full {
         one_message_sentence_a_section(&items, &mut verdicts, &input);
@@ -919,13 +951,17 @@ pub(crate) async fn write_day(pool: &PgPool, date: NaiveDate, tz: Option<&Tz>, s
     if chosen.is_some() && figures.is_empty() {
         tracing::debug!(figure = ?chosen, "day article figure did not match the record - dropped");
     }
+    let checked = items.iter().filter(|i| matches!(i, Item::Sentence { .. })).count();
+    let (mut items, verdicts, changed) = arrange(&items, &verdicts, &input, &names);
+    retitle(pool, &mut items, &changed, &input, &names).await?;
     let md = render(&items, &verdicts, &input, &names, &figures);
     tracing::info!(
         date = %date,
         moments = brief.moments.len(),
         size = ?size,
-        sentences = items.iter().filter(|i| matches!(i, Item::Sentence { .. })).count(),
-        kept = verdicts.values().filter(|v| **v).count(),
+        sentences = checked,
+        kept = items.iter().filter(|i| matches!(i, Item::Sentence { .. })).count(),
+        retitled = changed.len(),
         figures = figures.len(),
         "day article written"
     );
@@ -1326,12 +1362,15 @@ const CHECK_PROMPT: &str = r#"You check one diary page, sentence by sentence, ag
 - "supported": everything the sentence claims is in its cited evidence or in the rest of that same conversation (paraphrase is fine when it adds no description the evidence lacks; the owner is "you"; people are listed below).
   The recordings come from the owner's own device, so the owner is one of the voices in each, though the transcript does not say which. A sentence whose subject is the people in the conversation together ("the two of you talked about the garden", "you talked about the garden", "the table ordered two pizzas") is supported when the evidence shows that thing talked about or done in the conversation, by any voice; a decision ("settled on", "agreed") needs the evidence to show it settled, not only mentioned. "You" doing something with the others in a recording ("you ordered the soup", "you fixed the bike") reads the same way. A sentence that adds a name ("you and Nick talked about the garden") also needs the evidence to show that person taking part, as below. A recording of something only listened to (a talk, a sermon, a show) does not support "you" doing what it describes.
   A sentence that puts a named person somewhere ("with Nick", "Nick came over") needs the evidence to show them taking part; a name only read aloud or mentioned in passing does not put them there. This applies to that claim alone, not to everything else the sentence says.
-- "unsupported": the sentence claims something its evidence does not contain (an invented detail, a descriptive word the evidence lacks, a relationship, a cause, a place, a person being present).
+  Some items carry THE DAY THEN: where the owner was at the cited time and who they were with, worked out from the whole day (where the phone was, each conversation from start to end, the messages). It supports a sentence's claim about where they were, what part of the day it was, and being with a person it names, also when the cited transcript names nobody. It supports nothing about what was said or done there: that part of the sentence still needs the cited evidence. So "You and Nick spent the morning in the garden and chose where the beans go" is supported when THE DAY THEN has the garden and Nick that morning and the transcript shows the beans being placed.
+- "unsupported": the sentence claims something its evidence does not contain (an invented detail, a descriptive word the evidence lacks, a relationship, a cause, or a place or a person being present that neither the evidence nor THE DAY THEN shows).
 - "wrong_person": the sentence says who said or did something, and the evidence does not show it was them. Transcripts mark every change of voice as [Speaker] with no name, so a sentence may say who spoke only when the evidence names them or they answer someone by name. A sentence about the people in the conversation together ("you and Nick talked about", "the two of you decided", "you both", "the table") is not wrong_person. It is wrong_person when it pins words on one particular person ("Nick said", "you said", "you told Nick", "she asked you"), or an act on a named person other than the owner ("Nick paid"), and the evidence does not show it was them. A sentence that names the owner as someone else (they are always "you") is wrong_person.
 - "untagged": the item cites no evidence.
 Be strict about facts (invented details, relationships, causes, presence) and relaxed about wording ("your alarm was set for 6:30" supports "you set an alarm for 6:30").
 
-Return ONLY a JSON array: [{"i": 1, "verdict": "..."}]
+For every verdict other than "supported", "why" names the one claim the evidence lacks, in a few of the sentence's own words. If you cannot name one, the verdict is "supported".
+
+Return ONLY a JSON array: [{"i": 1, "verdict": "...", "why": "..."}]
 
 ITEMS:
 "#;
@@ -1400,6 +1439,29 @@ fn evidence_for(tags: &[String], input: &DayInput) -> String {
     ev.join("\n\n")
 }
 
+/// The stretches of the scout's shape that hold a time the sentence cites,
+/// for the check: where the owner was then and with whom. A transcript marks
+/// voices and names nobody, so without this a sentence that sets its scene
+/// ("you and Nick spent the morning in the garden") has nothing to rest on
+/// and the check deletes it, leaving the detail that followed with no scene.
+/// Empty when no stretch holds a cited time.
+fn day_then(tags: &[String], shape: &[Stretch]) -> String {
+    let times: Vec<&str> = tags
+        .iter()
+        .map(|t| t.strip_prefix("msg ").or_else(|| t.strip_prefix("chat ")).unwrap_or(t))
+        .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+        .collect();
+    let lines: Vec<String> = shape
+        .iter()
+        .filter(|s| times.iter().any(|t| s.from.as_str() <= *t && *t <= s.to.as_str()))
+        .map(|s| {
+            let with = if s.with.trim().is_empty() { String::new() } else { format!(", with {}", s.with.trim()) };
+            format!("{}–{}: {}{with} ({})", s.from, s.to, s.place.trim(), s.what.trim())
+        })
+        .collect();
+    if lines.is_empty() { String::new() } else { format!("\n\nTHE DAY THEN:\n{}", lines.join("\n")) }
+}
+
 /// A short page's verdicts, with no model call: a sentence is kept when a
 /// time it cites is one the record holds, so every sentence on the page opens
 /// a source. A sentence citing nothing, or only times the day does not have,
@@ -1439,32 +1501,57 @@ fn one_message_sentence_a_section(items: &[Item], keep: &mut HashMap<usize, bool
 }
 
 /// Verdicts keyed by item index: `true` keeps the item.
-async fn check(pool: &PgPool, items: &[Item], input: &DayInput) -> Result<HashMap<usize, bool>> {
+async fn check(pool: &PgPool, items: &[Item], input: &DayInput, shape: &[Stretch]) -> Result<HashMap<usize, bool>> {
     // Each body sentence against exactly what it cites. The Abstract is not
     // sent: a summary fails its few cited chunks on any day worth summing up,
     // and a model judging summaries deleted true ones run to run. What keeps
     // the Abstract honest is the writer's own rule about who was there, and
     // render's invented-name check, sentence by sentence.
     let body: Vec<usize> = (0..items.len()).filter(|&k| matches!(items[k], Item::Sentence { .. })).collect();
-    check_batch(pool, items, &body, input, |k| match &items[k] {
-        Item::Sentence { tags, .. } if !tags.is_empty() => evidence_for(tags, input),
+    let evidence = |k: usize| match &items[k] {
+        Item::Sentence { tags, .. } if !tags.is_empty() => format!("{}{}", evidence_for(tags, input), day_then(tags, shape)),
         _ => "(none)".into(),
-    })
-    .await
+    };
+    let Some(mut verdicts) = check_batch(pool, items, &body, input, ModelSlot::Lite, &evidence).await? else {
+        // A check that answered nothing checked nothing: keep the draft rather
+        // than delete every sentence over a malformed reply, and say so.
+        tracing::warn!("day article check returned no verdicts - keeping the draft unchecked");
+        return Ok(body.iter().map(|&k| (k, true)).collect());
+    };
+    // A sentence is deleted only when two readings agree. The first reading
+    // is the background model's, and on real days it called details
+    // unsupported that its evidence held word for word, on about four
+    // sentences in ten. The sentences it rejects go to the standard model
+    // with the same evidence, and one that reading supports stays. A
+    // sentence citing nothing is not read again.
+    let rejected: Vec<usize> = body
+        .iter()
+        .copied()
+        .filter(|k| !verdicts.get(k).copied().unwrap_or(false))
+        .filter(|&k| matches!(&items[k], Item::Sentence { tags, .. } if !tags.is_empty()))
+        .collect();
+    if let Some(second) = check_batch(pool, items, &rejected, input, ModelSlot::Standard, &evidence).await? {
+        let restored = second.values().filter(|ok| **ok).count();
+        tracing::debug!(rejected = rejected.len(), restored, "day article check: second reading");
+        verdicts.extend(second.into_iter().filter(|(_, ok)| *ok));
+    }
+    Ok(verdicts)
 }
 
-/// One check call over some of the page's items. `evidence` gives each item's
-/// evidence by its index.
+/// One check call over some of the page's items, by the model in `slot`.
+/// `evidence` gives each item's evidence by its index. `None` when there was
+/// nothing to ask or the reply held no verdicts.
 async fn check_batch(
     pool: &PgPool,
     items: &[Item],
     idxs: &[usize],
     input: &DayInput,
+    slot: ModelSlot,
     evidence: impl Fn(usize) -> String,
-) -> Result<HashMap<usize, bool>> {
+) -> Result<Option<HashMap<usize, bool>>> {
     let mut verdicts: HashMap<usize, bool> = HashMap::new();
     if idxs.is_empty() {
-        return Ok(verdicts);
+        return Ok(None);
     }
     let text_of = |k: usize| match &items[k] {
         Item::Sentence { text, .. } | Item::Abstract(text) => text.as_str(),
@@ -1482,7 +1569,7 @@ async fn check_batch(
     };
     let raw = crate::virtues_api::completion::system_completion(
         pool,
-        ModelSlot::Lite,
+        slot,
         CHECK_FEATURE,
         "",
         &format!("{CHECK_PROMPT}{numbered}\nPEOPLE:\n{people}{owner}"),
@@ -1496,13 +1583,7 @@ async fn check_batch(
         .and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or_default();
     if parsed.is_empty() {
-        // A check that answered nothing checked nothing: keep the draft rather
-        // than delete every sentence over a malformed reply, and say so.
-        tracing::warn!("day article check returned no verdicts - keeping the draft unchecked");
-        for &k in idxs {
-            verdicts.insert(k, true);
-        }
-        return Ok(verdicts);
+        return Ok(None);
     }
     for v in parsed {
         let n = v.get("i").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
@@ -1513,12 +1594,13 @@ async fn check_batch(
             if !ok {
                 // The deleted sentence stays on the box, in its own log; it is
                 // how a page that came back thin gets explained.
-                tracing::debug!(verdict, sentence = text_of(k), "day article check removed a sentence");
+                let why = v.get("why").and_then(|s| s.as_str()).unwrap_or("");
+                tracing::debug!(verdict, why, slot = ?slot, sentence = text_of(k), "day article check rejected a sentence");
             }
             verdicts.insert(k, ok);
         }
     }
-    Ok(verdicts)
+    Ok(Some(verdicts))
 }
 
 // ── Names ──────────────────────────────────────────────────────────────────
@@ -1559,6 +1641,179 @@ fn invented_name(sentence: &str, input: &DayInput, known: &BTreeSet<String>) -> 
         }
     }
     None
+}
+
+// ── Sections after the check ───────────────────────────────────────────────
+
+/// Whether a body sentence reaches the page: the check kept it, it names
+/// nobody the record lacks, and it does not name the owner as someone else.
+fn stays(k: usize, item: &Item, keep: &HashMap<usize, bool>, input: &DayInput, known: &BTreeSet<String>) -> bool {
+    match item {
+        Item::Sentence { text, .. } => {
+            keep.get(&k).copied().unwrap_or(false) && invented_name(text, input, known).is_none() && names_owner(text, input).is_none()
+        }
+        _ => true,
+    }
+}
+
+/// A section left with one sentence joins a neighbor that began within this
+/// many minutes. Further apart, the two are different parts of the day.
+const FOLD_MINUTES: i64 = 45;
+
+/// The earliest time an item cites, as "HH:MM", messages included.
+fn first_time(item: &Item) -> Option<&str> {
+    let (Item::Sentence { tags, .. } | Item::Table { tags, .. }) = item else { return None };
+    tags.iter().map(|t| t.strip_prefix("msg ").or_else(|| t.strip_prefix("chat ")).unwrap_or(t)).filter(|t| t.len() == 5 && t.as_bytes()[2] == b':').min()
+}
+
+/// The page's sections as they stand once the check has deleted sentences.
+///
+/// The writer titles and orders its sections before the check runs, so a
+/// draft can leave a heading over sentences that no longer say what it
+/// names, a section of one sentence, or sections out of the order their
+/// moments happened. This drops the deleted sentences, puts the sections in
+/// the order of the earliest time each cites, and folds a section left with
+/// one sentence into the section before it (the one after, for the first)
+/// when the two began within [`FOLD_MINUTES`] of each other. One further
+/// away is another part of the day and keeps its own heading. A page left
+/// with a single one-sentence section loses the heading.
+///
+/// Returns the items to render, every sentence kept, and the positions of
+/// the headings whose sections changed and need a title from what is left.
+pub(crate) fn arrange(
+    items: &[Item],
+    keep: &HashMap<usize, bool>,
+    input: &DayInput,
+    known: &BTreeSet<String>,
+) -> (Vec<Item>, HashMap<usize, bool>, Vec<usize>) {
+    struct Section {
+        heading: String,
+        body: Vec<Item>,
+        changed: bool,
+    }
+    let mut lead: Vec<Item> = Vec::new();
+    let mut sections: Vec<Section> = Vec::new();
+    for (k, item) in items.iter().enumerate() {
+        match item {
+            Item::Heading(h) => sections.push(Section { heading: h.clone(), body: Vec::new(), changed: false }),
+            _ => {
+                let kept = stays(k, item, keep, input, known);
+                match sections.last_mut() {
+                    Some(s) if kept => s.body.push(item.clone()),
+                    Some(s) => s.changed = true,
+                    None if kept => lead.push(item.clone()),
+                    None => {}
+                }
+            }
+        }
+    }
+    sections.retain(|s| !s.body.is_empty());
+    // A section citing no time stays after the one it followed.
+    let mut last = String::new();
+    let mut keyed: Vec<(String, Section)> = sections
+        .into_iter()
+        .map(|s| {
+            if let Some(t) = s.body.iter().filter_map(first_time).min() {
+                last = t.to_string();
+            }
+            (last.clone(), s)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    let minutes = |s: &Section| s.body.iter().filter_map(first_time).min().and_then(|t| Some(t[..2].parse::<i64>().ok()? * 60 + t[3..].parse::<i64>().ok()?));
+    let near = |a: &Section, b: &Section| matches!((minutes(a), minutes(b)), (Some(x), Some(y)) if (x - y).abs() <= FOLD_MINUTES);
+    let mut sections: Vec<Section> = keyed.into_iter().map(|(_, s)| s).collect();
+
+    let thin = |s: &Section| s.body.iter().filter(|i| matches!(i, Item::Sentence { .. })).count() == 1 && s.body.len() == 1;
+    let mut k = 0;
+    while k < sections.len() {
+        if !thin(&sections[k]) {
+            k += 1;
+        } else if sections.len() == 1 {
+            lead.append(&mut sections.remove(0).body);
+        } else if !near(&sections[k], &sections[if k > 0 { k - 1 } else { 1 }]) {
+            k += 1;
+        } else if k > 0 {
+            let mut gone = sections.remove(k);
+            sections[k - 1].body.append(&mut gone.body);
+            sections[k - 1].changed = true;
+        } else {
+            let mut gone = sections.remove(0);
+            gone.body.append(&mut sections[0].body);
+            sections[0].body = gone.body;
+            sections[0].changed = true;
+        }
+    }
+
+    let mut out = lead;
+    let mut retitle = Vec::new();
+    for s in sections {
+        if s.changed {
+            retitle.push(out.len());
+        }
+        out.push(Item::Heading(s.heading));
+        out.extend(s.body);
+    }
+    let kept = (0..out.len()).map(|k| (k, true)).collect();
+    (out, kept, retitle)
+}
+
+const TITLE_PROMPT: &str = r#"Each numbered item is one section of a diary page: its current title, then the sentences now under it. Some sentences were removed after the title was written, so a title may name something its sentences no longer say.
+
+For each item, give a literal title of three to six words, in sentence case, that names only what its sentences say: the place, or what happened. Keep the current title when every thing it names is still in the sentences. A name of a person or place inside ⟦ ⟧ in the sentences keeps its ⟦ ⟧ in the title. Name nobody and nothing the sentences do not.
+
+Return ONLY a JSON array: [{"i": 1, "title": "..."}]
+
+ITEMS:
+"#;
+
+/// New titles for the sections at `headings`, from the sentences each still
+/// has. A title the reply leaves out, or one naming someone the record does
+/// not, leaves that section's title as the writer had it.
+async fn retitle(pool: &PgPool, items: &mut [Item], headings: &[usize], input: &DayInput, known: &BTreeSet<String>) -> Result<()> {
+    if headings.is_empty() {
+        return Ok(());
+    }
+    let mut numbered = String::new();
+    for (n, &h) in headings.iter().enumerate() {
+        let Item::Heading(title) = &items[h] else { continue };
+        let body: Vec<String> = items[h + 1..]
+            .iter()
+            .take_while(|i| !matches!(i, Item::Heading(_)))
+            .filter_map(|i| match i {
+                Item::Sentence { text, .. } => Some(untagged(text)),
+                Item::Table { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        numbered.push_str(&format!("#{}\nTITLE: {title}\nSENTENCES: {}\n\n", n + 1, body.join(" ")));
+    }
+    let raw = crate::virtues_api::completion::system_completion(pool, ModelSlot::Lite, TITLE_FEATURE, "", &format!("{TITLE_PROMPT}{numbered}"), Thinking::Low, 0.0).await?;
+    for (n, title) in parse_titles(&raw) {
+        let Some(&h) = n.checked_sub(1).and_then(|n| headings.get(n)) else { continue };
+        if invented_name(&title, input, known).is_none() && names_owner(&title, input).is_none() {
+            items[h] = Item::Heading(title);
+        }
+    }
+    Ok(())
+}
+
+/// The titles in the model's reply, by item number. A title is one line of
+/// text with no heading marks; anything else is left out.
+fn parse_titles(raw: &str) -> Vec<(usize, String)> {
+    let parsed: Vec<serde_json::Value> = raw
+        .find('[')
+        .and_then(|s| raw.rfind(']').map(|e| &raw[s..=e]))
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default();
+    parsed
+        .iter()
+        .filter_map(|v| {
+            let n = v.get("i")?.as_u64()? as usize;
+            let title = v.get("title")?.as_str()?.trim().trim_start_matches('#').trim().trim_end_matches('.').to_string();
+            (!title.is_empty() && !title.contains('\n') && title.split_whitespace().count() <= 8).then_some((n, title))
+        })
+        .collect()
 }
 
 // ── Markdown ───────────────────────────────────────────────────────────────
@@ -1665,7 +1920,7 @@ pub(crate) fn render(
             // The Abstract's kept sentences make one paragraph, without
             // footnotes: it is the line read most and stays plain.
             Item::Abstract(a) => {
-                if invented_name(a, input, known).is_some() {
+                if invented_name(a, input, known).is_some() || names_owner(a, input).is_some() {
                     continue;
                 }
                 if !current.is_empty() {
@@ -1706,7 +1961,7 @@ pub(crate) fn render(
                 out.push('\n');
             }
             Item::Sentence { para: p, text, tags } => {
-                if !keep.get(&k).copied().unwrap_or(false) || invented_name(text, input, known).is_some() {
+                if !stays(k, item, keep, input, known) {
                     continue;
                 }
                 if para != Some(*p) {
@@ -2389,6 +2644,103 @@ mod tests {
         assert!(!said_cleanly("A calmer version of the market, I want it back.", said));
         // Leaving out a word that carried meaning is rewording.
         assert!(!said_cleanly("I want it because it's a calmer version of the old night market.", said));
+    }
+
+    #[test]
+    fn a_person_row_under_the_owners_name_is_the_owner() {
+        let owner = vec!["David Okafor".to_string(), "David".to_string()];
+        assert!(is_owner_name("david okafor", &owner));
+        assert!(!is_owner_name("David", &owner), "a first name alone may be someone else");
+        assert!(!is_owner_name("David Okafor", &[]), "no owner on record: nobody is left out");
+    }
+
+    #[test]
+    fn a_sentence_naming_the_owner_as_someone_else_is_found() {
+        let inp = input();
+        assert_eq!(names_owner("You and ⟦David⟧ spent the day at the office.", &inp).as_deref(), Some("David"));
+        assert_eq!(names_owner("You read David's notes.", &inp).as_deref(), Some("David"));
+        assert_eq!(names_owner("You and [⟦David Okafor⟧](/person/person_x) had lunch.", &inp).as_deref(), Some("David Okafor"));
+        assert_eq!(names_owner("You and Nick walked to Davidson Street.", &inp), None);
+        // Another David in the day keeps his name on the page.
+        let mut two = input();
+        two.people.push(Person { id: "person_d".into(), name: "David Ruiz".into() });
+        assert_eq!(names_owner("You and David had lunch.", &two), None);
+    }
+
+    #[test]
+    fn a_sentence_naming_the_owner_leaves_the_page() {
+        let items = split_items("Abstract: You and David spent the day out. [17:14]\n\n## The walk\n\nYou and David crossed Fifth and Main. [17:14] The two of you asked the way to the station. [17:39]");
+        let inp = input();
+        let keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
+        let md = render(&items, &keep, &inp, &known_names(&inp), &[]);
+        assert!(!md.contains("David"), "{md}");
+        assert!(md.contains("asked the way to the station"), "{md}");
+    }
+
+    fn headings(items: &[Item]) -> Vec<&str> {
+        items.iter().filter_map(|i| match i { Item::Heading(h) => Some(h.as_str()), _ => None }).collect()
+    }
+
+    #[test]
+    fn sections_run_in_the_order_of_the_times_they_cite() {
+        let items = split_items("Abstract: A day. [17:14]\n\n## Evening\n\nYou got home. [17:39] You sat down. [17:39]\n\n## Afternoon\n\nYou crossed Fifth and Main. [17:14] You waited at the light. [17:14]");
+        let inp = input();
+        let keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
+        let (out, kept, changed) = arrange(&items, &keep, &inp, &known_names(&inp));
+        assert_eq!(headings(&out), vec!["Afternoon", "Evening"]);
+        assert!(changed.is_empty(), "nothing was deleted, so no title is asked for");
+        assert!(matches!(&out[0], Item::Abstract(_)), "{out:?}");
+        assert_eq!(kept.len(), out.len());
+    }
+
+    #[test]
+    fn a_section_that_lost_a_sentence_asks_for_a_title_and_one_left_with_one_sentence_joins_its_neighbor() {
+        let items = split_items("## A keyboard and a walk\n\nYou bought a keyboard. [17:14] You crossed Fifth and Main. [17:14] You waited at the light. [17:14]\n\n## The station\n\nYou asked the way. [17:39] You found the platform. [17:39]");
+        let inp = input();
+        let mut keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
+        let gone = |needle: &str| items.iter().position(|i| matches!(i, Item::Sentence { text, .. } if text.contains(needle))).unwrap();
+        keep.insert(gone("keyboard"), false);
+        let (out, _, changed) = arrange(&items, &keep, &inp, &known_names(&inp));
+        assert_eq!(changed, vec![0], "the first section lost a sentence: {out:?}");
+        assert!(!out.iter().any(|i| matches!(i, Item::Sentence { text, .. } if text.contains("keyboard"))));
+
+        // The station keeps one sentence, so it joins the section before it.
+        keep.insert(gone("platform"), false);
+        let (out, _, changed) = arrange(&items, &keep, &inp, &known_names(&inp));
+        assert_eq!(headings(&out), vec!["A keyboard and a walk"]);
+        assert_eq!(changed, vec![0]);
+        assert!(out.iter().any(|i| matches!(i, Item::Sentence { text, .. } if text.contains("asked the way"))), "{out:?}");
+    }
+
+    #[test]
+    fn a_page_left_with_one_sentence_under_one_heading_loses_the_heading() {
+        let items = split_items("Abstract: A day. [17:14]\n\n## The walk\n\nYou crossed Fifth and Main. [17:14] You flew to the moon. [17:14]");
+        let inp = input();
+        let mut keep: HashMap<usize, bool> = (0..items.len()).map(|k| (k, true)).collect();
+        keep.insert(items.len() - 1, false);
+        let (out, kept, changed) = arrange(&items, &keep, &inp, &known_names(&inp));
+        assert!(headings(&out).is_empty() && changed.is_empty(), "{out:?}");
+        let md = render(&out, &kept, &inp, &known_names(&inp), &[]);
+        assert!(md.contains("You crossed Fifth and Main.[^ev-1]") && !md.contains("## "), "{md}");
+    }
+
+    #[test]
+    fn a_title_reply_is_read_by_item_number() {
+        let got = parse_titles("Here:\n[{\"i\": 2, \"title\": \"## The station.\"}, {\"i\": 1, \"title\": \"\"}, {\"i\": 3, \"title\": \"one two three four five six seven eight nine\"}]");
+        assert_eq!(got, vec![(2, "The station".to_string())]);
+        assert!(parse_titles("no json").is_empty());
+    }
+
+    #[test]
+    fn the_check_reads_where_the_day_was_at_a_cited_time() {
+        let brief = parse_brief(r#"{"size": "full", "shape": [
+            {"from": "09:00", "to": "12:00", "where": "the garden", "with": "Nick", "what": "planting"},
+            {"from": "17:00", "to": "18:00", "where": "a walk downtown", "with": "", "what": "walking home"}
+        ], "lede": "x", "moments": []}"#).expect("parses");
+        assert_eq!(day_then(&["17:14".to_string()], &brief.shape), "\n\nTHE DAY THEN:\n17:00–18:00: a walk downtown (walking home)");
+        assert_eq!(day_then(&["msg 09:30".to_string(), "17:39".to_string()], &brief.shape).lines().count(), 5, "a message's time counts, and both stretches are given");
+        assert!(day_then(&["09:30".to_string()], &brief.shape).contains("the garden, with Nick (planting)"));
+        assert_eq!(day_then(&["13:00".to_string()], &brief.shape), "", "no stretch holds the time");
     }
 
 }
