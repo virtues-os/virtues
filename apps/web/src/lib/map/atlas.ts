@@ -22,6 +22,7 @@ import type * as Leaflet from "leaflet";
 import type { LayerSpecification, StyleSpecification } from "maplibre-gl";
 import { request } from "$lib/api/client";
 import { backendUrl } from "$lib/config/backend";
+import { isDarkTheme } from "$lib/sidebar/pin-colors";
 
 export type AtlasStyle = "light" | "dark";
 
@@ -188,4 +189,33 @@ export async function atlasLayer(style: AtlasStyle): Promise<Leaflet.Layer | nul
 		console.warn("atlas: basemap unavailable", e);
 		return null;
 	}
+}
+
+/**
+ * Put the basemap for the app's theme on `map`, and change it when the theme
+ * changes. `onChange` runs each time with the layer now on the map, or null
+ * when the box holds no map files. Returns a function that stops following
+ * the theme; call it before removing the map.
+ */
+export function themedBasemap(map: Leaflet.Map, onChange?: (layer: Leaflet.Layer | null) => void): () => void {
+	let current: Leaflet.Layer | null = null;
+	let turn = 0;
+	let stopped = false;
+	const dress = async () => {
+		const mine = ++turn;
+		const layer = await atlasLayer(isDarkTheme() ? "dark" : "light");
+		// A later theme change, or the map's removal, overtook this load.
+		if (stopped || mine !== turn) return;
+		current?.remove();
+		current = layer;
+		layer?.addTo(map);
+		onChange?.(layer);
+	};
+	const restyle = () => void dress();
+	window.addEventListener("themechange", restyle);
+	void dress();
+	return () => {
+		stopped = true;
+		window.removeEventListener("themechange", restyle);
+	};
 }

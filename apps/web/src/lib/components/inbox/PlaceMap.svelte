@@ -20,7 +20,7 @@
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import 'leaflet/dist/leaflet.css';
 	import Icon from '$lib/components/Icon.svelte';
-	import { atlasLayer, compactCredit, detailZoomAt } from '$lib/map/atlas';
+	import { compactCredit, detailZoomAt, themedBasemap } from '$lib/map/atlas';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 
 	let {
@@ -49,6 +49,7 @@
 
 	let container = $state<HTMLDivElement | null>(null);
 	let map: any = null;
+	let unfollow: (() => void) | null = null;
 	let L: any = null;
 	let layer: any = null;
 	let resize: ResizeObserver | null = null;
@@ -159,8 +160,7 @@
 		draw();
 		await frame();
 		ready = true;
-		const basemap = await atlasLayer('light');
-		if (basemap && map) basemap.addTo(map);
+		if (map) unfollow = themedBasemap(map);
 	});
 
 	$effect(() => {
@@ -177,6 +177,7 @@
 	});
 
 	onDestroy(() => {
+		unfollow?.();
 		resize?.disconnect();
 		layer?.remove();
 		map?.remove();
