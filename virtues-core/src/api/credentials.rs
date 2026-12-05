@@ -295,11 +295,16 @@ pub async fn revoke_credential_because(db: &PgPool, credential_id: &str, reason:
         .execute(db)
         .await?;
 
-    // The box has let go either way. If virtues-api cannot be reached now the
-    // grant stays there until it is removed by hand, so say so in the log.
+    // The box has let go either way. If virtues-api does not remove the
+    // connection now (it cannot be reached, or the subscription lapsed), the
+    // row lists it as stale, so it is removed later and is never stored again
+    // as a new sign-in (`vendor_api::release_stale`).
     if let Some((source_id, Some(connection))) = api_connection.filter(|(_, c)| c.as_deref().is_some_and(|c| !c.is_empty())) {
         if let Err(e) = super::vendor_api::disconnect(db, &source_id, &connection).await {
-            tracing::warn!(credential_id, source_id, error = %e, "revoked here, but virtues-api did not remove the connection");
+            tracing::warn!(credential_id, source_id, error = %e, "revoked here, but virtues-api did not remove the connection yet");
+            if let Err(e) = super::vendor_api::keep_stale(db, credential_id, &connection).await {
+                tracing::warn!(credential_id, source_id, error = %e, "could not note the connection for a later removal");
+            }
         }
     }
     match (kept, proxy_grant) {

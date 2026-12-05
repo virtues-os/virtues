@@ -16,11 +16,21 @@
 //! make the same requests either way.
 
 use anyhow::{anyhow, Result};
+use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 /// The metadata key that marks a credential as one virtues-api serves.
 pub const CONNECTION_KEY: &str = "api_connection_id";
+
+/// The metadata key that lists connections at virtues-api a credential no
+/// longer uses but whose vendor grant may still be kept there: the one it
+/// used before a direct Google sign-in repaired it, or one virtues-api did
+/// not remove when the credential was disconnected. Removing a connection
+/// there needs a live subscription, so [`release_stale`] tries again later,
+/// and [`store_connections`](crate::api::source_auth) skips these meanwhile
+/// so a leftover grant never comes back as a credential on its own.
+pub const STALE_KEY: &str = "stale_api_connections";
 
 /// The sources whose sign-in virtues-api can make. Each name is also the
 /// route's segment there (`/v1/<source>/...`).
@@ -161,10 +171,21 @@ pub enum SignIn {
     /// virtues-api said no for a reason the person should read, such as the
     /// account limit. The caller shows the message and starts nothing else.
     Refused(String),
+    /// The account has no live subscription. For Google the caller starts the
+    /// direct sign-in; Outlook has none, so the caller says a subscription is
+    /// needed.
+    NeedsSubscription,
     /// virtues-api does not offer this: it has no such route, the route is
-    /// switched off, or this box has no key or no plan for it. For Google the
-    /// caller then starts the direct sign-in; Outlook has none.
+    /// switched off, or this box has no key. For Google the caller then
+    /// starts the direct sign-in; Outlook has none.
     Unavailable,
+}
+
+/// Whether virtues-api refused a call because the account has no live
+/// subscription: `wallet_expired`, or `wallet_empty` once a lapsed wallet is
+/// swept or for an account that never paid.
+fn needs_subscription(status: u16, body: &Value) -> bool {
+    status == 402 && matches!(body["error"]["code"].as_str(), Some("wallet_expired" | "wallet_empty"))
 }
 
 /// A sign-in link from virtues-api, for a new account or (with `reconnecting`,
@@ -190,6 +211,7 @@ fn sign_in_answer(status: u16, body: &Value) -> Option<SignIn> {
     match status {
         200 => body.get("url").and_then(|v| v.as_str()).map(|u| SignIn::Link(u.to_string())),
         409 if body["error"]["code"] == "account_limit" => body["error"]["message"].as_str().map(|m| SignIn::Refused(m.to_string())),
+        _ if needs_subscription(status, body) => Some(SignIn::NeedsSubscription),
         _ => None,
     }
 }
@@ -206,7 +228,7 @@ enum Listing {
 }
 
 fn listing(source_id: &str, status: u16, body: &Value) -> Result<Listing> {
-    if status == 402 && matches!(body["error"]["code"].as_str(), Some("wallet_expired" | "wallet_empty")) {
+    if needs_subscription(status, body) {
         return Ok(Listing::NoSubscription);
     }
     if status != 200 {
@@ -241,10 +263,32 @@ pub const SUBSCRIPTION_ENDED_REASON: &str =
 pub const SUBSCRIPTION_NEEDED_REASON: &str =
     "Your Virtues subscription ended, so this account stopped syncing. Renew it, then sign in again.";
 
+/// How long the subscription must have been gone before a refused call marks
+/// a credential. A renewal is charged after the old period ends, hours later
+/// or days later when the card is retried, and virtues-api refuses calls in
+/// that gap. Marking then would ask a paying owner to sign in again.
+pub const MARK_AFTER_DAYS: i64 = 3;
+
+/// Whether the subscription has been gone long enough to mark a credential.
+/// `since` is the date the daily lapse check first saw no live subscription
+/// (`credentials::lapse`). Without one nothing is marked: the check has not
+/// seen the lapse yet, or it is off, as in a dev checkout.
+fn lapsed_long_enough(since: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    since.is_some_and(|t| now - t >= Duration::days(MARK_AFTER_DAYS))
+}
+
 /// Why a credential's sign-in through virtues-api no longer works, from what
-/// virtues-api listed, or `None` while it still works.
-fn ended_reason(source_id: &str, listing: &Listing, connection: &str) -> Option<&'static str> {
+/// virtues-api listed and when the subscription lapsed, or `None` while it
+/// still works or the lapse is too recent to mark.
+fn ended_reason(
+    source_id: &str,
+    listing: &Listing,
+    connection: &str,
+    lapsed_since: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<&'static str> {
     match listing {
+        Listing::NoSubscription if !lapsed_long_enough(lapsed_since, now) => None,
         Listing::NoSubscription if only_through_api(source_id) => Some(SUBSCRIPTION_NEEDED_REASON),
         Listing::NoSubscription => Some(SUBSCRIPTION_ENDED_REASON),
         Listing::Connections(listed) => sign_in_ended(listed, connection).then_some("the sign-in ended"),
@@ -252,10 +296,11 @@ fn ended_reason(source_id: &str, listing: &Listing, connection: &str) -> Option<
 }
 
 /// After a sync skill fails: if the credential is one virtues-api serves and
-/// its sign-in has ended there, or virtues-api refuses it because the
-/// subscription ended, mark it `reauth_required` so the Sources page asks the
-/// owner to sign in again. The box holds no token for such a credential, so
-/// nothing else on it can notice.
+/// its sign-in has ended there, or virtues-api has refused it for
+/// [`MARK_AFTER_DAYS`] because the subscription ended, mark it
+/// `reauth_required` so the Sources page asks the owner to sign in again. The
+/// box holds no token for such a credential, so nothing else on it can
+/// notice. A renewal clears the subscription mark ([`after_renewal`]).
 /// `credentials` is what the skill was given (`id`, `source_id`, `metadata`).
 pub async fn mark_if_ended(pool: &PgPool, credentials: &Value) {
     let Some(source_id) = credentials.get("source_id").and_then(|v| v.as_str()).filter(|s| serves(s)) else {
@@ -274,7 +319,20 @@ pub async fn mark_if_ended(pool: &PgPool, credentials: &Value) {
             return;
         }
     };
-    let Some(reason) = ended_reason(source_id, &listed, connection) else {
+    let lapsed_since = match listed {
+        Listing::NoSubscription => match crate::credentials::lapse::lapsed_since(pool).await {
+            Ok(since) => since,
+            Err(e) => {
+                tracing::warn!(credential_id, source_id, error = %e, "could not read when the subscription lapsed");
+                return;
+            }
+        },
+        Listing::Connections(_) => None,
+    };
+    let Some(reason) = ended_reason(source_id, &listed, connection, lapsed_since, Utc::now()) else {
+        if matches!(listed, Listing::NoSubscription) {
+            tracing::info!(credential_id, source_id, "virtues-api refused the sign-in for a recent lapse; not marking it yet");
+        }
         return;
     };
     match virtues_helpers::auth::mark_credential_status(
@@ -299,6 +357,122 @@ fn sign_in_ended(listed: &[Connection], connection: &str) -> bool {
     }
 }
 
+/// The connections a credential's metadata lists under [`STALE_KEY`].
+pub fn stale_connections(metadata: &Value) -> Vec<String> {
+    metadata
+        .get(STALE_KEY)
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|c| c.as_str()).filter(|c| !c.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// The stale list a credential keeps when a grant repairs it: the row's own
+/// list, plus the connection the row used if the grant names another or
+/// none, less the connection the grant names.
+pub fn stale_after_repair(old: &Value, new: &Value) -> Vec<String> {
+    let current = connection_id(new);
+    let mut out = stale_connections(old);
+    if let Some(previous) = connection_id(old) {
+        if !out.iter().any(|c| c == previous) {
+            out.push(previous.to_string());
+        }
+    }
+    out.retain(|c| Some(c.as_str()) != current);
+    out
+}
+
+/// Add a connection to a credential's stale list.
+pub async fn keep_stale(pool: &PgPool, credential_id: &str, connection: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE credentials \
+            SET metadata = jsonb_set(metadata, ARRAY[$3::text], COALESCE(metadata->$3, '[]'::jsonb) || to_jsonb($2::text)) \
+          WHERE id = $1 AND kind = 'source' AND NOT COALESCE(metadata->$3, '[]'::jsonb) ? $2",
+    )
+    .bind(credential_id)
+    .bind(connection)
+    .bind(STALE_KEY)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Every stale connection of one source, from credentials in any state,
+/// disconnected ones included.
+pub async fn stale_set(pool: &PgPool, source_id: &str) -> sqlx::Result<std::collections::HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_array_elements_text(metadata->$2) FROM credentials \
+          WHERE kind = 'source' AND key = $1 AND jsonb_typeof(metadata->$2) = 'array'",
+    )
+    .bind(source_id)
+    .bind(STALE_KEY)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// Remove each stale connection at virtues-api, and drop it from its
+/// credential's list once it is gone. A connection virtues-api will not remove
+/// yet, such as while the subscription is lapsed, stays listed for the next
+/// try. Returns how many were removed.
+///
+/// Run this before a sign-in through virtues-api starts, never after one:
+/// Truto may hand a fresh sign-in of the same account the old connection.
+pub async fn release_stale(pool: &PgPool) -> Result<usize> {
+    let rows: Vec<(String, String, Value)> = sqlx::query_as(
+        "SELECT id, key, metadata FROM credentials \
+          WHERE kind = 'source' AND key = ANY($1) AND jsonb_typeof(metadata->$2) = 'array'",
+    )
+    .bind(&SOURCES[..])
+    .bind(STALE_KEY)
+    .fetch_all(pool)
+    .await?;
+    let mut released = 0;
+    for (credential_id, source_id, metadata) in rows {
+        for connection in stale_connections(&metadata) {
+            if let Err(e) = disconnect(pool, &source_id, &connection).await {
+                tracing::info!(credential_id, source_id, error = %e, "a stale connection stays at virtues-api for now");
+                continue;
+            }
+            sqlx::query(
+                "UPDATE credentials \
+                    SET metadata = CASE WHEN (metadata->$3) - $2 = '[]'::jsonb THEN metadata - $3 \
+                                        ELSE jsonb_set(metadata, ARRAY[$3::text], (metadata->$3) - $2) END \
+                  WHERE id = $1 AND jsonb_typeof(metadata->$3) = 'array'",
+            )
+            .bind(&credential_id)
+            .bind(&connection)
+            .bind(STALE_KEY)
+            .execute(pool)
+            .await?;
+            released += 1;
+        }
+    }
+    Ok(released)
+}
+
+/// Undo [`mark_if_ended`]'s subscription mark on credentials that still use
+/// virtues-api. The daily lapse check calls this, with [`release_stale`],
+/// when it finds the subscription live. A connection whose sign-in also
+/// ended there is marked again after its next failed sync.
+pub async fn after_renewal(pool: &PgPool) -> Result<()> {
+    let revived = sqlx::query(
+        "UPDATE credentials SET status = 'active', status_reason = NULL, updated_at = now() \
+          WHERE kind = 'source' AND key = ANY($1) AND status = 'reauth_required' \
+            AND status_reason = ANY($2) AND metadata ? $3",
+    )
+    .bind(&SOURCES[..])
+    .bind(&[SUBSCRIPTION_ENDED_REASON, SUBSCRIPTION_NEEDED_REASON][..])
+    .bind(CONNECTION_KEY)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if revived > 0 {
+        tracing::info!(revived, "the subscription is live again; sign-ins through virtues-api resume");
+    }
+    release_stale(pool).await?;
+    Ok(())
+}
+
 /// Remove a connection at virtues-api, which removes the vendor's grant
 /// where it is kept. A connection already gone is the outcome asked for.
 pub async fn disconnect(pool: &PgPool, source_id: &str, connection_id: &str) -> Result<()> {
@@ -318,6 +492,8 @@ mod tests {
         assert_eq!(sign_in_answer(200, &json!({ "url": "https://example.com/connect" })), Some(SignIn::Link("https://example.com/connect".into())));
         // Any other refusal leaves the direct Google sign-in to the caller.
         assert_eq!(sign_in_answer(409, &json!({ "error": { "code": "other" } })), None);
+        // A lapsed account is told apart, so Outlook can say why.
+        assert_eq!(sign_in_answer(402, &json!({ "error": { "code": "wallet_expired" } })), Some(SignIn::NeedsSubscription));
         assert_eq!(sign_in_answer(503, &json!({})), None);
         assert_eq!(account_limit("google"), Some(3));
         assert_eq!(account_limit("outlook"), None);
@@ -359,13 +535,15 @@ mod tests {
 
     #[test]
     fn a_lapsed_subscription_asks_the_owner_to_sign_in_again() {
+        let now = Utc::now();
+        let long_ago = Some(now - Duration::days(MARK_AFTER_DAYS));
         for code in ["wallet_expired", "wallet_empty"] {
             let refused = json!({ "error": { "code": code, "message": "no active subscription" } });
             let l = listing("google", 402, &refused).unwrap();
             assert!(matches!(l, Listing::NoSubscription), "{code}");
-            assert_eq!(ended_reason("google", &l, "c-1"), Some(SUBSCRIPTION_ENDED_REASON));
+            assert_eq!(ended_reason("google", &l, "c-1", long_ago, now), Some(SUBSCRIPTION_ENDED_REASON));
             // Outlook has no sign-in of its own, so it asks for a renewal first.
-            assert_eq!(ended_reason("outlook", &l, "c-1"), Some(SUBSCRIPTION_NEEDED_REASON));
+            assert_eq!(ended_reason("outlook", &l, "c-1", long_ago, now), Some(SUBSCRIPTION_NEEDED_REASON));
         }
         // Any other refusal says nothing about the sign-in, so nothing is marked.
         assert!(listing("google", 402, &json!({ "error": { "code": "other" } })).is_err());
@@ -373,10 +551,40 @@ mod tests {
         assert!(listing("google", 503, &Value::Null).is_err());
         // A live subscription with an active connection marks nothing.
         let ok = listing("google", 200, &json!({ "connections": [{ "id": "c-1", "status": "active" }] })).unwrap();
-        assert_eq!(ended_reason("google", &ok, "c-1"), None);
-        assert_eq!(ended_reason("google", &ok, "c-2"), Some("the sign-in ended"));
+        assert_eq!(ended_reason("google", &ok, "c-1", None, now), None);
+        assert_eq!(ended_reason("google", &ok, "c-2", None, now), Some("the sign-in ended"));
         // The Sources page shows a sentence, and drops a bare code.
         assert!(SUBSCRIPTION_ENDED_REASON.contains(' '));
+    }
+
+    /// A renewal is charged after the period ends, so a refusal in that gap
+    /// marks nothing. Neither does a lapse the daily check has not seen yet.
+    #[test]
+    fn a_short_payment_gap_marks_nothing() {
+        let now = Utc::now();
+        let refused = listing("google", 402, &json!({ "error": { "code": "wallet_expired" } })).unwrap();
+        assert_eq!(ended_reason("google", &refused, "c-1", None, now), None, "the lapse check has not seen it");
+        let recent = Some(now - Duration::days(MARK_AFTER_DAYS) + Duration::hours(1));
+        assert_eq!(ended_reason("google", &refused, "c-1", recent, now), None, "inside the grace");
+        assert_eq!(ended_reason("outlook", &refused, "c-1", recent, now), None);
+        let past = Some(now - Duration::days(MARK_AFTER_DAYS) - Duration::hours(1));
+        assert_eq!(ended_reason("google", &refused, "c-1", past, now), Some(SUBSCRIPTION_ENDED_REASON));
+    }
+
+    #[test]
+    fn a_repair_remembers_the_connection_it_left() {
+        // A direct sign-in repairs a credential that used c-1.
+        let api = json!({ "email": "nick@example.com", "api_connection_id": "c-1" });
+        let direct = json!({ "email": "nick@example.com" });
+        assert_eq!(stale_after_repair(&api, &direct), vec!["c-1".to_string()]);
+        // A later repair keeps the list, and drops the one the grant uses again.
+        let left = json!({ "email": "nick@example.com", STALE_KEY: ["c-1"] });
+        assert_eq!(stale_after_repair(&left, &direct), vec!["c-1".to_string()]);
+        assert_eq!(stale_after_repair(&left, &json!({ "api_connection_id": "c-2" })), vec!["c-1".to_string()]);
+        assert!(stale_after_repair(&left, &json!({ "api_connection_id": "c-1" })).is_empty());
+        // Repairing with the same connection leaves nothing behind.
+        assert!(stale_after_repair(&api, &api).is_empty());
+        assert!(stale_connections(&json!({ STALE_KEY: ["", 7] })).is_empty());
     }
 
     #[test]

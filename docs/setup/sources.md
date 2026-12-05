@@ -189,8 +189,9 @@ because Plaid charges for each linked bank. Sources says so when it
 happens, and you can connect them again at any time.
 
 A Google account connected while you had a subscription stops syncing when
-it ends, and Sources asks you to sign in to it again. The new sign-in uses
-Virtues' own registration, and syncing picks up where it stopped.
+it ends. If you renew, it syncs again on its own. After three days without
+one, Sources asks you to sign in to it again. The new sign-in uses Virtues'
+own registration, and syncing picks up where it stopped.
 
 ## Devices
 

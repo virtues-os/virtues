@@ -287,6 +287,13 @@ pub async fn oauth_start_handler(
                 },
                 None => None,
             };
+            // Remove leftover connections first, so they free their place
+            // under virtues-api's account limit and a fresh sign-in is never
+            // handed one of them. This needs a live subscription, so during a
+            // lapse they stay for a later try.
+            if let Err(e) = super::vendor_api::release_stale(state.db.pool()).await {
+                tracing::warn!(source_id, error = %e, "could not remove stale connections at virtues-api");
+            }
             match super::vendor_api::sign_in_link(state.db.pool(), &source_id, &redirect_uri, reconnecting.as_deref()).await {
                 super::vendor_api::SignIn::Link(redirect_url) => {
                     return (StatusCode::OK, Json(OauthStartResponse { redirect_url })).into_response();
@@ -294,7 +301,19 @@ pub async fn oauth_start_handler(
                 super::vendor_api::SignIn::Refused(message) => {
                     return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": message }))).into_response();
                 }
-                super::vendor_api::SignIn::Unavailable => {}
+                super::vendor_api::SignIn::NeedsSubscription if super::vendor_api::only_through_api(&source_id) => {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({
+                            "error": format!(
+                                "{} needs a Virtues subscription. Renew or start one, then sign in again.",
+                                source.display_name
+                            )
+                        })),
+                    )
+                        .into_response();
+                }
+                super::vendor_api::SignIn::NeedsSubscription | super::vendor_api::SignIn::Unavailable => {}
             }
         }
         if super::vendor_api::only_through_api(&source_id) {
@@ -635,7 +654,8 @@ async fn api_connection_of(pool: &PgPool, credential_id: &str, source_id: &str) 
 /// fresh sign-in for an address that already has a credential repairs that
 /// one. Either way a credential that held Google's own tokens moves over
 /// with its skills and sync cursors. A connection a credential already names is marked active
-/// again, which is what reconnecting one that had ended asks for.
+/// again, which is what reconnecting one that had ended asks for. A connection
+/// a credential lists as stale (`vendor_api::STALE_KEY`) is skipped.
 async fn store_api_connections(pool: &PgPool, source_id: &str, reconnecting: Option<&str>) -> virtues_helpers::auth::Result<usize> {
     let connections =
         super::vendor_api::connections(pool, source_id).await.map_err(|e| AuthError::Proxy(e.to_string()))?;
@@ -656,8 +676,11 @@ async fn store_connections(
     .bind(source_id)
     .fetch_all(pool)
     .await?;
+    // A connection a credential left behind is not a new sign-in, even while
+    // virtues-api still lists it as active.
+    let stale = super::vendor_api::stale_set(pool, source_id).await?;
     let mut stored = 0;
-    for c in connections.iter().filter(|c| c.status.as_deref() == Some("active")) {
+    for c in connections.iter().filter(|c| c.status.as_deref() == Some("active") && !stale.contains(&c.id)) {
         let holder = known.iter().find(|(_, conn, _, _)| conn.as_deref() == Some(c.id.as_str()));
         // A credential for the same address that holds Google's own tokens:
         // the owner has signed this account in again, so it moves over
@@ -821,29 +844,39 @@ async fn same_account(
 }
 
 /// The metadata a reconnect stores in the row it repairs. A grant replaces
-/// the row's metadata, but a grant that names no account keeps the `email`
-/// the row had. A Google grant names none when the box could not look its
-/// address up. Without the address the row would name no account from then
-/// on, and every later reconnect would repair it, whichever account the owner
-/// signed in to.
+/// the row's metadata, with two things carried over:
+///
+/// - A grant that names no account keeps the `email` the row had. A Google
+///   grant names none when the box could not look its address up. Without
+///   the address the row would name no account from then on, and every later
+///   reconnect would repair it, whichever account the owner signed in to.
+/// - A connection at virtues-api the row used, or listed as stale, and the
+///   grant does not use is kept under `vendor_api::STALE_KEY`. A direct
+///   sign-in after a lapse leaves the old connection's grant at virtues-api,
+///   which removes it only for a live subscription.
 async fn repair_metadata(
     pool: &PgPool,
     credential_id: &str,
     grant: &ProxyExchangeResponse,
 ) -> virtues_helpers::auth::Result<serde_json::Value> {
     let mut metadata = grant.metadata.clone();
-    if grant_account(&grant.secrets, &grant.metadata).is_some() {
-        return Ok(metadata);
-    }
     // `None` when the row is gone, which the repair then reports.
-    let email: Option<Option<serde_json::Value>> =
-        sqlx::query_scalar("SELECT metadata->'email' FROM credentials WHERE id = $1 AND kind = 'source'")
+    let old: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT metadata FROM credentials WHERE id = $1 AND kind = 'source'")
             .bind(credential_id)
             .fetch_optional(pool)
             .await?;
-    let email = email.flatten().filter(|e| !e.is_null());
-    if let (Some(email), Some(fields)) = (email, metadata.as_object_mut()) {
-        fields.insert("email".to_string(), email);
+    let Some(old) = old else { return Ok(metadata) };
+    let stale = super::vendor_api::stale_after_repair(&old, &metadata);
+    let email = old.get("email").filter(|e| !e.is_null()).cloned();
+    let names_account = grant_account(&grant.secrets, &grant.metadata).is_some();
+    if let Some(fields) = metadata.as_object_mut() {
+        if let (false, Some(email)) = (names_account, email) {
+            fields.insert("email".to_string(), email);
+        }
+        if !stale.is_empty() {
+            fields.insert(super::vendor_api::STALE_KEY.to_string(), serde_json::json!(stale));
+        }
     }
     Ok(metadata)
 }
@@ -1460,6 +1493,76 @@ mod tests {
         assert_eq!(store_connections(&pool, "google", Some(&id), &listed).await.unwrap(), 1);
         assert_eq!(source_rows(&pool, "google").await, 1);
         assert_eq!(api_row(&pool, &id).await, ("active".to_string(), Some("c-1".to_string()), true));
+    }
+
+    /// After a lapse the owner signs in to Google directly. The connection the
+    /// credential used stays at virtues-api until a subscription is live, so
+    /// the credential remembers it, and a later listing that still shows it
+    /// neither moves the credential back nor adds one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_direct_sign_in_after_a_lapse_leaves_the_old_connection_alone(pool: PgPool) {
+        ensure_test_key();
+        let listed = [api_connection("c-1", "nick@example.com", "active")];
+        store_connections(&pool, "google", None, &listed).await.unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM credentials WHERE kind = 'source' AND key = 'google'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        mark_credential_status(&pool, &id, CredentialStatus::ReauthRequired, Some(crate::api::vendor_api::SUBSCRIPTION_ENDED_REASON))
+            .await
+            .unwrap();
+
+        let repaired = store_grant(&pool, "google", Some(&id), &email_grant("at-direct", Some("nick@example.com"))).await.unwrap();
+        assert_eq!(repaired, id, "the direct sign-in repairs the same row");
+        assert_eq!(api_row(&pool, &id).await.0, "active");
+        assert_eq!(api_row(&pool, &id).await.1, None, "calls now go to Google");
+        let metadata: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM credentials WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(crate::api::vendor_api::stale_connections(&metadata), vec!["c-1".to_string()]);
+
+        // A renewal, then a new account through virtues-api: c-1 is still listed.
+        let listed = [api_connection("c-1", "nick@example.com", "active"), api_connection("c-2", "david@example.com", "active")];
+        assert_eq!(store_connections(&pool, "google", None, &listed).await.unwrap(), 1, "only the new account");
+        assert_eq!(source_rows(&pool, "google").await, 2);
+        assert_eq!(api_row(&pool, &id).await.1, None, "the direct credential stays direct");
+        let secrets = read_credential_secrets(&pool, &id).await.unwrap();
+        assert_eq!(secrets["access_token"], "at-direct");
+
+        // Signing the same account in through virtues-api again, with a new
+        // connection, moves it over and still remembers c-1.
+        let listed = [api_connection("c-1", "nick@example.com", "active"), api_connection("c-3", "nick@example.com", "active")];
+        store_connections(&pool, "google", None, &listed).await.unwrap();
+        assert_eq!(api_row(&pool, &id).await.1.as_deref(), Some("c-3"));
+        let stale = crate::api::vendor_api::stale_set(&pool, "google").await.unwrap();
+        assert!(stale.contains("c-1") && !stale.contains("c-3"), "{stale:?}");
+    }
+
+    /// A renewal undoes the subscription mark on a credential that still
+    /// uses virtues-api, and leaves other marks alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_renewal_clears_the_subscription_mark(pool: PgPool) {
+        ensure_test_key();
+        let listed = [api_connection("c-1", "nick@example.com", "active"), api_connection("c-2", "david@example.com", "active")];
+        store_connections(&pool, "google", None, &listed).await.unwrap();
+        let ids: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, metadata->>'api_connection_id' FROM credentials WHERE kind = 'source' AND key = 'google' ORDER BY 2",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let (lapsed, ended) = (&ids[0].0, &ids[1].0);
+        mark_credential_status(&pool, lapsed, CredentialStatus::ReauthRequired, Some(crate::api::vendor_api::SUBSCRIPTION_ENDED_REASON))
+            .await
+            .unwrap();
+        mark_credential_status(&pool, ended, CredentialStatus::ReauthRequired, Some("the sign-in ended")).await.unwrap();
+
+        // No stale connections, so nothing is sent to virtues-api.
+        crate::api::vendor_api::after_renewal(&pool).await.unwrap();
+        assert_eq!(api_row(&pool, lapsed).await.0, "active");
+        assert_eq!(api_row(&pool, ended).await.0, "reauth_required");
     }
 
     #[sqlx::test(migrations = "./migrations")]
