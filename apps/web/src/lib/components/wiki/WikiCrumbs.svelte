@@ -23,11 +23,14 @@
 		/** Below Wiki: the parents with their hrefs, then the page. */
 		path: Crumb[];
 		bar?: boolean;
+		/** The page opens on a cover under the toolbar (`CrumbPath.overCover`):
+		 *  the toolbar names the page, and no line is drawn here. */
+		overCover?: boolean;
 	}
 
-	let { path, bar = false }: Props = $props();
+	let { path, bar = false, overCover = false }: Props = $props();
 
-	const full = $derived<CrumbPath>({ glyph: "wiki", crumbs: [wikiCrumb(), ...path] });
+	const full = $derived<CrumbPath>({ glyph: "wiki", crumbs: [wikiCrumb(), ...path], overCover });
 	const toolbar = usePageCrumbs(() => full);
 
 	// A plain link changes the browser's URL and leaves the tab where it was,
@@ -46,7 +49,7 @@
 	{:else}
 		{@render crumbs()}
 	{/if}
-{:else}
+{:else if !overCover}
 	<!-- The page's first line keeps some air under the toolbar. -->
 	<div class="crumb-space"><PageParent path={full} /></div>
 {/if}

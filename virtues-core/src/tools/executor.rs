@@ -692,6 +692,7 @@ impl ToolExecutor {
         let png = crate::api::image_gen::generate_image_via_gateway(
             &self._pool,
             prompt,
+            crate::api::image_gen::ImageSize::Square,
             "generate_image",
             crate::virtues_api::client::Purpose::User,
         )

@@ -30,6 +30,25 @@ use sqlx::PgPool;
 use crate::error::{Error, Result};
 use crate::virtues_api::client::Purpose;
 
+/// The picture's shape, as the images route is asked for it. A model that
+/// answers in chat takes no size, so a prompt that needs a shape says so in
+/// its own words as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageSize {
+    Square,
+    /// A wide picture, cut to a band across the head of a page.
+    Wide,
+}
+
+impl ImageSize {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Square => "1024x1024",
+            Self::Wide => "1792x768",
+        }
+    }
+}
+
 /// Generate an image from `prompt` and return the raw image bytes.
 ///
 /// Model choice goes through the slot system (`ModelSlot::Image`); this
@@ -43,6 +62,7 @@ use crate::virtues_api::client::Purpose;
 pub async fn generate_image_via_gateway(
     pool: &PgPool,
     prompt: &str,
+    size: ImageSize,
     feature: &str,
     purpose: Purpose,
 ) -> Result<Vec<u8>> {
@@ -64,7 +84,7 @@ pub async fn generate_image_via_gateway(
     } else {
         (
             "/v1/ai/images/generations",
-            serde_json::json!({"model": model, "prompt": prompt, "n": 1, "size": "1024x1024"}),
+            serde_json::json!({"model": model, "prompt": prompt, "n": 1, "size": size.as_str()}),
         )
     };
     let response = crate::virtues_api::client::BearerClient::from_env(pool.clone())

@@ -76,7 +76,9 @@
 	/** Whether the page's own heading is on screen, which makes the name in
 	 *  the bar a repeat. */
 	let headingInSight = $state(false);
-	const nameShown = $derived(!headingInSight || draft !== null);
+	/** The page opens on a cover drawn under the bar (`CrumbPath.overCover`). */
+	const over = $derived(!!path.overCover);
+	const nameShown = $derived(!headingInSight || draft !== null || over);
 
 	/**
 	 * Watches the heading of the view drawn under the bar. The view can load
@@ -277,7 +279,7 @@
 	}
 </script>
 
-<div class="action-toolbar" class:idle class:scrolled role="toolbar" aria-label="Page" use:watchHeading use:watchScroll>
+<div class="action-toolbar" class:idle class:scrolled class:over role="toolbar" aria-label="Page" use:watchHeading use:watchScroll>
 	<div class="history">
 		<button
 			class="action"
@@ -322,7 +324,7 @@
 				use:fadeWhenClipped={name}
 				onclick={showMenu}
 				ondblclick={renameFromMenu}
-				oncontextmenu={showPageMenu}><span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
+				oncontextmenu={showPageMenu}>{#if over}<AtlasIcon name={path.glyph} size={14} bare />{/if}<span class="name-text">{name}</span><Icon icon="mynaui:chevron-down" width="12" class="name-chev" /></button
 			>
 		{:else}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -416,6 +418,22 @@
 
 	.action-toolbar.scrolled:not(.idle) {
 		border-bottom-color: var(--color-border);
+	}
+
+	/* Over a cover the bar takes no room, so the picture starts at the
+	   pane's top edge and shows through the bar. Once the view scrolls the
+	   bar takes the page's color, since text passes under it. */
+	.action-toolbar.over {
+		position: relative;
+		z-index: 2;
+		margin-bottom: -48px;
+		transition:
+			border-bottom-color var(--motion-layout) var(--ease-premium),
+			background-color var(--motion-layout) var(--ease-premium);
+	}
+
+	.action-toolbar.over.scrolled {
+		background-color: var(--color-page);
 	}
 
 	/* The bar of the pane you are not in keeps its layout and goes quiet:
@@ -685,6 +703,7 @@
 	/* Keep the fill, drop the sink. */
 	@media (prefers-reduced-motion: reduce) {
 		.action,
+		.action-toolbar.over,
 		.page-name,
 		.name.choices {
 			transition: none;
