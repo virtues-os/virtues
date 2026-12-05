@@ -137,7 +137,7 @@ We publish the manual at [virtues.com/docs](https://virtues.com/docs). Its sourc
 | | What you get | Cost |
 |---|---|---|
 | Virtues on your own machine | The server software and the apps. For AI, you use your own AI key. | Free |
-| A Virtues account | You can connect Google, Notion, Strava, and X. | Free |
+| A Virtues account | You can connect Notion, Strava, and X. You can also connect Google, through our own sign-in, which Google hasn't finished reviewing for reading mail. | Free |
 | A Virtues subscription | The AI that writes your Day Pages and answers your questions, plus web search, bank data, maps, places, and a Google sign-in that Google has reviewed for reading mail. | $29 a month |
 
 ## Sources
@@ -158,10 +158,11 @@ For what Virtues reads from each source, see [How sources work](docs/setup/sourc
    a model labeled **Not zero retention**. The model picker in Settings shows
    each model's retention. With your own AI key, your provider's terms apply.
 3. Web searches go through our service to a search provider. Bank data
-   passes through our service on its way to your server. On a subscription,
-   Gmail and Google Calendar data pass through our service too. Without one,
-   your server reads them from Google directly. For more, see
-   [The privacy boundary](agents/build/privacy-boundary.md).
+   passes through our service on its way to your server. If you connect
+   Google while you have a subscription, its Gmail and Google Calendar data
+   pass through our service too. If you connect it without one, your server
+   reads them from Google directly. For more, see
+   [Where Google mail travels](docs/setup/sources.md#where-google-mail-travels).
 4. When your devices can't connect to your server directly, our relay
    forwards the traffic and can't decrypt it. It can see which device keys
    are connected, their IP addresses, and how much traffic passes and when.
@@ -174,7 +175,7 @@ starts a request, and the answer comes back the same way.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/architecture/architecture-dark.svg">
-  <img alt="A diagram of Virtues in four rows. Your devices: the Virtues app for Mac and iPhone. Your server: Core, with Postgres and a file store, and Search. Our services: virtues-api and virtues-atlas. Other companies: model and search providers, Google and your bank, and your AI provider and other accounts. The app connects to your server directly, or through Virtues Relay when it can't. Core sends requests to our services, and connects to some companies directly." src=".github/images/architecture/architecture-light.svg" width="100%">
+  <img alt="A diagram of Virtues in four rows. Your devices: the Virtues app for Mac and iPhone. Your server: Core, with Postgres and a file store, and Search. Our services: virtues-api and virtues-atlas. Other companies: model and search providers, Google and your bank, and your AI provider and other accounts. The app connects to your server directly, or through Virtues Relay when it can't. Core sends requests to our services, and connects to some companies directly. Without a subscription, it also connects to Google directly." src=".github/images/architecture/architecture-light.svg" width="100%">
 </picture>
 
 ## Feedback

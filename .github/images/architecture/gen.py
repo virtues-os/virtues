@@ -99,13 +99,14 @@ def render(t):
     # What Core starts
     line("M330 308 L330 470")
     label(318, 366, ["Core sends AI requests, web searches,",
-                     "and requests for Gmail, Google Calendar,",
-                     "and bank data."], "end")
+                     "bank data requests, and on a subscription,",
+                     "Gmail and Google Calendar requests."], "end")
     line("M560 308 L560 470")
-    label(572, 404, ["Core checks your account", "and subscription."])
-    line("M640 308 L640 374 L863 374 L863 690")
-    label(652, 348, ["Core connects to these companies",
-                     "directly, without our services."])
+    label(548, 404, ["Core checks your account", "and subscription."], "end")
+    line("M640 308 L640 412 L863 412 L863 690")
+    label(652, 352, ["Core connects to these companies",
+                     "directly, and to Google when you",
+                     "have no subscription."])
 
     # Our services
     band(10, 440, 825, 112, "Our services", "ours")
