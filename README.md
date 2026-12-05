@@ -138,7 +138,7 @@ We publish the manual at [virtues.com/docs](https://virtues.com/docs). Its sourc
 |---|---|---|
 | Virtues on your own machine | The server software and the apps. For AI, you use your own AI key. | Free |
 | A Virtues account | You can connect Google, Notion, Strava, and X. | Free |
-| A Virtues subscription | The AI that writes your Day Pages and answers your questions, plus web search, bank data, maps, and places. | $29 a month |
+| A Virtues subscription | The AI that writes your Day Pages and answers your questions, plus web search, bank data, maps, places, and a Google sign-in that Google has reviewed for reading mail. | $29 a month |
 
 ## Sources
 
@@ -157,9 +157,10 @@ For what Virtues reads from each source, see [How sources work](docs/setup/sourc
    send each request through zero-data-retention pipelines, unless you choose
    a model labeled **Not zero retention**. The model picker in Settings shows
    each model's retention. With your own AI key, your provider's terms apply.
-3. Web searches go through our service to a search provider. Gmail, Google
-   Calendar, and bank data pass through our service on their way to your
-   server. For more, see
+3. Web searches go through our service to a search provider. Bank data
+   passes through our service on its way to your server. On a subscription,
+   Gmail and Google Calendar data pass through our service too. Without one,
+   your server reads them from Google directly. For more, see
    [The privacy boundary](agents/build/privacy-boundary.md).
 4. When your devices can't connect to your server directly, our relay
    forwards the traffic and can't decrypt it. It can see which device keys
