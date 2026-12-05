@@ -56,7 +56,7 @@ rate-limits per client. See the warning in `config.toml` before ever adding an
 ## 3. Firewall (ufw)
 
 ```sh
-sudo ufw allow 80/tcp      # LetsEncrypt + plain relay
+sudo ufw allow 80/tcp      # captive-portal checks; the cert uses TLS-ALPN-01 on 443
 sudo ufw allow 443/tcp     # relay over HTTPS/WSS
 sudo ufw allow 7842/udp    # QUIC (relay + addr discovery)
 # keep 22/tcp
@@ -76,7 +76,12 @@ sudo install -D -m 0644 relay-limits.conf /etc/systemd/system/$RELAY_UNIT.d/rela
 sudo systemctl daemon-reload && sudo systemctl enable --now relay-limits
 sudo systemctl mask nftables   # its default config starts with flush ruleset
 sudo nft list chain inet relay_limits input   # the counters show what was refused
+sudo systemctl restart $RELAY_UNIT   # only on a host whose relay was already running
 ```
+
+`enable --now` starts the limits but leaves a running relay alone, so on an
+existing host restart the relay once. Until then it keeps the old open-file
+limit, and the open-connection count misses the connections it already has.
 
 `relay-limits.conf` starts the relay after the limits and restarts it with
 them, because reloading the rules forgets connections that are already open.
@@ -90,12 +95,18 @@ client connection is a file and the default soft limit is 1024.
 Installed on the live host 2026-12-05. Never load a file containing
 `flush ruleset` on this host: it deletes ufw's rules.
 
-Then the idle-connection reaper. iroh-relay never times out an idle
-connection on port 80, so a client that sends a partial request and stops
-keeps its socket until the relay restarts. Relay clients use 443, and port
-80 only answers short requests such as the captive-portal check
-(`/generate_204`), so `reap-idle-http.sh` closes port-80 connections that
-have received nothing for an hour, every 10 minutes. Keep port 80 open.
+Then the idle-connection reaper, for a relay older than 1.5. Before 1.5,
+iroh-relay never times out an idle connection on port 80, so a client that
+sends a partial request and stops keeps its socket until the relay restarts.
+Relay clients use 443, and port 80 only answers short requests such as the
+captive-portal check (`/generate_204`), so `reap-idle-http.sh` closes
+port-80 connections that have received nothing for an hour, every 10
+minutes. Keep port 80 open. iroh-relay 1.5 and later close these
+connections after 30 seconds, and step 1 installs the newest 1.x, so a
+fresh host can skip the reaper. The live host runs 1.0.1.
+
+The reaper's unit runs it as a throwaway user that holds only
+`CAP_NET_ADMIN`, which closing another process's socket needs.
 
 ```sh
 sudo install -m 0755 reap-idle-http.sh /usr/local/bin/virtues-reap-idle-http

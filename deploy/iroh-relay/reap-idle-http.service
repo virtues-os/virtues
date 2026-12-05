@@ -5,3 +5,33 @@ Documentation=file:///usr/local/bin/virtues-reap-idle-http
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/virtues-reap-idle-http
+
+# Closing another process's socket needs CAP_NET_ADMIN and nothing else, so the
+# script runs as a throwaway user holding only that capability.
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+# ss reaches the kernel's socket list over netlink. The unit stays in the host's
+# network namespace: PrivateNetwork would hide the relay's sockets.
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
