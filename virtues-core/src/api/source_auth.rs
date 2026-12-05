@@ -296,6 +296,28 @@ pub async fn oauth_start_handler(
             }
             match super::vendor_api::sign_in_link(state.db.pool(), &source_id, &redirect_uri, reconnecting.as_deref()).await {
                 super::vendor_api::SignIn::Link(redirect_url) => {
+                    // A leftover connection this source could not remove is
+                    // one Truto may hand this sign-in. The callback skips a
+                    // stale connection, so the owner's new sign-in would store
+                    // nothing, and the next release would delete it. Ask for a
+                    // later try instead.
+                    match super::vendor_api::stale_set(state.db.pool(), &source_id).await {
+                        Ok(left) if left.is_empty() => {}
+                        Ok(left) => {
+                            tracing::warn!(source_id, left = left.len(), "a stale connection is still at virtues-api; not starting a sign-in");
+                            return (
+                                StatusCode::CONFLICT,
+                                Json(serde_json::json!({
+                                    "error": format!(
+                                        "Your server is still removing an old {} connection. Try again in a few minutes.",
+                                        source.display_name
+                                    )
+                                })),
+                            )
+                                .into_response();
+                        }
+                        Err(e) => return auth_error_response(e.into()),
+                    }
                     return (StatusCode::OK, Json(OauthStartResponse { redirect_url })).into_response();
                 }
                 super::vendor_api::SignIn::Refused(message) => {
@@ -723,17 +745,23 @@ async fn store_connections(
 }
 
 /// Store the grant the proxy exchanged and return its credential id. A
-/// reconnect repairs the row it was started from. A fresh connect adds a new
-/// row. So does a reconnect whose row was deleted or disconnected while the
-/// owner was at the provider, so the sign-in they just finished is kept, and
-/// one where the owner signed in to a different account than the row's.
+/// reconnect repairs the row it was started from, and so does a fresh connect
+/// to an account a row already holds ([`holder_of_account`]). Any other fresh
+/// connect adds a new row. So does a reconnect whose row was deleted or
+/// disconnected while the owner was at the provider, so the sign-in they just
+/// finished is kept, and one where the owner signed in to a different account
+/// than the row's.
 async fn store_grant(
     pool: &PgPool,
     source_id: &str,
     reconnecting: Option<&str>,
     grant: &ProxyExchangeResponse,
 ) -> virtues_helpers::auth::Result<String> {
-    if let Some(id) = reconnecting {
+    let holder = match reconnecting {
+        Some(_) => None,
+        None => holder_of_account(pool, source_id, grant).await?,
+    };
+    if let Some(id) = reconnecting.or(holder.as_deref()) {
         if !same_account(pool, id, grant).await? {
             tracing::info!(
                 credential_id = id,
@@ -813,15 +841,54 @@ async fn same_account(
     let Some(new) = grant_account(&grant.secrets, &grant.metadata) else {
         return Ok(true);
     };
+    // A row that is gone passes here and then fails the repair, which adds a
+    // new row. A row that names no account is repaired.
+    Ok(stored_account(pool, credential_id).await?.map_or(true, |old| old == new))
+}
+
+/// The credential of this source that already holds the account a fresh
+/// sign-in is for, if one does. Signing in to an account the box has
+/// connected repairs that row, keeping its skills and sync cursors, instead
+/// of adding a twin that syncs the same data twice. The owner can reach a
+/// fresh sign-in for an account they have: a Google account connected
+/// through virtues-api still shows as working for a few days after a
+/// subscription lapses (`vendor_api::MARK_AFTER_DAYS`), and the button the
+/// Sources page offers then is the one that adds an account.
+async fn holder_of_account(
+    pool: &PgPool,
+    source_id: &str,
+    grant: &ProxyExchangeResponse,
+) -> virtues_helpers::auth::Result<Option<String>> {
+    let Some(new) = grant_account(&grant.secrets, &grant.metadata) else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM credentials \
+          WHERE kind = 'source' AND key = $1 AND status NOT IN ('revoked', 'pending') \
+          ORDER BY created_at",
+    )
+    .bind(source_id)
+    .fetch_all(pool)
+    .await?;
+    for id in ids {
+        if stored_account(pool, &id).await?.is_some_and(|old| old == new) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// The account a stored credential names ([`grant_account`]), or `None` when
+/// the row is gone or names none.
+async fn stored_account(pool: &PgPool, credential_id: &str) -> virtues_helpers::auth::Result<Option<String>> {
     let row: Option<(serde_json::Value, String)> = sqlx::query_as(
         "SELECT metadata, secrets_ciphertext FROM credentials WHERE id = $1 AND kind = 'source'",
     )
     .bind(credential_id)
     .fetch_optional(pool)
     .await?;
-    // A row that is gone fails the repair, which then adds a new row.
     let Some((metadata, ciphertext)) = row else {
-        return Ok(true);
+        return Ok(None);
     };
     // Decrypted here rather than through `read_credential_secrets`, because
     // this comparison is not a use and must not set `last_seen_at` on a row
@@ -836,11 +903,11 @@ async fn same_account(
         // before a restore, are one thing a reconnect repairs. The metadata
         // decides alone.
         Err(e) => {
-            tracing::warn!(credential_id, error = %e, "could not open the credential being reconnected");
+            tracing::warn!(credential_id, error = %e, "could not open a stored credential to read its account");
             serde_json::Value::Null
         }
     };
-    Ok(grant_account(&secrets, &metadata).map_or(true, |old| old == new))
+    Ok(grant_account(&secrets, &metadata))
 }
 
 /// The metadata a reconnect stores in the row it repairs. A grant replaces
@@ -1473,6 +1540,54 @@ mod tests {
         assert_eq!(api_row(&pool, &direct).await, ("active".to_string(), Some("c-1".to_string()), true));
         let secrets = read_credential_secrets(&pool, &direct).await.unwrap();
         assert!(secrets.get("access_token").is_none(), "the old Google token is gone: {secrets}");
+    }
+
+    /// A fresh sign-in to an account the box already has repairs that
+    /// credential, id and all. A Google account connected through virtues-api
+    /// still shows as working early in a lapse, so the owner reaches the
+    /// direct sign-in through the button that adds an account. Another
+    /// address, or a grant that names no account, still adds a row.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_fresh_sign_in_to_a_held_account_repairs_it(pool: PgPool) {
+        ensure_test_key();
+        let listed = [api_connection("c-1", "nick@example.com", "active")];
+        store_connections(&pool, "google", None, &listed).await.unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM credentials WHERE kind = 'source' AND key = 'google'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let repaired = store_grant(&pool, "google", None, &email_grant("at-direct", Some("nick@example.com"))).await.unwrap();
+        assert_eq!(repaired, id, "the same row, so its skills and cursors carry on");
+        assert_eq!(source_rows(&pool, "google").await, 1);
+        assert_eq!(api_row(&pool, &id).await.1, None, "calls now go to Google");
+        let metadata: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM credentials WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::api::vendor_api::stale_connections(&metadata),
+            vec!["c-1".to_string()],
+            "the old connection is released once a subscription is live"
+        );
+
+        let david = store_grant(&pool, "google", None, &email_grant("at-david", Some("david@example.com"))).await.unwrap();
+        assert_ne!(david, id);
+        let unnamed = store_grant(&pool, "google", None, &grant("at-unnamed", Some(3600))).await.unwrap();
+        assert_ne!(unnamed, id);
+        assert_eq!(source_rows(&pool, "google").await, 3);
+
+        // The same holds for any source whose grant names its account.
+        let strava = store_grant(&pool, "strava", None, &athlete_grant("at-first", 101)).await.unwrap();
+        let again = store_grant(&pool, "strava", None, &athlete_grant("at-second", 101)).await.unwrap();
+        assert_eq!(again, strava);
+        assert_eq!(source_rows(&pool, "strava").await, 1);
+
+        // A disconnected account is not repaired: signing in again adds a row.
+        disconnect(&pool, &strava).await;
+        let fresh = store_grant(&pool, "strava", None, &athlete_grant("at-third", 101)).await.unwrap();
+        assert_ne!(fresh, strava);
     }
 
     /// Reconnecting a connection whose sign-in had ended marks its

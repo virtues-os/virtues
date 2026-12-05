@@ -251,17 +251,19 @@ pub async fn connections(pool: &PgPool, source_id: &str) -> Result<Vec<Connectio
 }
 
 /// The reason shown under a Google credential whose sign-in through
-/// virtues-api stopped because the subscription ended. Signing in again from
-/// the Sources page asks virtues-api first, which refuses a lapsed account,
-/// so the box starts its own Google sign-in and the credential then holds
-/// Google's tokens (`api::source_auth::oauth_start`).
+/// virtues-api stopped because the subscription ended. A renewal clears it
+/// ([`after_renewal`]). Signing in again from the Sources page asks
+/// virtues-api first, which refuses a lapsed account, so the box starts its
+/// own Google sign-in and the credential then holds Google's tokens
+/// (`api::source_auth::oauth_start`).
 pub const SUBSCRIPTION_ENDED_REASON: &str =
-    "Your Virtues subscription ended, so this account stopped syncing. Sign in again to keep it syncing.";
+    "Your Virtues subscription ended, so this account stopped syncing. Renew it, or sign in again, to keep it syncing.";
 
 /// [`SUBSCRIPTION_ENDED_REASON`] for a source with no sign-in of its own
-/// ([`only_through_api`]), where signing in again needs a subscription.
+/// ([`only_through_api`]). Only a renewal brings it back, and it then syncs
+/// again with no sign-in ([`after_renewal`]).
 pub const SUBSCRIPTION_NEEDED_REASON: &str =
-    "Your Virtues subscription ended, so this account stopped syncing. Renew it, then sign in again.";
+    "Your Virtues subscription ended, so this account stopped syncing. Renew it, and it syncs again on its own.";
 
 /// How long the subscription must have been gone before a refused call marks
 /// a credential. A renewal is charged after the old period ends, hours later
@@ -433,21 +435,28 @@ pub async fn release_stale(pool: &PgPool) -> Result<usize> {
                 tracing::info!(credential_id, source_id, error = %e, "a stale connection stays at virtues-api for now");
                 continue;
             }
-            sqlx::query(
-                "UPDATE credentials \
-                    SET metadata = CASE WHEN (metadata->$3) - $2 = '[]'::jsonb THEN metadata - $3 \
-                                        ELSE jsonb_set(metadata, ARRAY[$3::text], (metadata->$3) - $2) END \
-                  WHERE id = $1 AND jsonb_typeof(metadata->$3) = 'array'",
-            )
-            .bind(&credential_id)
-            .bind(&connection)
-            .bind(STALE_KEY)
-            .execute(pool)
-            .await?;
+            forget_stale(pool, &credential_id, &connection).await?;
             released += 1;
         }
     }
     Ok(released)
+}
+
+/// Drop a connection from a credential's stale list, and the list itself
+/// once it is empty.
+async fn forget_stale(pool: &PgPool, credential_id: &str, connection: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE credentials \
+            SET metadata = CASE WHEN (metadata->$3) - $2 = '[]'::jsonb THEN metadata - $3 \
+                                ELSE jsonb_set(metadata, ARRAY[$3::text], (metadata->$3) - $2) END \
+          WHERE id = $1 AND jsonb_typeof(metadata->$3) = 'array'",
+    )
+    .bind(credential_id)
+    .bind(connection)
+    .bind(STALE_KEY)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Undo [`mark_if_ended`]'s subscription mark on credentials that still use
@@ -585,6 +594,76 @@ mod tests {
         // Repairing with the same connection leaves nothing behind.
         assert!(stale_after_repair(&api, &api).is_empty());
         assert!(stale_connections(&json!({ STALE_KEY: ["", 7] })).is_empty());
+    }
+
+    async fn seed(pool: &PgPool, id: &str, key: &str, status: &str, reason: Option<&str>, metadata: Value) {
+        sqlx::query(
+            "INSERT INTO credentials (id, kind, key, name, status, status_reason, secrets_ciphertext, metadata) \
+             VALUES ($1, 'source', $2, $1, $3, $4, 'x', $5)",
+        )
+        .bind(id)
+        .bind(key)
+        .bind(status)
+        .bind(reason)
+        .bind(metadata)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn row(pool: &PgPool, id: &str) -> (String, Option<String>, Value) {
+        sqlx::query_as("SELECT status, status_reason, metadata FROM credentials WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The stale list is added to once per connection, read across every
+    /// credential of a source whatever its state, and dropped once empty.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_stale_list_adds_once_and_empties_cleanly(pool: PgPool) {
+        seed(&pool, "cred_a", "google", "active", None, json!({ "email": "nick@example.com" })).await;
+        seed(&pool, "cred_b", "google", "revoked", None, json!({ STALE_KEY: ["c-9"] })).await;
+        seed(&pool, "cred_o", "outlook", "active", None, json!({ STALE_KEY: ["c-o"] })).await;
+
+        keep_stale(&pool, "cred_a", "c-1").await.unwrap();
+        keep_stale(&pool, "cred_a", "c-1").await.unwrap();
+        keep_stale(&pool, "cred_a", "c-2").await.unwrap();
+        assert_eq!(stale_connections(&row(&pool, "cred_a").await.2), vec!["c-1".to_string(), "c-2".to_string()]);
+        assert_eq!(row(&pool, "cred_a").await.2["email"], "nick@example.com", "the rest of the metadata stays");
+
+        let google = stale_set(&pool, "google").await.unwrap();
+        let want: std::collections::HashSet<String> = ["c-1", "c-2", "c-9"].into_iter().map(String::from).collect();
+        assert_eq!(google, want, "a revoked row's list counts");
+        assert_eq!(stale_set(&pool, "outlook").await.unwrap().len(), 1);
+
+        forget_stale(&pool, "cred_a", "c-1").await.unwrap();
+        assert_eq!(stale_connections(&row(&pool, "cred_a").await.2), vec!["c-2".to_string()]);
+        forget_stale(&pool, "cred_a", "c-2").await.unwrap();
+        let metadata = row(&pool, "cred_a").await.2;
+        assert!(metadata.get(STALE_KEY).is_none(), "an empty list goes: {metadata}");
+        assert_eq!(metadata["email"], "nick@example.com");
+    }
+
+    /// A renewal clears only the subscription mark, and only on a credential
+    /// that still uses virtues-api. A sign-in that ended for another reason,
+    /// or a direct credential, keeps its mark.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_renewal_clears_only_the_subscription_mark(pool: PgPool) {
+        let api = || json!({ CONNECTION_KEY: "c-1" });
+        seed(&pool, "cred_lapsed", "google", "reauth_required", Some(SUBSCRIPTION_ENDED_REASON), api()).await;
+        seed(&pool, "cred_outlook", "outlook", "reauth_required", Some(SUBSCRIPTION_NEEDED_REASON), api()).await;
+        seed(&pool, "cred_ended", "google", "reauth_required", Some("the sign-in ended"), api()).await;
+        seed(&pool, "cred_direct", "google", "reauth_required", Some(SUBSCRIPTION_ENDED_REASON), json!({})).await;
+
+        after_renewal(&pool).await.unwrap();
+
+        assert_eq!(row(&pool, "cred_lapsed").await.0, "active");
+        assert_eq!(row(&pool, "cred_lapsed").await.1, None);
+        assert_eq!(row(&pool, "cred_outlook").await.0, "active");
+        assert_eq!(row(&pool, "cred_ended").await.0, "reauth_required");
+        assert_eq!(row(&pool, "cred_direct").await.0, "reauth_required");
     }
 
     #[test]

@@ -210,4 +210,31 @@ mod tests {
         assert_eq!(step(false, Some(at(29)), Utc::now()), Step::Wait);
         assert_eq!(step(false, Some(at(30)), Utc::now()), Step::Release);
     }
+
+    /// The date the check notes is the one `vendor_api::mark_if_ended` reads
+    /// back, and clearing it leaves the rest of the key's metadata alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_noted_date_reads_back_and_clears(pool: PgPool) {
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None, "no box key, no date");
+        sqlx::query(
+            "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext, metadata) \
+             VALUES ('cred_key', 'source', 'virtues_api', 'Virtues API', 'active', 'x', '{\"plan\": \"standard\"}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None);
+
+        let since = at(4);
+        set_marker(&pool, Some(since)).await.unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), Some(since));
+
+        set_marker(&pool, None).await.unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None);
+        let plan: Option<String> = sqlx::query_scalar("SELECT metadata->>'plan' FROM credentials WHERE id = 'cred_key'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(plan.as_deref(), Some("standard"));
+    }
 }
