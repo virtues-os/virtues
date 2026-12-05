@@ -1475,10 +1475,11 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     //
     // Deliberately NOT keyed on credential status: a recoverable blip
     // (`reauth_required`, refresh error) must not destroy the row's operational
-    // state (archived_at, memory, sync cursors in config). Inactive-but-present
-    // credentials just fail/skip at run time and surface in run status; the row
-    // survives to resume when the credential recovers. Device revocation is
-    // permanent, so the device clause still keys on revoked_at.
+    // state (archived_at, memory, sync cursors in config). The scheduler does
+    // not fire a row whose credential is inactive (`scheduler::sync_jobs`), and
+    // the fan-out below keeps the row so it resumes when the credential
+    // recovers. Device revocation is permanent, so the device clause still
+    // keys on revoked_at.
     const ORPHAN_PREDICATE: &str = "(credential_id IS NOT NULL \
              AND credential_id NOT IN (SELECT id FROM credentials WHERE kind = 'source')) \
           OR (device_id IS NOT NULL \
@@ -1607,21 +1608,35 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
             } else {
                 // OAuth / API-key source: fan out per credential (the outbound
                 // secret the action uses to call the provider).
-                let credentials: Vec<(String, Option<String>)> = sqlx::query_as(
-                    "SELECT id, name FROM credentials
-                      WHERE kind = 'source' AND key = $1 AND status = 'active'
+                //
+                // Only an active account has its row written. An account that
+                // needs a new sign-in or is in error keeps the row it has, so
+                // its sync cursors, pause and memory are there when it is
+                // active again, and its id goes on `live_ids` so the system GC
+                // below leaves it alone. Otherwise the next reconcile (any
+                // restart, any other sign-in) would delete the row, and the
+                // sync would come back with no cursor: Gmail would re-read
+                // only the last 30 days and miss older mail from the gap, and
+                // a paused sync would come back on. A disconnected account
+                // (`revoked`) loses its rows; a `pending` one never had any.
+                let credentials: Vec<(String, Option<String>, String)> = sqlx::query_as(
+                    "SELECT id, name, status FROM credentials
+                      WHERE kind = 'source' AND key = $1
+                        AND status NOT IN ('revoked', 'pending')
                       ORDER BY created_at",
                 )
                 .bind(source_id)
                 .fetch_all(db)
                 .await?;
                 let qualify = credentials.len() > 1;
-                for (cred_id, name) in &credentials {
+                for (cred_id, name, status) in &credentials {
                     let skill_id = format!("{id_prefix}.{cred_id}");
-                    let anchor = qualify.then(|| name.as_deref()).flatten();
-                    upsert_row(db, template, &skill_id, Some(cred_id), None, anchor).await?;
+                    if status == "active" {
+                        let anchor = qualify.then(|| name.as_deref()).flatten();
+                        upsert_row(db, template, &skill_id, Some(cred_id), None, anchor).await?;
+                        upserted += 1;
+                    }
                     live_ids.push(skill_id);
-                    upserted += 1;
                 }
             }
         } else {
@@ -1676,7 +1691,8 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
     // it. `user`-owned rows are never touched, and the pass is guarded on a
     // non-empty SHIPPED catalog so a load failure can't wipe the table.
     // Run-history FKs are nullified first so history survives under
-    // `skill_id = NULL`.
+    // `skill_id = NULL`. `live_ids` also holds the rows of accounts waiting for
+    // a new sign-in (see the per-credential fan-out above).
     //
     // The guard keys on the shipped root specifically, NOT on `live_ids`.
     // System rows come only from the shipped tree, so a shipped root that
@@ -2515,6 +2531,76 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             snapshot_before, snapshot_after,
             "row set must be byte-identical across back-to-back reconciles"
         );
+    }
+
+    /// An account that needs a new sign-in keeps its sync rows through a
+    /// reconcile, with the cursor and the owner's pause, so the sync resumes
+    /// where it stopped. A disconnected account loses them.
+    #[sqlx::test]
+    async fn an_account_that_needs_a_sign_in_keeps_its_skills(pool: sqlx::PgPool) {
+        let set_status = |status: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE credentials SET status = $1 WHERE id = 'cred_g'")
+                    .bind(status)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        let gmail_row = || {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (bool, Option<String>)>(
+                    "SELECT enabled, config->>'history_id' FROM app_skills \
+                     WHERE id = 'google-gmail-sync.cred_g'",
+                )
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        sqlx::query(
+            "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext) \
+             VALUES ('cred_g', 'source', 'google', 'nick@example.com', 'active', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        reconcile_templates(&pool).await.expect("reconcile while active");
+        assert_eq!(gmail_row().await, Some((true, None)), "the active account gets its Gmail row");
+
+        // The sync has run once and the owner paused it.
+        sqlx::query(
+            "UPDATE app_skills SET config = config || '{\"history_id\": \"777\"}'::jsonb, enabled = false \
+             WHERE id = 'google-gmail-sync.cred_g'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for status in ["reauth_required", "error"] {
+            set_status(status).await;
+            reconcile_templates(&pool).await.expect("reconcile while inactive");
+            assert_eq!(
+                gmail_row().await,
+                Some((false, Some("777".into()))),
+                "an account in {status} keeps its row, cursor and pause"
+            );
+        }
+
+        set_status("active").await;
+        reconcile_templates(&pool).await.expect("reconcile after the sign-in");
+        assert_eq!(
+            gmail_row().await,
+            Some((false, Some("777".into()))),
+            "the sync resumes from its cursor, still paused"
+        );
+
+        set_status("revoked").await;
+        reconcile_templates(&pool).await.expect("reconcile after disconnect");
+        assert_eq!(gmail_row().await, None, "a disconnected account loses its rows");
     }
 
     /// Two accounts on one source must not produce two rows with one name.
