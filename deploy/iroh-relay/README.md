@@ -69,9 +69,17 @@ connections and 60 new ones a minute (burst 120) per IPv4 address or IPv6
 sudo nft -c -f relay-limits.nft     # check first
 sudo install -m 0644 relay-limits.nft /etc/iroh-relay/relay-limits.nft
 sudo install -m 0644 relay-limits.service /etc/systemd/system/relay-limits.service
+sudo install -D -m 0644 relay-limits.conf /etc/systemd/system/iroh-relay.service.d/relay-limits.conf
 sudo systemctl daemon-reload && sudo systemctl enable --now relay-limits
+sudo systemctl mask nftables   # its default config starts with flush ruleset
 sudo nft list chain inet relay_limits input   # the counters show what was refused
 ```
+
+`relay-limits.conf` starts the relay after the limits and restarts it with
+them, because reloading the rules forgets connections that are already open.
+To change a limit, edit the file, check it with `nft -c`, then
+`sudo systemctl restart relay-limits` (this restarts the relay, and clients
+reconnect within seconds).
 
 Installed on the live host 2026-12-05. Never load a file containing
 `flush ruleset` on this host: it deletes ufw's rules.

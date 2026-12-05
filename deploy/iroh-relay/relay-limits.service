@@ -8,7 +8,8 @@ Before=iroh-relay.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/iroh-relay/relay-limits.nft
-ExecStop=/usr/sbin/nft delete table inet relay_limits
+# The leading - keeps a stop from failing when the table is already gone.
+ExecStop=-/usr/sbin/nft delete table inet relay_limits
 
 [Install]
 WantedBy=multi-user.target
