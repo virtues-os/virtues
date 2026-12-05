@@ -69,7 +69,8 @@ connections and 60 new ones a minute (burst 120) per IPv4 address or IPv6
 sudo nft -c -f relay-limits.nft     # check first
 sudo install -m 0644 relay-limits.nft /etc/iroh-relay/relay-limits.nft
 sudo install -m 0644 relay-limits.service /etc/systemd/system/relay-limits.service
-sudo install -D -m 0644 relay-limits.conf /etc/systemd/system/iroh-relay.service.d/relay-limits.conf
+RELAY_UNIT=virtues-iroh-relay.service   # iroh-relay.service on the live host
+sudo install -D -m 0644 relay-limits.conf /etc/systemd/system/$RELAY_UNIT.d/relay-limits.conf
 sudo systemctl daemon-reload && sudo systemctl enable --now relay-limits
 sudo systemctl mask nftables   # its default config starts with flush ruleset
 sudo nft list chain inet relay_limits input   # the counters show what was refused

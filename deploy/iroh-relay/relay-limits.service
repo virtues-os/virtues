@@ -2,7 +2,9 @@
 Description=Per-IP connection limits for the iroh relay
 Documentation=file:///etc/iroh-relay/relay-limits.nft
 After=ufw.service network-pre.target
-Before=iroh-relay.service
+# The live host's relay unit is iroh-relay.service; a fresh install's is
+# virtues-iroh-relay.service. Naming a unit that doesn't exist is harmless.
+Before=iroh-relay.service virtues-iroh-relay.service
 
 [Service]
 Type=oneshot
