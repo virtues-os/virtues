@@ -453,7 +453,7 @@
 			<div class="ai-choose">
 				{#if pick === "sub"}
 					<p class="ai-what">Includes AI on models we tune and test, or any model you choose. Top-ups carry no markup.</p>
-					<p class="ai-what">Bank data, places and remote access come with it.</p>
+					<p class="ai-what">Bank data, places and maps come with it.</p>
 				{:else if pick === "byo"}
 					<p class="ai-what">An API key from a provider, or a model you run. You pay your provider.</p>
 					<p class="ai-what">Web search, bank data and Outlook need a subscription. Google, Notion, Strava and X need only a Virtues account, which you can add in Settings.</p>
