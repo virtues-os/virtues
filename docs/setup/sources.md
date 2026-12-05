@@ -154,7 +154,8 @@ have a Virtues subscription is signed in through a sign-in service that has
 passed it. Each request and answer for that account goes from your server
 through `api.virtues.com` and that service to Google, and back. Neither
 stores your mail or events, and the service keeps the sign-in. Without a
-subscription, your server signs in to Google itself and keeps the sign-in.
+subscription, Google signs in with Virtues' own registration, and your
+server keeps the sign-in and reads from Google itself.
 
 ## Tools your assistant can use
 
@@ -187,10 +188,9 @@ If your subscription ends, your server lets your banks go after 30 days,
 because Plaid charges for each linked bank. Sources says so when it
 happens, and you can connect them again at any time.
 
-A Google account signed in through the sign-in service stops syncing when
-your subscription ends, and Sources asks you to sign in to it again. That
-sign-in is your server's own, and it picks up from what your server already
-has.
+A Google account connected while you had a subscription stops syncing when
+it ends, and Sources asks you to sign in to it again. The new sign-in uses
+Virtues' own registration, and syncing picks up where it stopped.
 
 ## Devices
 
