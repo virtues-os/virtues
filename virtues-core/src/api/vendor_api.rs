@@ -194,18 +194,68 @@ fn sign_in_answer(status: u16, body: &Value) -> Option<SignIn> {
     }
 }
 
-/// This account's connections to one source at virtues-api.
-pub async fn connections(pool: &PgPool, source_id: &str) -> Result<Vec<Connection>> {
-    let (status, body) = send(pool, reqwest::Method::GET, &format!("/v1/{source_id}/connections"), None).await?;
+/// What virtues-api answered when asked for an account's connections.
+#[derive(Debug)]
+enum Listing {
+    Connections(Vec<Connection>),
+    /// The account has no live subscription (`wallet_expired`, or
+    /// `wallet_empty` once a lapsed wallet is swept). virtues-api refuses
+    /// every call for its connections then, including each Gmail and Calendar
+    /// call, so none of them can sync until the owner signs in again.
+    NoSubscription,
+}
+
+fn listing(source_id: &str, status: u16, body: &Value) -> Result<Listing> {
+    if status == 402 && matches!(body["error"]["code"].as_str(), Some("wallet_expired" | "wallet_empty")) {
+        return Ok(Listing::NoSubscription);
+    }
     if status != 200 {
         return Err(anyhow!("virtues-api answered {status} for the {source_id} connections"));
     }
-    Ok(serde_json::from_value(body.get("connections").cloned().unwrap_or_else(|| json!([])))?)
+    Ok(Listing::Connections(serde_json::from_value(body.get("connections").cloned().unwrap_or_else(|| json!([])))?))
+}
+
+async fn list(pool: &PgPool, source_id: &str) -> Result<Listing> {
+    let (status, body) = send(pool, reqwest::Method::GET, &format!("/v1/{source_id}/connections"), None).await?;
+    listing(source_id, status, &body)
+}
+
+/// This account's connections to one source at virtues-api.
+pub async fn connections(pool: &PgPool, source_id: &str) -> Result<Vec<Connection>> {
+    match list(pool, source_id).await? {
+        Listing::Connections(c) => Ok(c),
+        Listing::NoSubscription => Err(anyhow!("virtues-api refused the {source_id} connections: no live subscription")),
+    }
+}
+
+/// The reason shown under a Google credential whose sign-in through
+/// virtues-api stopped because the subscription ended. Signing in again from
+/// the Sources page asks virtues-api first, which refuses a lapsed account,
+/// so the box starts its own Google sign-in and the credential then holds
+/// Google's tokens (`api::source_auth::oauth_start`).
+pub const SUBSCRIPTION_ENDED_REASON: &str =
+    "Your Virtues subscription ended, so this account stopped syncing. Sign in again to keep it syncing.";
+
+/// [`SUBSCRIPTION_ENDED_REASON`] for a source with no sign-in of its own
+/// ([`only_through_api`]), where signing in again needs a subscription.
+pub const SUBSCRIPTION_NEEDED_REASON: &str =
+    "Your Virtues subscription ended, so this account stopped syncing. Renew it, then sign in again.";
+
+/// Why a credential's sign-in through virtues-api no longer works, from what
+/// virtues-api listed, or `None` while it still works.
+fn ended_reason(source_id: &str, listing: &Listing, connection: &str) -> Option<&'static str> {
+    match listing {
+        Listing::NoSubscription if only_through_api(source_id) => Some(SUBSCRIPTION_NEEDED_REASON),
+        Listing::NoSubscription => Some(SUBSCRIPTION_ENDED_REASON),
+        Listing::Connections(listed) => sign_in_ended(listed, connection).then_some("the sign-in ended"),
+    }
 }
 
 /// After a sync skill fails: if the credential is one virtues-api serves and
-/// its sign-in has ended there, mark it `reauth_required`. The box holds no
-/// token for such a credential, so nothing else on it can notice.
+/// its sign-in has ended there, or virtues-api refuses it because the
+/// subscription ended, mark it `reauth_required` so the Sources page asks the
+/// owner to sign in again. The box holds no token for such a credential, so
+/// nothing else on it can notice.
 /// `credentials` is what the skill was given (`id`, `source_id`, `metadata`).
 pub async fn mark_if_ended(pool: &PgPool, credentials: &Value) {
     let Some(source_id) = credentials.get("source_id").and_then(|v| v.as_str()).filter(|s| serves(s)) else {
@@ -217,25 +267,25 @@ pub async fn mark_if_ended(pool: &PgPool, credentials: &Value) {
     ) else {
         return;
     };
-    let listed = match connections(pool, source_id).await {
+    let listed = match list(pool, source_id).await {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!(credential_id, source_id, error = %e, "could not ask virtues-api whether the sign-in ended");
             return;
         }
     };
-    if !sign_in_ended(&listed, connection) {
+    let Some(reason) = ended_reason(source_id, &listed, connection) else {
         return;
-    }
+    };
     match virtues_helpers::auth::mark_credential_status(
         pool,
         credential_id,
         virtues_helpers::auth::CredentialStatus::ReauthRequired,
-        Some("the sign-in ended"),
+        Some(reason),
     )
     .await
     {
-        Ok(()) => tracing::info!(credential_id, source_id, "the sign-in ended; marked reauth_required"),
+        Ok(()) => tracing::info!(credential_id, source_id, reason, "the sign-in ended; marked reauth_required"),
         Err(e) => tracing::warn!(credential_id, source_id, error = %e, "could not mark the sign-in as ended"),
     }
 }
@@ -305,6 +355,28 @@ mod tests {
         assert!(!sign_in_ended(&listed, "c-1"));
         assert!(sign_in_ended(&listed, "c-2"));
         assert!(sign_in_ended(&listed, "c-3"));
+    }
+
+    #[test]
+    fn a_lapsed_subscription_asks_the_owner_to_sign_in_again() {
+        for code in ["wallet_expired", "wallet_empty"] {
+            let refused = json!({ "error": { "code": code, "message": "no active subscription" } });
+            let l = listing("google", 402, &refused).unwrap();
+            assert!(matches!(l, Listing::NoSubscription), "{code}");
+            assert_eq!(ended_reason("google", &l, "c-1"), Some(SUBSCRIPTION_ENDED_REASON));
+            // Outlook has no sign-in of its own, so it asks for a renewal first.
+            assert_eq!(ended_reason("outlook", &l, "c-1"), Some(SUBSCRIPTION_NEEDED_REASON));
+        }
+        // Any other refusal says nothing about the sign-in, so nothing is marked.
+        assert!(listing("google", 402, &json!({ "error": { "code": "other" } })).is_err());
+        assert!(listing("google", 401, &json!({ "error": { "code": "unknown_key" } })).is_err());
+        assert!(listing("google", 503, &Value::Null).is_err());
+        // A live subscription with an active connection marks nothing.
+        let ok = listing("google", 200, &json!({ "connections": [{ "id": "c-1", "status": "active" }] })).unwrap();
+        assert_eq!(ended_reason("google", &ok, "c-1"), None);
+        assert_eq!(ended_reason("google", &ok, "c-2"), Some("the sign-in ended"));
+        // The Sources page shows a sentence, and drops a bare code.
+        assert!(SUBSCRIPTION_ENDED_REASON.contains(' '));
     }
 
     #[test]
