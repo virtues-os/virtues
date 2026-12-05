@@ -1,0 +1,7 @@
+[Unit]
+Description=Close idle plain-HTTP connections to the iroh relay
+Documentation=file:///usr/local/bin/virtues-reap-idle-http
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/virtues-reap-idle-http

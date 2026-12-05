@@ -14,6 +14,8 @@ Files here:
 - `config.toml` → `/etc/iroh-relay/config.toml`
 - `virtues-iroh-relay.service` → `/etc/systemd/system/virtues-iroh-relay.service`
 - `relay.env` (create on host, NOT in git) → `/etc/iroh-relay/relay.env`
+- `relay-limits.nft`, `relay-limits.service`, `relay-limits.conf` → per-IP limits and the relay's drop-in (step 3)
+- `reap-idle-http.sh`, `.service`, `.timer` → closes idle port-80 connections (step 3)
 
 > **Note — the OVH host is already live** (deployed 2026-07-01). It runs the
 > binary under a slightly different unit than the reference here: `iroh-relay.service`
@@ -82,8 +84,28 @@ To change a limit, edit the file, check it with `nft -c`, then
 `sudo systemctl restart relay-limits` (this restarts the relay, and clients
 reconnect within seconds).
 
+The drop-in also raises the relay's open-file limit to 65536, since each
+client connection is a file and the default soft limit is 1024.
+
 Installed on the live host 2026-12-05. Never load a file containing
 `flush ruleset` on this host: it deletes ufw's rules.
+
+Then the idle-connection reaper. iroh-relay never times out an idle
+connection on port 80, so a client that sends a partial request and stops
+keeps its socket until the relay restarts. Relay clients use 443, and port
+80 only answers short requests such as the captive-portal check
+(`/generate_204`), so `reap-idle-http.sh` closes port-80 connections that
+have received nothing for an hour, every 10 minutes. Keep port 80 open.
+
+```sh
+sudo install -m 0755 reap-idle-http.sh /usr/local/bin/virtues-reap-idle-http
+sudo install -m 0644 reap-idle-http.service reap-idle-http.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now reap-idle-http.timer
+journalctl -u reap-idle-http -n 5   # each run prints how many it closed
+```
+
+Installed on the live host 2026-12-05, when it closed 242 port-80
+connections from 68 addresses, all idle for more than a day.
 
 ## 4. Start
 
