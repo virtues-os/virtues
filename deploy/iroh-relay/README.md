@@ -60,6 +60,22 @@ sudo ufw allow 7842/udp    # QUIC (relay + addr discovery)
 # keep 22/tcp
 ```
 
+Then the per-IP limits. `config.toml` caps each client, but clients cost
+nothing to create, so `relay-limits.nft` caps each address: 64 open
+connections and 60 new ones a minute (burst 120) per IPv4 address or IPv6
+/64, on TCP 80 and 443 only. It is its own nftables table beside ufw's.
+
+```sh
+sudo nft -c -f relay-limits.nft     # check first
+sudo install -m 0644 relay-limits.nft /etc/iroh-relay/relay-limits.nft
+sudo install -m 0644 relay-limits.service /etc/systemd/system/relay-limits.service
+sudo systemctl daemon-reload && sudo systemctl enable --now relay-limits
+sudo nft list chain inet relay_limits input   # the counters show what was refused
+```
+
+Installed on the live host 2026-12-05. Never load a file containing
+`flush ruleset` on this host: it deletes ufw's rules.
+
 ## 4. Start
 
 ```sh

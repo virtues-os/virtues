@@ -1,0 +1,14 @@
+[Unit]
+Description=Per-IP connection limits for the iroh relay
+Documentation=file:///etc/iroh-relay/relay-limits.nft
+After=ufw.service network-pre.target
+Before=iroh-relay.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/iroh-relay/relay-limits.nft
+ExecStop=/usr/sbin/nft delete table inet relay_limits
+
+[Install]
+WantedBy=multi-user.target
