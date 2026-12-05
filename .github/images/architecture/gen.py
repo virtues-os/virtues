@@ -104,6 +104,8 @@ def render(t):
     line("M560 308 L560 470")
     label(548, 404, ["Core checks your account", "and subscription."], "end")
     line("M640 308 L640 412 L863 412 L863 690")
+    # Without a subscription, Core reaches Google itself: a branch into the Google box.
+    line("M863 640 L560 640 L560 690")
     label(652, 352, ["Core connects to these companies",
                      "directly, and to Google when you",
                      "have no subscription."])
