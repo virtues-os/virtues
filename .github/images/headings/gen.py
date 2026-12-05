@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generate Times-400 serif heading SVGs (light + dark) for the README."""
-import os, re
+"""Generate the README title as a Times-400 serif SVG (light + dark)."""
+import os
 from fontTools.ttLib import TTFont
 
 FONT = "/System/Library/Fonts/Supplemental/Times New Roman.ttf"
@@ -20,9 +20,6 @@ def text_width(s, size):
         total += adv
     return total / upm * size
 
-def slug(s):
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
-
 def emit(text, size, weight, prefix):
     w = round(text_width(text, size)) + 2
     vh = round(size * 1.32)
@@ -39,24 +36,12 @@ def emit(text, size, weight, prefix):
             f.write(svg)
     return w, vh
 
+# Only the title is an image. Section headings are plain Markdown, so GitHub
+# gives each one an anchor and lists it in the Outline sidebar.
 # (text, font-size, weight, file-prefix)
 HEADINGS = [
     ("Virtues", 34, 400, "h1-virtues"),
 ]
-H2 = [
-    "DIY quickstart", "What it does", "Why it's shaped this way",
-    "The ontology", "Architecture", "The full install",
-    "Reaching your server", "Build on it", "Development", "The repo",
-    "Security", "License",
-]
-H3 = [
-    "What to run it on", "Inference", "The command", "Commands",
-    "Where things live",
-]
-for h in H2:
-    HEADINGS.append((h, 24, 400, "h2-" + slug(h)))
-for h in H3:
-    HEADINGS.append((h, 20, 400, "h3-" + slug(h)))
 
 for text, size, weight, prefix in HEADINGS:
     w, vh = emit(text, size, weight, prefix)
