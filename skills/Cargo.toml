@@ -135,6 +135,10 @@ name = "x_bookmarks_sync"
 path = "x-bookmarks-sync/src/main.rs"
 
 [[bin]]
+name = "youtube_likes_sync"
+path = "youtube-likes-sync/src/main.rs"
+
+[[bin]]
 name = "instagram_saves_sync"
 path = "instagram-saves-sync/src/main.rs"
 

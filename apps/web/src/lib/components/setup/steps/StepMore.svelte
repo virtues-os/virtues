@@ -119,7 +119,7 @@
 	 *  knows. A source added later lands in Accounts, or in Data downloads
 	 *  when it is brought in with a file. */
 	const MEETINGS = new Set(["fathom", "fireflies", "granola"]);
-	const BOOKMARKS = new Set(["github", "x", "instagram"]);
+	const BOOKMARKS = new Set(["github", "x", "instagram", "youtube"]);
 	function kindOf(s: SourceCatalogItem): Kind {
 		if (isImportSource(s.id)) return "downloads";
 		if (MEETINGS.has(s.id)) return "meetings";

@@ -27,6 +27,7 @@ import siSpotify from '@iconify-icons/simple-icons/spotify';
 import siStrava from '@iconify-icons/simple-icons/strava';
 import siTodoist from '@iconify-icons/simple-icons/todoist';
 import siX from '@iconify-icons/simple-icons/x';
+import siYoutube from '@iconify-icons/simple-icons/youtube';
 import { hermesAgentMark, openclawMark } from './agent-marks';
 
 addIcon('simple-icons:amazon', siAmazon);
@@ -43,6 +44,7 @@ addIcon('simple-icons:spotify', siSpotify);
 addIcon('simple-icons:strava', siStrava);
 addIcon('simple-icons:todoist', siTodoist);
 addIcon('simple-icons:x', siX);
+addIcon('simple-icons:youtube', siYoutube);
 addIcon('brand:hermes-agent', hermesAgentMark);
 addIcon('brand:openclaw', openclawMark);
 
@@ -66,7 +68,8 @@ const SOURCE_MARKS: Record<string, Mark> = {
 	slack: { icon: 'simple-icons:slack' },
 	spotify: { icon: 'simple-icons:spotify', color: '#1DB954' },
 	strava: { icon: 'simple-icons:strava', color: '#FC4C02' },
-	x: { icon: 'simple-icons:x' }
+	x: { icon: 'simple-icons:x' },
+	youtube: { icon: 'simple-icons:youtube', color: '#FF0000' }
 };
 
 /** Featured MCP servers, by registry name (`tools/connection_registry.rs`). */

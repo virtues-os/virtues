@@ -85,6 +85,18 @@ fn provider_cfg(p: &str) -> Option<ProviderCfg> {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
             token_url: "https://oauth2.googleapis.com/token".into(),
         }),
+        // YouTube: Google's own client, with its own sign-in and credential.
+        // Keeping it apart from "google" means adding YouTube never asks every
+        // mail and calendar account to sign in again, and a problem with this
+        // scope cannot take mail and calendar down with it.
+        "youtube" => Some(ProviderCfg {
+            client_id: env("GOOGLE_CLIENT_ID"),
+            client_secret: env("GOOGLE_CLIENT_SECRET"),
+            redirect_uri: env_or("YOUTUBE_REDIRECT_URI", "https://auth.virtues.com/youtube/callback"),
+            scopes: vec!["https://www.googleapis.com/auth/youtube.readonly".into()],
+            auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+            token_url: "https://oauth2.googleapis.com/token".into(),
+        }),
         "notion" => Some(ProviderCfg {
             client_id: env("NOTION_CLIENT_ID"),
             client_secret: env("NOTION_CLIENT_SECRET"),
@@ -602,6 +614,11 @@ async fn start(
                     .append_pair("prompt", "consent")
                     .append_pair("include_granted_scopes", "true");
             }
+            // No `include_granted_scopes`: with it, Google would add the
+            // owner's mail and calendar grants to this token too.
+            "youtube" => {
+                qp.append_pair("access_type", "offline").append_pair("prompt", "consent");
+            }
             "strava" => {
                 qp.append_pair("approval_prompt", "auto");
             }
@@ -815,7 +832,7 @@ const OAUTH_SESSION_TTL_SECS: i64 = 600;
 /// that fails on a screen we do not own. Add a provider here only after a
 /// successful round-trip against it, or when its docs require PKCE.
 fn supports_pkce(provider: &str) -> bool {
-    matches!(provider, "google" | "strava" | "x")
+    matches!(provider, "google" | "youtube" | "strava" | "x")
 }
 
 /// A PKCE `(verifier, S256 challenge)` pair. The verifier is 64 hex chars from
@@ -1009,7 +1026,7 @@ async fn callback(
     // Exchange the provider's code → {secrets, metadata, expires_in, scopes}.
     // (Plaid returned above; it has no authorization code to exchange.)
     let exchanged = match provider.as_str() {
-        "google" | "strava" | "notion" | "x" => {
+        "google" | "youtube" | "strava" | "notion" | "x" => {
             exchange_oauth_code(&state, &provider, &cfg, &q, code_verifier.as_deref()).await
         }
         _ => Err("unknown provider".into()),
@@ -1095,7 +1112,7 @@ async fn exchange_oauth_code(
     } else {
         form.push(("client_id", &cfg.client_id));
         form.push(("client_secret", &cfg.client_secret));
-        if provider == "google" {
+        if matches!(provider, "google" | "youtube") {
             form.push(("redirect_uri", &cfg.redirect_uri));
         }
     }
@@ -1103,7 +1120,7 @@ async fn exchange_oauth_code(
 
     let access = v.get("access_token").and_then(|x| x.as_str()).ok_or("no access_token")?.to_string();
     match provider {
-        "google" | "x" => {
+        "google" | "youtube" | "x" => {
             let scope = v.get("scope").and_then(|x| x.as_str()).map(String::from);
             Ok(Normalized {
                 secrets: json!({ "access_token": access, "refresh_token": v.get("refresh_token") }),
@@ -2303,6 +2320,15 @@ mod tests {
         assert!(cfg.scopes.iter().any(|s| s == "offline.access"), "without it X issues no refresh token");
         assert_eq!(cfg.token_url, "https://api.x.com/2/oauth2/token");
         assert!(!uses_basic_auth("strava") && !uses_basic_auth("google"));
+    }
+
+    #[test]
+    fn the_youtube_sign_in_asks_only_to_read_youtube() {
+        let cfg = provider_cfg("youtube").expect("youtube is a provider");
+        assert_eq!(cfg.scopes, vec!["https://www.googleapis.com/auth/youtube.readonly".to_string()]);
+        assert_eq!(cfg.token_url, provider_cfg("google").unwrap().token_url, "Google's own client");
+        assert!(cfg.redirect_uri.ends_with("/youtube/callback"));
+        assert!(supports_pkce("youtube") && !uses_basic_auth("youtube"));
     }
 
     #[test]
