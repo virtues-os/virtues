@@ -2316,17 +2316,112 @@ pub struct NoSpace {
     pub path: String,
     pub need_mb: u64,
     pub free_mb: u64,
+    /// The largest of the usual space users on the same disk, largest first,
+    /// so the owner knows what to clear. Empty where none could be measured.
+    #[serde(default)]
+    pub using: Vec<SpaceUser>,
+}
+
+/// A folder taking space on the disk that is full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceUser {
+    pub path: String,
+    pub mb: u64,
+    /// What it is, in the owner's words: "Postgres logs".
+    pub what: String,
 }
 
 impl NoSpace {
+    /// The shortfall named in `error`, without measuring anything.
     pub fn find(error: &str) -> Option<NoSpace> {
         let (_, rest) = error.split_once("not enough space to ")?;
         let (_, rest) = rest.split_once(": ")?;
         let (path, rest) = rest.split_once(" needs about ")?;
         let (need, rest) = rest.split_once("MB free, has ")?;
         let free: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        Some(NoSpace { path: path.to_string(), need_mb: need.parse().ok()?, free_mb: free.parse().ok()? })
+        Some(NoSpace {
+            path: path.to_string(),
+            need_mb: need.parse().ok()?,
+            free_mb: free.parse().ok()?,
+            using: Vec::new(),
+        })
     }
+
+    /// [`NoSpace::find`], then what is using the disk. For the records an
+    /// upgrade writes as root, which can read every folder it measures.
+    pub fn find_and_measure(error: &str) -> Option<NoSpace> {
+        let mut found = Self::find(error)?;
+        found.using = space_users(Path::new(&found.path), &slots::SlotLayout::system());
+        Some(found)
+    }
+}
+
+/// Folders smaller than this are left out of [`space_users`]: clearing them
+/// would not make room for a release.
+const SPACE_USER_MIN_MB: u64 = 50;
+
+/// The usual space users on the disk that holds `full`, largest first, at
+/// most three: release folders other than the running one, Postgres logs,
+/// the system journal, the package cache and leftover downloads.
+///
+/// Only these, because they are what fills a server's system disk, and
+/// measuring the whole disk would take minutes on the path that reports the
+/// failure. A folder on another disk is skipped, since clearing it frees
+/// nothing here.
+fn space_users(full: &Path, layout: &slots::SlotLayout) -> Vec<SpaceUser> {
+    let Some(disk) = device_of(full) else { return Vec::new() };
+    let current = layout.current_slot().and_then(|p| fs::canonicalize(p).ok());
+    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(layout.releases_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if fs::canonicalize(&path).ok() != current {
+                candidates.push((path, "an older release".into()));
+            }
+        }
+    }
+    candidates.push((PathBuf::from("/var/log/postgresql"), "Postgres logs".into()));
+    candidates.push((PathBuf::from("/var/log/journal"), "the system journal".into()));
+    candidates.push((PathBuf::from("/var/cache/apt"), "the package cache".into()));
+    candidates.push((layout.staging_dir(), "unfinished update downloads".into()));
+
+    let mut users: Vec<SpaceUser> = candidates
+        .into_iter()
+        .filter(|(path, _)| device_of(path) == Some(disk))
+        .map(|(path, what)| SpaceUser { mb: used_bytes(&path, disk) / 1_048_576, path: path.display().to_string(), what })
+        .filter(|u| u.mb >= SPACE_USER_MIN_MB)
+        .collect();
+    users.sort_by(|a, b| b.mb.cmp(&a.mb));
+    users.truncate(3);
+    users
+}
+
+/// The disk `path` is on, from its nearest existing ancestor, since a
+/// refused download names a folder that may not exist yet.
+fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    path.ancestors().find_map(|p| fs::metadata(p).ok()).map(|m| m.dev())
+}
+
+/// The space a folder takes on `disk`, counted in allocated blocks. Links are
+/// not followed and other disks mounted inside are not counted.
+fn used_bytes(root: &Path, disk: u64) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&dir) else { continue };
+        if meta.dev() != disk {
+            continue;
+        }
+        total = total.saturating_add(meta.blocks().saturating_mul(512));
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                stack.extend(entries.flatten().map(|e| e.path()));
+            }
+        }
+    }
+    total
 }
 
 /// How far a release tarball inflates when unpacked, as a multiple of the
@@ -2615,10 +2710,45 @@ mod tests {
             path: "/usr/local/share/virtues/staging/upgrade-1".into(),
             need_mb: 952,
             free_mb: 31,
+            using: Vec::new(),
         };
         assert_eq!(NoSpace::find(&msg), Some(want.clone()));
         assert_eq!(NoSpace::find(&format!("couldn't download the update: {msg}")), Some(want));
         assert_eq!(NoSpace::find("the download failed: connection reset"), None);
+    }
+
+    /// The folders named are the large ones on the full disk, largest first,
+    /// and the running release is never among them.
+    #[test]
+    fn space_users_name_the_large_folders_but_not_the_running_release() {
+        let base = std::env::temp_dir().join(format!("virtues-space-users-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let layout = slots::SlotLayout::new(&base);
+        let write = |dir: &Path, mb: usize| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("blob"), vec![1u8; mb * 1_048_576]).unwrap();
+        };
+        let running = layout.slot_dir("v0.2.0-staging.30-0000000");
+        write(&running, 120);
+        write(&layout.slot_dir("v0.2.0-staging.19-0000000"), 90);
+        write(&layout.slot_dir("v0.2.0-staging.12-0000000"), 60);
+        write(&layout.staging_dir().join("upgrade-1"), 10);
+        std::os::unix::fs::symlink(&running, layout.current_link()).unwrap();
+
+        let users = space_users(&layout.staging_dir().join("upgrade-2"), &layout);
+        let _ = fs::remove_dir_all(&base);
+
+        let named: Vec<(&str, u64)> = users
+            .iter()
+            .map(|u| (u.path.rsplit('/').next().unwrap(), u.mb))
+            .filter(|(name, _)| name.starts_with("v0.2.0"))
+            .collect();
+        assert_eq!(named.len(), 2, "{users:?}");
+        assert!(named[0].0.contains("staging.19") && named[0].1 >= 90, "{users:?}");
+        assert!(named[1].0.contains("staging.12"), "{users:?}");
+        assert!(users.iter().all(|u| !u.path.contains("staging.30")), "{users:?}");
+        assert!(users.iter().all(|u| !u.path.ends_with("staging")), "small folders are left out: {users:?}");
+        assert!(users.windows(2).all(|w| w[0].mb >= w[1].mb));
     }
 
     /// `sha_eq` gates every download decision: it decides whether a box is

@@ -14,6 +14,8 @@ export interface NoSpace {
 	path: string;
 	need_mb: number;
 	free_mb: number;
+	/** The largest usual space users on that disk, largest first. Absent on older servers. */
+	using?: { path: string; mb: number; what: string }[];
 }
 
 export interface AutoUpdateInstall {

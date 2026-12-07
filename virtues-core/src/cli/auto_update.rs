@@ -209,7 +209,7 @@ pub fn record_upgrade_failure(err: &crate::Error) {
     }
     let error = err.to_string();
     let mut record = last();
-    record.upgrade_failed = Some(UpgradeFailed { at: Utc::now(), no_space: upgrade::NoSpace::find(&error), error });
+    record.upgrade_failed = Some(UpgradeFailed { at: Utc::now(), no_space: upgrade::NoSpace::find_and_measure(&error), error });
     save(&record);
 }
 
@@ -220,6 +220,6 @@ fn install_of(from: String, to: String, result: &Result<(), crate::Error>) -> In
         to,
         ok: result.is_ok(),
         error: result.as_ref().err().map(|e| e.to_string()),
-        no_space: result.as_ref().err().and_then(|e| upgrade::NoSpace::find(&e.to_string())),
+        no_space: result.as_ref().err().and_then(|e| upgrade::NoSpace::find_and_measure(&e.to_string())),
     }
 }

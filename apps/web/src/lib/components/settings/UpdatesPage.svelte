@@ -309,8 +309,11 @@
 	/** The page's sentence for a failed install. */
 	function failureSentence(record: Failure | null, sawItGo: boolean): string {
 		if (record?.noSpace) {
-			const { path, need_mb, free_mb } = record.noSpace;
-			return `Your server's storage is full, so it couldn't install the update. ${path} needs about ${need_mb} MB free and has ${free_mb} MB. Free up space on that disk, then try again.`;
+			const { path, need_mb, free_mb, using = [] } = record.noSpace;
+			const full = `Your server's storage is full, so it couldn't install the update. ${path} needs about ${need_mb} MB free and has ${free_mb} MB.`;
+			if (!using.length) return `${full} Free up space on that disk, then try again.`;
+			const list = using.map((u) => `${u.what} in ${u.path} (${u.mb} MB)`).join('; ');
+			return `${full} The most space on that disk goes to ${list}. Free up space there, then try again.`;
 		}
 		if (record?.to && sawItGo) {
 			return `Your server couldn’t install ${releaseName(record.to)}, so it went back to the version it had. Nothing changed, and you can try again.`;
