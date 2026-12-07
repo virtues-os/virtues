@@ -436,7 +436,9 @@ jobs:
       # rolling `edge` tag is neither, so it rebuilds nothing.
       #
       # The hook is a Vercel deploy hook on the website project, stored as the
-      # VERCEL_DOCS_DEPLOY_HOOK secret. Without it the step only says so. A
+      # VERCEL_DOCS_DEPLOY_HOOK secret, the one docs.yml calls when the manual
+      # changes on `main`. A stable tag can come before `main` moves, and that
+      # push rebuilds the site again. Without the secret the step only says so. A
       # failed call is a warning: the release is already published, and the
       # site catches up on its next deploy.
       - name: Rebuild the docs site
