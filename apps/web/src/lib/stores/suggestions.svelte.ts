@@ -1,11 +1,12 @@
 /**
  * Suggestions from your server, for the Inbox's Triage section. Each is one
- * change, most of them for one project; accepting does it, and "Not now" sets
- * it aside for good. The server's gate decides what is suggested
+ * change, most of them for one project; accepting does it, "Not now" sets
+ * it aside for good, and Delete also takes its words off your server. The server's gate decides what is suggested
  * (`api::suggestions`).
  */
 import { toast } from 'svelte-sonner';
-import { acceptSuggestion, answerSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
+import { acceptSuggestion, answerSuggestion, deleteSuggestion, dismissSuggestion, listSuggestions, type Suggestion } from '$lib/api/client';
+import { deleteWithUndo } from '$lib/utils/toasts';
 import { projectStore } from '$lib/stores/project.svelte';
 
 class SuggestionsStore {
@@ -14,7 +15,7 @@ class SuggestionsStore {
 
 	async load(): Promise<void> {
 		try {
-			this.items = await listSuggestions();
+			this.items = (await listSuggestions()).filter((s) => !this.#deleting.has(s.id));
 		} catch (e) {
 			// A server older than suggestions has no route, and a failed read
 			// keeps the last list. The Inbox still shows everything else.
@@ -67,6 +68,34 @@ class SuggestionsStore {
 			this.putBack(s, before);
 			toast.error("Your server couldn't save that", { description: 'The suggestion is still here. Try again' });
 		}
+	}
+
+	/**
+	 * Suggestions taken out of the list ahead of a delete. A reload leaves
+	 * them out until the delete is sent or undone.
+	 */
+	#deleting = new Set<string>();
+
+	/**
+	 * Delete it. It leaves at once, and the delete goes to your server when
+	 * the toast's Undo has passed. Your server keeps only what stops it
+	 * suggesting the same thing again.
+	 */
+	remove(s: Suggestion): void {
+		let before = this.items;
+		deleteWithUndo({
+			description: s.sentence,
+			hide: () => {
+				before = this.items;
+				this.#deleting.add(s.id);
+				this.items = this.items.filter((x) => x.id !== s.id);
+			},
+			unhide: () => {
+				this.#deleting.delete(s.id);
+				this.putBack(s, before);
+			},
+			send: () => deleteSuggestion(s.id).then(() => this.#deleting.delete(s.id)),
+		});
 	}
 
 	/**

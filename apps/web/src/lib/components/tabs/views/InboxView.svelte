@@ -605,11 +605,15 @@
 			menu.push(
 				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void projectSuggestionsStore.start(s) },
 				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void projectSuggestionsStore.setAside(s) },
+				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => projectSuggestionsStore.remove(s) },
 			);
 		} else if (it.change) {
 			const c = it.change;
 			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
-			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
+			menu.push(
+				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
+				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => suggestionsStore.remove(c) },
+			);
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
 		if (it.kind === 'task' && it.task) {

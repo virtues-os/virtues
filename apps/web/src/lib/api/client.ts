@@ -4070,6 +4070,11 @@ export function acceptProjectSuggestion(id: string, taskIds?: string[]): Promise
 }
 
 /** Set the suggestion aside. */
+/** DELETE /api/project-suggestions/:id — delete it; your server keeps only what stops it coming back. */
+export function deleteProjectSuggestion(id: string): Promise<Record<string, never>> {
+	return apiSend('DELETE', `/project-suggestions/${encodeURIComponent(id)}`);
+}
+
 export function dismissProjectSuggestion(id: string): Promise<Record<string, never>> {
 	return apiSend('POST', `/project-suggestions/${encodeURIComponent(id)}/dismiss`);
 }
@@ -4118,6 +4123,11 @@ export function acceptSuggestion(id: string): Promise<{ kind: Suggestion['kind']
 }
 
 /** Not now: set the suggestion aside. Your server does not make it again. */
+/** DELETE /api/suggestions/:id — delete it; your server keeps only what stops it coming back. */
+export function deleteSuggestion(id: string): Promise<{ ok: boolean }> {
+	return apiSend('DELETE', `/suggestions/${encodeURIComponent(id)}`);
+}
+
 export function dismissSuggestion(id: string): Promise<{ ok: boolean }> {
 	return apiSend('POST', `/suggestions/${encodeURIComponent(id)}/dismiss`);
 }

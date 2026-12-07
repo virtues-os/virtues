@@ -888,6 +888,36 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
     }
 }
 
+/// Delete a project suggestion that is not a project. It leaves the Inbox
+/// like one set aside, and its words go: the name and brief are emptied and
+/// each evidence line keeps only its record's route. The row stays, so the
+/// setup pass does not run again and a story arc resting on the same records
+/// is not suggested again (`sessionize::arcs`).
+pub async fn delete(pool: &PgPool, id: &str) -> Result<()> {
+    let hit: Option<String> = sqlx::query_scalar(
+        "UPDATE app_project_suggestions SET status = 'deleted', decided_at = COALESCE(decided_at, now()), \
+                name = '', brief = '', \
+                evidence = (SELECT coalesce(jsonb_agg(jsonb_build_object('route', e->>'route', 'text', '')), '[]'::jsonb) \
+                              FROM jsonb_array_elements(evidence) e) \
+          WHERE id = $1 AND status IN ('open', 'dismissed') RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    if hit.is_some() {
+        return Ok(());
+    }
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_project_suggestions WHERE id = $1 AND status <> 'deleted')")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    if exists {
+        Err(Error::InvalidInput("This suggestion is already a project. You can end the project from its page.".into()))
+    } else {
+        Err(Error::NotFound(format!("Project suggestion not found: {id}")))
+    }
+}
+
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
 /// `POST /api/project-suggestions/:id/accept` -> `{ project_id, route }`.
@@ -914,6 +944,11 @@ pub async fn accept_handler(
 pub struct AcceptBody {
     #[serde(default)]
     pub task_ids: Vec<String>,
+}
+
+/// `DELETE /api/project-suggestions/:id` -> `{}`.
+pub async fn delete_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    delete(state.db.pool(), &id).await.map(|()| Json(serde_json::json!({}))).into_response()
 }
 
 /// `POST /api/project-suggestions/:id/dismiss` -> `{}`.
@@ -1115,6 +1150,35 @@ mod tests {
         assert_eq!(store_reply(&pool, &dg, stub).await.unwrap(), 1);
         sqlx::query("DELETE FROM data_calendar_event WHERE id = 'ev_1'").execute(&pool).await.unwrap();
         assert!(list_open(&pool).await.unwrap().is_empty());
+    }
+
+    /// A deleted project suggestion leaves the Inbox with no name, brief or
+    /// quoted line, and keeps the routes its evidence rested on. One that is
+    /// already a project cannot be deleted.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_deleted_project_suggestion_keeps_no_words(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO app_project_suggestions (id, name, brief, evidence, status) VALUES \
+             ('tsug_gone', 'Move to the new flat', 'Boxes and a van.', \
+              '[{\"route\": \"/record/message/m1\", \"text\": \"Van is booked\"}]'::jsonb, 'open'), \
+             ('tsug_made', 'Spring ride', '', '[]'::jsonb, 'accepted')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        delete(&pool, "tsug_gone").await.unwrap();
+        let (status, name, brief, evidence): (String, String, String, serde_json::Value) =
+            sqlx::query_as("SELECT status, name, brief, evidence FROM app_project_suggestions WHERE id = 'tsug_gone'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((status.as_str(), name.as_str(), brief.as_str()), ("deleted", "", ""));
+        assert_eq!(evidence, serde_json::json!([{ "route": "/record/message/m1", "text": "" }]));
+        assert!(list_open(&pool).await.unwrap().iter().all(|s| s.id != "tsug_gone"));
+
+        assert!(matches!(delete(&pool, "tsug_made").await, Err(Error::InvalidInput(_))));
+        assert!(matches!(delete(&pool, "tsug_gone").await, Err(Error::NotFound(_))));
     }
 
     /// A yes that stopped after the claim and before the project was made

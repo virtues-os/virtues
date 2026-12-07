@@ -5,7 +5,7 @@ import { toast } from 'svelte-sonner';
 import type { Task } from '$lib/api/client';
 import { tasksStore } from '$lib/stores/tasks.svelte';
 import { dueLabel } from '$lib/tasks/due';
-import { UNDO_DURATION } from '$lib/utils/toasts';
+import { deleteWithUndo } from '$lib/utils/toasts';
 
 export function isClosed(task: Pick<Task, 'status'>): boolean {
 	return task.status === 'done' || task.status === 'dismissed';
@@ -53,25 +53,10 @@ export async function putAwayTask(task: Task): Promise<void> {
  * to your server when the toast closes, so Undo needs nothing back from it.
  */
 export function deleteTaskWithUndo(task: Task): void {
-	tasksStore.hide(task);
-	let settled = false;
-	const send = () => {
-		if (settled) return;
-		settled = true;
-		void tasksStore.remove(task.id).catch(() => toast.error("Your server couldn't delete that", { description: "It's back in your list. Try again." }));
-	};
-	toast('Deleted', {
+	deleteWithUndo({
 		description: task.title,
-		duration: UNDO_DURATION,
-		action: {
-			label: 'Undo',
-			onClick: () => {
-				if (settled) return;
-				settled = true;
-				tasksStore.unhide(task.id);
-			},
-		},
-		onAutoClose: send,
-		onDismiss: send,
+		hide: () => tasksStore.hide(task),
+		unhide: () => tasksStore.unhide(task.id),
+		send: () => tasksStore.remove(task.id),
 	});
 }
