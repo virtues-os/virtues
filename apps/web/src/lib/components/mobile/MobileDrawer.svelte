@@ -559,13 +559,17 @@
 		background: linear-gradient(transparent, var(--desk));
 		pointer-events: none;
 	}
-	/* The press: a quick shrink under the finger and a spring back. */
-	.row,
-	.square,
-	.find {
+	/* The press. A square sinks under the finger and springs back; a row
+	   and the search field take the wash only, since a wide control that
+	   shrank would wobble (Button.svelte says the same). */
+	.square {
 		transition:
 			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
 			background-color 0.2s ease-out;
+	}
+	.row,
+	.find {
+		transition: background-color 0.2s ease-out;
 	}
 	.square:active {
 		transform: scale(var(--press-scale));
@@ -573,7 +577,6 @@
 	}
 	.row:active,
 	.find:active {
-		transform: scale(var(--press-scale));
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		transition-duration: 0.08s;
 	}
@@ -584,8 +587,6 @@
 		.body {
 			transition: none;
 		}
-		.row:active,
-		.find:active,
 		.square:active {
 			transform: none;
 		}

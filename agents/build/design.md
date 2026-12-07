@@ -98,11 +98,11 @@ inside `themes.css` only.
 |---|---|---|
 | Desk | `--desk` | The window's ground, behind the cards. |
 | Page | `--page` | A card: the pane you work in. |
-| Ink | `--color-foreground` | Text. |
+| Ink | `--color-foreground` | Text, and the fill of the page's one primary `Button`, with the surface as its words. |
 | Muted, subtle | `--color-foreground-muted`, `--color-foreground-subtle` | Secondary text, captions. Three inks, no others. |
 | Hairline | `--color-border` | A framed block's edge. Decoration, held to no contrast minimum. |
 | Field edge | `--color-border-field` | A text field's edge at rest (Input, Textarea, SearchField). It shows where a field is, so it holds 3:1 against the page in both themes. |
-| Accent | `--color-primary` | Means *now* or *pressable*, and fills the page's one primary Button. The person picks it (see [Accent](#accent)). |
+| Accent | `--color-primary` | Means *now* or *pressable*. The person picks it (see [Accent](#accent)). |
 | Status | `--color-success`, `--color-warning`, `--color-error`, `--color-info` | A state a person can act on. |
 
 ```specimen Colors
@@ -110,9 +110,11 @@ inside `themes.css` only.
 
 **One accent, with two meanings.** `--color-primary` is the only color a page
 carries, and it means *now* (a live marker, today's bar, the open clip) or
-*pressable* (a link, a save, the one filled `Button variant="primary"` a page
-is allowed). It is never a rule, a fill for decoration, a border for emphasis
-or a second filled button, and it never marks where work ran.
+*pressable* (a link, a text action). It is never a rule, a fill for
+decoration, a border for emphasis or a button's fill, and it never marks
+where work ran. The page's one filled `Button variant="primary"` is ink, as
+the website draws it: dark on Light and light on Dark, whatever accent the
+person picked.
 
 ### Accent
 
@@ -836,9 +838,9 @@ gap is open work.
 
 | Primitive | Job | Today | Decided |
 |---|---|---|---|
-| `Button` | A labeled action. `primary` is the one action a page is for, at most one; `primary` fills with the accent; `danger` destroys something and is never also primary; it is red ink and an edge at rest and fills only under the pointer, so it never looks like the primary. | `--radius-md`; 34px, 44px on touch. 73 files, beside about 485 hand-styled `<button>`s. | Kept. |
-| `IconButton` | A button with no words. `label` is required and feeds `aria-label` and `title`. | `nested` 20px, `control` 34px (the default), `touch` 44px; ghost, secondary, danger. 35 files. | Kept. |
-| `TextAction` | A button with no box: a quiet link in `--color-primary`. `inline` keeps `font: inherit` mid-sentence. | 33 files. | Kept. |
+| `Button` | A labeled action. `primary` is the one action a page is for, at most one; `primary` fills with ink; `danger` destroys something and is never also primary; it is red ink and an edge at rest and fills only under the pointer, so it never looks like the primary. Its words are sans at 400, like every other label. `expanded`, `haspopup` and `controls` make it a menu or fold trigger. | `--radius-md`; 34px, 44px on touch. About 125 files, beside about 370 hand-styled `<button>`s, most of them rows, cells and swatches. | Kept. |
+| `IconButton` | A button with no words. `label` is required and feeds `aria-label` and `title`. | `nested` 20px, `control` 34px (the default), `touch` 44px; ghost, secondary, danger. About 55 files. | Kept. |
+| `TextAction` | A button with no box: a quiet link in `--color-primary`. `inline` keeps `font: inherit` mid-sentence. `expanded` and `controls` make it a fold's trigger. | About 80 files. | Kept. |
 | `Input`, `Textarea` | Text fields with label, help and validation. | 34px, 44px on touch; 14px text, 16px on touch. 12 and 3 files, beside about 100 raw fields. | Kept; the raw fields move onto them. |
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |

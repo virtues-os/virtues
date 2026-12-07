@@ -1648,7 +1648,6 @@
 	/* The view picker's words line up with the page's edge. */
 	:global(.v-btn.viewpick) {
 		padding: 0 8px;
-		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	.acts {
@@ -1702,7 +1701,6 @@
 	.filter-row :global(.v-btn.filter) {
 		margin-left: -9px;
 		padding: 0 8px;
-		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	.filter-row :global(.v-btn.filter svg) {

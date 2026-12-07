@@ -726,39 +726,6 @@ h6 {
 	scroll-behavior: auto !important;
 }
 
-/* Button Variants - Using semantic colors */
-.btn-primary {
-	background-color: var(--color-primary);
-	color: var(--color-surface);
-}
-
-.btn-primary:hover:not(:disabled) {
-	background-color: var(--color-primary-hover);
-}
-
-.btn-primary:active:not(:disabled) {
-	background-color: var(--color-primary-active);
-}
-
-.btn-secondary {
-	background-color: var(--color-background);
-	color: var(--color-primary);
-	border: 1px solid var(--color-primary);
-}
-
-.btn-secondary:hover:not(:disabled) {
-	background-color: var(--color-surface-elevated);
-}
-
-.btn-ghost {
-	background-color: transparent;
-	color: var(--color-foreground-muted);
-}
-
-.btn-ghost:hover:not(:disabled) {
-	background-color: var(--color-background);
-}
-
 /* ===================================
    BADGE STYLES (semantic, theme-aware)
    =================================== */

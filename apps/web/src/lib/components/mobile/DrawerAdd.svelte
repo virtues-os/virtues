@@ -214,12 +214,10 @@
 		text-align: left;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
-		transition:
-			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
-			background-color 0.2s ease-out;
+		/* A wide row takes the wash only when pressed: shrinking it would wobble. */
+		transition: background-color 0.2s ease-out;
 	}
 	.row:active {
-		transform: scale(var(--press-scale));
 		background: color-mix(in srgb, var(--wash-ink) 7%, transparent);
 		transition-duration: 0.08s;
 	}
