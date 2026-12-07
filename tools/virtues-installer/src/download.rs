@@ -713,7 +713,6 @@ mod tests {
         assert!(fetch_release_asset(&cfg, "v0.1.9", name).await.unwrap_err().to_string().contains("mismatch"));
     }
 
-    /// The name release-server.yml uploads, which `download_binary` fetches.
     fn release(tag: &str, prerelease: bool, published: &str, assets: &[&str]) -> serde_json::Value {
         let assets: Vec<_> = assets
             .iter()
@@ -784,6 +783,7 @@ mod tests {
         assert!(releases_from_index(200, &index(vec![r]), "virtues-os/virtues").is_err());
     }
 
+    /// The name release-server.yml uploads, which `download_binary` fetches.
     #[test]
     fn tarball_names_follow_the_release_workflow() {
         assert_eq!(tarball_name("v0.1.5", "x86_64", "linux"), "virtues-v0.1.5-x86_64-linux.tar.gz");
