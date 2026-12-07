@@ -18,6 +18,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 mod config;
 mod db;
 mod email;
+mod retention;
 mod routes;
 mod stripe_api;
 mod virtues_api_client;
@@ -50,6 +51,9 @@ async fn main() -> Result<()> {
     tracing::info!("atlas starting on port {}", cfg.port);
 
     let pool = db::connect_and_migrate(&cfg.database_url).await?;
+
+    // Deletes expired sign-in, link and rate-limit rows and old crash reports, hourly.
+    retention::spawn(pool.clone());
 
     let virtues_api = virtues_api_client::VirtuesApiClient::new(
         cfg.virtues_api_url.clone(),
