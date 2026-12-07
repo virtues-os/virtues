@@ -24,8 +24,8 @@ different things.
   serves one of them is unfinished.
 - **The secondary and tertiary personas are served without diluting the
   primaries.** Polish and features worth showing are for the tech prosumer.
-  Memory of progress and setbacks, with no streaks, counts, red badges or
-  game mechanics, is for recovery. For the data sovereign, where data goes
+  Memory of progress and setbacks, without guilt mechanics, is for
+  recovery. For the data sovereign, where data goes
   is written down in the manual and in privacy-boundary.md; no surface
   marks work as on or off the server, because the marks worried people and
   nobody used them. Each of these goes where it does not crowd out the
@@ -34,9 +34,10 @@ different things.
   each persona wants from it, then rank fixes with the primaries first.
   [`tasks-plan.md`](../plan/tasks-plan.md) has a "What each persona gets"
   table that shows the shape.
-- **Recovery is a constraint on everyone's surfaces.** Streaks, overdue
-  alarms, nag counts and gamified progress are left out of every page, since
-  any of them can land on someone in recovery.
+- **Recovery is weighed like the other lower tiers.** It does not veto a
+  feature by itself, and counts and social features are fine. What stays
+  out of every page is pressure that lands as guilt: a streak you can
+  break, a nag about a lapse, an overdue alarm.
 - **Claims about where data goes come from code.** Whatever the manual says
   leaves the box must be read off the request path. The claims we may and
   may not make are in [privacy-boundary.md](privacy-boundary.md).

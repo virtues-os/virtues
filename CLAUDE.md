@@ -19,8 +19,11 @@ it serves and check it against the rest:
 
 - The two primaries set the default. A change that helps a lower tier must
   not make the default worse for either primary.
-- Nothing may add streaks, counts, overdue alarms or game mechanics, since
-  someone in recovery sees every page.
+- Recovery is weighed like the other lower tiers and does not veto a
+  feature by itself. Counts and social features are fine. Leave out
+  pressure that lands as guilt on someone in recovery: a streak you can
+  break, a nag about a lapse ("you haven't posted in a while"), an overdue
+  alarm.
 - Don't mark work as on or off your server anywhere a person looks: no
   cloud marks, no "off your server" labels, no lanes. The marks worried
   people and nobody used them. Where data goes is written down in the
