@@ -790,10 +790,10 @@
 
 	/* The story stays centered in the page (DayPage's `day` container). Its
 	   margin hangs to the right of the column only where the room either side
-	   of the column holds it (2.25rem gap and 11rem margin): a 38.75rem
-	   column needs 65.25rem, a 46rem one 72.5rem. Narrower, the margin drops
+	   of the column holds it (2.25rem gap and 11rem margin): a 42.75rem
+	   column needs 69.25rem, a 46rem one 72.5rem. Narrower, the margin drops
 	   under its block, as on a phone, and the card opens as a popover. */
-	@container day (max-width: 65.25rem) {
+	@container day (max-width: 69.25rem) {
 		.row {
 			/* The column alone, still no wider than it reads. */
 			grid-template-columns: minmax(0, var(--day-col, 40rem));

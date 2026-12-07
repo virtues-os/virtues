@@ -1518,7 +1518,7 @@
 
 {#snippet personGloss({ name, url }: { name: string; url: string })}<DayGloss {name} {url} date={currentDateSlug} onday={(slug) => navigateToDay(parseDateSlug(slug))} />{/snippet}
 
-<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
+<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "42.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if underPageBar}

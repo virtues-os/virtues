@@ -38,7 +38,7 @@
 
 <style>
 	.quick-nav {
-		width: min(var(--reading-measure, 38rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
+		width: min(var(--reading-measure, 42rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
