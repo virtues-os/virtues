@@ -2832,7 +2832,7 @@
 		pointer-events: auto;
 	}
 
-	/* The reading measure is the TEXT column, 38rem (608px): about 80
+	/* The reading measure is the TEXT column, 42rem (672px): about 85
 	   characters of 16px Avenir a line, and the same column a page's text
 	   takes, so switching between a chat and a page leaves the left edge
 	   where it was. The 1.5rem side gutter sits outside it, so a narrow pane
@@ -3191,7 +3191,7 @@
 
 
 
-	/* ── Essay layout (every chat but the rooms) ──
+	/* ── Essay layout (every chat but the interview) ──
 	   The reply is set like the Labs essay pages: the article serif at the
 	   article's size (17px at Medium), which Settings, Text size moves for
 	   chat replies, pages and the wiki together (stores/pageDisplay.svelte.ts),
