@@ -622,6 +622,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             Ok(()) => return Ok(()),
             Err(e) => {
+                if !*check {
+                    virtues::cli::auto_update::record_upgrade_failure(&e);
+                }
                 eprintln!("error: upgrade failed: {e}");
                 std::process::exit(1);
             }

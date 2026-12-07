@@ -65,6 +65,21 @@ pub struct LastRun {
     /// Why the last pass stopped short, when it did: the download failed, or
     /// the staged release is one that already failed to install.
     pub problem: Option<String>,
+    /// The last `virtues upgrade` that failed, by hand or from Settings'
+    /// Install button. Most stop before anything changes (a download, the
+    /// space check, preflight), and nothing else records those, so without
+    /// it the page could only wait and time out. Kept apart from `install`
+    /// so the night still tries the release once the cause is fixed.
+    #[serde(default)]
+    pub upgrade_failed: Option<UpgradeFailed>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpgradeFailed {
+    pub at: DateTime<Utc>,
+    pub error: String,
+    /// Set when the server's storage is too full to take the release.
+    pub no_space: Option<upgrade::NoSpace>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +90,9 @@ pub struct Install {
     pub to: String,
     pub ok: bool,
     pub error: Option<String>,
+    /// Set when the server's storage was too full to take the release.
+    #[serde(default)]
+    pub no_space: Option<upgrade::NoSpace>,
 }
 
 /// The record, or an empty one. A missing or corrupt file means "never ran",
@@ -178,6 +196,23 @@ pub async fn activate_recorded() -> Result<(), crate::Error> {
     result
 }
 
+/// Keep a failed `virtues upgrade` for Settings. A success clears nothing:
+/// when `upgrade` re-launches itself outside the service, the copy that ran
+/// records its own failure and then this process returns `Ok`, so clearing
+/// here would erase it. Settings only reads a record newer than its click.
+///
+/// A refusal for a held lock is not kept, since another upgrade is running
+/// and records its own outcome.
+pub fn record_upgrade_failure(err: &crate::Error) {
+    if upgrade::is_lock_held(err) {
+        return;
+    }
+    let error = err.to_string();
+    let mut record = last();
+    record.upgrade_failed = Some(UpgradeFailed { at: Utc::now(), no_space: upgrade::NoSpace::find(&error), error });
+    save(&record);
+}
+
 fn install_of(from: String, to: String, result: &Result<(), crate::Error>) -> Install {
     Install {
         at: Utc::now(),
@@ -185,5 +220,6 @@ fn install_of(from: String, to: String, result: &Result<(), crate::Error>) -> In
         to,
         ok: result.is_ok(),
         error: result.as_ref().err().map(|e| e.to_string()),
+        no_space: result.as_ref().err().and_then(|e| upgrade::NoSpace::find(&e.to_string())),
     }
 }

@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use semver::Version;
+use serde::{Deserialize, Serialize};
 
 use sha2::{Digest, Sha256};
 
@@ -2290,13 +2291,42 @@ pub(super) fn ensure_space(path: &Path, need: u64, what: &str) -> Result<(), cra
     if free >= need {
         return Ok(());
     }
+    Err(crate::Error::Other(no_space_message(path, need, free, what)))
+}
+
+/// The sentence [`ensure_space`] refuses with. [`NoSpace::find`] reads it
+/// back, so the two change together.
+fn no_space_message(path: &Path, need: u64, free: u64, what: &str) -> String {
     let mb = |b: u64| b / 1_048_576;
-    Err(crate::Error::Other(format!(
+    format!(
         "not enough space to {what}: {} needs about {}MB free, has {}MB",
         path.display(),
         mb(need),
         mb(free),
-    )))
+    )
+}
+
+/// A refusal from [`ensure_space`], read back out of an error's text so
+/// Settings can say the storage is full and where. The error reaches the
+/// record as text, often wrapped ("couldn't download the update: ..."), so
+/// this looks for the sentence anywhere in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoSpace {
+    /// The folder that is out of space.
+    pub path: String,
+    pub need_mb: u64,
+    pub free_mb: u64,
+}
+
+impl NoSpace {
+    pub fn find(error: &str) -> Option<NoSpace> {
+        let (_, rest) = error.split_once("not enough space to ")?;
+        let (_, rest) = rest.split_once(": ")?;
+        let (path, rest) = rest.split_once(" needs about ")?;
+        let (need, rest) = rest.split_once("MB free, has ")?;
+        let free: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        Some(NoSpace { path: path.to_string(), need_mb: need.parse().ok()?, free_mb: free.parse().ok()? })
+    }
 }
 
 /// How far a release tarball inflates when unpacked, as a multiple of the
@@ -2569,6 +2599,26 @@ mod tests {
 
         // Zero need always passes, measurable or not.
         assert!(ensure_space(&dir, 0, "do nothing").is_ok());
+    }
+
+    /// Settings reads the shortfall back out of the refusal, even after the
+    /// nightly pass has wrapped it in its own words.
+    #[test]
+    fn a_space_refusal_reads_back_its_folder_and_sizes() {
+        let msg = no_space_message(
+            Path::new("/usr/local/share/virtues/staging/upgrade-1"),
+            952 * 1_048_576,
+            31 * 1_048_576,
+            "download and unpack this release",
+        );
+        let want = NoSpace {
+            path: "/usr/local/share/virtues/staging/upgrade-1".into(),
+            need_mb: 952,
+            free_mb: 31,
+        };
+        assert_eq!(NoSpace::find(&msg), Some(want.clone()));
+        assert_eq!(NoSpace::find(&format!("couldn't download the update: {msg}")), Some(want));
+        assert_eq!(NoSpace::find("the download failed: connection reset"), None);
     }
 
     /// `sha_eq` gates every download decision: it decides whether a box is

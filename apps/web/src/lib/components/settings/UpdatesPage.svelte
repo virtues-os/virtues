@@ -30,7 +30,7 @@
 	import ServerSaid from './ServerSaid.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import { getUpdateStatus, setUpdateChannel, applyUpdate, type UpdateStatus } from '$lib/api/client';
-	import { autoUpdateOf, setAutoUpdate, type AutoUpdateStatus } from '$lib/api/autoUpdate';
+	import { autoUpdateOf, setAutoUpdate, type AutoUpdateStatus, type NoSpace } from '$lib/api/autoUpdate';
 	import { confirmAction } from '$lib/stores/dialog.svelte';
 	import { reloadApp } from '$lib/reload';
 	import { scrollToPendingSetting } from '$lib/settings/scroll';
@@ -282,17 +282,41 @@
 		}
 	}
 
-	/** The server's record of an install that started after `since`, if it
-	 *  failed. `virtues activate` writes it whether this page or the night
-	 *  started the install. */
-	async function failedInstallSince(since: number) {
+	/** What went wrong, from the server's records. */
+	type Failure = { to: string | null; error: string | null; noSpace: NoSpace | null };
+
+	/** The server's record of an install that failed after `since`, if there
+	 *  is one. `virtues activate` records a staged release it couldn't
+	 *  install. `virtues upgrade` records a failure of its own, most often a
+	 *  download or a full disk, which stops before the server restarts. */
+	async function failedInstallSince(since: number): Promise<Failure | null> {
 		try {
-			const record = autoUpdateOf(await getUpdateStatus())?.install;
-			if (record && !record.ok && new Date(record.at).getTime() >= since) return record;
+			const auto = autoUpdateOf(await getUpdateStatus());
+			const install = auto?.install;
+			if (install && !install.ok && new Date(install.at).getTime() >= since) {
+				return { to: install.to, error: install.error, noSpace: install.no_space ?? null };
+			}
+			const upgrade = auto?.upgrade_failed;
+			if (upgrade && new Date(upgrade.at).getTime() >= since) {
+				return { to: null, error: upgrade.error, noSpace: upgrade.no_space };
+			}
 		} catch {
 			// No record to read; the caller says what it can without one.
 		}
 		return null;
+	}
+
+	/** The page's sentence for a failed install. */
+	function failureSentence(record: Failure | null, sawItGo: boolean): string {
+		if (record?.noSpace) {
+			const { path, need_mb, free_mb } = record.noSpace;
+			return `Your server's storage is full, so it couldn't install the update. ${path} needs about ${need_mb} MB free and has ${free_mb} MB. Free up space on that disk, then try again.`;
+		}
+		if (record?.to && sawItGo) {
+			return `Your server couldn’t install ${releaseName(record.to)}, so it went back to the version it had. Nothing changed, and you can try again.`;
+		}
+		if (record) return "Your server couldn't install the update. It's still running the version it had, and nothing changed.";
+		return "Your server didn't install the update. It's still running the version it had, and nothing changed. Try again in a few minutes.";
 	}
 
 	/**
@@ -311,13 +335,12 @@
 		const LIMIT_MS = 10 * 60 * 1000;
 		let sawItGo = false;
 
-		const failed = (record: { to: string; error: string | null } | null) => {
+		const failed = (record: Failure | null) => {
 			restart = {
 				phase: 'going',
-				error: record
-					? `Your server couldn’t install ${releaseName(record.to)}, so it went back to the version it had. Nothing changed, and you can try again.`
-					: "Your server didn't install the update. It's still running the version it had, and nothing changed. Try again in a few minutes.",
-				detail: record?.error ?? undefined,
+				error: failureSentence(record, sawItGo),
+				// The sentence already says what a full disk means.
+				detail: record?.noSpace ? undefined : (record?.error ?? undefined),
 			};
 			void check();
 		};
