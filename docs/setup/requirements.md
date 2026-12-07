@@ -1,7 +1,7 @@
 ---
 title: System requirements
 description: What your server needs to run Virtues - operating system, RAM, storage, GPU and network - and what affects how fast it feels.
-updated: 2026-10-26
+updated: 2026-12-07
 ---
 
 Each requirement includes the command to check it. Run them on the machine
@@ -67,17 +67,20 @@ When your machine meets these requirements, continue with
 | Process | RAM |
 |---|---|
 | PostgreSQL and the Virtues server | About 2 GB together |
-| Embedding model server, on the same machine | About 1 GB |
-| A second embedding model server, while search switches to a new model | About 1 GB more, until the switch finishes |
+| Embedding model server, on the same machine | About 2 GB, and never more than 3 GB |
+| A second embedding model server, while search switches to a new model | The same again, until the switch finishes |
 
-The embedding model server stays at about 1 GB because of the flags Virtues
-starts it under: one request slot, no prompt cache, a 2048-token context. With
-a model server's own defaults, it would use about 2.5 GB, which can push an
-8 GB server into swap.
+Virtues starts the embedding model server with one request slot, no prompt
+cache and a 2048-token context. A model server's own defaults reserve memory
+for more slots and a prompt cache, which an 8 GB server can't spare.
+
+The server runs at a low CPU priority, so the rest of Virtues comes first when
+both need the processor, and indexing still uses idle cores. It is stopped and restarted if it ever
+uses more than 3 GB, so it can't take the memory the rest of your server
+needs.
 
 If your embedding server runs on another computer, your Virtues server needs
-about 1 GB less RAM, so the suggested minimum of 8 GB leaves plenty to
-spare.
+about 2 GB less RAM.
 
 ## How Virtues uses the network
 
