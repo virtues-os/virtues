@@ -196,7 +196,9 @@ pub async fn run(
 /// holds even when that check fails. Root only, and a no-op off Linux: the
 /// repairs check both themselves.
 fn repair_after_restore() {
-    super::system_repairs::run();
+    if let Err(why) = super::system_repairs::run() {
+        super::ui::warn(&why);
+    }
 }
 
 /// A stage for decrypting an archive, on this box's own disk.

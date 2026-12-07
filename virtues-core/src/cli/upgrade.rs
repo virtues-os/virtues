@@ -239,6 +239,7 @@ pub async fn run(
         &layout,
         &slot,
         &asset_path,
+        &extracted,
         &new_binary,
         &new_llama,
         &web_src,
@@ -299,6 +300,7 @@ fn stage_and_preflight(
     layout: &slots::SlotLayout,
     slot: &Path,
     asset_path: &Path,
+    extracted: &Path,
     binary: &Path,
     llama: &Option<PathBuf>,
     web: &Option<PathBuf>,
@@ -320,6 +322,7 @@ fn stage_and_preflight(
 
     ui::step(&format!("staging release into {}…", slot.display()));
     stage_slot(slot, binary, llama, web, actions, skills_bin, build_json, pdfium)?;
+    stage_rest(extracted, slot)?;
     preflight(slot, force)
 }
 
@@ -470,8 +473,11 @@ async fn activate(
     }
 
     // This orchestrator's own repair pass — see the comment above the migrate
-    // invocation. Never fails the upgrade.
-    crate::cli::system_repairs::run();
+    // invocation. Never fails the upgrade: the new binary's own pass, which
+    // runs first, is the one that can refuse its release.
+    if let Err(why) = crate::cli::system_repairs::run() {
+        ui::warn(&why);
+    }
 
     // The box keeps its default `virtues.local` name; remove the dead
     // hostname-rename sudoers grant from older installs. Best-effort.
@@ -767,6 +773,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
         &layout,
         &slot,
         &asset_path,
+        &extracted,
         &new_binary,
         &new_llama,
         &web_src,
@@ -1047,6 +1054,33 @@ fn stage_slot(
     if let Some(src) = pdfium {
         fs::copy(src, slot.join(PDFIUM_DYLIB))
             .map_err(|e| crate::Error::Other(format!("stage {PDFIUM_DYLIB}: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Copy everything else at the top of the archive into the slot, under the
+/// name the archive gives it. [`stage_slot`] copies what it knows by name, and
+/// an upgrader that copied only that is how a release renamed `applets/` to
+/// `skills/` and arrived without its skill programs (VIR-444): the upgrader
+/// that stages a release is always the one before it, so it has to carry
+/// what it doesn't know yet. A name `stage_slot` already took is left alone.
+fn stage_rest(extracted: &Path, slot: &Path) -> Result<(), crate::Error> {
+    let entries =
+        fs::read_dir(extracted).map_err(|e| crate::Error::Other(format!("read {}: {e}", extracted.display())))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let dst = slot.join(&name);
+        if fs::symlink_metadata(&dst).is_ok() {
+            continue;
+        }
+        let src = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => copy_dir_all(&src, &dst)?,
+            Ok(t) if t.is_file() => {
+                fs::copy(&src, &dst).map_err(|e| crate::Error::Other(format!("stage {}: {e}", src.display())))?;
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -2574,6 +2608,27 @@ mod tests {
         if running_commit().is_none() {
             assert!(!is_running_commit("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"));
         }
+    }
+
+    /// A folder or file this upgrader has no name for still goes into the
+    /// slot, so a release can rename or add one (VIR-444).
+    #[test]
+    fn a_slot_carries_what_the_upgrader_has_no_name_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("extracted");
+        fs::create_dir_all(src.join("tools-next/sub")).unwrap();
+        fs::create_dir_all(src.join("skills")).unwrap();
+        fs::write(src.join("virtues"), b"bin").unwrap();
+        fs::write(src.join("tools-next/sub/prog"), b"prog").unwrap();
+        fs::write(src.join("NOTICE"), b"n").unwrap();
+        let slot = dir.path().join("slot");
+        let none = None;
+        stage_slot(&slot, &src.join("virtues"), &none, &none, &Some(src.join("skills")), &none, &none, &none).unwrap();
+        stage_rest(&src, &slot).unwrap();
+        assert_eq!(fs::read(slot.join("tools-next/sub/prog")).unwrap(), b"prog");
+        assert_eq!(fs::read(slot.join("NOTICE")).unwrap(), b"n");
+        assert_eq!(fs::read(slot.join("virtues")).unwrap(), b"bin");
+        assert!(slot.join("skills").is_dir());
     }
 
     /// A Mac release's libpdfium goes into the slot, where the routing link
