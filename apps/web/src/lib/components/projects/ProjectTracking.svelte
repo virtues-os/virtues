@@ -21,6 +21,7 @@
 	import { boxApiVersion } from '$lib/boxApi';
 	import Icon from '$lib/components/Icon.svelte';
 	import Switch from '$lib/components/settings/Switch.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import { openInsight } from '$lib/components/projects/NoteBox.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
@@ -151,10 +152,10 @@
 					<div class="insight">
 						<button type="button" class="ins-text" onclick={() => openInsight(n)}>{n.text}</button>
 						<p class="ins-src">
-							{n.when}{#if n.action_route !== here}{n.when ? ' · ' : ''}<button
-									type="button"
-									class="ins-act"
-									onclick={() => windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true })}>{n.action}</button
+							{n.when}{#if n.action_route !== here}{n.when ? ' · ' : ''}<TextAction
+									quiet
+									inline
+									onclick={() => windowShellStore.openTabFromRoute(n.action_route, { focusExisting: true })}>{n.action}</TextAction
 								>{/if}
 						</p>
 					</div>
@@ -268,17 +269,6 @@
 		font-size: var(--text-caption);
 		line-height: 16px;
 		color: var(--color-foreground-muted);
-	}
-	.ins-act {
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font: inherit;
-		color: inherit;
-		cursor: pointer;
-	}
-	.ins-act:hover {
-		color: var(--color-foreground);
 	}
 	/* Folded: one row under the properties, with the switch at its end,
 	   that opens the rail under it. */

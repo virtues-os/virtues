@@ -10,6 +10,8 @@
 	 * and Return again sets it.
 	 */
 	import { onMount, untrack } from "svelte";
+	import IconButton from "$lib/components/IconButton.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import { TimeAsk } from "$lib/tasks/askTime.svelte";
 	import { fromIsoDay, isoDay, plannedDay, readDue, taskWhen } from "$lib/tasks/due";
 
@@ -127,9 +129,9 @@
 	{/if}
 
 	<div class="month-head">
-		<button type="button" class="step" aria-label="Previous month" onclick={() => shift(-1)}>‹</button>
+		<IconButton icon="mynaui:chevron-left" size="nested" label="Previous month" onclick={() => shift(-1)} />
 		<span>{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</span>
-		<button type="button" class="step" aria-label="Next month" onclick={() => shift(1)}>›</button>
+		<IconButton icon="mynaui:chevron-right" size="nested" label="Next month" onclick={() => shift(1)} />
 	</div>
 	<div class="grid" role="grid" aria-label="Days">
 		{#each ["S", "M", "T", "W", "T", "F", "S"] as d, i (i)}
@@ -160,9 +162,9 @@
 		</label>
 	{/if}
 	{#if kind === "due" && due_on}
-		<button type="button" class="clear" onclick={() => onPick({ due_on: null })}>No due date</button>
+		<TextAction quiet class="clear" onclick={() => onPick({ due_on: null })}>No due date</TextAction>
 	{:else if kind === "planned" && planned_at}
-		<button type="button" class="clear" onclick={() => onPick({ planned_at: null })}>Not planned</button>
+		<TextAction quiet class="clear" onclick={() => onPick({ planned_at: null })}>Not planned</TextAction>
 	{/if}
 </div>
 
@@ -200,14 +202,6 @@
 		align-items: center;
 		justify-content: space-between;
 		color: var(--color-foreground);
-	}
-	.step {
-		background: none;
-		border: none;
-		padding: 0 4px;
-		font-size: var(--text-body);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
 	}
 	.grid {
 		display: grid;
@@ -252,16 +246,7 @@
 		font: inherit;
 		font-variant-numeric: tabular-nums;
 	}
-	.clear {
+	.due-picker :global(.v-textaction.clear) {
 		align-self: flex-start;
-		background: none;
-		border: none;
-		padding: 0;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		cursor: pointer;
-	}
-	.clear:hover {
-		color: var(--color-foreground);
 	}
 </style>

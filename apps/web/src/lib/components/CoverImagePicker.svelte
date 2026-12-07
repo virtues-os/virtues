@@ -13,6 +13,7 @@
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import Button from './Button.svelte';
+	import Chip from './Chip.svelte';
 	import { searchUnsplash as searchUnsplashApi, ApiError } from '$lib/api/client';
 
 	interface Props {
@@ -169,9 +170,9 @@
 		/>
 		<div class="topics">
 			{#each UNSPLASH_TOPICS as topic}
-				<button type="button" class="topic" class:active={!unsplashQuery.trim() && shownQuery === topic} onclick={() => selectTopic(topic)}>
+				<Chip selected={!unsplashQuery.trim() && shownQuery === topic} onclick={() => selectTopic(topic)}>
 					{topic}
-				</button>
+				</Chip>
 			{/each}
 		</div>
 
@@ -262,28 +263,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
-	}
-
-	.topic {
-		height: 28px;
-		padding: 0 12px;
-		font: inherit;
-		font-size: var(--text-small);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: none;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.topic:hover {
-		color: var(--color-foreground);
-	}
-
-	.topic.active {
-		color: var(--color-foreground);
-		background: var(--fill-bg);
-		border-color: transparent;
 	}
 
 	/* Each row is as tall as its photos, and the grid scrolls inside the dialog. */

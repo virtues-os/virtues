@@ -16,6 +16,7 @@
 	 * bench's instruments, not settings; they sit under About now.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
 	import { invoke } from "@tauri-apps/api/core";
@@ -890,9 +891,9 @@
 					<div class="s-sub">{notif.sub}</div>
 				</div>
 				{#if notif.action}
-					<button class="s-action" onclick={allowPush} disabled={allowingPush}>
+					<Button variant="secondary" onclick={allowPush} disabled={allowingPush}>
 						{allowingPush ? "Asking…" : notif.action}
-					</button>
+					</Button>
 				{:else}
 					<span class="dot" class:on={notif.tone === "on"} class:off={notif.tone === "off"}></span>
 				{/if}
@@ -934,9 +935,9 @@
 					{#if sync && sync.failing > 0}{sync.failing} retrying{:else}Uploaded over your private link{/if}
 				</div>
 			</div>
-			<button class="s-action" onclick={syncNow} disabled={syncingNow}>
+			<Button variant="secondary" onclick={syncNow} disabled={syncingNow}>
 				{syncingNow ? "Syncing…" : "Sync now"}
-			</button>
+			</Button>
 		</div>
 		<!-- What the phone has recorded lately, as a door (VIR-348). It sits
 		     under Sync because that is the question it answers: is anything
@@ -1027,8 +1028,8 @@
 						yours to honor.
 					</p>
 					<div class="consent-actions">
-						<button
-							class="s-action"
+						<Button
+							variant="secondary"
 							onclick={() => {
 								audioConsentOpen = false;
 								void toggleAudio();
@@ -1036,8 +1037,8 @@
 							disabled={togglingAudio}
 						>
 							Turn the microphone on
-						</button>
-						<button class="s-action quiet" onclick={() => (audioConsentOpen = false)}>Not now</button>
+						</Button>
+						<Button variant="ghost" onclick={() => (audioConsentOpen = false)}>Not now</Button>
 					</div>
 				</div>
 			{/if}
@@ -1210,23 +1211,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.s-action {
-		border: 1px solid var(--color-primary);
-		color: var(--color-primary);
-		background: transparent;
-		border-radius: var(--radius-lg);
-		padding: 7px 14px;
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.s-action:disabled {
-		opacity: 0.5;
-	}
-	.s-action.quiet {
-		border-color: var(--color-border);
-		color: var(--color-foreground-muted);
 	}
 	.dot {
 		width: 8px;

@@ -66,6 +66,7 @@
 	import { SECTION_SHOWN, TRIAGE_SECTION, type InboxItem, type ListSection } from '$lib/inbox/items';
 	import type { ProjectSummary, TaskLink } from '$lib/api/client';
 	import Icon from '$lib/components/Icon.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
 	import TaskCheck from '$lib/components/tasks/TaskCheck.svelte';
@@ -502,15 +503,15 @@
 					<ProjectGlyph project={head} size={16} tinted />
 					<span class="gname">{s.name}</span>
 				</button>
-				<button
-					type="button"
+				<IconButton
 					class="chev"
-					aria-expanded={open}
-					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
-					disabled={!onFold} onclick={() => onFold?.(s.key, open)}
-				>
-					<Icon icon="mynaui:chevron-down" width="16" />
-				</button>
+					icon="mynaui:chevron-down"
+					size="nested"
+					expanded={open}
+					label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
+					disabled={!onFold}
+					onclick={() => onFold?.(s.key, open)}
+				/>
 				{#if total}<span class="total">{durationLabel(total)}</span>{/if}
 			{:else if s.subject && onSubject}
 				{@const subject = s.subject}
@@ -518,15 +519,15 @@
 					<Icon icon={subjectIcon(subject.kind)} width="16" />
 					<span class="gname">{s.name}</span>
 				</button>
-				<button
-					type="button"
+				<IconButton
 					class="chev"
-					aria-expanded={open}
-					aria-label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
-					disabled={!onFold} onclick={() => onFold?.(s.key, open)}
-				>
-					<Icon icon="mynaui:chevron-down" width="16" />
-				</button>
+					icon="mynaui:chevron-down"
+					size="nested"
+					expanded={open}
+					label={`${open ? 'Fold' : 'Unfold'} ${s.name}`}
+					disabled={!onFold}
+					onclick={() => onFold?.(s.key, open)}
+				/>
 			{:else}
 				<button type="button" class="fold" aria-expanded={open} disabled={!onFold} onclick={() => onFold?.(s.key, open)}>
 					{s.name}
@@ -730,8 +731,7 @@
 	/* A section's name folds it. The arrow shows only when it is pointed at
 	   or folded, and turns to point at the folded rows. */
 	.fold,
-	.open,
-	.chev {
+	.open {
 		display: inline-flex;
 		align-items: center;
 		padding: 0;
@@ -769,11 +769,11 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.chev {
+	.group :global(.v-iconbtn.chev) {
 		margin-left: 6px;
 	}
 	.fold :global(svg),
-	.chev :global(svg) {
+	.group :global(.chev svg) {
 		opacity: 0;
 		color: var(--color-foreground-muted);
 		transition:
@@ -782,13 +782,13 @@
 	}
 	.fold:hover :global(svg),
 	.fold[aria-expanded='false'] :global(svg),
-	.group:hover .chev :global(svg),
-	.chev:focus-visible :global(svg),
-	.chev[aria-expanded='false'] :global(svg) {
+	.group:hover :global(.chev svg),
+	.group :global(.chev:focus-visible svg),
+	.group :global(.chev[aria-expanded='false'] svg) {
 		opacity: 1;
 	}
 	.fold[aria-expanded='false'] :global(svg),
-	.chev[aria-expanded='false'] :global(svg) {
+	.group :global(.chev[aria-expanded='false'] svg) {
 		transform: rotate(-90deg);
 	}
 	/* The fold clips what it closes, so it is as wide as a row's fill. */
@@ -1155,7 +1155,7 @@
 		.row,
 		.open,
 		.fold :global(svg),
-		.chev :global(svg),
+		.group :global(.chev svg),
 		.mk.swap .dot,
 		.mk.swap .check {
 			transition: none;
@@ -1163,11 +1163,12 @@
 	}
 	/* While a search shows every section open, a heading does not fold. */
 	.fold:disabled,
-	.chev:disabled {
+	.group :global(.v-iconbtn.chev:disabled) {
+		opacity: 1;
 		cursor: default;
 	}
 	.fold:disabled :global(svg),
-	.chev:disabled :global(svg) {
+	.group :global(.chev:disabled svg) {
 		display: none;
 	}
 </style>

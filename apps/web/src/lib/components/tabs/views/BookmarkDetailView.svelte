@@ -17,6 +17,7 @@
 <script lang="ts">
 	import { Button, Page, Textarea } from '$lib';
 	import Chip from '$lib/components/Chip.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import LinkPreviewCard from '$lib/components/bookmarks/LinkPreviewCard.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -191,7 +192,7 @@
 						</div>
 					{:else if bookmark.note}
 						<p class="note">{bookmark.note}</p>
-						<button type="button" class="quiet" onclick={startEditing}>Edit note</button>
+						<TextAction quiet onclick={startEditing}>Edit note</TextAction>
 					{:else}
 						<Button variant="secondary" onclick={startEditing}>Add a note</Button>
 					{/if}
@@ -451,6 +452,7 @@
 		align-items: stretch;
 	}
 
+	/* The disclosure under the note: TextAction has no aria-expanded. */
 	.quiet {
 		display: inline-flex;
 		align-items: center;

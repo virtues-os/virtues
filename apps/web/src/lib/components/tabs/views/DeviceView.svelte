@@ -437,9 +437,9 @@
 			<section class="group">
 				<h2 class="settings-label">{platform === "agent" ? "Disconnect" : "Unpair"}</h2>
 				<p class="lead-note body">{unpairCopy}</p>
-				<button type="button" class="danger" onclick={unpair}>
+				<Button variant="danger" class="unpair" onclick={unpair}>
 					{platform === "agent" ? `Disconnect ${device.label}` : device.is_current ? `Unpair this ${word}` : `Unpair ${device.label}`}
-				</button>
+				</Button>
 			</section>
 		{/if}
 	</SettingsPage>
@@ -518,23 +518,8 @@
 		margin: 0 -16px;
 	}
 
-	.danger {
-		height: 34px;
+	.group :global(.unpair) {
 		margin-top: 12px;
-		padding: 0 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		font: inherit;
-		font-size: 14px;
-		color: var(--color-error);
-		cursor: pointer;
-		transition: background var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.danger:hover {
-		background: color-mix(in srgb, var(--color-error) 6%, var(--color-surface));
-		transition-duration: var(--motion-hover-in);
 	}
 
 	.quiet {

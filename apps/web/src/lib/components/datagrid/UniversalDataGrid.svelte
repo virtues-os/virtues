@@ -1021,20 +1021,18 @@
 					<div class="filter-add">
 						<Popover bind:open={addOpen} placement="bottom-end" offset={4}>
 							{#snippet trigger({ toggle: triggerToggle })}
-								<button
-									class="ctrl-btn"
-									class:has-active={activeFilterCount > 0}
+								<IconButton
+									icon="mynaui:filter"
+									label="Add filter"
+									variant="secondary"
+									class={activeFilterCount > 0 ? 'has-active' : ''}
+									haspopup="menu"
+									expanded={addOpen}
 									onclick={triggerToggle}
-									aria-haspopup="menu"
-									aria-expanded={addOpen}
-									aria-label="Add filter"
-									title="Add filter"
-								>
-									<Icon icon="mynaui:filter" width="16" />
-									{#if activeFilterCount > 0}
-										<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
-									{/if}
-								</button>
+								/>
+								{#if activeFilterCount > 0}
+									<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
+								{/if}
 							{/snippet}
 							{#snippet children()}
 								<div class="add-popover" role="menu">
@@ -1117,14 +1115,12 @@
 					</Popover>
 				{/if}
 				{#if !pinnedMobileTable && availableModes.length > 1}
-					<button
-						class="ctrl-btn"
+					<IconButton
+						icon={VIEW_META[effectiveViewMode].icon}
+						label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
+						variant="secondary"
 						onclick={toggleViewMode}
-						aria-label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
-						title={VIEW_META[effectiveViewMode].label}
-					>
-						<Icon icon={VIEW_META[effectiveViewMode].icon} width="16" />
-					</button>
+					/>
 				{/if}
 				{#if toolbarActions && !pageToolbar.inToolbar}
 					{@render toolbarActions()}
@@ -1204,16 +1200,15 @@
 				<section class="list-group" class:ungrouped={!isGrouped || groupedItems.length < 2}>
 					{#if isGrouped && groupedItems.length > 1}
 						<header class="list-group-head">
-							<button
-								type="button"
-								class="list-group-chev"
-								class:closed
-								onclick={() => toggleGroup(group.key)}
-								aria-expanded={!closed}
-								aria-label={closed ? `Show ${group.key}` : `Hide ${group.key}`}
-							>
-								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							<span class="list-group-chev" class:closed>
+								<IconButton
+									icon="mynaui:chevron-down"
+									label={closed ? `Show ${group.key}` : `Hide ${group.key}`}
+									size="nested"
+									expanded={!closed}
+									onclick={() => toggleGroup(group.key)}
+								/>
+							</span>
 							{#if groupHeader}
 								{@render groupHeader(group)}
 							{:else}
@@ -1671,28 +1666,8 @@
 
 	/* Recovery actions, not calls to action — an outline in the primary colour
 	   gave "Clear search" the same weight as a submit button. */
-	/* Toolbar control buttons (density, view, filter) — share visual weight */
-	.ctrl-btn {
-		position: relative;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: all var(--motion-state) ease;
-	}
-
-	.ctrl-btn:hover {
-		color: var(--color-foreground);
-		background: var(--color-background-hover);
-	}
-
-	.ctrl-btn.has-active {
+	/* A filter is on: the badge counts them, and the funnel takes the accent. */
+	.filter-add :global(.has-active) {
 		color: var(--color-primary);
 	}
 
@@ -2167,21 +2142,18 @@
 		justify-content: center;
 		width: 1.5rem;
 		height: 1.5rem;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-foreground-subtle);
 		opacity: 0;
-		cursor: pointer;
-		transition: opacity var(--motion-exit) ease, transform var(--motion-state) ease;
+		transition: opacity var(--motion-exit) ease;
 	}
 	.list-group-head:hover .list-group-chev,
-	.list-group-chev:focus-visible,
+	.list-group-chev:focus-within,
 	.list-group-chev.closed {
 		opacity: 1;
 	}
-	.list-group-chev.closed {
+	.list-group-chev :global(svg) {
+		transition: transform var(--motion-state) ease;
+	}
+	.list-group-chev.closed :global(svg) {
 		transform: rotate(-90deg);
 	}
 	.list-group-name {

@@ -36,6 +36,7 @@
 	import { markMeetSeen, markMeetSkipped } from "../meet/MeetReadyNotice.svelte";
 	import MeetGate, { type GateSource } from "../meet/MeetGate.svelte";
 	import MeetProjects from "../meet/MeetProjects.svelte";
+	import Button from "$lib/components/Button.svelte";
 
 	interface Props {
 		/** Go on into the app, at `to`. */
@@ -260,7 +261,7 @@
 		<div class="meet-plain">
 			<h1>Welcome home</h1>
 			<p>Your server writes a page for each day after it ends, and what it finds shows up in the app.</p>
-			<button type="button" class="meet-go" onclick={() => onenter("/chat")} disabled={entering}>Open Virtues</button>
+			<Button variant="primary" class="meet-go" onclick={() => onenter("/chat")} disabled={entering}>Open Virtues</Button>
 		</div>
 	{/if}
 </div>
@@ -309,16 +310,7 @@
 		line-height: 22px;
 		color: var(--color-foreground-subtle);
 	}
-	.meet-go {
+	.meet-plain :global(.v-btn.meet-go) {
 		min-width: 168px;
-		min-height: 46px;
-		padding: 0 22px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--color-foreground);
-		color: var(--color-surface);
-		font: inherit;
-		font-size: 15px;
-		cursor: pointer;
 	}
 </style>

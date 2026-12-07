@@ -26,6 +26,7 @@
 	} from "$lib/api/client";
 	import { backendUrl } from "$lib/config/backend";
 	import { openExternal } from "$lib/tauri/bridge";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	interface Props {
 		/** The outbox row id, once the tool has answered. */
@@ -205,7 +206,7 @@
 		<span class="headline">
 			{headline}
 			{#if row.person_id && onOpenPerson}
-				<button type="button" class="link" onclick={() => onOpenPerson(row.person_id!)}>{recipient}</button>
+				<TextAction inline onclick={() => onOpenPerson(row.person_id!)}>{recipient}</TextAction>
 			{:else}
 				{recipient}
 			{/if}{#if phase === "sending"}…{/if}
@@ -219,9 +220,9 @@
 				{/if}
 			{/if}
 			{#if phase === "pending"}
-				<button type="button" class="link" onclick={cancel} disabled={cancelling}>Cancel</button>
+				<TextAction inline onclick={cancel} disabled={cancelling}>Cancel</TextAction>
 			{:else if canOpen}
-				<button type="button" class="link" onclick={openInMessages}>Open in Messages</button>
+				<TextAction inline onclick={openInMessages}>Open in Messages</TextAction>
 			{/if}
 		</span>
 	</figcaption>
@@ -283,25 +284,6 @@
 		gap: 0.75rem;
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
-	}
-
-	.link {
-		font: inherit;
-		color: var(--color-primary);
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-	}
-
-	.link:hover:not(:disabled) {
-		text-decoration: underline;
-		text-underline-offset: 2px;
-	}
-
-	.link:disabled {
-		cursor: default;
-		opacity: 0.6;
 	}
 
 	time {

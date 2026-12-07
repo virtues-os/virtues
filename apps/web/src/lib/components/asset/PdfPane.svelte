@@ -11,6 +11,7 @@
 	import Icon from "$lib/components/Icon.svelte";
 	import { lightUp } from "$lib/utils/lit";
 	import IconButton from "$lib/components/IconButton.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
 	import RefPicker, { type EntityResult } from "$lib/components/RefPicker.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -895,13 +896,13 @@
 								</span>
 								{#if a.page_num}<span class="pdf-rail-page">p{a.page_num}</span>{/if}
 							</button>
-							<button
+							<IconButton
 								class="pdf-rail-send"
-								title="Send to a page"
+								icon="mynaui:file-plus"
+								label="Send to a page"
+								size="nested"
 								onclick={(e) => openSendToPage(a, e)}
-							>
-								<Icon icon="mynaui:file-plus" width="12" />
-							</button>
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -943,13 +944,14 @@
 				></button>
 			{/each}
 			<div class="pdf-note-spacer"></div>
-			<button
-				class="pdf-note-send"
-				title="Send to a page"
+			<Button
+				variant="ghost"
+				icon="mynaui:file-plus"
+				tip="Send to a page"
 				onclick={(e) => activeAnno && openSendToPage(activeAnno, e)}
 			>
-				<Icon icon="mynaui:file-plus" width="13" /> Send
-			</button>
+				Send
+			</Button>
 			<IconButton
 				icon="mynaui:trash"
 				label="Delete highlight"
@@ -1158,42 +1160,17 @@
 		position: relative;
 		display: flex;
 	}
-	.pdf-rail-send {
+	/* Sits over the row's top-right corner and shows on the row's hover. The
+	   ground keeps the quote text from showing through the icon. */
+	.pdf-rail-row :global(.pdf-rail-send) {
 		position: absolute;
 		right: 6px;
 		top: 6px;
-		display: grid;
-		place-items: center;
-		width: 20px;
-		height: 20px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: var(--color-surface-elevated, #222);
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
+		background: var(--color-surface-elevated);
 		opacity: 0;
 	}
-	.pdf-rail-row:hover .pdf-rail-send {
+	.pdf-rail-row:hover :global(.pdf-rail-send) {
 		opacity: 1;
-	}
-	.pdf-rail-send:hover {
-		color: var(--color-primary);
-	}
-	.pdf-note-send {
-		display: inline-flex;
-		align-items: center;
-		gap: 3px;
-		padding: 3px 7px;
-		font-size: 0.6875rem;
-		border: none;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.pdf-note-send:hover {
-		background: var(--ref-pill-bg);
-		color: var(--color-primary);
 	}
 
 	.pdf-rail-item {

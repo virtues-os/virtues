@@ -10,6 +10,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import LoadError from '$lib/components/settings/LoadError.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import { getLakeStreams, listSourceCatalog } from '$lib/api/client';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { openSetting } from '$lib/settings/focus';
@@ -83,7 +84,7 @@
 			{#if shown.length}
 				This is what your devices and accounts sent, exactly as it arrived. Everything else your server knows is built from it, so
 				nothing here can be changed. Deleting a record in Query deletes its raw copy too, and recordings go when
-				<button type="button" class="link" onclick={() => openSetting('keep-recordings', DEFAULT_ASSISTANT_NAME)}>Keep recordings</button> says.
+				<TextAction inline onclick={() => openSetting('keep-recordings', DEFAULT_ASSISTANT_NAME)}>Keep recordings</TextAction> says.
 			{:else}
 				When a device or account sends its first records, they appear here exactly as they arrived.
 			{/if}
@@ -130,15 +131,6 @@
 		font-size: 14px;
 		line-height: 1.5;
 		color: var(--color-foreground-muted);
-	}
-
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
 	}
 
 	.group {

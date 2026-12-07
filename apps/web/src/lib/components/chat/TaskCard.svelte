@@ -11,6 +11,7 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { taskWhen } from "$lib/tasks/due";
 	import { toast } from "svelte-sonner";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	let { tasks: given, verb }: { tasks: Task[]; verb: "added" | "updated" } = $props();
 	// A tool result from a server below API version 12 names the planned time `due_at`.
@@ -45,7 +46,7 @@
 
 <figure class="task-card">
 	<figcaption>
-		<button type="button" class="heading" onclick={openTasks}>{heading}</button>
+		<TextAction quiet inline onclick={openTasks}>{heading}</TextAction>
 	</figcaption>
 	<ul>
 		{#each rows as t (t.id)}
@@ -94,17 +95,6 @@
 		font-size: 13px;
 		color: var(--color-foreground-muted);
 		margin-bottom: 0.25rem;
-	}
-	.heading {
-		background: none;
-		border: none;
-		padding: 0;
-		font: inherit;
-		color: inherit;
-		cursor: pointer;
-	}
-	.heading:hover {
-		color: var(--color-foreground);
 	}
 	ul {
 		list-style: none;

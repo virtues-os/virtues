@@ -33,6 +33,7 @@
 	import { onMount } from "svelte";
 	import { goto } from "$app/navigation";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import TabContent from "$lib/components/tabs/TabContent.svelte";
 	import DoorBar from "$lib/components/mobile/DoorBar.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
@@ -331,7 +332,7 @@
 			     being offline from the server being off, refused, or moved. -->
 			<div class="unreachable" role="status">
 				<span class="unreachable-text">Can't reach your server</span>
-				<button class="unreachable-door" onclick={() => void goto("/reconnect")}>Fix it</button>
+				<Button variant="secondary" class="unreachable-door" onclick={() => void goto("/reconnect")}>Fix it</Button>
 			</div>
 		{/if}
 
@@ -507,23 +508,8 @@
 		white-space: nowrap;
 	}
 
-	.unreachable-door {
+	.unreachable :global(.unreachable-door) {
 		flex: none;
-		min-height: 28px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: color-mix(in srgb, var(--wash-ink) 7%, transparent);
-		color: var(--color-foreground);
-		font-size: 13px;
-		font-weight: 550;
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
-		transition: background-color 0.25s ease-out;
-	}
-	.unreachable-door:active {
-		background: color-mix(in srgb, var(--wash-ink) 12%, transparent);
-		transition-duration: 0s;
 	}
 
 	/* 44px of button, the size the phone's targets have. */

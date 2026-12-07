@@ -17,7 +17,7 @@
 	 * renewal row records the change in balance, so a list drawn from it would
 	 * miss payments and show the wrong amounts.
 	 */
-	import { Button } from '$lib';
+	import { Button, TextAction } from '$lib';
 	import Switch from './Switch.svelte';
 	import LoadError from './LoadError.svelte';
 	import SettingRow from '$lib/components/settings/SettingRow.svelte';
@@ -370,7 +370,7 @@
 			{#if isSubscribed}
 				Your plan credit resets to $20 when your plan renews. Top-up credit stays.
 			{/if}
-			<button type="button" class="link" onclick={openCost}>What AI has cost</button>
+			<TextAction inline onclick={openCost}>What AI has cost</TextAction>
 		</p>
 		{#if firstMonth}
 			<p class="note note-info">
@@ -591,18 +591,6 @@
 		line-height: 1.5;
 		color: var(--color-foreground-muted);
 	}
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.link:hover {
-		text-decoration: underline;
-	}
-
 	.group {
 		padding: 24px 0 8px;
 	}

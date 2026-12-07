@@ -10,6 +10,8 @@
 	a removed note doesn't come back to the page.
 -->
 <script lang="ts">
+	import TextAction from "$lib/components/TextAction.svelte";
+
 	interface Props {
 		text: string;
 		/** When you wrote it, e.g. "Oct 6". */
@@ -36,9 +38,9 @@
 	<span class="words">{text}</span>
 	<span class="meta">
 		{#if removing}
-			Removed<span aria-hidden="true">{" · "}</span><button type="button" class="act" onclick={onundo}>Undo</button>
+			Removed<span aria-hidden="true">{" · "}</span><TextAction inline quiet onclick={onundo}>Undo</TextAction>
 		{:else}
-			{written}{#if onremove}<span aria-hidden="true">{" · "}</span><button type="button" class="act" aria-label="Remove note: {short}" onclick={onremove}>Remove note</button>{/if}
+			{written}{#if onremove}<span aria-hidden="true">{" · "}</span><TextAction inline quiet onclick={onremove}>Remove note<span class="sr-only">: {short}</span></TextAction>{/if}
 		{/if}
 	</span>
 	{#if failed}<span class="err" role="status">Your server couldn't remove that note. Try again.</span>{/if}
@@ -79,21 +81,6 @@
 		font-family: var(--font-sans);
 		font-size: 0.75rem;
 		color: var(--color-foreground-subtle);
-	}
-
-	.act {
-		font: inherit;
-		color: inherit;
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		text-decoration: underline;
-		text-underline-offset: 2px;
-	}
-
-	.act:hover {
-		color: var(--color-foreground);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

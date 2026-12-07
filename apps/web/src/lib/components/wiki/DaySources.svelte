@@ -14,6 +14,8 @@
 	import { Popover } from "$lib/floating";
 	import { listSourceCatalog, type SourceCatalogItem } from "$lib/api/client";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	interface Props {
 		percent: number;
@@ -110,7 +112,7 @@
 								<span>{source.name}</span>
 								<span class="gives">{brings.slice(0, 3).join(", ")}</span>
 							</span>
-							<button type="button" class="connect" aria-label="Connect {source.name}" onclick={() => go(`/sources/${encodeURIComponent(source.id)}`, close)}>Connect</button>
+							<Button variant="secondary" label="Connect {source.name}" onclick={() => go(`/sources/${encodeURIComponent(source.id)}`, close)}>Connect</Button>
 						</li>
 					{/each}
 				</ul>
@@ -118,7 +120,7 @@
 				<p class="note">Your server couldn't list the sources you can connect. Try again later.</p>
 			{/if}
 
-			<button type="button" class="all" onclick={() => go("/sources", close)}>See all sources →</button>
+			<p class="all"><TextAction onclick={() => go("/sources", close)}>See all sources →</TextAction></p>
 		</div>
 	{/snippet}
 </Popover>
@@ -235,39 +237,12 @@
 		white-space: nowrap;
 	}
 
-	.connect {
-		flex: none;
-		padding: 0.1875rem 0.625rem;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: var(--color-surface);
-		font: inherit;
-		font-size: 0.75rem;
-		color: var(--color-foreground);
-		cursor: pointer;
-	}
-
-	.connect:hover {
-		border-color: var(--color-border-strong);
-	}
-
 	.note {
 		margin: 0.75rem 0 0;
 		color: var(--color-foreground-muted);
 	}
 
 	.all {
-		display: block;
-		margin-top: 0.875rem;
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-
-	.all:hover {
-		color: var(--color-foreground);
+		margin: 0.875rem 0 0;
 	}
 </style>

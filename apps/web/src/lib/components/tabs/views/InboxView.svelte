@@ -38,6 +38,7 @@
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { crumbsForRoute } from '$lib/tabs/crumbs';
 	import Background from '$lib/components/Background.svelte';
@@ -384,6 +385,7 @@
 	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }));
 	/** The pills Waiting shows: All, and each kind it holds. The one chosen stays. */
 	const pills = $derived(PILLS.filter((p) => p === 'all' || p === pill || waitingRows.some((it) => pillOf(it) === p)));
+	const pillOptions = $derived(pills.map((p) => ({ value: p, label: PILL_LABEL[p] })));
 	/** The rows of the List's filter, one list with no headings. */
 	function filterRows(f: InboxFilter): InboxItem[] {
 		if (f === 'later') return items.filter((it) => it.task && it.reminded);
@@ -1193,10 +1195,8 @@
 			</button>
 		</div>
 		{#if filter === 'waiting' && (pills.length > 2 || pill !== 'all')}
-			<div class="pills" role="tablist" aria-label="Kind">
-				{#each pills as p (p)}
-					<button type="button" role="tab" class="pill" aria-selected={pill === p} onclick={() => (pill = p)}>{PILL_LABEL[p]}</button>
-				{/each}
+			<div class="pills">
+				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} />
 			</div>
 		{/if}
 	{/if}
@@ -1734,32 +1734,7 @@
 		transition-duration: var(--motion-hover-in);
 	}
 	.pills {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px;
 		margin: 0 0 12px;
-	}
-	.pill {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.pill:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.pill[aria-selected='true'] {
-		background: var(--fill-bg);
-		color: var(--color-foreground);
 	}
 	/* The capture line: a row like the others, with a field for a title. */
 	.capture {

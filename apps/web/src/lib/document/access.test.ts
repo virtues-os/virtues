@@ -1125,7 +1125,11 @@ describe('on a phone', () => {
 		for (const file of ['../components/pages/nodes/MediaNode.svelte', '../components/pages/nodes/SkillNode.svelte']) {
 			expect(read(file), file).toMatch(/@media \(pointer: coarse\) \{[^}]*handle[^}]*::after|@media \(pointer: coarse\) \{[\s\S]*?handle::after/);
 		}
-		expect(read('../components/pages/SuggestionBar.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.sb-btn \{\s+height: 44px;/);
+		// SuggestionBar's actions are Buttons, which are 44px tall on touch.
+		const bar = read('../components/pages/SuggestionBar.svelte');
+		expect(bar).toMatch(/<Button /);
+		expect(bar).not.toMatch(/<button/);
+		expect(read('../components/Button.svelte')).toMatch(/@media \(pointer: coarse\) \{\s+\.v-btn \{\s+height: var\(--control-touch-h\);/);
 	});
 
 	// A 28px button's grown hit area reaches 8px into a neighbour that touches

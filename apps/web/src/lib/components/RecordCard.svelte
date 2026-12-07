@@ -85,6 +85,8 @@
 <script lang="ts">
 	import { FloatingContent, useClickOutside, useEscapeKey } from "$lib/floating";
 	import { portal } from "$lib/actions/portal";
+	import IconButton from "$lib/components/IconButton.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import { parseRecordRef } from "$lib/utils/refRoutes";
 	import { contentWords, messageSender } from "$lib/wiki/recordWords";
 	import { markdownWords } from "$lib/wiki/inlineMarkdown";
@@ -295,7 +297,7 @@
 				<p class="kick">
 					{#each kicker(s) as part, k (k)}<span class:kind={k === 0}>{k ? `· ${part}` : part}</span>{/each}
 					{#if many && s.source.ref}
-						<button type="button" class="act own" onclick={() => onopen(s.source.ref as string)}>{openText(s)}</button>
+						<TextAction inline class="own" onclick={() => onopen(s.source.ref as string)}>{openText(s)}</TextAction>
 					{/if}
 				</p>
 				{#if !s.source.ref}
@@ -329,7 +331,7 @@
 					<RecordCardBody kind={s.kind} record={s.record} {sentence} passage={s.source.passage} title={s.source.title} />
 					{#if messageId && part}
 						<p class="part-of">
-							Part of <button type="button" class="act" onclick={() => onopen(conversationRoute(part.id, messageId))}>{part.label}</button>
+							Part of <TextAction inline onclick={() => onopen(conversationRoute(part.id, messageId))}>{part.label}</TextAction>
 						</p>
 					{/if}
 				{/if}
@@ -341,14 +343,14 @@
 		<div class="acts">
 			<span class="slot">
 				{#if !many && refs.length === 1}
-					<button type="button" class="act" onclick={() => onopen(refs[0])}>{openText(loaded.find((s) => s.source.ref) as Loaded)}</button>
+					<TextAction inline onclick={() => onopen(refs[0])}>{openText(loaded.find((s) => s.source.ref) as Loaded)}</TextAction>
 				{/if}
 			</span>
 			{#if position && position.total > 1}
 				<span class="steps">
-					<button type="button" class="step" aria-label="Previous source" disabled={position.n <= 1} onclick={() => onstep?.(-1)}>←</button>
+					<IconButton icon="mynaui:arrow-left" label="Previous source" size="nested" disabled={position.n <= 1} onclick={() => onstep?.(-1)} />
 					<span>{position.n} of {position.total}</span>
-					<button type="button" class="step" aria-label="Next source" disabled={position.n >= position.total} onclick={() => onstep?.(1)}>→</button>
+					<IconButton icon="mynaui:arrow-right" label="Next source" size="nested" disabled={position.n >= position.total} onclick={() => onstep?.(1)} />
 				</span>
 			{/if}
 			<span class="slot end"></span>
@@ -466,22 +468,8 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.kick .own {
+	.kick :global(.own) {
 		margin-left: auto;
-	}
-
-	.act {
-		font: inherit;
-		color: var(--color-primary);
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-	}
-
-	.act:hover {
-		text-decoration: underline;
-		text-underline-offset: 2px;
 	}
 
 	.count {
@@ -532,28 +520,10 @@
 
 	.steps {
 		display: inline-flex;
-		align-items: baseline;
+		align-items: center;
 		gap: 0.4rem;
 		color: var(--color-foreground-subtle);
 		font-variant-numeric: tabular-nums;
-	}
-
-	.step {
-		font: inherit;
-		color: var(--color-foreground-muted);
-		background: none;
-		border: none;
-		padding: 0 0.15rem;
-		cursor: pointer;
-	}
-
-	.step:hover:not(:disabled) {
-		color: var(--color-foreground);
-	}
-
-	.step:disabled {
-		opacity: 0.35;
-		cursor: default;
 	}
 
 	.part-of {

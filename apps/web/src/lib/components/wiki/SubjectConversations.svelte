@@ -14,6 +14,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import {
 		getSubjectConversations,
 		removeAboutLink,
@@ -90,18 +91,18 @@
 					{#if row.reason}
 						<p class="why">
 							<span>Linked by your server: {row.reason}</span>
-							<button class="remove" onclick={() => remove(row)} aria-label="Remove this link to {row.label}">
-								Remove
-							</button>
+							<TextAction inline quiet class="remove" onclick={() => remove(row)}>
+								Remove<span class="sr-only"> this link to {row.label}</span>
+							</TextAction>
 						</p>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 		{#if more}
-			<button class="earlier" onclick={showEarlier} disabled={loadingMore}>
-				{loadingMore ? 'Loading…' : 'Show earlier'}
-			</button>
+			<TextAction quiet class="earlier" onclick={showEarlier} loading={loadingMore} loadingLabel="Loading…">
+				Show earlier
+			</TextAction>
 		{/if}
 	</section>
 {/if}
@@ -176,31 +177,11 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.remove {
+	.why :global(.remove) {
 		flex: none;
-		padding: 0;
-		border: 0;
-		background: none;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
 	}
 
-	.remove:hover {
-		color: var(--color-foreground);
-	}
-
-	.earlier {
+	.section :global(.v-textaction.earlier) {
 		margin-top: 8px;
-		padding: 0;
-		border: 0;
-		background: none;
-		font-size: var(--text-label);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.earlier:hover {
-		color: var(--color-foreground);
 	}
 </style>

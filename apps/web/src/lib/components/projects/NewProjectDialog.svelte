@@ -27,6 +27,7 @@
 	import { TRACKING_SHOWN } from '$lib/projects/tracking';
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { Button, IconButton } from '$lib';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -227,8 +228,8 @@
 			{#if hint}
 				<div class="hint">
 					<span class="hint-words"><Icon icon={memberIcon(hint.url)} width="14" />You have {KIND_WORD[hint.kind]} called {hint.name}.</span>
-					<button type="button" class="pill" onclick={() => addLink({ url: hint.url, name: hint.name })}>Link to it</button>
-					<button type="button" class="pill quiet" onclick={() => (passed = hint.url)}>Not now</button>
+					<TextAction onclick={() => addLink({ url: hint.url, name: hint.name })}>Link to it</TextAction>
+					<TextAction quiet onclick={() => (passed = hint.url)}>Not now</TextAction>
 				</div>
 			{/if}
 
@@ -247,9 +248,7 @@
 							</button>
 						</span>
 					{/each}
-					<button type="button" class="add-link" aria-label="Add a link: a person, place, organization or object" onclick={openPicker}>
-						<Icon icon="mynaui:plus" width="12" />
-					</button>
+					<IconButton icon="mynaui:plus" size="nested" variant="secondary" label="Add a link: a person, place, organization or object" onclick={openPicker} />
 				</div>
 			</div>
 
@@ -394,21 +393,6 @@
 		min-width: 0;
 		margin-right: 4px;
 	}
-	.pill {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-		font: inherit;
-		font-size: var(--text-caption);
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.pill.quiet {
-		background: var(--fill-bg);
-		color: var(--color-foreground-muted);
-	}
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -473,22 +457,6 @@
 		cursor: pointer;
 	}
 	.unlink:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-	.add-link {
-		display: inline-grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.add-link:hover {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}

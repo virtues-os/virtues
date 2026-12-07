@@ -52,6 +52,7 @@
 	 */
 	import Icon from './Icon.svelte';
 	import Button from './Button.svelte';
+	import Segmented from './Segmented.svelte';
 	import MenuItem from './MenuItem.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { PIN_COLORS, accentCss } from '$lib/sidebar/pin-colors';
@@ -98,6 +99,10 @@
 
 	let search = $state('');
 	let activeTab = $state<'icons' | 'emoji'>('icons');
+	const KIND_OPTIONS = [
+		{ value: 'icons', label: 'Icons' },
+		{ value: 'emoji', label: 'Emoji' },
+	] as const;
 
 	// Local echo of the chosen color so the preview and grid tint on click
 	// without waiting for the parent to persist and flow a new prop back down.
@@ -312,24 +317,12 @@
 			placeholder={activeTab === 'emoji' ? 'Search emoji' : 'Search icons'}
 			class="search-input"
 		/>
-		<div class="kind-toggle" role="tablist" aria-label="Kind">
-			<button
-				role="tab"
-				aria-selected={activeTab === 'icons'}
-				class:active={activeTab === 'icons'}
-				onclick={() => (activeTab = 'icons')}
-			>
-				Icons
-			</button>
-			<button
-				role="tab"
-				aria-selected={activeTab === 'emoji'}
-				class:active={activeTab === 'emoji'}
-				onclick={() => (activeTab = 'emoji')}
-			>
-				Emoji
-			</button>
-		</div>
+		<Segmented
+			value={activeTab}
+			options={KIND_OPTIONS}
+			label="Kind"
+			onchange={(v) => (activeTab = v)}
+		/>
 	</div>
 
 	<!-- One flat grid, no category headings: nobody browses icons by the
@@ -529,37 +522,6 @@
 
 	.search-input::placeholder {
 		color: var(--color-foreground-subtle);
-	}
-
-	/* A quiet two-way switch in ink, not accent-colored tabs: the accent
-	   would compete with the swatches for the eye. */
-	.kind-toggle {
-		display: flex;
-		flex: none;
-		padding: 2px;
-		border-radius: var(--radius-md);
-		background: var(--color-surface-overlay);
-	}
-
-	.kind-toggle button {
-		padding: 3px 9px;
-		font-size: 12px;
-		line-height: 16px;
-		color: var(--color-foreground-muted);
-		background: none;
-		border: none;
-		border-radius: var(--radius-md);
-		cursor: pointer;
-	}
-
-	.kind-toggle button:hover {
-		color: var(--color-foreground);
-	}
-
-	.kind-toggle button.active {
-		color: var(--color-foreground);
-		background: var(--color-background);
-		box-shadow: 0 0 0 1px var(--color-border);
 	}
 
 	.picker-content {

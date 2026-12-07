@@ -28,6 +28,9 @@
 
 	import { untitled } from "$lib/refs/identity.svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import IconButton from "$lib/components/IconButton.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -190,9 +193,9 @@
 	<div class="body" bind:this={body} inert={searching}>
 		<div class="section">
 			<span>Projects</span>
-			<button class="more" onclick={() => go("/projects", "Projects")}>
+			<TextAction inline quiet class="more" onclick={() => go("/projects", "Projects")}>
 				All projects<Icon icon="mynaui:chevron-right" width={12} />
-			</button>
+			</TextAction>
 		</div>
 		{#each projects as t (t.id)}
 			{@const route = `/project/${t.id}`}
@@ -228,9 +231,9 @@
 
 		<div class="section">
 			<span>Chats</span>
-			<button class="more" onclick={() => go("/chat-history", "All Chats")}>
+			<TextAction inline quiet class="more" onclick={() => go("/chat-history", "All Chats")}>
 				All chats<Icon icon="mynaui:chevron-right" width={12} />
-			</button>
+			</TextAction>
 		</div>
 		{#each otherChats as s (s.conversation_id)}
 			{@const route = `/chat/${s.conversation_id}`}
@@ -275,12 +278,10 @@
 					use:focusField
 				/>
 				{#if query}
-					<button class="clear" onclick={() => (query = "")} aria-label="Clear">
-						<Icon icon="mynaui:x" width={16} />
-					</button>
+					<IconButton icon="mynaui:x" label="Clear" class="clear" onclick={() => (query = "")} />
 				{/if}
 			</label>
-			<button class="cancel" onclick={() => mobileLayout.closeSearch()}>Cancel</button>
+			<Button variant="ghost" class="cancel" onclick={() => mobileLayout.closeSearch()}>Cancel</Button>
 		{:else}
 			<!-- Looks like a field, and says what the field will say; a tap
 			     turns the menu into search. -->
@@ -421,17 +422,11 @@
 		font-size: 0.75rem;
 		color: var(--color-foreground-muted);
 	}
-	.more {
-		display: flex;
+	.section :global(.more) {
+		display: inline-flex;
 		align-items: center;
 		gap: 2px;
 		min-height: 32px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground);
-		font: inherit;
-		font-size: 0.75rem;
-		cursor: pointer;
 	}
 
 	.row {
@@ -548,31 +543,11 @@
 	.find.typing input::placeholder {
 		color: var(--color-foreground-subtle);
 	}
-	.clear {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
+	.find :global(.clear) {
 		margin-right: -4px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
 	}
-	.cancel {
+	.dock :global(.cancel) {
 		flex: none;
-		height: 48px;
-		padding: 0 4px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground);
-		font: inherit;
-		font-size: 1rem;
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
 	}
 	.dock::before {
 		content: "";

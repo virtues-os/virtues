@@ -7,6 +7,8 @@
 <script lang="ts">
 	import { untitled } from '$lib/refs/identity.svelte';
 	import Page from '$lib/components/Page.svelte';
+	import Button from '$lib/components/Button.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import InThisChat from './about/InThisChat.svelte';
 	import { getChatUsage, getChat, compactChat, getNextTurnContext, type NextTurnContext, type NextTurnPart } from '$lib/api/client';
 	import { chatUsage } from '$lib/stores/chatUsage.svelte';
@@ -202,7 +204,7 @@
 	{:else if contextViewError}
 		<div class="cv-error">
 			<span>{contextViewError}</span>
-			<button type="button" onclick={fetchContextViewData}>Retry</button>
+			<Button variant="secondary" onclick={fetchContextViewData}>Retry</Button>
 		</div>
 	{:else if sessionUsage && sessionDetail && conversationId}
 		<InThisChat chatId={conversationId} messages={sessionDetail.messages ?? []} {under} />
@@ -265,7 +267,7 @@
 		<section class="cv-next">
 			<div class="cv-next-head">
 				<div class="cv-section-label">What the next message carries</div>
-				<button type="button" class="cv-refresh" onclick={fetchNextTurn}>Refresh</button>
+				<TextAction quiet onclick={fetchNextTurn}>Refresh</TextAction>
 			</div>
 			{#if nextTurnError}
 				<div class="cv-empty-note">{nextTurnError}</div>
@@ -372,9 +374,9 @@
 		</section>
 
 		{#if sessionUsage.usage_percentage > 20}
-			<button class="cv-compact-btn" onclick={handleCompact} disabled={compacting}>
-				{compacting ? 'Compacting…' : 'Compact this chat'}
-			</button>
+			<Button variant="secondary" class="cv-compact-btn" onclick={handleCompact} loading={compacting}>
+				Compact this chat
+			</Button>
 		{/if}
 	</div>
 	{/if}
@@ -397,14 +399,6 @@
 
 	.cv-error {
 		color: var(--color-error);
-	}
-
-	.cv-error button {
-		padding: 0.5rem 1rem;
-		border: 1px solid var(--color-border);
-		background: var(--color-surface);
-		border-radius: var(--radius-md);
-		cursor: pointer;
 	}
 
 	.info-grid {
@@ -437,19 +431,6 @@
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
-	}
-
-	.cv-refresh {
-		background: none;
-		border: none;
-		padding: 0;
-		font-size: 0.75rem;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.cv-refresh:hover {
-		color: var(--color-foreground);
 	}
 
 	.cv-next-summary {
@@ -611,24 +592,7 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.cv-compact-btn {
+	:global(.v-btn.cv-compact-btn) {
 		margin-top: 2rem;
-		padding: 0.5rem 1rem;
-		background: transparent;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		font-size: 0.875rem;
-		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-state) ease;
-	}
-
-	.cv-compact-btn:hover:not(:disabled) {
-		background: var(--hover-bg);
-	}
-
-	.cv-compact-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
 	}
 </style>

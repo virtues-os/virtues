@@ -9,6 +9,7 @@
 	import { onMount } from 'svelte';
 	import { getInboxRules, removeInboxRule, type InboxRule } from '$lib/api/client';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
+	import Button from '$lib/components/Button.svelte';
 
 	let rules = $state<InboxRule[]>([]);
 	let loaded = $state(false);
@@ -55,7 +56,7 @@
 				<li class="row">
 					<span class="name">{r.sentence}</span>
 					<span class="when">{day(r.created_at)}</span>
-					<button type="button" class="remove" onclick={() => void remove(r)}>Remove</button>
+					<Button variant="ghost" class="remove" onclick={() => void remove(r)}>Remove</Button>
 				</li>
 			{/each}
 		</ul>
@@ -105,20 +106,8 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 	}
-	.remove {
+	.row :global(.remove) {
 		flex: none;
-		height: 28px;
-		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.remove:hover {
-		background: var(--hover-bg);
 	}
 	.empty {
 		margin: 0;
