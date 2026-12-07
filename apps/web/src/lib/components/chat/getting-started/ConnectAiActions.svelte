@@ -19,7 +19,7 @@
 	import { setupLinkPoll, setupLoginStart, setByoKey } from "$lib/api/client";
 	import { startCheckout } from "$lib/api/checkout";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
-	import Act from "./ui/Act.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import Choices from "./ui/Choices.svelte";
 	import Waiting from "./ui/Waiting.svelte";
 
@@ -215,9 +215,9 @@
 					     confirmation step is what actually settles that. -->
 					$29 a month. You'll confirm in your browser.
 				{/snippet}
-				<Act variant="primary" onclick={() => subscribe()}>Subscribe</Act>
-				<Act onclick={() => open("signin")}>Sign in</Act>
-				<Act onclick={() => open("endpoint")}>Own models</Act>
+				<Button variant="primary" onclick={() => subscribe()}>Subscribe</Button>
+				<Button variant="secondary" onclick={() => open("signin")}>Sign in</Button>
+				<Button variant="secondary" onclick={() => open("endpoint")}>Own models</Button>
 			</Choices>
 		</div>
 	{:else if mode === "signin" || mode === "sending"}
@@ -242,10 +242,10 @@
 					loading={mode === "sending"}
 				/>
 				<Choices>
-					<Act type="submit" variant="primary" disabled={!emailValid || mode === "sending"}>
+					<Button type="submit" variant="primary" disabled={!emailValid || mode === "sending"}>
 						{mode === "sending" ? "Sending…" : "Send a link"}
-					</Act>
-					<Act variant="plain" onclick={back}>Back</Act>
+					</Button>
+					<Button variant="ghost" onclick={back}>Back</Button>
 				</Choices>
 			</form>
 		</div>
@@ -260,7 +260,7 @@
 				{#if linkCode}
 					<p class="help">Your link code is <span class="code">{linkCode}</span>. Check that the email shows the same one.</p>
 				{/if}
-				<Act variant="plain" onclick={back}>Back</Act>
+				<Button variant="ghost" onclick={back}>Back</Button>
 			</Choices>
 		</div>
 	{:else if mode === "checkout"}
@@ -270,9 +270,9 @@
 				{#if checkoutUrl}
 					<!-- A checkout opened from a timer (after the emailed sign-in)
 					     has no click behind it, and a browser may block it. -->
-					<Act onclick={() => checkoutUrl && void openExternal(checkoutUrl)}>Open checkout</Act>
+					<Button variant="secondary" onclick={() => checkoutUrl && void openExternal(checkoutUrl)}>Open checkout</Button>
 				{/if}
-				<Act variant="plain" onclick={back}>Back</Act>
+				<Button variant="ghost" onclick={back}>Back</Button>
 			</Choices>
 		</div>
 	{:else if mode === "endpoint" || mode === "saving"}
@@ -313,10 +313,10 @@
 					disabled={mode === "saving"}
 				/>
 				<Choices>
-					<Act type="submit" variant="primary" disabled={!endpointValid || mode === "saving"}>
+					<Button type="submit" variant="primary" disabled={!endpointValid || mode === "saving"}>
 						{mode === "saving" ? "Saving…" : "Save the endpoint"}
-					</Act>
-					<Act variant="plain" onclick={back}>Back</Act>
+					</Button>
+					<Button variant="ghost" onclick={back}>Back</Button>
 				</Choices>
 			</form>
 		</div>

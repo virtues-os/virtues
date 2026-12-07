@@ -19,7 +19,7 @@
 	import { listSourceCatalog, listCredentials, type SourceCatalogItem, type Credential } from "$lib/api/client";
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import { GETTING_STARTED_CHAT_ID } from "./getting-started";
-	import Act from "./ui/Act.svelte";
+	import Button from "$lib/components/Button.svelte";
 
 	/** The three that lead, in order. Everything else waits behind "Show all". */
 	const LEAD = ["mac", "ios", "google"];
@@ -146,9 +146,9 @@
 					{#if on}
 						<span class="state">Connected</span>
 					{:else}
-						<Act onclick={() => connect(s)} disabled={busy === s.id}>
+						<Button variant="secondary" onclick={() => connect(s)} disabled={busy === s.id}>
 							{busy === s.id ? "…" : "Connect"}
-						</Act>
+						</Button>
 					{/if}
 				</li>
 			{/each}
@@ -160,7 +160,7 @@
 			</p>
 		{/if}
 		{#if !showAll}
-			<Act variant="plain" onclick={() => (showAll = true)}>Show the rest</Act>
+			<Button variant="ghost" onclick={() => (showAll = true)}>Show the rest</Button>
 		{/if}
 		{#if error}<p class="error">{error}</p>{/if}
 	{/if}

@@ -9,7 +9,7 @@
 	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import ConnectAiActions from "./ConnectAiActions.svelte";
 	import IntegrationsPicker from "./IntegrationsPicker.svelte";
-	import Act from "./ui/Act.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import Choices from "./ui/Choices.svelte";
 
 	const step = $derived(gettingStarted.steps.find((s) => s.status === "open") ?? null);
@@ -54,19 +54,19 @@
 				     had already moved on. With nothing connected it is the same
 				     "Not now" every other step uses for setting aside. -->
 				{#if (step.connected ?? 0) > 0}
-					<Act variant="primary" onclick={() => void gettingStarted.skip("connect_world", true)}>Continue</Act>
+					<Button variant="primary" onclick={() => void gettingStarted.skip("connect_world", true)}>Continue</Button>
 				{:else}
-					<Act onclick={() => void gettingStarted.skip("connect_world", true)}>Not now</Act>
+					<Button variant="secondary" onclick={() => void gettingStarted.skip("connect_world", true)}>Not now</Button>
 				{/if}
 			</Choices>
 		{:else if step.id === "interview"}
 			<Choices>
-				<Act variant="primary" disabled={starting} onclick={startInterview}>
+				<Button variant="primary" disabled={starting} onclick={startInterview}>
 					{starting ? "Starting…" : "Start the interview"}
-				</Act>
-				<Act onclick={() => void gettingStarted.skip("interview", true)}>Not now</Act>
+				</Button>
+				<Button variant="secondary" onclick={() => void gettingStarted.skip("interview", true)}>Not now</Button>
 				{#if firstDay}
-					<Act variant="plain" onclick={() => void goto(`/day/day_${firstDay}`)}>Read your first page</Act>
+					<Button variant="ghost" onclick={() => void goto(`/day/day_${firstDay}`)}>Read your first page</Button>
 				{/if}
 			</Choices>
 		{/if}

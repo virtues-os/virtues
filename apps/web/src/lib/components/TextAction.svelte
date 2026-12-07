@@ -38,9 +38,7 @@
 	 *            44pt box around a word in a paragraph reaches into the lines
 	 *            above and below and swallows their taps.
 	 *   quiet    the way back, the second thought — "Back", "Not now",
-	 *            "Cancel". `Act.svelte` reached the same conclusion
-	 *            independently and calls it `plain`; 6 of its 16 call sites
-	 *            use it, four of them the same "Back".
+	 *            "Cancel".
 	 *
 	 * The underline is not decoration and is not optional: color alone must
 	 * never be the only thing marking a control, and §5 allows a colored
