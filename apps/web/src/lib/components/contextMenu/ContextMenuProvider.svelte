@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import ContextMenuItem from './ContextMenuItem.svelte';
+	import { glide, MENU_GLIDE } from '$lib/actions/glide';
 	import ContextMenuSubmenu from './ContextMenuSubmenu.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { onMount, onDestroy } from 'svelte';
@@ -230,6 +231,7 @@
 		<div
 			bind:this={menuRef}
 			onpointermove={trackPointer}
+			use:glide={MENU_GLIDE}
 			class="context-menu menu-glass"
 			id={MENU_ID}
 			style="top: {menuPosition.y}px; left: {menuPosition.x}px"

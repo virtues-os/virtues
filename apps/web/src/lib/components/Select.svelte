@@ -21,6 +21,7 @@
 	 */
 	import { Popover } from '$lib/floating';
 	import MenuItem from '$lib/components/MenuItem.svelte';
+	import { glide, MENU_GLIDE } from '$lib/actions/glide';
 	import Icon from '$lib/components/Icon.svelte';
 
 	type Option = { value: T; label: string; description?: string; group?: string };
@@ -152,6 +153,7 @@
 	{#snippet children()}
 		<div
 			bind:this={menu}
+			use:glide={MENU_GLIDE}
 			class="v-select-menu"
 			role="listbox"
 			aria-label={label}

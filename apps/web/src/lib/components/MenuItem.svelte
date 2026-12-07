@@ -176,6 +176,14 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
+	/* In a list with one gliding fill (lib/actions/glide) the fill says
+	   which row is lit, so the row draws none of its own. A destructive row
+	   and a single checked choice keep theirs, and the glide skips them. */
+	:global([data-glide]) .v-menuitem:not([data-destructive="true"]):not(.is-checked):hover:not(:active),
+	:global([data-glide]) .v-menuitem:not([data-destructive="true"]):not(.is-checked).is-focused:not(:active) {
+		background: transparent;
+	}
+
 	/* Rows take the press fill and never shrink (design.md, Motion). */
 	.v-menuitem:active:not(:disabled) {
 		background: var(--press-bg);

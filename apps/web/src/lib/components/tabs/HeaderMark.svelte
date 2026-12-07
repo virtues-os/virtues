@@ -280,7 +280,7 @@
 	}
 
 	/* At the top of the closed rail the fill is the rail rows' circle
-	   (hoverGlide's `.in-rail`): as wide as the button and as tall. */
+	   (glide's `.round`): as wide as the button and as tall. */
 	.header-mark:not(.menu):not(.standalone)::before {
 		inset: calc((var(--chrome-tab-h) - var(--sidebar-interactive-height)) / 2) 0;
 		border-radius: 50%;

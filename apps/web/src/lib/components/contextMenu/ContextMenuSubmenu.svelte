@@ -4,6 +4,15 @@
 	import { contextMenu, searchRows, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { inComposition } from '$lib/utils/ime';
 	import { onMount, onDestroy } from 'svelte';
+	import { glide, type GlideOptions } from '$lib/actions/glide';
+
+	// One gliding fill for the rows (lib/actions/glide): the row under the
+	// pointer, or the one a search reached from the keyboard.
+	const SUBMENU_GLIDE: GlideOptions = {
+		rows: '.menu-item',
+		lit: '.menu-item.reached',
+		skip: (row) => row.matches(".destructive, .checked:not([role='menuitemcheckbox'])"),
+	};
 
 	interface Props {
 		item: ContextMenuItem;
@@ -159,6 +168,7 @@
 
 <div
 	bind:this={submenuRef}
+	use:glide={SUBMENU_GLIDE}
 	class="submenu menu-glass"
 	data-context-submenu
 	class:open-left={openDirection === 'left'}
@@ -334,6 +344,14 @@
 	.menu-item.reached:not(.disabled) {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
+	}
+
+	/* The gliding fill (lib/actions/glide) says which row is lit, so a row
+	   draws none of its own. A destructive row and a single checked choice
+	   keep theirs, and the glide skips them. */
+	:global(.submenu[data-glide]) .menu-item:not(.destructive):not(.checked):hover:not(:active),
+	:global(.submenu[data-glide]) .menu-item:not(.destructive):not(.checked).reached:not(:active) {
+		background: transparent;
 	}
 
 	/* Rows take the press fill and never shrink (design.md, Motion). */

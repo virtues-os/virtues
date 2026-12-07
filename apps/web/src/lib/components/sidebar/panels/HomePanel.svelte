@@ -2054,7 +2054,7 @@
 	}
 
 	/* The sidebar fills the row under the pointer, heads and items alike,
-	   with one fill that glides between rows (hoverGlide, on
+	   with one fill that glides between rows (glide, on
 	   UnifiedSidebar's .panel-body). In the rail the fill is a circle
 	   behind the glyph. */
 

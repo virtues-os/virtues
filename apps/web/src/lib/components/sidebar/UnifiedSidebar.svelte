@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
-	import { hoverGlide } from "./hoverGlide";
+	import { glide } from "$lib/actions/glide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -21,6 +21,17 @@
 	import { newPage, newTask } from "$lib/utils/newActions";
 	import { newProject } from "$lib/utils/projectActions";
 	import { onSummon, setSummonShortcut, storedSummonChord } from "$lib/tauri/bridge";
+
+	// The rows take one fill that glides to the row under the pointer
+	// (lib/actions/glide). The row you are on keeps its own tint, and so does
+	// a row a drag left under a stale hover. In the closed rail a row is its
+	// glyph alone, and a rounded square behind a lone icon looked boxy, so
+	// the fill there is a circle.
+	const SIDEBAR_GLIDE = {
+		rows: ".panel-row:not(.panel-empty), .group-head",
+		skip: (row: HTMLElement) => row.classList.contains("active") || row.classList.contains("stale-hover"),
+		round: (list: HTMLElement) => !!list.closest(".railed"),
+	};
 
 	// Collapsed state from shared store (also consumed by WindowTabBar)
 	const isCollapsed = $derived(sidebarState.collapsed);
@@ -561,7 +572,7 @@
 				     a page, and a page that has sections carries their list
 				     itself (the Wiki's index, Sources' tabs, Setup's
 				     step strip). -->
-				<div class="panel-body" use:hoverGlide>
+				<div class="panel-body" use:glide={SIDEBAR_GLIDE}>
 					<HomePanel />
 				</div>
 			{/if}
@@ -923,7 +934,7 @@
 	   column starts below the header, which clips it, so where the header
 	   row is taller than that the gap grows instead. */
 	.panel-body {
-		/* The hover fill (hoverGlide) is placed in this box and drawn
+		/* The hover fill (glide) is placed in this box and drawn
 		   behind its rows. */
 		position: relative;
 		isolation: isolate;

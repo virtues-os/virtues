@@ -913,8 +913,10 @@ lines above and below.
   macOS sidebar. The text cursor stays on rename fields and the resize
   cursor on the sidebar's edge. Since the fill is then the only sign of the
   target, the sidebar's rows share one fill that glides to the row under
-  the pointer (`hoverGlide.ts`); coming from outside the list it fades up
-  in place. The top row takes the same fill, drawn at the height of Search
+  the pointer (`lib/actions/glide.ts`); coming from outside the list it
+  fades up in place. The context menu, its submenus and `Select`'s list
+  use the same fill, which follows the menu's focus from the pointer or
+  the keyboard; their rows draw no hover fill of their own there. The top row takes the same fill, drawn at the height of Search
   and Hide so it clears the glass's top edge. In the closed rail the fill
   is a circle behind the glyph, on the rows and on the sidebar glyph at the
   top.
