@@ -1,0 +1,108 @@
+name: Upgrade test
+
+# Installs a published release on a runner, upgrades it to another, and runs
+# one skill program on the result (tools/upgrade-test.sh). By default: the
+# newest stable release to the newest prerelease, which is the upgrade every
+# stable server takes when that prerelease ships as stable.
+#
+#   direct     `virtues upgrade --version <to>`
+#   prepared   `virtues prepare` then `virtues activate`, as Settings and the
+#              nightly pass do; only when <to> is the newest prerelease,
+#              since `prepare` takes the newest on the channel
+#
+# The upgrade is always done by <from>'s upgrader, which can't be changed
+# once it's on servers and has to stage a release it has never seen. VIR-444
+# is what that missed: an upgrader from before the rename to skills staged a
+# release with no skill programs, and the server still answered /health. The
+# install test never upgrades from an older release, so it couldn't see that.
+#
+# It runs when release-server.yml publishes a staging tag, when someone
+# dispatches it, and on a push to the throwaway branch `ci/upgrade-test`.
+
+on:
+  push:
+    branches: [ci/upgrade-test]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Release to install first (default: the newest stable)'
+        required: false
+        type: string
+      to:
+        description: 'Release to upgrade to (default: the newest prerelease)'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      from:
+        required: false
+        type: string
+      to:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-test-${{ github.ref }}-${{ inputs.to || 'newest' }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Pick the releases
+    runs-on: blacksmith-4vcpu-ubuntu-2204
+    outputs:
+      from: ${{ steps.pick.outputs.from }}
+      to: ${{ steps.pick.outputs.to }}
+      paths: ${{ steps.pick.outputs.paths }}
+    steps:
+      - name: Pick from and to
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))]')
+          stable=$(echo "$releases" | jq -r '[.[] | select(.prerelease | not)][0].tag_name // empty')
+          newest_pre=$(echo "$releases" | jq -r '[.[] | select(.prerelease)][0].tag_name // empty')
+          from=${FROM:-$stable}
+          to=${TO:-$newest_pre}
+          for tag in "$from" "$to"; do
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::'$tag' is not a release tag (from='$from', to='$to')"
+              exit 1
+            fi
+          done
+          if [ "$to" = "$newest_pre" ]; then paths='["direct","prepared"]'; else paths='["direct"]'; fi
+          {
+            echo "from=$from"
+            echo "to=$to"
+            echo "paths=$paths"
+          } >> "$GITHUB_OUTPUT"
+          echo "### Upgrade $from → $to by $paths" >> "$GITHUB_STEP_SUMMARY"
+
+  upgrade:
+    name: ${{ needs.resolve.outputs.from }} → ${{ needs.resolve.outputs.to }} (${{ matrix.path }})
+    needs: [resolve]
+    runs-on: blacksmith-4vcpu-ubuntu-2204
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJSON(needs.resolve.outputs.paths) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install, upgrade, run a skill
+        env:
+          FROM: ${{ needs.resolve.outputs.from }}
+          TO: ${{ needs.resolve.outputs.to }}
+          UPGRADE_PATH: ${{ matrix.path }}
+        run: |
+          cat /etc/os-release
+          tools/upgrade-test.sh "$FROM" "$TO" "$UPGRADE_PATH"

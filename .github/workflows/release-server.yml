@@ -22,6 +22,9 @@ name: Release server
 # Ubuntu, Arch and macOS runners, so a change to the build is tried there
 # before a tag is cut.
 #
+# upgrade-test.yml, run by the last job here for a staging tag, installs the
+# newest stable release and upgrades it to the one just published.
+#
 # Why Ubuntu 22.04 for the Linux rows: its glibc (2.35) is the oldest among
 # the systems the server supports (Jetson JetPack 6.x, Debian 13, Ubuntu
 # 22.04+, Fedora 40+, Arch), so a binary built there runs on all of them.
@@ -455,3 +458,16 @@ jobs:
           else
             echo "::warning::the docs deploy hook failed, so virtues.com/docs still shows the release before $V"
           fi
+
+  # Every published staging tag is a candidate for stable, so upgrade the
+  # newest stable release to it on a runner and run a skill program
+  # (upgrade-test.yml, VIR-444). After `publish`, because the old upgrader
+  # downloads from the published release. It blocks nothing: the release is
+  # out, and a failure here says not to promote it.
+  upgrade-test:
+    name: Upgrade from stable
+    needs: [prepare, publish]
+    if: ${{ contains(needs.prepare.outputs.version, '-staging.') }}
+    uses: ./.github/workflows/upgrade-test.yml
+    with:
+      to: ${{ needs.prepare.outputs.version }}
