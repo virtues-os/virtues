@@ -104,6 +104,7 @@
 	import { dontBringChoices } from '$lib/inbox/rules';
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { UNDO_DURATION } from '$lib/utils/toasts';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
@@ -546,6 +547,46 @@
 		if (task.recur_every || tasksStore.find(task.id)?.status !== 'done') return;
 		toast('Done', { description: task.title, action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) } });
 	}
+	/** Put a task away: you won't do it, and it leaves your lists. */
+	async function putAway(task: Task) {
+		try {
+			await tasksStore.update(task.id, { status: 'dismissed' });
+		} catch (e) {
+			toast.error("Your server couldn't put that away", { description: e instanceof Error ? e.message : undefined });
+			return;
+		}
+		toast('Put away', {
+			description: task.title,
+			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, { status: 'open' }).catch(() => toast.error("Your server couldn't bring that back")) },
+		});
+	}
+	/**
+	 * Delete a task for good. It leaves the list at once, and the delete goes
+	 * to your server when the toast closes, so Undo needs nothing back from it.
+	 */
+	function remove(task: Task) {
+		tasksStore.hide(task.id);
+		let settled = false;
+		const send = () => {
+			if (settled) return;
+			settled = true;
+			void tasksStore.remove(task.id).catch(() => toast.error("Your server couldn't delete that", { description: "It's back in your list. Try again." }));
+		};
+		toast('Deleted', {
+			description: task.title,
+			duration: UNDO_DURATION,
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					if (settled) return;
+					settled = true;
+					tasksStore.unhide(task.id);
+				},
+			},
+			onAutoClose: send,
+			onDismiss: send,
+		});
+	}
 	/**
 	 * Take a task out of Triage as it is, with no project and no day. It goes
 	 * to Later, or to "No project" when the list is by project.
@@ -596,6 +637,10 @@
 		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
+		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
+			const t = it.task;
+			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAway(t) });
+		}
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
@@ -608,6 +653,10 @@
 			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
+		if (it.kind === 'task' && it.task) {
+			const t = it.task;
+			menu.push({ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => remove(t) });
+		}
 		if (menu.length === 0) return;
 		e.preventDefault();
 		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);

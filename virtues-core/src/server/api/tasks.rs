@@ -22,7 +22,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/tasks", get(list_tasks_handler).post(create_task_handler))
         .route("/api/tasks/read-time", post(read_time_handler))
-        .route("/api/tasks/:id", get(get_task_handler).patch(update_task_handler))
+        .route("/api/tasks/:id", get(get_task_handler).patch(update_task_handler).delete(delete_task_handler))
         .route("/api/tasks/:id/notes", post(add_note_handler))
         .route("/api/tasks/:id/events", get(list_events_handler))
         .route("/api/tasks/:id/reminders", post(add_reminder_handler))
@@ -82,6 +82,14 @@ async fn update_task_handler(
     Json(patch): Json<TaskPatch>,
 ) -> Response {
     api_response(tasks::update_task(state.db.pool(), &id, patch, &Writer::owner()).await)
+}
+
+/// DELETE /api/tasks/:id — delete a task for good (`tasks::delete_task`).
+async fn delete_task_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match tasks::delete_task(state.db.pool(), &id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 #[derive(Debug, Deserialize)]

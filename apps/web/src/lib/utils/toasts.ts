@@ -37,7 +37,7 @@ const TRASH_ROUTE = '/storage/trash';
  * Long enough to read the line and reach for Undo. Matches the update toast in
  * the (app) layout, the other one with a button on it.
  */
-const UNDO_DURATION = 8000;
+export const UNDO_DURATION = 8000;
 
 /** A title in a toast, quoted and kept short enough not to wrap the toast. */
 function quoted(name: string | null | undefined): string {

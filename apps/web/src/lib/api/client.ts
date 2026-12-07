@@ -2904,6 +2904,11 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<Task> {
 	return taskIn(await apiSend<Task>('PATCH', `/tasks/${id}`, await taskOut(patch)));
 }
 
+/** DELETE /api/tasks/:id — delete a task for good, with its history. */
+export async function deleteTask(id: string): Promise<void> {
+	await apiSend('DELETE', `/tasks/${encodeURIComponent(id)}`);
+}
+
 export function addTaskNote(id: string, text: string): Promise<TaskEvent> {
 	return apiSend('POST', `/tasks/${id}/notes`, { text });
 }
