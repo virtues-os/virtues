@@ -6,6 +6,12 @@
 //! anonymous per-install hash sent in every payload) so a runaway box
 //! can't drown the table. Everything is logged at the application level
 //! for SRE follow-up; we never proxy this to anything else.
+//!
+//! No job deletes rows from `diag_events`; they stay until someone removes
+//! them by hand. The header of `migrations/0006_diag_events.sql` says a daily
+//! cron deletes them after 90 days, which is wrong. Don't edit that file to
+//! fix it: `sqlx::migrate!` checksums applied migrations, and a changed file
+//! stops atlas at startup. Update this paragraph when a deletion job exists.
 
 use std::net::SocketAddr;
 
