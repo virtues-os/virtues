@@ -751,6 +751,7 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
     ("retired-hardware", retired_hardware),
     ("retired-npu", retired_npu),
     ("console-socket", console_socket),
+    ("sidecar-limits", sidecar_limits),
 ];
 
 /// The tmpfiles rule that makes the console socket's folder at every boot.
@@ -944,6 +945,45 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
     } else {
         Outcome::Repaired(done.join(", "))
     }
+}
+
+/// Every llama-server sidecar unit carries the resource limits
+/// (`model_set::SIDECAR_LIMITS`): low CPU and I/O weight so a backfill yields
+/// to the server, and a memory ceiling so a runaway kills the sidecar instead
+/// of hanging the box. New installs write them; this adds them to the units
+/// existing boxes already have, and moves a unit with older values onto the
+/// current ones.
+///
+/// A changed unit that is running is restarted, because `Nice=` takes effect
+/// only when the process starts. During an upgrade that replaces the sidecars
+/// they are already stopped here, and the restart is skipped. A unit without a
+/// `RestartSec=` line is not one Virtues wrote and is left alone. Converged on
+/// a box whose search runs on its owner's own server.
+#[cfg(target_os = "linux")]
+fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
+    use std::process::Command;
+    let mut changed: Vec<&str> = Vec::new();
+    for unit in ["virtues-embed", "virtues-embed-next", "virtues-rerank"] {
+        let path = std::path::PathBuf::from(format!("/etc/systemd/system/{unit}.service"));
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Some(limited) = super::model_set::with_sidecar_limits(&text) else { continue };
+        if limited == text {
+            continue;
+        }
+        if let Err(e) = replace_keeping_owner(&path, &limited) {
+            return Outcome::Failed(format!("writing {}: {e}", path.display()));
+        }
+        changed.push(unit);
+    }
+    if changed.is_empty() {
+        return Outcome::Converged;
+    }
+    crate::service::reload_definitions();
+    for unit in &changed {
+        // `try-restart` leaves a stopped unit stopped.
+        let _ = Command::new("systemctl").args(["try-restart", &format!("{unit}.service")]).status();
+    }
+    Outcome::Repaired(format!("set CPU, I/O and memory limits on {}", changed.join(", ")))
 }
 
 /// The two low-privilege Postgres roles can log in, with the passwords the
