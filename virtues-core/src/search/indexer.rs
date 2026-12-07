@@ -91,7 +91,7 @@ pub(super) async fn recorded_geometry(pool: &PgPool) -> Result<Option<(String, i
 /// index and query vectors would rank it at random, with no error anywhere.
 fn ensure_same_geometry(built: &(String, i32), model: &str, dim: i32) -> Result<()> {
     let (prev_model, prev_dim) = built;
-    if *prev_dim == dim && prev_model == model {
+    if *prev_dim == dim && same_model(prev_model, model) {
         return Ok(());
     }
     Err(anyhow::anyhow!(
@@ -103,6 +103,26 @@ fn ensure_same_geometry(built: &(String, i32), model: &str, dim: i32) -> Result<
          Run `virtues reindex` to rebuild the index with the new model \
          (your source data is untouched — embeddings are a cache)."
     ))
+}
+
+/// Whether two served model ids name the same model.
+///
+/// llama.cpp reports the `-m` path it was started with, so one `.gguf` file
+/// served from two folders gets two ids: a dev checkout's `.data/models/` and an
+/// installed server's models folder both serve the same file on the same port,
+/// and whichever started first decides the id. For `.gguf` ids the file name is
+/// the identity. Other ids (`org/model` names from Ollama, TEI or vLLM) compare
+/// whole, because there the part before the slash is part of the name.
+pub(crate) fn same_model(a: &str, b: &str) -> bool {
+    fn gguf_file(id: &str) -> Option<&str> {
+        id.to_ascii_lowercase()
+            .ends_with(".gguf")
+            .then(|| id.rsplit(['/', '\\']).next().unwrap_or(id))
+    }
+    match (gguf_file(a), gguf_file(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// Before searching: is the embedder the one the index was built with? An index
@@ -1665,6 +1685,27 @@ pub(crate) mod geometry_tests {
                 .expect_err("another model, or another width");
             assert!(err.to_string().contains("virtues reindex"), "{err}");
         }
+    }
+
+    /// llama.cpp names its model by the path it was started with, so the same
+    /// file served from another folder is the same model. Names that are not
+    /// `.gguf` files keep their whole id, folder-like prefix included.
+    #[sqlx::test]
+    async fn one_gguf_file_from_two_folders_is_one_model(pool: PgPool) {
+        reconcile_index_geometry(&pool, "/home/dev/checkout/.data/models/gemma-Q8_0.gguf", 256)
+            .await
+            .unwrap();
+        check_index_geometry(&pool, "/opt/server/models/gemma-Q8_0.gguf", 256)
+            .await
+            .expect("the same file in another folder");
+        for (model, dim) in [
+            ("/opt/server/models/gemma-Q4_0.gguf", 256),
+            ("/opt/server/models/gemma-Q8_0.gguf", 768),
+        ] {
+            check_index_geometry(&pool, model, dim).await.expect_err("another file, or another width");
+        }
+        assert!(!same_model("google/embeddinggemma", "acme/embeddinggemma"));
+        assert!(same_model("C:\\models\\gemma.GGUF", "/srv/models/gemma.GGUF"));
     }
 
     /// A width recorded but never applied to the columns: the state a released

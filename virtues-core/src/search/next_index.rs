@@ -98,7 +98,7 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
     // Nothing built yet, or built with this very model: there is nothing to
     // rebuild. The endpoint just moves.
     match super::indexer::recorded_geometry(pool).await? {
-        Some((m, d)) if m == model && d == dim => {
+        Some((m, d)) if super::indexer::same_model(&m, &model) && d == dim => {
             promote()?;
             return Ok(Progress::Swapped { model, dim });
         }
@@ -198,8 +198,9 @@ async fn promote_after_swap(pool: &PgPool) -> Result<()> {
     let Ok(next) = LocalEmbedder::connect(cfg).await else {
         return Ok(());
     };
-    let geometry = (next.model_id(), next.dimension() as i32);
-    if super::indexer::recorded_geometry(pool).await?.as_ref() == Some(&geometry) {
+    let (model, dim) = (next.model_id(), next.dimension() as i32);
+    let built = super::indexer::recorded_geometry(pool).await?;
+    if built.is_some_and(|(m, d)| super::indexer::same_model(&m, &model) && d == dim) {
         promote()?;
         super::embedder::invalidate_embedder().await;
     }

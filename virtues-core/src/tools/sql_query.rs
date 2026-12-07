@@ -18,8 +18,11 @@ use virtues_registry::sql_catalog::get_table_metadata;
 /// SQL query tool arguments (from LLM)
 #[derive(Debug, Deserialize)]
 pub struct SqlQueryArgs {
-    /// Operation to perform: query, list_tables, get_schema
-    pub operation: String,
+    /// Operation to perform: query, list_tables, get_schema. Some models
+    /// send only `sql` or only `tables`; `operation()` reads the intent from
+    /// those.
+    #[serde(default)]
+    pub operation: Option<String>,
     /// SQL query (for "query" operation)
     #[serde(default)]
     pub sql: Option<String>,
@@ -33,6 +36,23 @@ pub struct SqlQueryArgs {
     /// shell workspace
     #[serde(default)]
     pub save_as: Option<String>,
+}
+
+impl SqlQueryArgs {
+    /// The operation the call asks for. A call without one is read by what it
+    /// carries: `sql` is a query and `tables` is a schema lookup. Failing it
+    /// instead made a model that leaves the field out fail every call the
+    /// same way, and use up its failures for the turn.
+    fn operation(&self) -> Result<&str, ToolError> {
+        match self.operation.as_deref().map(str::trim).filter(|op| !op.is_empty()) {
+            Some(op) => Ok(op),
+            None if self.sql.is_some() => Ok("query"),
+            None if self.tables.is_some() => Ok("get_schema"),
+            None => Err(ToolError::InvalidParameters(
+                "Set operation to 'query' (with sql), 'get_schema' (with tables) or 'list_tables'.".into(),
+            )),
+        }
+    }
 }
 
 /// Rows a result may keep as a file. The file never enters the conversation,
@@ -106,7 +126,8 @@ impl SqlQueryTool {
         let args: SqlQueryArgs = serde_json::from_value(arguments)
             .map_err(|e| ToolError::InvalidParameters(format!("Invalid arguments: {}", e)))?;
 
-        match args.operation.as_str() {
+        let operation = args.operation()?.to_owned();
+        match operation.as_str() {
             "list_tables" => self.list_tables().await,
             "get_schema" => {
                 let tables = args.tables.ok_or_else(|| {
@@ -140,9 +161,8 @@ impl SqlQueryTool {
                 let limit = args.limit.unwrap_or(MAX_SAVED_ROWS).min(MAX_SAVED_ROWS);
                 self.execute_query(&sql, limit, Some((&ws.dir.join(&name), &name)), timezone, schema).await
             }
-            _ => Err(ToolError::InvalidParameters(format!(
-                "Unknown operation: '{}'. Use: query, list_tables, get_schema",
-                args.operation
+            other => Err(ToolError::InvalidParameters(format!(
+                "Unknown operation: '{other}'. Use: query, list_tables, get_schema"
             ))),
         }
     }
@@ -884,6 +904,21 @@ impl std::fmt::Debug for SqlQueryTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Some models send only `sql` or only `tables`. Those calls are read by
+    /// what they carry, and a call with neither is told what to send.
+    #[test]
+    fn a_call_without_operation_is_read_by_what_it_carries() {
+        let op = |v: serde_json::Value| {
+            serde_json::from_value::<SqlQueryArgs>(v).unwrap().operation().map(str::to_owned)
+        };
+        assert_eq!(op(serde_json::json!({ "sql": "SELECT 1" })).unwrap(), "query");
+        assert_eq!(op(serde_json::json!({ "tables": ["app_tasks"] })).unwrap(), "get_schema");
+        assert_eq!(op(serde_json::json!({ "operation": " ", "sql": "SELECT 1" })).unwrap(), "query");
+        assert_eq!(op(serde_json::json!({ "operation": "list_tables" })).unwrap(), "list_tables");
+        let err = op(serde_json::json!({})).unwrap_err().to_string();
+        assert!(err.contains("'query'"), "{err}");
+    }
 
     fn rows(ids: &[&str]) -> Vec<serde_json::Value> {
         ids.iter()
