@@ -8419,6 +8419,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "virtues-pqkx",
 ]
 
 [[package]]
@@ -8438,6 +8439,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "virtues-pqkx",
 ]
 
 [[package]]
@@ -8531,6 +8533,7 @@ dependencies = [
  "uuid",
  "virtues",
  "virtues-helpers",
+ "virtues-pqkx",
  "virtues-registry",
  "zip",
  "zstd",

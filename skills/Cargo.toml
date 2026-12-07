@@ -210,8 +210,10 @@ uuid = { version = "1.10", features = ["v4", "v5", "serde"] }
 tracing = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider"] }
 # reqwest is built with no default crypto provider (matches virtues-core); an action
-# doing direct external HTTPS installs the ring provider via http_client() below.
+# doing direct external HTTPS installs virtues-pqkx's provider (ring plus the
+# post-quantum hybrid) via http_client().
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+virtues-pqkx = { path = "../crates/virtues-pqkx" }
 base64 = "0.22"
 # chat_import reads the export zip Claude and ChatGPT email (same build as virtues-core).
 zip = { version = "2", default-features = false, features = ["deflate"] }
