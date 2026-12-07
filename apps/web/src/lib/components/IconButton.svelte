@@ -76,6 +76,7 @@
 		pressed,
 		expanded,
 		haspopup,
+		controls,
 		shortcut,
 		disabled = false,
 		type = "button",
@@ -98,6 +99,8 @@
 		expanded?: boolean;
 		/** For a popover trigger: renders `aria-haspopup`. */
 		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		/**
 		 * The key that does the same thing, as the platform writes it ("⌘B").
 		 * Shown after the label in the tooltip and said by `aria-keyshortcuts`,
@@ -123,6 +126,7 @@
 	aria-pressed={pressed}
 	aria-expanded={expanded}
 	aria-haspopup={haspopup}
+	aria-controls={controls}
 	{onclick}
 >
 	<!-- The glyph is decoration: `label` above is the whole accessible name, so

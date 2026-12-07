@@ -125,9 +125,9 @@
 					{/if}
 				</div>
 				{#if drawn}
-					<button type="button" class="toggle" aria-expanded={listed} onclick={() => (listed = !listed)}>
+					<TextAction class="toggle" expanded={listed} onclick={() => (listed = !listed)}>
 						{listed ? "Hide the list" : "Show it as a list"}
-					</button>
+					</TextAction>
 				{/if}
 			</DayCard>
 		{/if}
@@ -205,23 +205,9 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.toggle {
-		border: none;
-		background: none;
-		padding: 0;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-
-	.toggle {
+	.day-hours :global(.v-textaction.toggle) {
 		display: block;
 		margin-top: 0.25rem;
-		font-size: 0.8125rem;
-	}
-
-	.toggle:hover {
-		color: var(--color-foreground);
 	}
 
 	.records {

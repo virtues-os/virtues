@@ -1190,9 +1190,9 @@
 {#snippet listHead()}
 	{#if filtered}
 		<div class="filter-row">
-			<button type="button" class="filter" class:lq={atEmpty} aria-haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
+			<Button variant="ghost" class="filter" haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
 				{FILTER_LABEL[filter]}<Icon icon="mynaui:chevron-down" width="12" />
-			</button>
+			</Button>
 		</div>
 		{#if filter === 'waiting' && (pills.length > 2 || pill !== 'all')}
 			<div class="pills">
@@ -1276,10 +1276,10 @@
 
 {#snippet phoneControls()}
 	{#if pickView}
-		<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+		<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 			{VIEWS.find((v) => v.id === view)?.label}
 			<Icon icon="mynaui:chevron-down" width="14" />
-		</button>
+		</Button>
 	{/if}
 	{@render listControls()}
 {/snippet}
@@ -1331,10 +1331,10 @@
 			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
 					{#if pickView}
-						<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+						<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 							{VIEWS.find((v) => v.id === view)?.label}
 							<Icon icon="mynaui:chevron-down" width="14" />
-						</button>
+						</Button>
 					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
@@ -1645,24 +1645,11 @@
 		border-top: 1px solid var(--color-border-subtle);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
-	.viewpick {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: var(--control-h);
+	/* The view picker's words line up with the page's edge. */
+	:global(.v-btn.viewpick) {
 		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-label);
+		font-weight: 400;
 		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.viewpick:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
 	}
 	.acts {
 		display: inline-flex;
@@ -1710,28 +1697,16 @@
 		align-items: center;
 		margin: -4px 0 8px;
 	}
-	.filter {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		margin-left: -8px;
+	/* The filter's words line up with the kind pills under it: the margin
+	   takes back the padding and Button's 1px border. */
+	.filter-row :global(.v-btn.filter) {
+		margin-left: -9px;
 		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-label);
+		font-weight: 400;
 		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.filter :global(svg) {
+	.filter-row :global(.v-btn.filter svg) {
 		color: var(--color-foreground-muted);
-	}
-	.filter:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
 	}
 	.pills {
 		margin: 0 0 12px;
@@ -2006,11 +1981,5 @@
 		font-size: var(--text-label);
 		line-height: 24px;
 		color: var(--color-foreground-muted);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.viewpick {
-			transition: none;
-		}
 	}
 </style>

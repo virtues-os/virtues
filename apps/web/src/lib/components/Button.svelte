@@ -55,6 +55,9 @@
 		form,
 		label,
 		describedby,
+		expanded,
+		haspopup,
+		controls,
 		onclick,
 		tip,
 		tipKey,
@@ -77,6 +80,12 @@
 		/** The id of the words that say why the button is as it is, such as
 		 *  what a disabled Continue waits for. */
 		describedby?: string;
+		/** For a disclosure or popover trigger: renders `aria-expanded`. */
+		expanded?: boolean;
+		/** For a popover trigger: renders `aria-haspopup`. */
+		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		onclick?: (e: MouseEvent) => void;
 		/** Shown on hover (TooltipLayer), for what the label leaves out, such as its shortcut. */
 		tip?: string;
@@ -98,6 +107,9 @@
 	disabled={disabled || loading}
 	aria-busy={loading || undefined}
 	data-tip={tip}
+	aria-expanded={expanded}
+	aria-haspopup={haspopup}
+	aria-controls={controls}
 	data-tip-key={tipKey}
 	{onclick}
 >

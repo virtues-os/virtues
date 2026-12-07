@@ -1051,16 +1051,11 @@
 					     stated a *value* was the one place that didn't look like the app. -->
 					<Popover bind:open={groupOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
-							<button
-								class="menu-btn"
-								onclick={triggerToggle}
-								aria-haspopup="menu"
-								aria-expanded={groupOpen}
-							>
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={groupOpen}>
 								<span class="menu-btn-name">Group:</span>
 								<span class="menu-btn-value">{activeGroupCol?.label ?? 'None'}</span>
 								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							</Button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
 							<div class="menu-popover" role="menu">
@@ -1091,11 +1086,11 @@
 				{#if sortChoices && sortChoices.length > 1 && activeSortChoice}
 					<Popover bind:open={sortOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
-							<button class="menu-btn" onclick={triggerToggle} aria-haspopup="menu" aria-expanded={sortOpen}>
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={sortOpen}>
 								<span class="menu-btn-name">Sort:</span>
 								<span class="menu-btn-value">{activeSortChoice.label}</span>
 								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							</Button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
 							<div class="menu-popover" role="menu">
@@ -1674,25 +1669,12 @@
 	/* Group and Sort: a menu button that names what it sets and states its
 	   value, "Group: Project". An icon alone read as a link to the thing it
 	   pictured. */
-	.menu-btn {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		height: 32px;
-		padding: 0 12px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		font: inherit;
-		font-size: 0.8125rem;
-		color: var(--color-foreground-subtle);
-		white-space: nowrap;
-		cursor: pointer;
-		transition: background-color var(--motion-state) ease;
+	/* A Group or Sort menu stays lit while it is open. */
+	:global(.v-btn.menu-btn[aria-expanded='true']) {
+		background: var(--hover-bg);
 	}
-	.menu-btn:hover,
-	.menu-btn[aria-expanded='true'] {
-		background: var(--color-background-hover);
+	.menu-btn-name {
+		color: var(--color-foreground-subtle);
 	}
 	.menu-btn-value {
 		color: var(--color-foreground);

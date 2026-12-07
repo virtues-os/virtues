@@ -326,12 +326,12 @@
 
 <!-- What a reply's tools read but nothing in the chat names, folded under Sources. -->
 {#snippet alsoRead()}
-	<button type="button" class="more also" class:open={!folded("also")} aria-expanded={!folded("also")} onclick={() => toggleFold("also")}>
+	<Button variant="ghost" class="also" expanded={!folded("also")} onclick={() => toggleFold("also")}>
 		<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
 			<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 		Also read, not cited
-	</button>
+	</Button>
 	<div class="sidebar-expandable fold" class:expanded={!folded("also")} style={foldStyle(Math.min(panel.alsoRead.length, PREVIEW))}>
 		<div class="sidebar-expandable-inner quiet">
 			{@render list(shown("also", panel.alsoRead))}
@@ -425,7 +425,7 @@
 
 	.group-head,
 	.fold,
-	.also {
+	:global(.v-btn.also) {
 		--fold-open: var(--fold-ms, 200ms);
 		--fold-close: calc(var(--fold-ms, 200ms) * 0.85);
 		--fold-ease: cubic-bezier(0.3, 0.1, 0.2, 1);
@@ -641,36 +641,16 @@
 
 	/* ── Show all, Also read, notes ─────────────────────────────────────── */
 
-	.more {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		padding: 0 12px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: none;
-		font-size: 12px;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		transition: color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.more:hover {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	.also {
+	:global(.v-btn.also) {
 		margin-top: 4px;
 	}
 
-	.also .chev {
+	:global(.v-btn.also) .chev {
 		transform: rotate(-90deg);
 		transition: transform var(--fold-close) var(--fold-ease);
 	}
 
-	.also.open .chev {
+	:global(.v-btn.also[aria-expanded="true"]) .chev {
 		transform: rotate(0deg);
 		transition-duration: var(--fold-open);
 	}

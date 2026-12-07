@@ -235,10 +235,10 @@
 				{#if bookmark.extraction}
 					{@const ex = bookmark.extraction}
 					<section>
-						<button type="button" class="quiet fold" aria-expanded={indexOpen} onclick={() => (indexOpen = !indexOpen)}>
+						<TextAction quiet class="fold" expanded={indexOpen} onclick={() => (indexOpen = !indexOpen)}>
 							How Virtues indexed this
 							<Icon icon={indexOpen ? 'mynaui:chevron-up' : 'mynaui:chevron-down'} width="14" />
-						</button>
+						</TextAction>
 						{#if indexOpen}
 							<dl class="index">
 								{#if ex.subject?.length}
@@ -452,22 +452,11 @@
 		align-items: stretch;
 	}
 
-	/* The disclosure under the note: TextAction has no aria-expanded. */
-	.quiet {
+	/* The disclosure under the note: the words and their chevron on one line. */
+	:global(.v-textaction.fold) {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		padding: 0;
-		border: 0;
-		background: none;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.quiet:hover {
-		color: var(--color-foreground);
 	}
 
 	.chips {

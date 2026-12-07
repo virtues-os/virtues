@@ -98,6 +98,9 @@
 		title,
 		href,
 		type = "button",
+		expanded,
+		haspopup,
+		controls,
 		onclick,
 		class: className = "",
 		children,
@@ -124,6 +127,12 @@
 		/** Renders an `<a>` instead of a `<button>`. For real navigation only. */
 		href?: string;
 		type?: "button" | "submit" | "reset";
+		/** For a disclosure or popover trigger: renders `aria-expanded`. */
+		expanded?: boolean;
+		/** For a popover trigger: renders `aria-haspopup`. */
+		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		onclick?: (e: MouseEvent) => void;
 		class?: string;
 		children: Snippet;
@@ -155,6 +164,9 @@
 		disabled={disabled || loading}
 		aria-busy={loading || undefined}
 		{onclick}
+		aria-expanded={expanded}
+		aria-haspopup={haspopup}
+		aria-controls={controls}
 	>
 		{#if loading && loadingLabel}
 			{loadingLabel}
