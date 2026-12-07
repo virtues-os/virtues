@@ -318,7 +318,7 @@ fn print_welcome(_atlas_url: &str) {
     println!("─────────────────────────────────────────────────────────");
     println!("  Welcome to Virtues.");
     println!();
-    println!("  $29 a month. Includes $20 of AI each month, plus bank data,");
+    println!("  $30 a month. Includes $20 of AI each month, plus bank data,");
     println!("  places and maps. Extra AI is sold at cost.");
     println!();
     println!("  What you get:");

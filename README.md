@@ -138,7 +138,7 @@ We publish the manual at [virtues.com/docs](https://virtues.com/docs). Its sourc
 |---|---|---|
 | Virtues on your own machine | The server software and the apps. For AI, you use your own AI key. | Free |
 | A Virtues account | You can connect Notion, Strava, and X. You can also connect Google, through our own sign-in, which Google hasn't finished reviewing for reading mail. | Free |
-| A Virtues subscription | The AI that writes your Day Pages and answers your questions, plus web search, bank data, maps, places, and a Google sign-in that Google has reviewed for reading mail. | $29 a month |
+| A Virtues subscription | The AI that writes your Day Pages and answers your questions, plus web search, bank data, maps, places, and a Google sign-in that Google has reviewed for reading mail. | $30 a month |
 
 ## Sources
 

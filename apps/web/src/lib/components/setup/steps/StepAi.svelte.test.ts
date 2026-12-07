@@ -180,7 +180,7 @@ describe("Connect your AI", () => {
   it("says each choice in one line, and what the picked one includes beside them", () => {
     chatgptPlanOffer.shown = true;
     open();
-    expect(text()).toContain("$29 a month.");
+    expect(text()).toContain("$30 a month.");
     expect(text()).not.toContain("$20");
     expect(text()).toContain("Includes AI on models we tune and test, or any model you choose.");
     expect(text()).not.toContain("Web search, bank data and Outlook need a subscription.");

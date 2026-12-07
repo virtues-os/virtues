@@ -19,7 +19,7 @@ pub struct Config {
     /// Stripe webhook signing secret (`whsec_...`). Used to verify the
     /// `Stripe-Signature` header on every webhook delivery.
     pub stripe_webhook_secret: String,
-    /// Stripe Price ID (`price_...`) of the $29/mo plan. Used to create
+    /// Stripe Price ID (`price_...`) of the $30/mo plan. Used to create
     /// Checkout sessions in the device-link flow.
     pub stripe_price_id: String,
     /// Public base URL where Atlas is reachable by a customer's browser

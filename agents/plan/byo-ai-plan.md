@@ -75,7 +75,7 @@ The two axes above are locked, and so are these.
 - **Keep `None` distinct from `false`.** `supports_vision()` and `pricing()`
   return `Option` so callers can tell "cannot" from "do not know". Under BYO,
   unknown is the common case.
-- **BYO is a setting with no separate price.** One subscription, $29 a month
+- **BYO is a setting with no separate price.** One subscription, $30 a month
   with a $20 monthly allotment (`agents/build/entitlement.md`). BYO makes the
   allotment last longer. A cheaper tier is a price row that can be added
   later.
