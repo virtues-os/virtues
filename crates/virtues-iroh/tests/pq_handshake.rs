@@ -112,3 +112,58 @@ fn interop_with_public_servers() {
         eprintln!("{host}: {group:?}");
     }
 }
+
+/// Dial `b"nobody/serves/this"` at a server that serves only VIRTUES_ALPN,
+/// and return how long the refusal took and what it said.
+async fn refuse(server: Arc<CryptoProvider>, client: Arc<CryptoProvider>) -> (std::time::Duration, String) {
+    let server_ep = Endpoint::builder(presets::Minimal)
+        .crypto_provider(server)
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![virtues_iroh::VIRTUES_ALPN.to_vec()])
+        .bind()
+        .await
+        .unwrap();
+    let client_ep = endpoint(client).await;
+    let port = server_ep.bound_sockets().iter().find(|s| s.is_ipv4()).unwrap().port();
+    let addr = EndpointAddr::new(server_ep.id()).with_ip_addr(format!("127.0.0.1:{port}").parse().unwrap());
+    let accept = tokio::spawn(async move {
+        while let Some(inc) = server_ep.accept().await {
+            let _ = inc.await;
+        }
+    });
+    let t = std::time::Instant::now();
+    let r = tokio::time::timeout(std::time::Duration::from_secs(5), client_ep.connect(addr, b"nobody/serves/this")).await;
+    accept.abort();
+    let msg = match r {
+        Err(_) => "timed out".to_string(),
+        Ok(Ok(_)) => "connected".to_string(),
+        Ok(Err(e)) => format!("{e:#}"),
+    };
+    (t.elapsed(), msg)
+}
+
+/// A small ClientHello fits one QUIC Initial packet, and a server without the
+/// ALPN refuses it before any connection exists: the client hears at once.
+#[tokio::test]
+async fn an_unknown_alpn_is_refused_at_once_from_an_x25519_client() {
+    for server in [x25519_only(), pqkx::provider_arc()] {
+        let (t, m) = refuse(server, x25519_only()).await;
+        assert!(m.contains("peer doesn't support any known protocol"), "{m}");
+        assert!(t < std::time::Duration::from_secs(1), "{t:?}");
+    }
+}
+
+/// The same refusal to a hybrid client never arrives (noq-proto 1.6.0). The
+/// ClientHello carries a 1184-byte ML-KEM key, so it spans two Initial
+/// packets; the server makes a connection on the first, fails the TLS
+/// handshake on the second, and closes that connection without sending
+/// CONNECTION_CLOSE, then drops every retransmission. The client only ever
+/// times out. Successful handshakes are unaffected. Un-ignore once noq sends
+/// the close; until then a phone that dials an old server on an ALPN it lacks
+/// waits for its own timeout (reach-client's relay pairing does).
+#[tokio::test]
+#[ignore = "noq-proto 1.6.0 sends no CONNECTION_CLOSE when a multi-packet handshake fails"]
+async fn an_unknown_alpn_is_refused_at_once_from_a_hybrid_client() {
+    let (t, m) = refuse(x25519_only(), pqkx::provider_arc()).await;
+    assert!(m.contains("peer doesn't support any known protocol"), "{t:?} {m}");
+}
