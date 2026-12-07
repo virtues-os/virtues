@@ -6,8 +6,8 @@
 # What the relay can and cannot see, stated exactly. It moves QUIC ciphertext it
 # holds no key for, so it cannot read content. It DOES see which two EndpointIds
 # are talking, the addresses they connect from, and how many bytes pass when —
-# unavoidable for anything that forwards packets, and it keeps no promise about
-# not logging it.
+# unavoidable for anything that forwards packets. It keeps no log of them: the
+# unit sends the relay's output nowhere (virtues-iroh-relay.service).
 #
 # Do not describe this relay as "blind" or "RAM-only". Privacy wording in this
 # repo has a habit of being lifted verbatim into user-facing copy; the wording

@@ -126,8 +126,16 @@ connections from 68 addresses, all idle for more than a day.
 sudo cp virtues-iroh-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now virtues-iroh-relay
-journalctl -u virtues-iroh-relay -f    # watch for LetsEncrypt cert issuance
+curl -sI https://relay.virtues.ch/ | head -1   # a 200 means the LetsEncrypt cert was issued
 ```
+
+The unit sends the relay's output nowhere (`StandardOutput=null`), because
+the relay logs a client's IP address with every connection warning and
+error, and nothing reads those lines. To debug, set both outputs to
+`journal` with `sudo systemctl edit virtues-iroh-relay` for a while and
+remove that afterwards. On the live host the unit is `iroh-relay.service`,
+and the same two settings are in its drop-in `30-no-log.conf` (since
+2026-12-07).
 
 ## 5. Wire atlas
 
