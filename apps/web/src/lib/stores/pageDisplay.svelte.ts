@@ -59,13 +59,14 @@ const FONT_SIZE: Record<TextSize, string> = {
 	l: "1.125rem",
 };
 
-// Line-height tracks the text size and lands on a whole pixel: 24px for small
-// and medium, 28px for large. Medium is chat's body line (`--md-body-lh`), so
-// a page and a reply read at one rhythm. Surfaced as `--prose-lh`.
+// Line-height tracks the text size and lands on a whole pixel: 26px for small,
+// 28px for medium, 32px for large, the site's open line (16 on 28). Medium is
+// chat's body line (`--md-body-lh`), so a page and a reply read at one rhythm.
+// Surfaced as `--prose-lh`.
 const LINE_HEIGHT: Record<TextSize, string> = {
-	s: "1.5rem",
+	s: "1.625rem",
 	m: "var(--md-body-lh)",
-	l: "1.75rem",
+	l: "2rem",
 };
 
 // Serif is the wiki's article (`prose--article`): medium is its size on its
@@ -87,9 +88,9 @@ const SERIF_LINE_HEIGHT: Record<TextSize, string> = {
 // number here because chat sets `--md-body-lh` from the article's line, so
 // naming `--md-body-lh` would refer to itself.
 const SANS_ARTICLE_LINE_HEIGHT: Record<TextSize, string> = {
-	s: "1.5rem",
-	m: "1.5",
-	l: "1.75rem",
+	s: "1.625rem",
+	m: "1.75",
+	l: "2rem",
 };
 
 // The text size against medium, in each set: what the headings' sizes are

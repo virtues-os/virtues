@@ -295,7 +295,8 @@
 	   everything inside inherits them. */
 	--md-body-family: var(--font-sans);
 	--md-body-size: 1rem;
-	--md-body-lh: 1.5;
+	/* 16 on 28, the site's body line (Adam, 2026-12-07): 24 read dense. */
+	--md-body-lh: 1.75;
 
 	/* Serif at the same nominal size reads smaller than sans, so the article is
 	   set a step up rather than at parity. 1.0625rem and 1.65 are the values the
