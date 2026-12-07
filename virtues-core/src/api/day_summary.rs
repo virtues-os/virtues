@@ -555,15 +555,23 @@ pub async fn segment_day_events(pool: &PgPool, date: NaiveDate) -> Result<u32> {
     // said `events = 0`, which reads exactly like a quiet day.
     //
     // Bail before the delete and before the fingerprint, and keep the raw
-    // response at error level so the next run has something to look at. The day
+    // response in the journal so the next run has something to look at. The day
     // stays un-segmented, which is what "we could not read the answer" should
     // look like, and the next scheduled pass tries again.
     let events = match parse_events_salvaging(&raw_response) {
         Some(ev) if !ev.is_empty() => ev,
         _ => {
-            tracing::error!(
+            // The model's text describes the owner's day, so it goes at WARN.
+            // The Feedback dialog sends ERROR lines only, and a crash report
+            // sends no message at all.
+            tracing::warn!(
                 date = %date,
                 response = %raw_response.chars().take(2000).collect::<String>(),
+                "the model response that could not be parsed"
+            );
+            tracing::error!(
+                date = %date,
+                response_chars = raw_response.chars().count(),
                 "could not parse any events from the model response — leaving the \
                  day un-segmented rather than erasing it"
             );
