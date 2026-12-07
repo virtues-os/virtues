@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * The Projects page: every project you have, under two tabs, Active and
-	 * Archived, chosen with the app's pill group (`Segmented`).
+	 * Archived, chosen with the pills a project's page uses for its kinds
+	 * (`PillTabs`).
 	 *
 	 *   Active    open projects
 	 *   Archived  projects you archived, and ones an older app marked finished
@@ -37,7 +38,7 @@
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { taskDay, taskWhen } from '$lib/tasks/due';
 	import Icon from '$lib/components/Icon.svelte';
-	import Segmented from '$lib/components/Segmented.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
 
@@ -190,7 +191,7 @@
 <Page title="Projects" maxWidth="medium" {heading}>
 
 	<div class="tools">
-		<Segmented value={filter} options={FILTERS} label="Show" onchange={(f) => (filter = f)} />
+		<PillTabs value={filter} options={FILTERS} label="Show" onchange={(f) => (filter = f)} />
 		<button type="button" class="vt" onclick={showGraph}>Graph</button>
 	</div>
 
@@ -295,11 +296,12 @@
 		gap: 4px;
 		margin: 24px 0 8px;
 	}
+	/* Graph is a pill like the tabs beside it. */
 	.vt {
-		height: 28px;
+		height: 24px;
 		padding: 0 12px;
 		border: 0;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-full);
 		background: transparent;
 		font: inherit;
 		font-size: var(--text-small);

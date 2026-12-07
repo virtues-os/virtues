@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * What a project holds, as one list with no headers. Kind pills sit on
+	 * What a project holds, as one list with no headers. Kind pills (`PillTabs`) sit on
 	 * top (All, Tasks, Pages, Chats, Files, Links, Records; a pill hides when
 	 * the project has nothing of its kind) with search at their end, then
 	 * the options button and New (`add`: a task, page, chat, files or a link).
@@ -58,6 +58,7 @@
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
 	import { Popover } from '$lib/floating';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
@@ -679,11 +680,9 @@
 <div class="list" bind:this={listEl}>
 	<div class="bar">
 		<!-- All alone chooses nothing, so the pills wait for a second kind. Their place is kept, so search stays at the end. -->
-		<div class="pills" role="tablist" aria-label="Kind">
+		<div class="pills">
 			{#if pills.length > 1}
-				{#each pills as p (p.id)}
-					<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
-				{/each}
+				<PillTabs value={show} options={pills.map((p) => ({ value: p.id, label: p.label }))} label="Kind" onchange={(k) => (show = k)} />
 			{/if}
 		</div>
 		<div class="search">
@@ -1053,27 +1052,6 @@
 		gap: 4px;
 		flex: 1 1 auto;
 		min-width: 0;
-	}
-	.kind {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.kind:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.kind[aria-selected='true'] {
-		background: var(--fill-bg);
-		color: var(--color-foreground);
 	}
 	/* Search is the app's search field, at a fixed width beside the pills.
 	   In a narrow column it takes the row under them. */
