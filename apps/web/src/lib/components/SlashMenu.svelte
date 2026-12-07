@@ -190,8 +190,8 @@
 		color: var(--color-foreground-muted);
 		border-radius: var(--radius-md);
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	/* A thumb's 44pt, inside the row (design.md, "Primitives"). */

@@ -277,7 +277,7 @@
 	.moving .card {
 		opacity: 0;
 		transform: translate(-50%, 6px);
-		transition: opacity 120ms ease-out;
+		transition: opacity var(--motion-exit) ease-out;
 		pointer-events: none;
 	}
 	@keyframes rise {

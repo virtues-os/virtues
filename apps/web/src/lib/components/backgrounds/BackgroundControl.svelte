@@ -224,7 +224,7 @@
 	}
 
 	.corner-button:active {
-		transform: scale(0.97);
+		transform: scale(var(--press-scale));
 	}
 
 	@media (prefers-reduced-motion: reduce) {

@@ -570,7 +570,7 @@
 		transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
 	}
 	.bar-btn:active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
 	@media (prefers-reduced-motion: reduce) {

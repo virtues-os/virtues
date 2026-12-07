@@ -1037,10 +1037,10 @@
 		border-radius: var(--radius-full);
 		background: color-mix(in srgb, currentColor 22%, transparent);
 		transition:
-			width 200ms ease,
-			height 200ms ease,
-			background-color 200ms ease,
-			transform 120ms ease-out;
+			width var(--motion-hover-out) ease,
+			height var(--motion-hover-out) ease,
+			background-color var(--motion-hover-out) ease,
+			transform var(--motion-exit) ease-out;
 	}
 
 	.rung:hover span {
@@ -1123,7 +1123,7 @@
 		transition:
 			width 650ms cubic-bezier(0.22, 1, 0.36, 1),
 			height 650ms cubic-bezier(0.22, 1, 0.36, 1),
-			background-color 300ms ease,
+			background-color var(--motion-layout) ease,
 			transform 220ms var(--ease-premium);
 	}
 
@@ -1257,7 +1257,7 @@
 		stroke: color-mix(in srgb, currentColor 32%, transparent);
 		stroke-width: 1;
 		stroke-dasharray: 1 3;
-		transition: stroke 160ms ease;
+		transition: stroke var(--motion-state) ease;
 	}
 
 	/* A week's storylines are drawn whole, the way the board draws them. */
@@ -1300,8 +1300,8 @@
 			left 650ms cubic-bezier(0.22, 1, 0.36, 1),
 			top 650ms cubic-bezier(0.22, 1, 0.36, 1),
 			transform 650ms cubic-bezier(0.22, 1, 0.36, 1),
-			border-color 160ms ease,
-			opacity 160ms ease;
+			border-color var(--motion-state) ease,
+			opacity var(--motion-state) ease;
 	}
 
 	.thread {
@@ -1487,7 +1487,7 @@
 		.tip,
 		.bloom-head,
 		.spokes {
-			animation: sky-tip 160ms ease-out;
+			animation: sky-tip var(--motion-state) ease-out;
 		}
 		.petal button {
 			animation: sky-petal 260ms cubic-bezier(0.34, 1.56, 0.64, 1) var(--pd) backwards;

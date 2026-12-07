@@ -649,7 +649,7 @@
 	}
 
 	.where:active {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 

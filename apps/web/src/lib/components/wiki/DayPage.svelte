@@ -2328,10 +2328,10 @@
 		cursor: pointer;
 		opacity: 0.6;
 		transition:
-			opacity 0.12s ease,
-			background 0.12s ease,
-			border-color 0.12s ease,
-			color 0.12s ease;
+			opacity var(--motion-exit) ease,
+			background var(--motion-exit) ease,
+			border-color var(--motion-exit) ease,
+			color var(--motion-exit) ease;
 	}
 
 	.source-chip:hover {

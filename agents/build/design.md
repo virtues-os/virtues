@@ -486,10 +486,10 @@ the root). Leaving is quicker than arriving. Its glass moves on the same clock w
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
 
-A pressed control sinks a little: an IconButton to 94%, the ∴, the
-header's corner buttons and the sidebar's Search and Hide to 92%, a tab to
-97%. A row takes the press fill and keeps its size, because a wide row that
-shrinks reads as a wobble; its glyph sinks to 92% instead and springs back.
+A pressed control sinks a little, always to `--press-scale` (97%, as on
+the website): an IconButton, the ∴, the header's corner buttons, a tab, a
+pill. A row takes the press fill and keeps its size, because a wide row that
+shrinks reads as a wobble; its glyph sinks instead and springs back.
 
 **A page arrives rather than cutting** (`lib/tabs/arrive.ts`): when a tab's
 page changes it rises a few pixels as it fades up, quickly enough that

@@ -239,7 +239,7 @@
 		letter-spacing: 0.02em;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
-		transition: color 0.12s ease;
+		transition: color var(--motion-exit) ease;
 	}
 
 	.day-lede {

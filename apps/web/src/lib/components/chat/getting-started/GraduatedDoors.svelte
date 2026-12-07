@@ -107,8 +107,8 @@
 		border-radius: var(--radius-lg);
 		cursor: pointer;
 		transition:
-			border-color 150ms var(--ease-premium, ease),
-			background-color 150ms var(--ease-premium, ease);
+			border-color var(--motion-state) var(--ease-premium, ease),
+			background-color var(--motion-state) var(--ease-premium, ease);
 	}
 
 	.door:hover {

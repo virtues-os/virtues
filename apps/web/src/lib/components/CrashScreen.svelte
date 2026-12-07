@@ -125,7 +125,7 @@
 		margin-top: 20px;
 		width: 100%;
 		text-align: left;
-		animation: rise 0.3s ease both;
+		animation: rise var(--motion-layout) ease both;
 	}
 	pre {
 		margin: 0;

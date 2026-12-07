@@ -2094,7 +2094,7 @@
 
 	.panel-row:active :global(.atlas-icon),
 	.panel-row:active .project-glyph {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 

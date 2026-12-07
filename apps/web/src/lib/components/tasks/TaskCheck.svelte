@@ -102,7 +102,7 @@
 		animation: settle 260ms var(--ease-premium);
 	}
 	.check:active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 	}
 	/* Finishing a task: the ring gives a little, then the tick draws itself. */
 	.settling .tick {

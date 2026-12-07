@@ -225,7 +225,7 @@
 	}
 	.bar {
 		fill: var(--color-primary);
-		transition: opacity 120ms;
+		transition: opacity var(--motion-exit);
 	}
 	.bar.s1 {
 		fill: color-mix(in srgb, var(--color-foreground) 60%, transparent);

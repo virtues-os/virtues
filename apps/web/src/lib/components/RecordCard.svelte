@@ -422,7 +422,7 @@
 		background: var(--color-surface);
 		border-top: 1px solid var(--color-border);
 		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-		animation: sheet-up 0.18s ease-out;
+		animation: sheet-up var(--motion-enter) ease-out;
 	}
 
 	@keyframes rise {

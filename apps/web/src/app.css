@@ -19,6 +19,12 @@
 	color: var(--color-highlight-foreground);
 }
 
+/* How far a pressed control sinks, the same for every control that sinks
+ * (design.md, "Motion"), as the website's buttons do. */
+:root {
+	--press-scale: 0.97;
+}
+
 /* Renaming in place: a sidebar row, a tab, the page bar's title. The thing's
  * own shape becomes the field. It takes the page's fill and a thin accent
  * edge, its controls step aside, and the name stays exactly where it was.

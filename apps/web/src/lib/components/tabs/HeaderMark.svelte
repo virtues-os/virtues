@@ -226,7 +226,7 @@
 	/* The square sinks under a press and springs back. The open row does
 	   not: a full-width row that shrank would read as a wobble. */
 	.header-mark:not(.sidebar-shown):active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-sidebar), var(--motion-sidebar), var(--motion-sidebar), var(--motion-hover-in), var(--motion-hover-in), var(--motion-press);
 	}
 

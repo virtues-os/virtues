@@ -564,8 +564,8 @@
 		pointer-events: none;
 		z-index: 2;
 		transition:
-			opacity 0.3s ease,
-			transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+			opacity var(--motion-layout) ease,
+			transform var(--motion-layout) cubic-bezier(0.16, 1, 0.3, 1);
 	}
 
 	.placeholder.hidden {
@@ -595,7 +595,7 @@
 		transform: scale(0.6);
 		transition:
 			opacity 0.25s ease,
-			transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+			transform var(--motion-layout) cubic-bezier(0.34, 1.56, 0.64, 1);
 	}
 
 	.icon.visible {
@@ -611,8 +611,8 @@
 		padding: 0;
 		color: var(--color-foreground-subtle);
 		transition:
-			color 0.2s ease,
-			opacity 0.2s ease;
+			color var(--motion-hover-out) ease,
+			opacity var(--motion-hover-out) ease;
 	}
 
 	.icon-clear:hover {

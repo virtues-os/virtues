@@ -156,7 +156,7 @@
 		text-align: left;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
-		transition: background-color 0.15s ease-out;
+		transition: background-color var(--motion-state) ease-out;
 	}
 	.row + .row {
 		border-top: 1px solid var(--color-border);

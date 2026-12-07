@@ -203,8 +203,8 @@
 		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.seg:hover {
@@ -246,8 +246,8 @@
 		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.focus-toggle:hover {

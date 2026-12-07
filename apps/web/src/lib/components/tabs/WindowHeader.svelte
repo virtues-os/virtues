@@ -246,7 +246,7 @@
 	/* Pressed, it sinks, as the header's corner buttons do (design.md,
 	   "Motion"), and springs back on release. */
 	.row-tool.shown:active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-sidebar), var(--motion-sidebar), 160ms, var(--motion-hover-in), var(--motion-hover-in), var(--motion-press);
 	}
 

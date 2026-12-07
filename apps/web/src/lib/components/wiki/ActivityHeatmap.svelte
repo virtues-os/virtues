@@ -1088,8 +1088,8 @@
 		transform: translateX(-50%) scale(0.96);
 		transform-origin: 50% 100%;
 		transition:
-			opacity 120ms var(--ease-premium),
-			transform 120ms var(--ease-premium);
+			opacity var(--motion-exit) var(--ease-premium),
+			transform var(--motion-exit) var(--ease-premium);
 		will-change: transform, opacity;
 	}
 	.bubble[data-open] {

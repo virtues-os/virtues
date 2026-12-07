@@ -67,7 +67,7 @@
 		transform: rotate(-2.5deg);
 		transform-origin: left top;
 		overflow-wrap: anywhere;
-		transition: opacity 0.2s ease;
+		transition: opacity var(--motion-hover-out) ease;
 	}
 
 	.removing .words {

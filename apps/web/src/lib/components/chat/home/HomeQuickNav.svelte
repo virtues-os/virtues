@@ -76,7 +76,7 @@
 
 	.go:active {
 		background: var(--active-bg);
-		scale: 0.97;
+		scale: var(--press-scale);
 		transition-duration: var(--motion-press);
 	}
 

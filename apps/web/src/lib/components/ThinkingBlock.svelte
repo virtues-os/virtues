@@ -519,9 +519,9 @@
 		   reflows. */
 		transform: translateX(-12px);
 		transition:
-			transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-			background-color 0.15s ease,
-			color 0.15s ease;
+			transform var(--motion-hover-out) cubic-bezier(0.4, 0, 0.2, 1),
+			background-color var(--motion-state) ease,
+			color var(--motion-state) ease;
 	}
 
 	.block-header.has-content {
@@ -545,8 +545,8 @@
 		flex-shrink: 0;
 		opacity: 0;
 		transition:
-			transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-			opacity 0.15s ease;
+			transform var(--motion-hover-out) cubic-bezier(0.4, 0, 0.2, 1),
+			opacity var(--motion-state) ease;
 	}
 
 	.chevron.rotated {
@@ -792,8 +792,8 @@
 
 		.block-header {
 			transition:
-				background-color 0.15s ease,
-				color 0.15s ease;
+				background-color var(--motion-state) ease,
+				color var(--motion-state) ease;
 		}
 
 		.thinking-text {

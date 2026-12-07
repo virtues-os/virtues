@@ -254,7 +254,7 @@
 		background: var(--surface);
 		color: var(--foreground);
 		outline: none;
-		transition: border-color 150ms ease;
+		transition: border-color var(--motion-state) ease;
 	}
 
 	:global(.modal-input:focus) {

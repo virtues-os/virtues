@@ -39,9 +39,9 @@
 		cursor: pointer;
 		white-space: nowrap;
 		transition:
-			border-color 0.18s ease,
-			background-color 0.18s ease,
-			color 0.18s ease;
+			border-color var(--motion-enter) ease,
+			background-color var(--motion-enter) ease,
+			color var(--motion-enter) ease;
 	}
 	.act:hover:not(:disabled) {
 		border-color: var(--color-foreground);

@@ -633,7 +633,7 @@
 		border-radius: var(--radius-md);
 		box-decoration-break: clone;
 		-webkit-box-decoration-break: clone;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.s:hover {

@@ -670,9 +670,9 @@
 		pointer-events: none;
 		z-index: 1;
 		transition:
-			opacity 160ms var(--ease-premium),
-			height 160ms var(--ease-premium),
-			transform 160ms var(--ease-premium);
+			opacity var(--motion-state) var(--ease-premium),
+			height var(--motion-state) var(--ease-premium),
+			transform var(--motion-state) var(--ease-premium);
 	}
 
 	.sidebar-resizer-grip::before,
@@ -685,8 +685,8 @@
 		border-radius: var(--radius-full);
 		background: var(--color-foreground-subtle);
 		transition:
-			transform 160ms var(--ease-premium),
-			background-color 160ms var(--ease-premium);
+			transform var(--motion-state) var(--ease-premium),
+			background-color var(--motion-state) var(--ease-premium);
 	}
 
 	/* Each half turns about the centre of its round end at the middle. */
@@ -715,7 +715,7 @@
 	.sidebar-resizer.dragging .sidebar-resizer-grip::before,
 	.sidebar-resizer.dragging .sidebar-resizer-grip::after {
 		background: var(--color-primary);
-		transition: transform 160ms var(--ease-premium);
+		transition: transform var(--motion-state) var(--ease-premium);
 	}
 
 	/* Armed: releasing now closes the sidebar. The grip shortens and bends
@@ -752,7 +752,7 @@
 		line-height: 1.3;
 		white-space: nowrap;
 		pointer-events: none;
-		animation: seam-tip-in 120ms var(--ease-premium);
+		animation: seam-tip-in var(--motion-exit) var(--ease-premium);
 	}
 
 	.seam-tip-action {
@@ -800,8 +800,8 @@
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
-			opacity 160ms var(--ease-premium) var(--word-delay),
-			transform 160ms var(--ease-premium) var(--word-delay);
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay);
 	}
 
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
@@ -827,8 +827,8 @@
 	   space opens at once, ready for the label. */
 	.sidebar-column :global(.group-head) {
 		transition:
-			opacity 160ms var(--ease-premium) var(--word-delay),
-			transform 160ms var(--ease-premium) var(--word-delay),
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay),
 			height var(--motion-sidebar) var(--ease-sidebar);
 	}
 

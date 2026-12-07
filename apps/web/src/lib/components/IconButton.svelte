@@ -164,7 +164,7 @@
 	}
 
 	.v-iconbtn:active:not(:disabled) {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 

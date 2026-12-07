@@ -70,8 +70,8 @@
 		height: 0;
 		opacity: 0;
 		transition:
-			height 0.2s ease,
-			opacity 0.2s ease;
+			height var(--motion-hover-out) ease,
+			opacity var(--motion-hover-out) ease;
 	}
 
 	.section-content-wrapper.open {

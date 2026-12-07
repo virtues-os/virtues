@@ -663,7 +663,7 @@
 	/* A labelled action is wide, and a wide control that shrank would
 	   wobble: it takes the fill only. */
 	.action:not(.primary):active:not(:disabled) {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 	}
 
 	.action.primary {

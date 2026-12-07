@@ -218,7 +218,7 @@
 			background-color 0.2s ease-out;
 	}
 	.row:active {
-		transform: scale(0.98);
+		transform: scale(var(--press-scale));
 		background: color-mix(in srgb, var(--wash-ink) 7%, transparent);
 		transition-duration: 0.08s;
 	}
@@ -261,7 +261,7 @@
 		color: var(--color-surface);
 	}
 	.plus:active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
 

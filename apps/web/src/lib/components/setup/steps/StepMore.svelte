@@ -393,7 +393,7 @@
 		color: var(--color-foreground-subtle);
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		animation: more-fade 0.3s var(--ease-premium) backwards;
+		animation: more-fade var(--motion-layout) var(--ease-premium) backwards;
 	}
 	/* In place of the button, for a source Setup leaves for later. It wraps
 	   rather than ending in an ellipsis, so the whole sentence shows. */

@@ -106,7 +106,7 @@
 
 /* While a chart arrives its readout and foot wait, then fade in once the dot has passed. */
 .vk-wait { opacity: 0; }
-.vk-fade { transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1); }
+.vk-fade { transition: opacity var(--motion-hover-out, 0.2s) cubic-bezier(0.2, 0, 0, 1); }
 
 .vk-sr {
   position: absolute;

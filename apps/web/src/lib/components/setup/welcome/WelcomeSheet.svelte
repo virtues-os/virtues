@@ -464,7 +464,7 @@
 		box-sizing: border-box;
 		border-radius: var(--radius-xl);
 		background-color: transparent;
-		transition: background-color 0.2s var(--ease-exit);
+		transition: background-color var(--motion-hover-out) var(--ease-exit);
 	}
 	.sheet.dark {
 		background-color: var(--color-foreground);
@@ -708,7 +708,7 @@
 	   ink and only a hairline arrives as the sentence lands. */
 	.ref {
 		border-bottom: 1px solid transparent;
-		animation: refin 0.3s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: refin var(--motion-layout) var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 
 	/* Numbers. */
@@ -818,7 +818,7 @@
 		fill: var(--color-surface);
 		transform: translate(var(--dx), var(--dy));
 		animation:
-			fade 0.2s linear calc(var(--d, 0s) + var(--o, 0s)) both,
+			fade var(--motion-hover-out) linear calc(var(--d, 0s) + var(--o, 0s)) both,
 			home 1s var(--ease-premium) 1.3s both;
 	}
 	.owned {
@@ -853,13 +853,13 @@
 		animation: rise 0.6s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.fade2 {
-		animation: fade 0.2s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: fade var(--motion-hover-out) var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.fade25 {
 		animation: fade 0.25s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.fade3 {
-		animation: fade 0.3s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: fade var(--motion-layout) var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.fade4 {
 		animation: fade 0.4s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
@@ -868,7 +868,7 @@
 	.pop3 {
 		transform-box: fill-box;
 		transform-origin: center;
-		animation: pop 0.3s var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
+		animation: pop var(--motion-layout) var(--ease-premium) calc(var(--d, 0s) + var(--o, 0s)) both;
 	}
 	.pop25 {
 		animation-duration: 0.25s;

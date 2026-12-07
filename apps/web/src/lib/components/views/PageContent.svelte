@@ -1260,7 +1260,7 @@
 
 	.page-inner {
 		margin: 0 auto;
-		transition: max-width 0.2s ease-out;
+		transition: max-width var(--motion-hover-out) ease-out;
 	}
 
 	/* The A4 sheet, title and all: 210 mm wide with 20 mm margins, as it

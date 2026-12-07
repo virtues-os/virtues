@@ -180,7 +180,7 @@
 		text-align: left;
 		border-radius: var(--radius-lg);
 		cursor: pointer;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.reference-item:hover {

@@ -318,7 +318,7 @@
 		color: var(--color-foreground);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		transition: color 160ms ease;
+		transition: color var(--motion-state) ease;
 	}
 
 	/* Not yet gone, or never went: the words read as not (yet) sent. */

@@ -148,7 +148,7 @@
 		padding: 0.125rem;
 		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.queued-remove:hover {
@@ -227,7 +227,7 @@
 		padding: 0.125rem;
 		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.attachment-remove:hover {

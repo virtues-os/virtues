@@ -662,8 +662,8 @@
 		opacity: 0.4;
 		position: relative;
 		transition:
-			background 0.15s,
-			opacity 0.15s;
+			background var(--motion-state),
+			opacity var(--motion-state);
 	}
 	.switch::after {
 		content: "";
@@ -674,7 +674,7 @@
 		height: 18px;
 		border-radius: 50%;
 		background: #fff;
-		transition: transform 0.15s;
+		transition: transform var(--motion-state);
 	}
 	.switch.on {
 		background: var(--color-success);

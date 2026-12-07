@@ -103,7 +103,7 @@
 <style>
     .page-column {
         margin-inline: auto;
-        transition: max-width var(--motion-hover-out, 0.2s) var(--ease-premium, ease-out);
+        transition: max-width var(--motion-hover-out, var(--motion-hover-out)) var(--ease-premium, ease-out);
     }
 
     /* The default padding's top room on the phone, with the 24px gutter an

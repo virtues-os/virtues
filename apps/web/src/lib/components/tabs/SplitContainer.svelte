@@ -824,13 +824,13 @@
 	.tab-slot[data-motion="enter"][data-clip][data-side="right"] {
 		animation:
 			slot-open-right var(--motion-layout) var(--ease-premium) both,
-			slot-drift-in-right var(--motion-layout) var(--ease-premium) 60ms both;
+			slot-drift-in-right var(--motion-layout) var(--ease-premium) var(--motion-press) both;
 	}
 
 	.tab-slot[data-motion="enter"][data-clip][data-side="left"] {
 		animation:
 			slot-open-left var(--motion-layout) var(--ease-premium) both,
-			slot-drift-in-left var(--motion-layout) var(--ease-premium) 60ms both;
+			slot-drift-in-left var(--motion-layout) var(--ease-premium) var(--motion-press) both;
 	}
 
 	@keyframes slot-open-right {
@@ -929,9 +929,9 @@
 		pointer-events: none;
 		z-index: 1;
 		transition:
-			opacity 160ms var(--ease-premium),
-			height 160ms var(--ease-premium),
-			background-color 160ms var(--ease-premium);
+			opacity var(--motion-state) var(--ease-premium),
+			height var(--motion-state) var(--ease-premium),
+			background-color var(--motion-state) var(--ease-premium);
 	}
 
 	.resize-handle.visible:hover .resize-grip,

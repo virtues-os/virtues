@@ -146,7 +146,7 @@
 		background: transparent;
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 	.ref-preview-actions button:hover {
 		background: var(--ref-pill-bg);

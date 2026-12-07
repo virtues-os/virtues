@@ -131,9 +131,9 @@
 		background: color-mix(in srgb, var(--color-foreground) 12%, transparent);
 		transform-origin: left center;
 		transition:
-			background 0.15s ease,
-			transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-			width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+			background var(--motion-state) ease,
+			transform var(--motion-hover-out) cubic-bezier(0.22, 1, 0.36, 1),
+			width var(--motion-hover-out) cubic-bezier(0.22, 1, 0.36, 1);
 		width: 18px;
 	}
 
@@ -170,8 +170,8 @@
 		opacity: 0;
 		transform: translateX(-6px);
 		transition:
-			opacity 0.18s ease-out,
-			transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+			opacity var(--motion-enter) ease-out,
+			transform var(--motion-enter) cubic-bezier(0.22, 1, 0.36, 1);
 		pointer-events: none;
 	}
 

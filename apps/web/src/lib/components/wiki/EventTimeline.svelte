@@ -239,7 +239,7 @@
 		grid-template-columns: 4.25rem 1.25rem 1fr;
 		gap: 0;
 		padding: 0.75rem 0;
-		transition: background 0.12s ease;
+		transition: background var(--motion-exit) ease;
 		border-radius: var(--radius-sm);
 	}
 
@@ -327,7 +327,7 @@
 		padding: 0.25rem 0.5rem;
 		margin: -0.25rem -0.5rem;
 		border-radius: var(--radius-md);
-		transition: background 0.12s ease;
+		transition: background var(--motion-exit) ease;
 	}
 
 	button.event-header.clickable {
@@ -343,7 +343,7 @@
 		padding: 0.25rem 0.5rem;
 		margin: -0.25rem -0.5rem;
 		border-radius: var(--radius-md);
-		transition: background 0.12s ease;
+		transition: background var(--motion-exit) ease;
 		width: fit-content;
 	}
 

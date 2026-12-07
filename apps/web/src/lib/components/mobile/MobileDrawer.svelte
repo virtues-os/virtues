@@ -593,12 +593,12 @@
 			background-color 0.2s ease-out;
 	}
 	.square:active {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
 	.row:active,
 	.find:active {
-		transform: scale(0.98);
+		transform: scale(var(--press-scale));
 		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
 		transition-duration: 0.08s;
 	}

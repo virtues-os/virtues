@@ -281,8 +281,8 @@
 
 	.page-toolbar {
 		transition:
-			opacity 120ms var(--ease-premium),
-			transform 120ms var(--ease-premium);
+			opacity var(--motion-exit) var(--ease-premium),
+			transform var(--motion-exit) var(--ease-premium);
 		display: flex;
 		align-items: center;
 		gap: 4px;
@@ -321,8 +321,8 @@
 		cursor: pointer;
 		border-radius: var(--radius-md);
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.toolbar-action:hover {

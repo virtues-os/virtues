@@ -222,7 +222,7 @@
 		font-size: 0.8125rem;
 		font-weight: 500;
 		cursor: pointer;
-		transition: opacity 0.15s ease;
+		transition: opacity var(--motion-state) ease;
 		white-space: nowrap;
 	}
 

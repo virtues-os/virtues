@@ -186,8 +186,8 @@
 		text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 		-webkit-tap-highlight-color: transparent;
 		transition:
-			color 120ms ease,
-			text-decoration-color 120ms ease;
+			color var(--motion-exit) ease,
+			text-decoration-color var(--motion-exit) ease;
 	}
 
 	.v-textaction:hover:not(:disabled) {

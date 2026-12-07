@@ -1684,7 +1684,7 @@
 		border-radius: var(--radius-lg);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition: all var(--motion-state) ease;
 	}
 
 	.ctrl-btn:hover {
@@ -1713,7 +1713,7 @@
 		color: var(--color-foreground-subtle);
 		white-space: nowrap;
 		cursor: pointer;
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 	.menu-btn:hover,
 	.menu-btn[aria-expanded='true'] {
@@ -2023,14 +2023,14 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-surface);
 		cursor: pointer;
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 	.sel-box::before {
 		content: '';
 		width: 9px;
 		height: 9px;
 		transform: scale(0);
-		transition: transform 0.12s cubic-bezier(0.2, 0.7, 0.3, 1);
+		transition: transform var(--motion-exit) cubic-bezier(0.2, 0.7, 0.3, 1);
 		background: var(--color-background);
 		clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
 	}
@@ -2065,7 +2065,7 @@
 		align-items: center;
 		gap: 2px;
 		opacity: 0;
-		transition: opacity 0.12s ease;
+		transition: opacity var(--motion-exit) ease;
 	}
 	.data-row:hover .row-actions,
 	.data-row:focus-within .row-actions { opacity: 1; }
@@ -2133,7 +2133,7 @@
 	.group-toggle:hover { color: var(--color-foreground); }
 	.group-toggle :global(.group-chev) {
 		color: var(--color-foreground-subtle);
-		transition: transform 0.16s ease;
+		transition: transform var(--motion-state) ease;
 		flex-shrink: 0;
 	}
 	.group-toggle.closed :global(.group-chev) { transform: rotate(-90deg); }
@@ -2174,7 +2174,7 @@
 		color: var(--color-foreground-subtle);
 		opacity: 0;
 		cursor: pointer;
-		transition: opacity 120ms ease, transform 160ms ease;
+		transition: opacity var(--motion-exit) ease, transform var(--motion-state) ease;
 	}
 	.list-group-head:hover .list-group-chev,
 	.list-group-chev:focus-visible,
@@ -2405,7 +2405,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
 		background: var(--color-surface);
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 
 	.card:hover .card-content {

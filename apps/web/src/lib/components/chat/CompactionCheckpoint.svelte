@@ -103,7 +103,7 @@
 		cursor: pointer;
 		font-size: 0.8125rem;
 		color: var(--color-foreground);
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.checkpoint-header:hover {

@@ -620,7 +620,7 @@
 		font-size: 0.875rem;
 		color: var(--color-foreground);
 		cursor: pointer;
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.cv-compact-btn:hover:not(:disabled) {

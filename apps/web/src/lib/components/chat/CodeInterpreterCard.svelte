@@ -221,7 +221,7 @@
 		border: none;
 		cursor: pointer;
 		color: var(--color-foreground);
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.card-header:hover {

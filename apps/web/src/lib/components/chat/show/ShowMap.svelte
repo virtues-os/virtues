@@ -596,7 +596,7 @@
 		position: absolute;
 		inset: 0;
 		opacity: 0;
-		transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1);
+		transition: opacity var(--motion-hover-out) cubic-bezier(0.2, 0, 0, 1);
 	}
 	.tiles.shown {
 		opacity: 1;
