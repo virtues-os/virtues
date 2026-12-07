@@ -103,7 +103,9 @@ captive-portal check (`/generate_204`), so `reap-idle-http.sh` closes
 port-80 connections that have received nothing for an hour, every 10
 minutes. Keep port 80 open. iroh-relay 1.5 and later close these
 connections after 30 seconds, and step 1 installs the newest 1.x, so a
-fresh host can skip the reaper. The live host runs 1.0.1.
+fresh host can skip the reaper. The live host's reaper went in while it ran
+an older relay; check `iroh-relay --version` there before deciding whether
+it still needs it.
 
 The reaper's unit runs it as a throwaway user that holds only
 `CAP_NET_ADMIN`, which closing another process's socket needs.
@@ -148,6 +150,34 @@ VIRTUES_RELAY_URL=https://relay.virtues.ch
 4. **Reach**: a paired device dials the box by EndpointId and loads the app over
    the relay; then confirm it upgrades to a hole-punched direct path when both
    ends allow UDP.
+
+## Upgrading the binary on the live host
+
+Build into a separate root so the running binary is untouched until the
+swap. A non-interactive ssh shell has no `~/.cargo/bin` on its `PATH`.
+
+```sh
+~/.cargo/bin/cargo install iroh-relay --version =X.Y.Z --features server --locked --root ~/iroh-relay-X.Y.Z
+```
+
+Read the release notes for config changes first. The config parser accepts
+new optional fields, so an old `config.toml` keeps working, but a new field
+can change behavior on its own: from 1.6 the relay offers protocol v3 using
+URLs derived from `tls.hostname`.
+
+Swap with `mv`, never `cp` over the running binary (that fails with
+ETXTBSY), and keep the old one for rollback:
+
+```sh
+sudo cp -p /usr/local/bin/iroh-relay /usr/local/bin/iroh-relay.$(iroh-relay --version | cut -d' ' -f2).bak
+sudo install -m 0755 ~/iroh-relay-X.Y.Z/bin/iroh-relay /usr/local/bin/iroh-relay.new
+sudo mv -f /usr/local/bin/iroh-relay.new /usr/local/bin/iroh-relay
+sudo systemctl restart iroh-relay
+```
+
+Then run the checks in step 6, and dial between an old client and a new one
+through the relay in both directions, because boxes and devices update at
+different times. To roll back, `mv` the `.bak` file into place and restart.
 
 ## Notes
 
