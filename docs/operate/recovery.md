@@ -61,8 +61,9 @@ If the server exits abnormally, it sends us the exit status and up to 50
 error lines from its log, so we can fix the crash without you having to
 report it.
 
-Your server also contacts Virtues and other services on a schedule, to
-get the weather, map files, updates and the list of AI models.
+Your server also contacts Virtues and other services on a schedule: for
+example, to get the weather, map files, updates and the list of AI models,
+to check your subscription, and to sync the sources you've connected.
 
 To turn the crash report off, set it in the server's configuration and restart:
 
