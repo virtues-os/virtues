@@ -1497,6 +1497,13 @@ async fn run_subprocess(
             program.display()
         )));
     }
+    // A bare name nothing resolved and nothing on PATH answers to. Left to
+    // the OS, it fails inside the sandbox as `/usr/bin/env: 'x': No such
+    // file or directory`, or as a broken pipe once the input is written,
+    // neither of which says what is wrong (VIR-444).
+    if !program.to_string_lossy().contains('/') && !on_path(argv0) {
+        return Err(Error::Other(format!("Its program, {argv0}, is missing from your server")));
+    }
 
     let shipped = is_shipped_skill(&action.id);
     let sandbox = sandboxed::placement(shipped)? == sandboxed::Placement::Sandbox;
@@ -1822,6 +1829,11 @@ const WELL_KNOWN_SKILLS_BIN_DIR: &str = "/usr/local/libexec/virtues";
 /// cwd. If no workspace binary matches (e.g. `python3`, `node`) the name is
 /// returned verbatim so the OS resolves it on `PATH`. Explicit paths
 /// (`./x`, `/usr/bin/x`) pass through.
+/// Whether a bare program name is a file in one of `PATH`'s folders.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
 pub(crate) fn resolve_program(argv0: &str) -> PathBuf {
     if argv0.contains('/') {
         return PathBuf::from(argv0);

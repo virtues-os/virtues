@@ -237,8 +237,9 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                 // only ever upgrades in place. AFTER initialize(), so a
                 // schema refusal rolls the release back without a half-run
                 // repair muddying the picture; the repairs themselves never
-                // fail this command (see the module doc).
-                crate::cli::system_repairs::run();
+                // fail this command (see the module doc), except by refusing
+                // the release this binary is in.
+                crate::cli::system_repairs::run().map_err(crate::Error::Other)?;
             }
         }
 
