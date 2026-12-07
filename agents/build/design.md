@@ -916,7 +916,9 @@ lines above and below.
   the pointer (`lib/actions/glide.ts`); coming from outside the list it
   fades up in place. The context menu, its submenus and `Select`'s list
   use the same fill, which follows the menu's focus from the pointer or
-  the keyboard; their rows draw no hover fill of their own there. The top row takes the same fill, drawn at the height of Search
+  the keyboard; their rows draw no hover fill of their own there.
+  `Segmented` does the same for its choice: the picked option sits on one
+  thumb that slides to the new one. The top row takes the same fill, drawn at the height of Search
   and Hide so it clears the glass's top edge. In the closed rail the fill
   is a circle behind the glyph, on the rows and on the sidebar glyph at the
   top.
