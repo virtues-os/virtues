@@ -195,7 +195,7 @@
 	font-family: var(--font-sans);
 	font-size: 0.6875rem;
 	font-style: normal;
-	font-weight: 600;
+	font-weight: 400;
 	line-height: 1.4;
 	white-space: nowrap;
 	user-select: none;
@@ -263,7 +263,7 @@
 	color: var(--color-surface);
 	font-family: var(--font-sans);
 	font-size: 0.6875rem;
-	font-weight: 600;
+	font-weight: 400;
 	line-height: 1.4;
 	white-space: nowrap;
 }
@@ -609,7 +609,7 @@
 .doc-drag-chip-plus {
 	display: none;
 	flex-shrink: 0;
-	font-weight: 600;
+	font-weight: 400;
 	color: var(--color-primary);
 }
 .doc-drag-chip.is-copy .doc-drag-chip-plus {

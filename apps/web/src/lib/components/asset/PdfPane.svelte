@@ -1101,7 +1101,7 @@
 		padding: 0 4px;
 		font-size: 0.625rem;
 		line-height: 1.4;
-		font-weight: 600;
+		font-weight: 400;
 		border-radius: var(--radius-lg);
 		background: var(--color-primary);
 		color: var(--color-surface);
@@ -1124,7 +1124,7 @@
 		gap: 6px;
 		padding: 10px 12px;
 		font-size: 0.75rem;
-		font-weight: 600;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		color: var(--color-foreground-subtle);
 		border-bottom: 1px solid var(--color-border);

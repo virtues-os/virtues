@@ -218,7 +218,7 @@
 	.diff-marker {
 		flex-shrink: 0;
 		width: 1.25rem;
-		font-weight: 600;
+		font-weight: 400;
 		user-select: none;
 		color: inherit;
 	}

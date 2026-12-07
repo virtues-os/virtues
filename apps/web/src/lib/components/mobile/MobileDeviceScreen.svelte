@@ -1294,7 +1294,7 @@
 	}
 	.l-count {
 		font-size: 11px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 	}
@@ -1325,7 +1325,7 @@
 		background: transparent;
 		color: var(--color-error);
 		font-size: 14px;
-		font-weight: 600;
+		font-weight: 400;
 		text-align: left;
 		cursor: pointer;
 	}

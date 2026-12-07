@@ -607,7 +607,7 @@
 						/>
 					{/if}
 					{#if i === breadcrumbs().length - 1}
-						<span class="text-foreground font-medium"
+						<span class="text-foreground font-normal"
 							>{crumb.name}</span
 						>
 					{:else}
@@ -684,7 +684,7 @@
 						icon="mynaui:folder-two"
 						class="text-6xl text-foreground-subtle mb-4"
 					/>
-					<h3 class="text-lg font-medium text-foreground mb-2">
+					<h3 class="text-lg font-normal text-foreground mb-2">
 						{currentPath ? "This folder is empty" : "No files yet"}
 					</h3>
 					<p class="text-foreground-muted mb-4">
@@ -794,7 +794,7 @@
 								class="text-3xl {getFileIconColor(file)}"
 							/>
 							<span
-								class="text-sm font-medium text-foreground break-all"
+								class="text-sm font-normal text-foreground break-all"
 								>{file.filename}</span
 							>
 							<span class="text-xs text-foreground-muted">

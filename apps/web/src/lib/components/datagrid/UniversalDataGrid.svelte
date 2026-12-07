@@ -1708,7 +1708,7 @@
 		align-items: center;
 		justify-content: center;
 		font-size: 10px;
-		font-weight: 600;
+		font-weight: 400;
 		line-height: 1;
 		color: var(--color-surface);
 		background: var(--color-primary);
@@ -2083,7 +2083,7 @@
 		color: var(--color-foreground-muted);
 		font: inherit;
 		font-size: 0.78125rem;
-		font-weight: 600;
+		font-weight: 400;
 		text-align: left;
 		cursor: pointer;
 	}

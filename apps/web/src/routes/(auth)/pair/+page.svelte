@@ -69,7 +69,7 @@
 					<Icon icon="mynaui:mobile" class="text-foreground-muted" />
 				</div>
 				<div>
-					<div class="text-foreground font-medium mb-1">
+					<div class="text-foreground font-normal mb-1">
 						Finish this in the Virtues app
 					</div>
 					<p>
@@ -94,7 +94,7 @@
 					<Icon icon="mynaui:lock" class="text-foreground-muted" />
 				</div>
 				<div>
-					<div class="text-foreground font-medium mb-1">
+					<div class="text-foreground font-normal mb-1">
 						This device isn't paired
 					</div>
 					<p>

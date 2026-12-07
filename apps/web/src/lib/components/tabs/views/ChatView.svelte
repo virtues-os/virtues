@@ -2328,7 +2328,7 @@
 													<div
 														class="tool-error mb-3 text-sm text-error p-3 bg-error-subtle rounded-lg"
 													>
-														<span class="font-medium">Your assistant couldn't finish</span>
+														<span class="font-normal">Your assistant couldn't finish</span>
 														{(part as any).toolName ?? part.type.slice("tool-".length)}.
 														Ask it to try again, or narrow what you asked for.{#if errorText}
 															{toolErrorSummary(errorText)}{/if}

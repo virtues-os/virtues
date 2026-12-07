@@ -432,7 +432,7 @@
 		border-radius: 50%;
 		background: color-mix(in srgb, var(--wash-ink) 8%, transparent);
 		font-size: 0.6875rem;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	@reference "../../../app.css";

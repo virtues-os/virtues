@@ -189,7 +189,7 @@
 	}
 
 	.card-title {
-		font-weight: 600;
+		font-weight: 400;
 		font-size: 0.9375rem;
 		color: var(--color-foreground);
 		line-height: 1.3;

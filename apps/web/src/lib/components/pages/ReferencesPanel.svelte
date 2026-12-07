@@ -101,7 +101,7 @@
 		align-items: center;
 		gap: 0.4375rem;
 		font-size: 0.8125rem;
-		font-weight: 600;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		color: var(--color-foreground);
 	}

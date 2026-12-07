@@ -403,7 +403,7 @@
 	h3 {
 		margin: 0 0 0.5rem;
 		font-size: 0.8125rem;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 	}
 	.frame {
@@ -437,7 +437,7 @@
 		margin: 0;
 	}
 	.warn-title {
-		font-weight: 600;
+		font-weight: 400;
 	}
 	.data {
 		display: flex;

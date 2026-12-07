@@ -122,7 +122,7 @@
 
 	.checkpoint-meta {
 		font-size: 0.6875rem;
-		font-weight: 600;
+		font-weight: 400;
 		padding: 0.125rem 0.375rem;
 		background: var(--color-primary-subtle);
 		color: var(--color-primary);
