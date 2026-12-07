@@ -1,7 +1,7 @@
 /**
- * The day's cover is two copies of one picture: a dimmed one, and a brighter
- * one that shows through the dots. A veiled cover is blurred, so the brighter
- * copy must not be drawn over it.
+ * The day's cover is a CoverImage: two copies of one picture, a dimmed one
+ * and a brighter one that shows through the dots. A veiled cover is blurred,
+ * so the brighter copy must not be drawn over it.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -36,7 +36,7 @@ describe('DayCover', () => {
 	it('leaves the brighter copy off a veiled cover', () => {
 		const el = draw({ caption: { markdown: 'the museum / a first visit', phrases: ['the museum'] }, hidden: true });
 		expect(el.querySelectorAll('.band img')).toHaveLength(1);
-		expect(el.querySelector('.band.hidden-place')).not.toBeNull();
+		expect(el.querySelector('.band .cover-image.blurred')).not.toBeNull();
 	});
 
 	it('is the band alone when small', () => {
