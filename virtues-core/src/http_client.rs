@@ -20,7 +20,9 @@ use std::time::Duration;
 pub(crate) fn ensure_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // The same provider main.rs installs: ring plus the hybrid
+        // post-quantum group.
+        let _ = virtues_iroh::pqkx::provider().install_default();
     });
 }
 

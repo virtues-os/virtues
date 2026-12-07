@@ -36,7 +36,7 @@ pub fn iroh_port() -> u16 {
         .unwrap_or(DEFAULT_IROH_PORT)
 }
 
-/// Install ring as the process-default rustls `CryptoProvider`. Idempotent
+/// Install the process-default rustls `CryptoProvider`. Idempotent
 /// (Err = someone already installed one, which is exactly as good).
 ///
 /// [`build_endpoint`] does this for anything that builds an endpoint — but a
@@ -47,12 +47,17 @@ pub fn iroh_port() -> u16 {
 /// against the endpoint build, and lost often enough to look like a broken
 /// build. Call this synchronously at process/plugin startup, before anything
 /// spawns.
+///
+/// The provider is ring plus the hybrid post-quantum group ([`crate::pqkx`]),
+/// so every TLS client in the process that uses the default (the relay's HTTP
+/// client, reqwest) offers X25519MLKEM768 too.
 pub fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::pqkx::provider().install_default();
 }
 
-/// Build the node's iroh `Endpoint` on the `Minimal` preset (ring crypto, no n0
-/// discovery, no n0 relay) — one transport, no third parties.
+/// Build the node's iroh `Endpoint` on the `Minimal` preset (ring crypto plus
+/// the hybrid post-quantum group, no n0 discovery, no n0 relay) — one
+/// transport, no third parties.
 ///
 /// - `relay_url`: `Some` → our relay (`RelayMode::Custom`) for remote reach;
 ///   `None` → `RelayMode::Disabled` (LAN-direct only — a peer reaches this node
@@ -68,12 +73,18 @@ pub async fn build_endpoint(
 ) -> Result<Endpoint> {
     // iroh pins its own QUIC TLS to ring (presets::Minimal), but its relay HTTP
     // client (reqwest built with `rustls-no-provider`) resolves the *process
-    // default* CryptoProvider and panics if none is installed. Install ring as
+    // default* CryptoProvider and panics if none is installed. Install ours as
     // that default here — the one choke point every consumer passes through.
     // Err = someone already installed a provider, which is exactly as good.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_crypto_provider();
 
-    let mut builder = Endpoint::builder(presets::Minimal).secret_key(secret);
+    // The QUIC handshake itself takes the provider explicitly, so the link
+    // between box and device is hybrid post-quantum (X25519MLKEM768) whatever
+    // the process default turned out to be. A peer on an older build offers
+    // X25519 alone and still connects.
+    let mut builder = Endpoint::builder(presets::Minimal)
+        .crypto_provider(crate::pqkx::provider_arc())
+        .secret_key(secret);
     builder = match relay_url {
         Some(url) => builder.relay_mode(RelayMode::Custom(url.into())),
         None => builder.relay_mode(RelayMode::Disabled),

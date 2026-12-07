@@ -29,9 +29,11 @@ async fn main() -> Result<()> {
     // 0.23 (used by reqwest + tokio-rustls + hyper-rustls) requires the
     // provider to be installed before any TLS work. Mirrors what
     // virtues-core's main.rs does for the same reason.
-    rustls::crypto::ring::default_provider()
+    // ring plus the hybrid post-quantum group (X25519MLKEM768), offered first
+    // on every outbound connection; a host without it answers with X25519.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     dotenvy::dotenv().ok();
 

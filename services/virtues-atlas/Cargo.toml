@@ -13,6 +13,8 @@ name = "virtues-atlas"
 path = "src/main.rs"
 
 [dependencies]
+# ring plus the hybrid post-quantum TLS group, installed as the rustls default.
+virtues-pqkx = { path = "../../crates/virtues-pqkx" }
 # Workspace crate: Stripe webhook signature verifier lives in
 # `crates/virtues-helpers/src/crypto/` (Lint 3 keeps HMAC primitives there).
 virtues-helpers = { path = "../../crates/virtues-helpers" }
