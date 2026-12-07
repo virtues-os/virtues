@@ -135,7 +135,10 @@ error, and nothing reads those lines. To debug, set both outputs to
 `journal` with `sudo systemctl edit virtues-iroh-relay` for a while and
 remove that afterwards. On the live host the unit is `iroh-relay.service`,
 and the same two settings are in its drop-in `30-no-log.conf` (since
-2026-12-07).
+2026-12-07). That host also keeps its whole journal 30 days
+(`/etc/systemd/journald.conf.d/30-retention.conf`, `MaxRetentionSec=30day`);
+on 2026-12-07 its older journal and syslog files, which held the relay's
+earlier lines, were deleted.
 
 ## 5. Wire atlas
 
