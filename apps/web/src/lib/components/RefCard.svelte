@@ -229,7 +229,7 @@
 		color: var(--color-foreground-muted);
 		font-family: var(--font-sans);
 		font-size: 0.9375rem;
-		font-weight: 500;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		user-select: none;
 	}

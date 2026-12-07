@@ -117,7 +117,7 @@
 	}
 
 	.checkpoint-title {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.checkpoint-meta {
@@ -165,7 +165,7 @@
 	.show-more {
 		display: inline;
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 		margin-left: 0.25rem;
 	}
 

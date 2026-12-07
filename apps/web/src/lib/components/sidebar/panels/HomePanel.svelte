@@ -2353,7 +2353,7 @@
 	/* Avenir's regular is thin at row size on a 1x display; its medium holds up. */
 	@media (max-resolution: 1.5dppx) {
 		.panel-row {
-			font-weight: 500;
+			font-weight: 400;
 		}
 	}
 

@@ -311,7 +311,7 @@
 
 	.place-badge {
 		color: var(--color-foreground-muted);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.meta-sep {

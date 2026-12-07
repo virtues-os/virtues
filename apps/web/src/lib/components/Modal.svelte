@@ -201,7 +201,7 @@
 
 	.modal-title {
 		font-size: 16px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground);
 		margin: 0;
 	}
@@ -246,7 +246,7 @@
 	:global(.modal-label) {
 		display: block;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground-muted);
 		margin-bottom: 6px;
 	}

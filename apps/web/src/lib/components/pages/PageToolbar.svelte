@@ -391,7 +391,7 @@
 	.delete-confirm-text {
 		margin: 0 0 10px 0;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 

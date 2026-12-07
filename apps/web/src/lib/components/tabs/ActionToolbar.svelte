@@ -499,7 +499,7 @@
 		border-radius: var(--radius-sm);
 		background: none;
 		font: inherit;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		white-space: nowrap;
 	}
@@ -551,7 +551,7 @@
 
 	.name-field::after {
 		padding: 0 6px;
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.name.rename {

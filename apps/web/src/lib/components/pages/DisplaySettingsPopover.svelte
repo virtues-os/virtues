@@ -199,7 +199,7 @@
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
@@ -259,7 +259,7 @@
 		flex: 1;
 		text-align: left;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 

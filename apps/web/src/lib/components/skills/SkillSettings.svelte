@@ -267,7 +267,7 @@
 	}
 	.label {
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 	}
 	.field input,

@@ -380,7 +380,7 @@
 
 	.notice-title {
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-warning);
 	}
 

@@ -266,7 +266,7 @@
 	.title {
 		overflow: hidden;
 		font-size: var(--text-body);
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		text-overflow: ellipsis;
 		white-space: nowrap;

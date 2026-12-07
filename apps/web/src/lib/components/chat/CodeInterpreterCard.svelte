@@ -245,7 +245,7 @@
 	}
 
 	.status-label {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.duration {
@@ -281,7 +281,7 @@
 		gap: 0.375rem;
 		padding: 0.5rem 0.75rem;
 		font-size: 0.6875rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		background: var(--color-surface-elevated);
 	}

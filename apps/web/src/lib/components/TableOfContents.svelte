@@ -182,6 +182,6 @@
 
 	.toc-row.active .toc-label {
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 	}
 </style>

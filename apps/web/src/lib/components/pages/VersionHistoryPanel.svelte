@@ -254,7 +254,7 @@
 		justify-content: space-between;
 		padding: 10px 12px;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		border-bottom: 1px solid var(--color-border);
 	}

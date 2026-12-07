@@ -132,7 +132,7 @@
 
 	.act {
 		margin-left: 4px;
-		font-weight: 500;
+		font-weight: 400;
 		color: inherit;
 	}
 

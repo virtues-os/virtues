@@ -62,7 +62,7 @@
 		gap: 0.4rem;
 		margin-bottom: 0.5rem;
 		color: var(--color-info);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.subagent-mark {
@@ -116,7 +116,7 @@
 	}
 
 	.subagent-mission {
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		white-space: nowrap;
 		overflow: hidden;

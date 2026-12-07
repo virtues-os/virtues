@@ -2319,7 +2319,7 @@
 		gap: 0.375rem;
 		padding: 0.25rem 0.625rem;
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.4;
 		border: 1px solid color-mix(in srgb, var(--color-foreground) 12%, transparent);
 		border-radius: var(--radius-full);

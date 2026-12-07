@@ -121,7 +121,7 @@
 		gap: 0.25rem;
 		margin-bottom: 0.125rem;
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		white-space: nowrap;
 	}

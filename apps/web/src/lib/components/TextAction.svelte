@@ -5,7 +5,7 @@
 	 * A text action: a verb you can press, with no box around it.
 	 *
 	 * design.md, "Primitives" has always had the rule — "Everything else is a
-	 * quiet link in `--color-primary` at 14px/500 sans" — and on 2026-09-16
+	 * quiet link in `--color-primary` at 14px sans" — and on 2026-09-16
 	 * nothing in the tree obeyed it. A sweep found **18 independent
 	 * definitions** of this one affordance (seven of them literally named
 	 * `.linkish`, in seven files, disagreeing with each other), spanning:
@@ -30,7 +30,7 @@
 	 * and an enum would need all four of their combinations:
 	 *
 	 *   inline   11 of the ~23 call sites sit mid-sentence — inside a `<p>`,
-	 *            a `<dd>`, a table cell — where §6's 14px/500 sans would
+	 *            a `<dd>`, a table cell — where §6's 14px sans would
 	 *            break the line it sits in. Those keep `font: inherit` and
 	 *            take only the color and the underline. The other 12 stand on
 	 *            their own line and get §6's rule exactly. An inline action is

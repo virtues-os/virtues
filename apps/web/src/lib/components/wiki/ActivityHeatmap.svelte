@@ -754,7 +754,7 @@
 	}
 	.total {
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 	}
 	.period {
@@ -1123,7 +1123,7 @@
 	}
 	.tip-primary {
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.3;
 		font-variant-numeric: tabular-nums;
 	}

@@ -70,7 +70,7 @@
 .vk-readout .vk-when { flex: none; color: var(--vk-ink); }
 .vk-readout .vk-fig { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .vk-readout .vk-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.vk-readout b { flex: none; font-weight: 500; color: var(--vk-ink); }
+.vk-readout b { flex: none; font-weight: 400; color: var(--vk-ink); }
 .vk-readout.vk-tight { gap: 0 10px; }
 .vk-sw { display: block; flex: none; overflow: visible; }
 

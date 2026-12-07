@@ -117,7 +117,7 @@
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground-muted);
 		font-size: 0.6875rem;
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.references-body {
@@ -202,7 +202,7 @@
 	.reference-item-title {
 		min-width: 0;
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;

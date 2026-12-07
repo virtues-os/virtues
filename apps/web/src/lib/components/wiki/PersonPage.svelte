@@ -696,7 +696,7 @@
 
 	.meta-badge {
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.meta-sep {

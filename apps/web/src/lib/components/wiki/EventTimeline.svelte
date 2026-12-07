@@ -354,7 +354,7 @@
 	.event-label {
 		font-family: var(--font-sans, system-ui, sans-serif);
 		font-size: 0.9375rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		line-height: 1.4;
 	}
@@ -374,7 +374,7 @@
 
 	.novelty-badge {
 		font-size: 0.625rem;
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 		color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 8%, transparent);

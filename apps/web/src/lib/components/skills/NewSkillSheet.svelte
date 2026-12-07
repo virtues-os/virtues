@@ -137,7 +137,7 @@
 		margin: 8px 0 0;
 		font-family: var(--font-sans);
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 	}
 	.examples {

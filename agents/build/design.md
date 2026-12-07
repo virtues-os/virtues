@@ -252,6 +252,11 @@ most often 13, 12, 14 and 15px. Moving them onto the scale is open work, and
 **Weight never signals state.** A selected row changes fill and ink, never
 weight: a bolder label is a wider one, and everything beside it moves.
 
+**Sans text is regular weight.** Labels, titles, buttons and rows in the sans
+stay at 400, and hierarchy comes from size, ink and the serif. The heavier
+sans faces are for bold inside written content (`--prose-strong-weight`), not
+for interface text.
+
 **Two text styles per surface at most**, a title aside. A surface that needs
 a third usually has too much on it.
 

@@ -98,7 +98,7 @@
 		gap: 6px;
 		padding: 6px 10px;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		color: white;
 		background: rgba(0, 0, 0, 0.6);
 		backdrop-filter: blur(4px);

@@ -192,7 +192,7 @@
 
 	.placeholder .title {
 		font-size: 18px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 

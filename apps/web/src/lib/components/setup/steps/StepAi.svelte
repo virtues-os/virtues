@@ -653,7 +653,7 @@
 	.ai-plan :global(h3) {
 		margin: 0 0 8px;
 		font-size: var(--text-label);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	@container (max-width: 480px) {

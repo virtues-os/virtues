@@ -166,7 +166,7 @@
 <style>
 
 	.title-text {
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 

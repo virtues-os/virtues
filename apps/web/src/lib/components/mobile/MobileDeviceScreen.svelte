@@ -1286,7 +1286,7 @@
 	.l-time {
 		font-size: 13px;
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 	}
 	.l-state {
 		font-size: 11px;

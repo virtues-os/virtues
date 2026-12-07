@@ -50,7 +50,7 @@
 		color: var(--color-foreground-muted);
 		font-family: var(--font-sans);
 		font-size: calc(var(--size) * 0.38);
-		font-weight: 500;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		line-height: 1;
 		user-select: none;
