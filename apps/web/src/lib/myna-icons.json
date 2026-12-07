@@ -135,9 +135,6 @@
 		"dollar-circle": {
 			"body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\"><path d=\"M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0\"/><path d=\"M15.333 7.722H12m0 0h-1.667C9.045 7.722 8 8.68 8 9.862C8 11.041 9.045 12 10.333 12H12m0-4.278V6.5m0 1.222V12m0 0h1.667c1.288 0 2.333.958 2.333 2.139s-1.045 2.139-2.333 2.139H12M12 12v4.278m0 0H8m4 0V17.5\"/></g>"
 		},
-		"door-open": {
-			"body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\" d=\"M6.167 20.28V5.668m0 14.612H3.5m2.667 0H7m10.833 0V5.665c0-1.076-.895-1.945-2-1.945H14m3.833 16.56H14m3.833 0H20.5M11 12.974v-1.948M6.17 3.963l6.612-1.44c.625-.135 1.218.328 1.218.952v17.05c0 .624-.593 1.087-1.218.951l-6.612-1.44z\"/>"
-		},
 		"dots": {
 			"body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.875\" d=\"M12 12.313v-.626m5 .626v-.626m-10 .626v-.626\"/>"
 		},
