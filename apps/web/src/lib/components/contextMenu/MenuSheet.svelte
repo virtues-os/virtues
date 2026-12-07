@@ -2,15 +2,16 @@
 	MenuSheet.svelte
 
 	The context menu on the phone: the same items the store holds, shown in a
-	bottom sheet instead of a floating menu. Rows are full width and 52px,
-	typed like the drawer's rows (16px label, 12px hint, 18px icon),
-	grouped into cards where the menu draws its dividers, and a destructive
+	bottom sheet instead of a floating menu. Each row is the shared
+	MenuItem, sized up for a thumb (52px, 16px label, 18px icon) and
+	grouped into cards where the menu draws its dividers. A destructive
 	row stands in a card of its own. A row with a submenu opens it in place,
 	with a way back at the top, and a search field under that when the
 	submenu has one. A light haptic tap marks each pick.
 -->
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
+	import MenuItem from "$lib/components/MenuItem.svelte";
 	import BottomSheet from "$lib/components/mobile/BottomSheet.svelte";
 	import SearchField from "$lib/components/SearchField.svelte";
 	import { contextMenu, searchRows, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
@@ -72,29 +73,18 @@
 		{#each groups as group, g (g)}
 			<div class="card">
 				{#each group as item (item.id)}
-					<button
-						class="row"
-						class:destructive={item.variant === "destructive"}
-						role={item.role ?? "menuitem"}
-						aria-checked={item.role ? !!item.checked : undefined}
+					<MenuItem
+						icon={item.icon}
+						label={item.label}
+						description={item.description}
+						checked={item.checked}
+						role={item.role}
+						destructive={item.variant === "destructive"}
 						disabled={item.disabled}
+						loading={contextMenu.loadingItemId === item.id}
+						submenu={!!item.submenu}
 						onclick={() => pick(item)}
-					>
-						{#if item.icon}
-							<span class="icon"><Icon icon={item.icon} width={18} /></span>
-						{/if}
-						<span class="text">
-							<span class="label">{item.label}</span>
-							{#if item.description}<span class="description">{item.description}</span>{/if}
-						</span>
-						{#if contextMenu.loadingItemId === item.id}
-							<Icon icon="mynaui:spinner" width={16} class="animate-spin" />
-						{:else if item.submenu}
-							<Icon icon="mynaui:chevron-right" width={16} />
-						{:else if item.checked}
-							<span class="check"><Icon icon="mynaui:check" width={18} /></span>
-						{/if}
-					</button>
+					/>
 				{/each}
 			</div>
 		{/each}
@@ -142,56 +132,30 @@
 		border: 1px solid var(--color-border);
 	}
 
-	.row {
-		display: flex;
-		align-items: center;
+	/* The shared menu row, sized for a thumb: 52px, a 16px label and an
+	   18px glyph, like the drawer's rows. Rows in a card are square and
+	   ruled between, since the card draws the corners. */
+	.card :global(.v-menuitem) {
 		gap: 12px;
 		min-height: 52px;
 		padding: 8px 16px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground);
-		font: inherit;
+		border-radius: 0;
 		font-size: 1rem;
-		text-align: left;
-		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
-		transition: background-color var(--motion-state) ease-out;
 	}
-	.row + .row {
+	.card :global(.v-menuitem + .v-menuitem) {
 		border-top: 1px solid var(--color-border);
 	}
-	.row:active {
-		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
+	.card :global(.v-menuitem:has(.mi-desc)) {
+		padding-top: 10px;
+		padding-bottom: 11px;
 	}
-	.row:disabled {
-		opacity: 0.45;
+	.card :global(.mi-lead) {
+		width: 18px;
+		height: 18px;
 	}
-	.row.destructive {
-		color: var(--color-error);
-	}
-
-	.icon {
-		flex: none;
-		display: flex;
-	}
-	.text {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-	}
-	.label {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.description {
-		font-size: 0.75rem;
-		color: var(--color-foreground-muted);
-	}
-	.check {
-		display: flex;
-		color: var(--color-primary);
+	.card :global(.mi-lead svg) {
+		width: 18px;
+		height: 18px;
 	}
 </style>
