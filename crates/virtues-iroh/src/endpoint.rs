@@ -106,3 +106,29 @@ pub async fn build_endpoint(
     }
     builder.bind().await.context("bind iroh endpoint")
 }
+
+/// A throwaway endpoint that offers X25519 alone, under a fresh random key,
+/// for asking a server one question: does it serve this protocol at all?
+///
+/// It exists because of noq-proto 1.6.0: a hybrid ClientHello spans two QUIC
+/// Initial packets, and when such a handshake fails (an ALPN the server
+/// lacks) the server sends no CONNECTION_CLOSE, so the hybrid dialer only
+/// times out (`tests/pq_handshake.rs`). A one-packet X25519 ClientHello is
+/// refused at once. Never send anything over it: the real exchange stays on
+/// [`build_endpoint`] and the hybrid group.
+pub async fn build_classical_probe(relay_url: Option<RelayUrl>) -> Result<Endpoint> {
+    install_crypto_provider();
+    let mut provider = crate::pqkx::provider();
+    #[allow(deprecated)]
+    {
+        provider.kx_groups = vec![rustls::crypto::ring::kx_group::X25519];
+    }
+    let builder = Endpoint::builder(presets::Minimal)
+        .crypto_provider(std::sync::Arc::new(provider))
+        .secret_key(SecretKey::generate());
+    let builder = match relay_url {
+        Some(url) => builder.relay_mode(RelayMode::Custom(url.into())),
+        None => builder.relay_mode(RelayMode::Disabled),
+    };
+    builder.bind().await.context("bind iroh probe endpoint")
+}

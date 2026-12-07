@@ -159,8 +159,9 @@ async fn an_unknown_alpn_is_refused_at_once_from_an_x25519_client() {
 /// handshake on the second, and closes that connection without sending
 /// CONNECTION_CLOSE, then drops every retransmission. The client only ever
 /// times out. Successful handshakes are unaffected. Un-ignore once noq sends
-/// the close; until then a phone that dials an old server on an ALPN it lacks
-/// waits for its own timeout (reach-client's relay pairing does).
+/// the close; until then a hybrid dial on an ALPN the server may lack needs a
+/// classical probe beside it to hear the refusal (`build_classical_probe`,
+/// which reach-client's relay pairing runs).
 #[tokio::test]
 #[ignore = "noq-proto 1.6.0 sends no CONNECTION_CLOSE when a multi-packet handshake fails"]
 async fn an_unknown_alpn_is_refused_at_once_from_a_hybrid_client() {
