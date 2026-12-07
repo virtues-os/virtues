@@ -56,6 +56,7 @@
 		focused = false,
 		role = "menuitem",
 		id,
+		tabindex,
 		onclick,
 		onmouseenter,
 		onmouseleave,
@@ -83,6 +84,8 @@
 		role?: "menuitem" | "menuitemcheckbox" | "menuitemradio" | "option";
 		/** For a menu whose keyboard cursor the focused element points at (`aria-activedescendant`). */
 		id?: string;
+		/** -1 where a field keeps the focus and the arrows move a cursor over the rows. */
+		tabindex?: number;
 		onclick?: (e: MouseEvent) => void;
 		onmouseenter?: (e: MouseEvent) => void;
 		onmouseleave?: (e: MouseEvent) => void;
@@ -98,6 +101,7 @@
 	type="button"
 	{role}
 	{id}
+	{tabindex}
 	class="v-menuitem {className}"
 	data-destructive={destructive ? "true" : undefined}
 	class:is-checked={checked}
@@ -229,12 +233,17 @@
 	}
 
 	/* A two-line row puts its glyph on the first line, not in the middle of
-	   the pair — the eye reads the glyph against the title it belongs to. */
+	   the pair — the eye reads the glyph against the title it belongs to.
+	   It also takes more air than a one-line row, with a little more below
+	   than above, as the website's menu rows do: two lines in a 6px box read
+	   as one cramped block. */
 	.v-menuitem:has(.mi-desc) {
 		align-items: flex-start;
+		padding-top: 8px;
+		padding-bottom: 9px;
 	}
 	.v-menuitem:has(.mi-desc) .mi-lead {
-		margin-top: 1px;
+		margin-top: 2px;
 	}
 
 	.mi-words {
@@ -242,7 +251,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: 3px;
 	}
 
 	.mi-label {
@@ -252,8 +261,8 @@
 	}
 
 	.mi-desc {
-		font-size: 12px;
-		line-height: 1.35;
+		font-size: 13px;
+		line-height: 1.4;
 		color: var(--color-foreground-muted);
 		white-space: normal;
 	}

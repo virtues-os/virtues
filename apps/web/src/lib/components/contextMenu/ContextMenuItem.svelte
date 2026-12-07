@@ -11,16 +11,6 @@
 	 * menus re-rolled it under six names as a result. The row moved to
 	 * `MenuItem.svelte`; what stays here is the only part that was ever
 	 * specific to the context menu — the store, the submenu, the dividers.
-	 *
-	 * `iconColor` does not survive the move. It was a per-item inline `color:`
-	 * on the glyph — a literal in the pane, which design.md, "Color" will not
-	 * have. Nothing sets it: `ContextMenuItem.iconColor` is declared on the
-	 * store's type and read by `ContextMenuSubmenu` (where it paints a color
-	 * swatch, and still does), but no call site in the tree assigns it on a
-	 * TOP-LEVEL item, which is all this component renders. If that changes, the
-	 * answer is `MenuItem`'s `leading` snippet — a swatch is a leading element,
-	 * not a tinted icon — or `destructive`, which is a state rather than a
-	 * paint.
 	 */
 	interface Props {
 		item: ContextMenuItem;

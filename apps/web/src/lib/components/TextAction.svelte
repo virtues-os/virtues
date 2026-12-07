@@ -181,10 +181,11 @@
 		padding: 0;
 		border: none;
 		background: none;
-		/* §6: a quiet link in --color-primary at 14px/500 sans. */
+		/* A quiet link in --color-primary at 14px sans. Regular weight, like
+		   all sans text: the color and underline mark it as pressable. */
 		font-family: var(--font-sans);
 		font-size: 14px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-primary);
 		text-align: inherit;
 		cursor: pointer;

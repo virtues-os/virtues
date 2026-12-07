@@ -81,7 +81,7 @@
 						onclick={() => pick(item)}
 					>
 						{#if item.icon}
-							<span class="icon" style:color={item.iconColor}><Icon icon={item.icon} width={18} /></span>
+							<span class="icon"><Icon icon={item.icon} width={18} /></span>
 						{/if}
 						<span class="text">
 							<span class="label">{item.label}</span>
