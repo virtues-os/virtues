@@ -186,6 +186,14 @@ Delete this page when the work ships.
 
 ## What the code has today
 
+- **Virtues Tracking is hidden in the web app.** `TRACKING_SHOWN` in
+  `apps/web/src/lib/projects/tracking.ts` is `false`, so the project page
+  draws no rail and the New project dialog has no tracking pane. A goal no
+  longer turns tracking on (`api::projects::tracking`); only a request
+  does. A project that already had tracking on keeps the value and shows
+  no rail. Everything below about the rail and the pane describes the code
+  behind that flag. It comes back with the setup in
+  [project-shaping-plan.md](project-shaping-plan.md).
 - **The project page is built** (`ProjectPage.svelte`, `ProjectHeader.svelte`,
   `ProjectList.svelte`, `ProjectTracking.svelte`). It has the property
   table, the page bar with the Smart folder switch, Ask, Add and More, the
@@ -228,9 +236,8 @@ Delete this page when the work ships.
   panes on a 960px modal. The left has the glyph and name, a line offering
   to link a subject that has the name (Link to it, Not now), then Goal,
   Description and Links in boxes, with Cancel and Create project. The
-  right has Virtues Tracking and Smart folder, each with its switch and one
-  line. A goal turns both on, and either can be turned off before the
-  project is made. The owner had the Projects crumb, the ⌘Return hint and
+  right has Virtues Tracking with its switch and one line, behind
+  `TRACKING_SHOWN`. Smart folder is no longer in the dialog. The owner had the Projects crumb, the ⌘Return hint and
   the link chip removed (2026-12-03); ⌘Return still creates.
 - **The dialog, built differently from the board until the owner says
   otherwise:**
