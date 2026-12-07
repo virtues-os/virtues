@@ -1,8 +1,8 @@
 /**
- * The dots a day's cover is drawn in (DayCover.svelte): a grid of small round
- * lights over the painting. The cover lays a slightly brighter copy of the
+ * The dots every cover is drawn in (CoverImage.svelte): a grid of small round
+ * lights over the picture. The cover lays a slightly brighter copy of the
  * picture over a slightly dimmed one and shows the bright copy only through
- * this mask, so each dot is a light on the painting and the painting still
+ * this mask, so each dot is a light on the picture and the picture still
  * shows between them.
  *
  * It is a CSS mask and not a canvas because the picture comes from your

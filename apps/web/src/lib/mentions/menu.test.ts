@@ -122,4 +122,24 @@ describe('days in the @ menu', () => {
 		expect(dateRows('feb30', NOW)).toEqual([]);
 		expect(dateRows('nick', NOW)).toEqual([]);
 	});
+
+	it('for the chat and the pickers: a first group outside the budget, every row, and no days or link when asked', () => {
+		const lead = {
+			id: 'today',
+			label: 'Today',
+			rows: [{ key: 'moment:m1', kind: 'moment', name: 'Lunch at the market', label: 'Lunch at the market', url: '/place/l1', icon: 'mynaui:map-pin', detail: '12:00 PM' }],
+		};
+		const many = Array.from({ length: 8 }, (_, i) => ref('person', `n${i}`, `Nick ${i}`));
+		const chat = buildMenu(many, 'nick', { now: NOW, lead, dates: false });
+		expect(chat.map((g) => [g.id, g.rows.length])).toEqual([
+			['today', 1],
+			['people', 5],
+		]);
+		expect(chat[1].rows[0].result).toBe(many[0]);
+
+		// The search decides what matches; with `link` off a web address adds no row.
+		const picker = buildMenu(many, 'example.com', { now: NOW, all: true, link: false, dates: false });
+		expect(picker.map((g) => [g.id, g.rows.length])).toEqual([['people', 8]]);
+		expect(buildMenu(many, '', { now: NOW, all: true, dates: false }).map((g) => [g.id, g.rows.length])).toEqual([['people', 8]]);
+	});
 });

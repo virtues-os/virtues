@@ -1,9 +1,10 @@
 /**
- * What the page's `@` menu shows (`MentionMenu`): the records a search
- * found, a web address, or a day, sorted into groups that share one budget
- * of rows. With nothing typed each group keeps a fixed few; as the query
- * narrows, the groups left get more rows each, so the menu never needs a
- * "Show all".
+ * What an `@` list shows (`MentionList`, in the page's `@` menu, the chat
+ * composer's and `RefPicker`): the records a search found, a web address,
+ * or a day, sorted into groups that share one budget of rows. With nothing
+ * typed each group keeps a fixed few; as the query narrows, the groups left
+ * get more rows each, so the menu never needs a "Show all". A picker with
+ * its own scrolling list asks for every row instead (`all`).
  *
  * Pure: the component fetches and draws, this decides what goes where.
  */
@@ -35,6 +36,8 @@ export interface MentionRow {
 	/** A day's day of the month, for its tile. */
 	day?: number;
 	isToday?: boolean;
+	/** The search's row this one was made from, for a picker that hands it back. */
+	result?: RefSearchResult;
 }
 
 export interface MentionGroup {
@@ -241,6 +244,7 @@ function rowOf(r: RefSearchResult, now: Date): MentionRow {
 		detail: detailOf(r, now),
 		picture: r.picture ?? null,
 		mimeType: r.mime_type,
+		result: r,
 	};
 }
 
@@ -273,11 +277,20 @@ export interface MenuOptions {
 	inPage?: Set<string>;
 	/** The page being written, which is never offered: a page does not mention itself. */
 	self?: string;
+	/** Whether the days the query names are offered. Default true. */
+	dates?: boolean;
+	/** Whether a query that spells a web address offers it as a link. Default true. */
+	link?: boolean;
+	/** Every row of every group, for a list that scrolls, in place of the shared budget. */
+	all?: boolean;
+	/** A group that always comes first, outside the budget: the chat's moments from today. */
+	lead?: MentionGroup | null;
 }
 
 /**
- * The menu for `query`: a link when it spells a web address, then the
- * search's records by group, then the days it names. With a query, the
+ * The menu for `query`: the lead group when there is one, a link when the
+ * query spells a web address, then the search's records by group, then the
+ * days it names. With a query, the
  * group holding the best match goes first, so the top row (what Enter
  * picks) is always the strongest: `@to` puts Today above a page called
  * "How to pack". Within a group, a name that starts with the query comes
@@ -289,7 +302,7 @@ export function buildMenu(results: RefSearchResult[], query: string, opts: MenuO
 	const typed = query.trim().length > 0;
 	const all: MentionGroup[] = [];
 
-	const address = webAddress(query);
+	const address = opts.link === false ? null : webAddress(query);
 	if (address) {
 		all.push({
 			id: 'link',
@@ -307,7 +320,7 @@ export function buildMenu(results: RefSearchResult[], query: string, opts: MenuO
 		if (rows.length) all.push({ id: g.id, label: g.label, rows });
 	}
 
-	const days = dateRows(query, now);
+	const days = opts.dates === false ? [] : dateRows(query, now);
 	if (days.length) all.push({ id: 'dates', label: 'Dates', rows: days });
 
 	if (typed) {
@@ -322,7 +335,7 @@ export function buildMenu(results: RefSearchResult[], query: string, opts: MenuO
 		all.map((g) => ({ id: g.id, size: g.rows.length })),
 		typed,
 	);
-	return all
-		.map((g, i) => ({ ...g, rows: g.id === 'link' ? g.rows : g.rows.slice(0, caps[i]) }))
-		.filter((g) => g.rows.length > 0);
+	const shown = opts.all ? all : all.map((g, i) => ({ ...g, rows: g.id === 'link' ? g.rows : g.rows.slice(0, caps[i]) }));
+	const lead = opts.lead?.rows.length ? [opts.lead] : [];
+	return [...lead, ...shown].filter((g) => g.rows.length > 0);
 }

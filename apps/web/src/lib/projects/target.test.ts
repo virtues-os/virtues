@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { spanStart, targetChoices, targetLabel } from './target';
+import { spanStart, targetLabel } from './target';
 import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
 
 const now = new Date(2026, 10, 28);
@@ -49,17 +49,5 @@ describe('targetLabel', () => {
 	it('gives both years to a season that starts in December', () => {
 		expect(targetLabel({ on: '2026-12-01', span: 'season' }, now, 'America/Chicago')).toBe('Winter 2026-27');
 		expect(targetLabel({ on: '2026-12-01', span: 'season' }, now, 'Pacific/Auckland')).toBe('Summer 2026-27');
-	});
-});
-
-describe('targetChoices', () => {
-	it('offers the four spans a day sits in', () => {
-		const got = targetChoices('2027-04-18', now).map((c) => [c.span, c.target.on]);
-		expect(got).toEqual([
-			['day', '2027-04-18'],
-			['week', '2027-04-12'],
-			['month', '2027-04-01'],
-			['season', '2027-03-01'],
-		]);
 	});
 });

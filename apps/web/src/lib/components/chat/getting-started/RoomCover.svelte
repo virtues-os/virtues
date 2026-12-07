@@ -16,23 +16,26 @@
 	The card's paper and inset are driven by `--identity-dark`, the flag each
 	dark theme already sets beside its palette, so no theme is named here.
 
+	It is drawn in dots, as every cover is (CoverImage).
+
 	It sits inside the column, at the measure of the words. The oil painting
 	that stood here first ran the full width of the pane and made the room
 	read as two products stacked.
 -->
 <script lang="ts">
+	import CoverImage from "$lib/components/CoverImage.svelte";
+
 	let visible = $state(false);
 </script>
 
 <figure class="cover" class:visible>
-	<img
-		src="/covers/getting-started.png"
-		alt="A watercolor of a scholar's window: ferns and a monstera on the sill beside botanical prints, a row of books and an inkwell on the desk below, morning light through old glass"
-		width="1600"
-		height="529"
-		decoding="async"
-		onload={() => (visible = true)}
-	/>
+	<div class="picture">
+		<CoverImage
+			src="/covers/getting-started.png"
+			alt="A watercolor of a scholar's window: ferns and a monstera on the sill beside botanical prints, a row of books and an inkwell on the desk below, morning light through old glass"
+			onload={() => (visible = true)}
+		/>
+	</div>
 </figure>
 
 <style>
@@ -53,10 +56,9 @@
 		/* A plate in the margin of the page, not the page's subject. */
 		opacity: 0.92;
 	}
-	.cover img {
-		display: block;
+	.picture {
+		position: relative;
 		width: 100%;
-		height: auto;
 		aspect-ratio: 1600 / 529;
 	}
 	@media (prefers-reduced-motion: reduce) {

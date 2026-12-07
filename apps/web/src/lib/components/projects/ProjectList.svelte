@@ -2,7 +2,8 @@
 	/**
 	 * What a project holds, as one list with no headers. Kind pills sit on
 	 * top (All, Tasks, Pages, Chats, Files, Links, Records; a pill hides when
-	 * the project has nothing of its kind) with search at their end.
+	 * the project has nothing of its kind) with search at their end, then
+	 * the options button and New (`add`: a task, page, chat, files or a link).
 	 *
 	 * All lists, in order: the tasks your server suggests for the project,
 	 * its open tasks, everything you made or added (pages, chats, files,
@@ -85,6 +86,7 @@
 		onAcceptChange,
 		onSetAsideChange,
 		tasks,
+		add,
 		onOpen,
 		onReorderDrag,
 	}: {
@@ -102,6 +104,8 @@
 		onSetAsideChange?: (change: Suggestion) => void;
 		/** The project's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
+		/** New, at the end of the bar over the list: what you can add to the project. */
+		add?: Snippet;
 		onOpen: (url: string) => void;
 		/** Says when a row is being dragged to reorder, so the page does not offer to add it. */
 		onReorderDrag?: (active: boolean) => void;
@@ -722,6 +726,9 @@
 			{/snippet}
 		</Popover>
 		</span>
+		{#if add && !readonly}
+			<span class="add">{@render add()}</span>
+		{/if}
 	</div>
 
 	{#if showTasks}
@@ -1082,6 +1089,11 @@
 	}
 	.options.gone {
 		visibility: hidden;
+	}
+	.add {
+		display: inline-flex;
+		flex: none;
+		margin-left: -8px;
 	}
 	.menu {
 		display: flex;

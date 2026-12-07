@@ -271,16 +271,20 @@ describe('assistive technology', () => {
 	// arrows moved was never read.
 	it('the @ picker’s Enter picks the row Tab reached, and its input points at the row the arrows reach', () => {
 		const picker = read('../components/RefPicker.svelte');
-		const row = picker.match(/<button\s+class="result-item"[\s\S]*?type="button"\s*>/)?.[0] ?? '';
-		expect(row).toMatch(/onfocus=\{\(\) => \(selectedIndex = globalIndex\)\}/);
-		expect(row).toMatch(/id=\{optionId\(globalIndex\)\}\s+role="option"\s+aria-selected=/);
-		expect(picker).toMatch(/if \(e\.key === 'Enter'\) \{\s+e\.preventDefault\(\);\s+const item = flatResults\[selectedIndex\];/);
-		expect(picker).toMatch(/id=\{LIST_ID\}\s+role="listbox"/);
+		const list = read('../components/MentionList.svelte');
+		// A row takes the highlight as it takes the focus, and Enter picks the highlighted row.
+		const row = list.match(/<button\s+type="button"\s+class="row"[\s\S]*?onclick=/)?.[0] ?? '';
+		expect(row).toMatch(/onfocus=\{\(\) => select\(i, "key"\)\}/);
+		expect(row).toMatch(/id=\{optionId\(i\)\}\s+role="option"\s+aria-selected=/);
+		expect(picker).toMatch(/if \(e\.key === 'Enter'\) \{\s+e\.preventDefault\(\);\s+list\.pick\(\);/);
+		expect(list).toMatch(/\{id\}\s+role="listbox"/);
+		expect(picker).toMatch(/id=\{LIST_ID\}/);
 		const input = picker.match(/<input[\s\S]*?\/>/)?.[0] ?? '';
 		expect(input).toMatch(/role="combobox"/);
 		expect(input).toMatch(/aria-label=\{placeholder\}/);
 		expect(input).toMatch(/aria-controls=\{LIST_ID\}/);
-		expect(input).toMatch(/aria-activedescendant=\{flatResults\.length \? optionId\(selectedIndex\) : undefined\}/);
+		expect(input).toMatch(/aria-activedescendant=\{activeOption \?\? undefined\}/);
+		expect(picker).toMatch(/onHighlight=\{\(_, optionId\) => \(activeOption = optionId\)\}/);
 	});
 
 	// Proposals were told apart by colour and strikethrough alone, and the bar
@@ -1158,7 +1162,7 @@ describe('on a phone', () => {
 		for (const [file, selector] of [
 			['../components/MenuItem.svelte', '.v-menuitem'],
 			['../components/SlashMenu.svelte', '.command-item'],
-			['../components/RefPicker.svelte', '.result-item'],
+			['../components/MentionList.svelte', '.row'],
 			['../components/pages/nodes/CodeBlockNode.svelte', 'span.doc-code-language :global(.v-select)'],
 		]) {
 			const coarse = read(file).match(/@media \(pointer: coarse\) \{([\s\S]*?)\n\t\}/g) ?? [];

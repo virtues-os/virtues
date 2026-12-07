@@ -1,16 +1,24 @@
 /**
- * What a project aims for: a day, a week, a month or a season. The server
- * stores the first day of the span (`target_on`) and which span it is
- * (`target_span`); this module reads them, names them, and works out the
- * four choices a day offers.
+ * When a project ends: a day, the week of a day, or the month of a day. The
+ * server stores the first day of the span (`target_on`) and which span it
+ * is (`target_span`); this module reads them, names them, and finds the
+ * span a day sits in.
+ *
+ * The picker offers those three (`PICKED_SPANS`). A server also keeps a
+ * season, which older versions of the app set, so a season is still read
+ * and named.
  *
  * A target is a date you set. It is shown as written whether or not it has
  * passed, with no countdown and no late state.
  */
 import type { Project, ProjectTargetSpan } from '$lib/api/client';
-import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
+import { parseDateSlug } from '$lib/utils/dateUtils';
 
 export type TargetSpan = ProjectTargetSpan;
+
+/** The spans the end date picker offers, in its order. */
+export const PICKED_SPANS = ['day', 'week', 'month'] as const;
+export type PickedSpan = (typeof PICKED_SPANS)[number];
 
 export interface ProjectTarget {
 	/** The span's first day, `YYYY-MM-DD`. */
@@ -111,19 +119,4 @@ export function targetLabel(
 	if (target.span === 'month') return start.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 	if (target.span === 'season') return seasonName(start, zone);
 	return short;
-}
-
-/** The four targets a day offers, each as it would be stored and named. */
-export function targetChoices(day: string, now: Date = new Date()): { span: TargetSpan; kind: string; target: ProjectTarget; label: string }[] {
-	const d = parseDateSlug(day);
-	const kinds: [TargetSpan, string][] = [
-		['day', 'A day'],
-		['week', 'A week'],
-		['month', 'A month'],
-		['season', 'A season'],
-	];
-	return kinds.map(([span, kind]) => {
-		const target = { on: getLocalDateSlug(spanStart(d, span)), span };
-		return { span, kind, target, label: targetLabel(target, now) };
-	});
 }

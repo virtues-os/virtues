@@ -3,9 +3,7 @@
 	page (api/day_picture.rs), drawn as a band across the head of the page with
 	its label on it, in glass.
 
-	The painting is drawn in dots: a slightly brighter copy shows through a
-	grid of small round holes over a slightly dimmed copy (lib/wiki/coverDots).
-	Both copies are one file, so the picture is fetched once.
+	The painting is drawn in dots, as every cover is (CoverImage).
 
 	`small` is the cover a neighboring day shows: the band alone. `full` is
 	the cover under the desktop's action toolbar: it runs from the pane's top
@@ -15,7 +13,7 @@
 	import type { Snippet } from "svelte";
 	import { veiled } from "$lib/actions/veil";
 	import { Popover } from "$lib/floating";
-	import { DOT_TILE, dotMask } from "$lib/wiki/coverDots";
+	import CoverImage from "$lib/components/CoverImage.svelte";
 
 	interface Props {
 		src: string;
@@ -37,14 +35,12 @@
 	let { src, caption, hidden = false, veiling = false, small = false, full = false, onerror, menu, onmenu, menuOpen = $bindable(false) }: Props = $props();
 
 	const lines = $derived((caption?.markdown ?? "").split(" / ").map((l) => l.trim()).filter(Boolean).slice(0, 2));
-	const mask = dotMask();
 </script>
 
 <figure class="cover" class:small class:full aria-label={lines.length ? undefined : "A picture painted from this page"}>
-	<div class="band" class:hidden-place={hidden} style:--dots={mask} style:--tile="{DOT_TILE}px">
-		<img class="under" {src} alt="" loading={small ? "lazy" : undefined} onerror={() => onerror?.()} />
-		<!-- A veiled cover is blurred, and the lights would show it sharp through the dots. -->
-		{#if !hidden}<img class="lights" {src} alt="" aria-hidden="true" loading={small ? "lazy" : undefined} />{/if}
+	<div class="band">
+		<!-- A veiled cover is blurred: it shows a place the veil hides. -->
+		<CoverImage {src} blurred={hidden} lazy={small} {onerror} />
 	</div>
 	{#if !small && (menu || lines.length)}
 		<!-- The label sits on the picture as a piece of glass. With a menu it is the button that opens the picture's options. -->
@@ -132,33 +128,6 @@
 		left: calc(2rem + max(0px, (100% - 4rem - var(--day-col, 38.75rem)) / 2));
 		bottom: 0.75rem;
 		max-width: calc(100% - 4rem);
-	}
-
-	.band img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	/* Under the dots the painting is dimmed a little, so each dot reads as a light on it. */
-	.under {
-		filter: brightness(0.955);
-	}
-
-	.lights {
-		filter: brightness(1.09);
-		mask-image: var(--dots);
-		mask-size: var(--tile) var(--tile);
-		mask-repeat: repeat;
-		pointer-events: none;
-	}
-
-	.hidden-place .under {
-		filter: blur(14px) brightness(0.955);
-		/* A blur pulls in the clear edge; the picture is drawn a little past the band to cover it. */
-		transform: scale(1.08);
 	}
 
 	/* The label, on the picture's bottom edge. */

@@ -1,10 +1,12 @@
 <script lang="ts">
 	/**
 	 * A page's cover: a band across the whole pane, edge to edge, the same
-	 * height whatever width or paper the page is set to. It opens and closes
+	 * height whatever width or paper the page is set to, drawn in dots as
+	 * every cover is (`CoverImage`). It opens and closes
 	 * as it is added and removed (`slide`), and simply appears with a page
 	 * that already has one (`moves` false).
 	 */
+	import CoverImage from "$lib/components/CoverImage.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import { backendUrl } from "$lib/config/backend";
 	import { slide } from "$lib/utils/transitions";
@@ -32,10 +34,7 @@
 	onmouseenter={() => (coverHover = true)}
 	onmouseleave={() => (coverHover = false)}
 >
-	<div
-		class="cover-image"
-		style="background-image: url({backendUrl(coverUrl)})"
-	></div>
+	<div class="cover-image"><CoverImage src={backendUrl(coverUrl)} /></div>
 	{#if coverHover}
 		<div class="cover-overlay">
 			<button
@@ -70,9 +69,8 @@
 
 	/* The height every cover has (`--cover-height`, app.css), so a page and a project read as one kind of page. */
 	.cover-image {
+		position: relative;
 		height: var(--cover-height);
-		background-size: cover;
-		background-position: center;
 	}
 
 	.cover-overlay {
