@@ -159,7 +159,7 @@ pub(crate) async fn write_archive(
     output: Option<PathBuf>,
     force: bool,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &Recipient,
     include_lake: bool,
 ) -> Result<PathBuf, crate::Error> {
     let now = Utc::now();
@@ -370,8 +370,68 @@ pub(crate) fn recipient_path() -> PathBuf {
 /// The file lives beside the lake rather than inside it, so it is never swept
 /// into the archive. A recovery key sealed inside the thing it unseals would be
 /// no recovery key at all.
-pub(crate) fn load_or_create_recipient() -> Result<age::x25519::Recipient, crate::Error> {
+pub(crate) fn load_or_create_recipient() -> Result<Recipient, crate::Error> {
     load_recipient(false)
+}
+
+/// What every backup is encrypted to: the public half of the recovery key.
+///
+/// Two kinds, told apart by their text. A box minted before 2026-12-07 holds
+/// an X25519 one, and keeps using it until its owner runs `--rotate-key`:
+/// nothing switches a box's key on its own, because a new key means a new
+/// recovery secret that someone has to be watching for.
+pub(crate) enum Recipient {
+    /// ML-KEM-768 with X25519 (`age1pq1…`), what `--init-key` mints. Archives
+    /// stay sealed even against a future quantum computer, which matters for
+    /// files that sit on a drive for years: one copied today could otherwise
+    /// be opened once X25519 falls.
+    PostQuantum(age::pq::Recipient),
+    /// X25519 alone (`age1…`). Still accepted, so existing boxes keep backing
+    /// up; age 0.13 calls it legacy.
+    X25519(age::x25519::Recipient),
+}
+
+impl Recipient {
+    /// The text of a `backup-recipient` file.
+    pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
+        if text.starts_with("age1pq1") {
+            text.parse().map(Self::PostQuantum)
+        } else {
+            text.parse().map(Self::X25519)
+        }
+    }
+
+    pub(crate) fn as_age(&self) -> &dyn age::Recipient {
+        match self {
+            Self::PostQuantum(r) => r,
+            Self::X25519(r) => r,
+        }
+    }
+
+    pub(crate) fn is_post_quantum(&self) -> bool {
+        matches!(self, Self::PostQuantum(_))
+    }
+}
+
+impl From<age::pq::Recipient> for Recipient {
+    fn from(r: age::pq::Recipient) -> Self {
+        Self::PostQuantum(r)
+    }
+}
+
+impl From<age::x25519::Recipient> for Recipient {
+    fn from(r: age::x25519::Recipient) -> Self {
+        Self::X25519(r)
+    }
+}
+
+impl std::fmt::Display for Recipient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PostQuantum(r) => r.fmt(f),
+            Self::X25519(r) => r.fmt(f),
+        }
+    }
 }
 
 /// `virtues backup --init-key` — the one place a backup key is created.
@@ -394,6 +454,58 @@ pub fn init_key() -> Result<(), crate::Error> {
     Ok(())
 }
 
+/// `virtues backup --rotate-key` — replace this box's backup key with a new,
+/// post-quantum one.
+///
+/// For a box whose key is X25519 (anything minted before 2026-12-07), or whose
+/// recovery key may have leaked. Archives already written stay sealed to the
+/// old key: the box never held that secret, so it cannot re-encrypt them, and
+/// they still open with the old recovery key. That is why the old public key is
+/// kept beside the new one rather than deleted, and why the banner and the
+/// manual tell the owner to keep both recovery keys (one file, one per line,
+/// opens either kind of archive).
+pub fn rotate_key() -> Result<(), crate::Error> {
+    rotate_key_at(&recipient_path())
+}
+
+fn rotate_key_at(path: &Path) -> Result<(), crate::Error> {
+    let Ok(old) = fs::read_to_string(path) else {
+        return Err(crate::Error::Other(format!(
+            "no backup key on this box ({} is missing), so there is nothing to \
+             rotate. Run `virtues backup --init-key` instead.",
+            path.display()
+        )));
+    };
+    let kind = match Recipient::parse(old.trim()) {
+        Ok(r) if r.is_post_quantum() => "post-quantum",
+        Ok(_) => "X25519",
+        Err(_) => "unreadable",
+    };
+    let retired = path.with_file_name(format!(
+        "{}.retired-{}",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        Utc::now().format("%Y%m%dT%H%M%SZ")
+    ));
+    fs::rename(path, &retired).map_err(|e| {
+        crate::Error::Other(format!("moving {} aside: {e}", path.display()))
+    })?;
+    if let Err(e) = load_recipient_at(path, true) {
+        // Put the old key back, so a failed rotation leaves the box backing up
+        // exactly as before instead of not at all.
+        let _ = fs::rename(&retired, path);
+        return Err(e);
+    }
+    println!(
+        "→ the previous ({kind}) public key is kept in {}.",
+        retired.display()
+    );
+    println!(
+        "  Archives written before now open only with your PREVIOUS recovery key. \
+         Keep it. A key file with both keys, one per line, opens either kind."
+    );
+    Ok(())
+}
+
 /// `mint` is the caller asserting a human is watching.
 ///
 /// Minting prints a secret exactly once and can never reproduce it, so doing it
@@ -407,14 +519,17 @@ pub fn init_key() -> Result<(), crate::Error> {
 /// So auto-minting is gone. `virtues backup --init-key` is the only way to
 /// create one, it refuses to overwrite, and everything else fails loudly when
 /// no recipient exists.
-pub(crate) fn load_recipient(mint: bool) -> Result<age::x25519::Recipient, crate::Error> {
-    use std::str::FromStr;
+pub(crate) fn load_recipient(mint: bool) -> Result<Recipient, crate::Error> {
+    load_recipient_at(&recipient_path(), mint)
+}
 
-    let path = recipient_path();
-    if let Ok(existing) = fs::read_to_string(&path) {
+/// [`load_recipient`] against an explicit file, so tests need not set the
+/// process-wide environment variable that picks the real one.
+fn load_recipient_at(path: &Path, mint: bool) -> Result<Recipient, crate::Error> {
+    if let Ok(existing) = fs::read_to_string(path) {
         let existing = existing.trim();
         if !existing.is_empty() {
-            return age::x25519::Recipient::from_str(existing).map_err(|e| {
+            return Recipient::parse(existing).map_err(|e| {
                 crate::Error::Other(format!(
                     "{} does not contain a valid age recipient ({e}). \
                      Refusing to back up rather than write an archive nobody can \
@@ -436,8 +551,9 @@ pub(crate) fn load_recipient(mint: bool) -> Result<age::x25519::Recipient, crate
         )));
     }
 
-    let identity = age::x25519::Identity::generate();
-    let recipient = identity.to_public();
+    // Post-quantum (ML-KEM-768 with X25519): see `Recipient::PostQuantum`.
+    let identity = age::pq::Identity::generate();
+    let recipient = Recipient::from(identity.to_public());
     fs::write(&path, format!("{recipient}\n"))
         .map_err(|e| crate::Error::Other(format!("writing {}: {e}", path.display())))?;
     #[cfg(unix)]
@@ -682,7 +798,7 @@ fn stream_archive(
     members: &[(PathBuf, String)],
     meta: ManifestMeta,
     out: &Path,
-    recipient: &age::x25519::Recipient,
+    recipient: &Recipient,
 ) -> Result<Vec<String>, crate::Error> {
     match stream_archive_inner(members, meta, out, recipient) {
         Ok(v) => Ok(v),
@@ -703,7 +819,7 @@ fn stream_archive_inner(
     members: &[(PathBuf, String)],
     meta: ManifestMeta,
     out: &Path,
-    recipient: &age::x25519::Recipient,
+    recipient: &Recipient,
 ) -> Result<Vec<String>, crate::Error> {
     // Appended, not `with_extension`, which would replace `.age` and turn
     // `virtues-….tar.gz.age` into `virtues-….tar.gz.partial`.
@@ -721,7 +837,7 @@ fn stream_archive_inner(
         // tar → gzip → age → disk. Compress before encrypting: ciphertext does
         // not compress, so the other order would produce a much larger archive.
         let encryptor =
-            age::Encryptor::with_recipients(std::iter::once(recipient as &dyn age::Recipient))
+            age::Encryptor::with_recipients(std::iter::once(recipient.as_age()))
                 .map_err(|e| crate::Error::Other(format!("age encryptor: {e}")))?;
         let sealed = encryptor
             .wrap_output(file)
@@ -1302,7 +1418,7 @@ pub(crate) async fn write_archive_to(
     pool: &PgPool,
     dest: &Path,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &Recipient,
 ) -> Result<PathBuf, crate::Error> {
     write_archive(pool, Some(dest.to_path_buf()), true, sources, recipient, false).await
 }
@@ -1315,7 +1431,7 @@ pub(crate) async fn write_archive_to(
 pub(crate) fn write_members(
     members: &[(PathBuf, String)],
     dest: &Path,
-    recipient: &age::x25519::Recipient,
+    recipient: &Recipient,
     label: &str,
 ) -> Result<Vec<String>, crate::Error> {
     println!("→ writing {} ({} member(s))…", label, members.len());
@@ -1575,5 +1691,67 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(left, ["full-20260101T000000Z.tar.gz.age"]);
+    }
+
+    // ── The backup key: post-quantum by default, X25519 still read ─────────
+
+    #[test]
+    fn a_new_key_is_post_quantum() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-recipient");
+        let r = load_recipient_at(&path, true).unwrap();
+        assert!(r.is_post_quantum());
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(on_disk.starts_with("age1pq1"), "{}", &on_disk[..20]);
+        assert_eq!(mode(&path), 0o600);
+        // And it reads back as the same kind.
+        assert!(load_recipient_at(&path, false).unwrap().is_post_quantum());
+    }
+
+    #[test]
+    fn an_existing_x25519_key_keeps_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-recipient");
+        let old = age::x25519::Identity::generate().to_public();
+        fs::write(&path, format!("{old}\n")).unwrap();
+        let r = load_recipient_at(&path, false).unwrap();
+        assert!(!r.is_post_quantum());
+        assert_eq!(r.to_string(), old.to_string());
+    }
+
+    #[test]
+    fn a_damaged_key_file_is_refused_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-recipient");
+        fs::write(&path, "age1pq1notakey\n").unwrap();
+        assert!(load_recipient_at(&path, true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "age1pq1notakey\n");
+    }
+
+    #[test]
+    fn rotating_mints_a_post_quantum_key_and_keeps_the_old_public_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-recipient");
+        let old = age::x25519::Identity::generate().to_public().to_string();
+        fs::write(&path, format!("{old}\n")).unwrap();
+
+        rotate_key_at(&path).unwrap();
+
+        assert!(load_recipient_at(&path, false).unwrap().is_post_quantum());
+        let retired: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("backup-recipient.retired-"))
+            .collect();
+        assert_eq!(retired.len(), 1, "{retired:?}");
+        assert_eq!(fs::read_to_string(dir.path().join(&retired[0])).unwrap().trim(), old);
+    }
+
+    #[test]
+    fn rotating_with_no_key_refuses_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup-recipient");
+        assert!(rotate_key_at(&path).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

@@ -405,10 +405,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         key_file,
         volume,
         init_key,
+        rotate_key,
     }) = &cli.command
     {
-        if *init_key {
-            match virtues::cli::backup::init_key() {
+        if *init_key || *rotate_key {
+            let minted = if *rotate_key {
+                virtues::cli::backup::rotate_key()
+            } else {
+                virtues::cli::backup::init_key()
+            };
+            match minted {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     eprintln!("error: {e}");

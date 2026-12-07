@@ -49,7 +49,7 @@ pub(crate) async fn run(
     pool: &PgPool,
     volume: &Volume,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &backup::Recipient,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<VolumeBackup>, crate::Error> {
     let Some(root) = volume.root() else {
@@ -70,7 +70,7 @@ pub(crate) async fn run_at(
     volume: &Volume,
     root: &Path,
     sources: &Sources,
-    recipient: &age::x25519::Recipient,
+    recipient: &backup::Recipient,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<VolumeBackup, crate::Error> {
     let archives = root.join("archives");
@@ -352,8 +352,8 @@ mod tests {
             skills: state.join("skills"),
             env_file: Some(env_file),
         };
-        let identity = age::x25519::Identity::generate();
-        let recipient = identity.to_public();
+        let identity = age::pq::Identity::generate();
+        let recipient = backup::Recipient::from(identity.to_public());
         let volume = seed_volume(&pool, "vol_test").await;
         let archives = drive.join("archives");
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
@@ -433,7 +433,7 @@ mod tests {
                 skills: state.join("skills"),
                 env_file: state.join("virtues.env"),
             },
-            Some(&identity),
+            Some(&identity.clone().into()),
         )
         .expect("restore from volume");
 
@@ -476,12 +476,12 @@ mod tests {
             skills: state.join("skills"),
             env_file: Some(env_file.clone()),
         };
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let volume = seed_volume(&pool, "vol_replace").await;
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        run_at(&pool, &volume, &drive, &sources, &identity.to_public(), t0)
+        run_at(&pool, &volume, &drive, &sources, &identity.to_public().into(), t0)
             .await
             .unwrap();
 
@@ -496,7 +496,7 @@ mod tests {
                 skills: state.join("skills"),
                 env_file,
             },
-            Some(&identity),
+            Some(&identity.clone().into()),
         )
         .unwrap();
 
@@ -539,12 +539,12 @@ mod tests {
             skills: state.join("skills"),
             env_file: Some(env_file),
         };
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let volume = seed_volume(&pool, "vol_marker").await;
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-07-25T03:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        run_at(&pool, &volume, &drive, &sources, &identity.to_public(), t0)
+        run_at(&pool, &volume, &drive, &sources, &identity.to_public().into(), t0)
             .await
             .expect("first backup");
         assert!(drive.join(MARKER).exists(), "no marker written on first use");
@@ -558,7 +558,7 @@ mod tests {
             &volume,
             &drive,
             &sources,
-            &identity.to_public(),
+            &identity.to_public().into(),
             t0 + chrono::Duration::days(1),
         )
         .await
