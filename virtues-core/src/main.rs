@@ -1042,8 +1042,15 @@ fn maybe_reexec_as_service_user() {
     // already stripped root by the time it ran. run() gates on euid 0 itself,
     // so a non-root login user passing through this demotion skips repairs
     // rather than half-running them.
+    //
+    // A refusal (the release this binary is in can't run as staged) exits
+    // non-zero here, before any migration: the old orchestrator then refuses
+    // the release under `migrate --check` or flips back under `migrate`.
     if cmd == "migrate" {
-        virtues::cli::system_repairs::run();
+        if let Err(why) = virtues::cli::system_repairs::run() {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
     }
     eprintln!("(running as '{user}', switching to the '{service_user}' service user)");
     use std::os::unix::process::CommandExt;
