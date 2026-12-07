@@ -57,10 +57,12 @@ a line to say so.
 
 ## When the server crashes
 
-If the server exits abnormally, it sends us the exit status and the last 50
-lines of the journal, so we can fix the crash without you having to report
-it. Nothing else on a running
-server is sent to us unprompted, apart from checking for updates.
+If the server exits abnormally, it sends us the exit status and up to 50
+error lines from its log, so we can fix the crash without you having to
+report it.
+
+Your server also contacts Virtues and other services on a schedule, to
+get the weather, map files, updates and the list of AI models.
 
 To turn the crash report off, set it in the server's configuration and restart:
 
