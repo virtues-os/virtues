@@ -139,9 +139,9 @@
 		flex-shrink: 0;
 		padding: 0;
 		border: 1px solid transparent;
-		/* One radius at every size. The shell's 6px (design.md), which grammar
-		   §6 allows and which was already the plurality of the seventeen. */
-		border-radius: var(--radius-md);
+		/* A circle at every size, as the website draws an icon beside a
+		   label (design.md, "Radius"). */
+		border-radius: var(--radius-full);
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-family: var(--font-sans);

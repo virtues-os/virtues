@@ -582,7 +582,7 @@
 		padding: 0 8px;
 		margin-right: 4px;
 		border: none;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-full);
 		background: transparent;
 		font: inherit;
 		font-size: 12px;
@@ -636,7 +636,7 @@
 		height: 28px;
 		padding: 0;
 		border: none;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-full);
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-size: 16px;

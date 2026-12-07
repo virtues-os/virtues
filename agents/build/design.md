@@ -398,14 +398,20 @@ them, so a row lands every 34px.
 |---|---|
 | `--radius-xs` | a drop line's end |
 | `--radius-sm` | a box inside a box, such as a tab's × |
-| `--radius-md` | controls, menus, popovers, rows (`--card-radius`) |
+| `--radius-md` | a labeled button, a menu, a popover, a menu's rows, a sidebar row and its hover fill (`--card-radius`, `--sidebar-interactive-radius`) |
 | `--radius-lg` | a tab, the header's glass controls, a text field, the search field |
 | `--radius-xl` | a pane, the sidebar's glass, a card in the pane, a home tile |
-| `--radius-full` | a pill: a badge, a chip, a toggle's track |
+| `--radius-full` | a pill: a badge, a chip, a toggle's track, the page bar's actions, home's row of places; and a circle for an `IconButton` |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
 16px radius, which is off this scale. On a computer, while it is one row,
 its ends are round (a 26px radius, half its height).
+
+Since 2026-12-07 icon buttons, the page bar's actions and the row of
+places under home's composer are pills, after the website's header. Home's
+row has no edge at rest, like the website's header links: a wash and full
+ink under the pointer. A labeled `Button`, a menu's rows and the sidebar's rows keep
+`--radius-md`.
 
 ```specimen Radius
 ```
