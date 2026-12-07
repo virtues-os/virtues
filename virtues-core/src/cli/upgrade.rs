@@ -1811,6 +1811,11 @@ const RELEASE_INDEX_URL: &str = "https://virtues.com/releases.json";
 /// changed the shape, and the server asks GitHub instead of guessing.
 const RELEASE_INDEX_SCHEMA: u64 = 1;
 
+/// How long the whole index request may take. The release client sets only a
+/// connect timeout, so a site that accepts the connection and then stalls
+/// would hold the lookup forever and never reach the GitHub fallback.
+const RELEASE_INDEX_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Where every asset in the index must download from. An index that points an
 /// asset anywhere else is refused whole.
 fn release_download_prefix() -> String {
@@ -1866,9 +1871,15 @@ async fn release_index() -> Result<Vec<serde_json::Value>, String> {
             }
         }
     }
-    let resp = send_get_unchecked(RELEASE_INDEX_URL).await.map_err(|e| e.to_string())?;
-    let status = resp.status().as_u16();
-    let body = resp.bytes().await.map_err(|e| format!("read body: {e}"))?;
+    let fetch = async {
+        let resp = send_get_unchecked(RELEASE_INDEX_URL).await.map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let body = resp.bytes().await.map_err(|e| format!("read body: {e}"))?;
+        Ok::<_, String>((status, body))
+    };
+    let (status, body) = tokio::time::timeout(RELEASE_INDEX_TIMEOUT, fetch)
+        .await
+        .map_err(|_| format!("no answer within {}s", RELEASE_INDEX_TIMEOUT.as_secs()))??;
     let releases = release_index_from_response(status, &body)?;
     github_cache()
         .bodies
