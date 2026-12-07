@@ -27,9 +27,15 @@ people and agents building Virtues. Pages here are written for the people
 - **Follow the website's `DESIGN.md`.** Keep pages short,
   specific and technical, and get the facts right. Wording follows the
   Virtues Copy Guide, and page structure follows "How pages are shaped" below.
-- **Claim only what ships.** A manual page describes the released system. If a
-  feature is half-built, its page stays `"planned"` in the manifest until the
-  feature lands. In-progress design goes in `../agents/`.
+- **Claim only what ships on the page's channel.** The site publishes two
+  copies of the manual, and a reader picks one from the version picker. Stable,
+  at `/docs`, is built from `main`, which moves only when a release ships.
+  Prerelease, at `/docs/pre`, is built from the newest `vX.Y.Z-staging.N` tag,
+  which is what `virtues upgrade --pre` installs. A page written on `wave`
+  reaches Prerelease at the next staging tag and Stable at the next release, so
+  it may describe what `wave` builds. If a feature is half-built, its page stays
+  `"planned"` in the manifest until the feature lands. In-progress design goes
+  in `../agents/`.
 
 ## How pages are shaped
 
