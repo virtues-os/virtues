@@ -15,6 +15,13 @@
 //!   arrives during it shows up again in the next history run, where the
 //!   insert skips it as a duplicate.
 //!
+//! After either, the **backfill** walks back through the rest of the mailbox,
+//! to its first message, with what is left of the run. It lists
+//! `before:<the moment it began>` newest first and keeps Gmail's page token in
+//! `backfill`, so each run picks up where the last one stopped; ids already
+//! stored are not fetched again. New mail always goes first, so a mailbox of
+//! years fills over a day or so of runs without holding up today's.
+//!
 //! Drafts, spam and trash are skipped. Every save of a draft is a new message
 //! id, so following drafts would fetch the same text over and over.
 
@@ -45,11 +52,24 @@ const SKIPPED_LABELS: [&str; 3] = ["DRAFT", "SPAM", "TRASH"];
 const FETCHES_AT_ONCE: usize = 4;
 /// How many times one fetch waits out a "too many requests" answer.
 const RATE_LIMIT_TRIES: u32 = 4;
+/// Older messages one run fetches for the backfill, after the new mail. Four
+/// at a time at about a second each through virtues-api, that is some six
+/// minutes.
+const BACKFILL_FETCHES: usize = 1500;
+/// The backfill starts nothing new this long after the run began, so the run,
+/// new mail included, ends before the next one is due 15 minutes later.
+const BACKFILL_UNTIL: std::time::Duration = std::time::Duration::from_secs(11 * 60);
+/// Ids per list call. Listing is cheap next to fetching, and Gmail allows 500.
+const BACKFILL_PAGE_SIZE: u32 = 500;
+/// Fetched between checks of the two limits above, so a run passes them by
+/// at most this many fetches (some 25 seconds).
+const BACKFILL_CHUNK: usize = 100;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     virtues_skills::init_tracing();
 
+    let started = std::time::Instant::now();
     let mut input = read_input()?;
     let pool = connect_from_env("virtues-action-google_gmail_sync").await?;
 
@@ -83,12 +103,39 @@ async fn main() -> Result<()> {
                 // reset, it answers 404 and the only way back is a baseline.
                 Err(e) if virtues_skills::http_status(&e) == Some(reqwest::StatusCode::NOT_FOUND) => {
                     tracing::warn!("history_id is no longer known to Gmail; listing since the last sync");
+                    // The baseline takes the newest 500 since the last sync, so
+                    // a longer gap would be left open. Walk the mailbox again:
+                    // only what has no row is fetched.
+                    input.config["backfill"] = Backfill::fresh().to_value();
                     sync.baseline(&mut input.config).await?
                 }
                 Err(e) => return Err(e),
             }
         }
         _ => sync.baseline(&mut input.config).await?,
+    };
+
+    // The older mail, with what is left of the run. A failure here is logged
+    // and the run still saves the new mail's cursor: the backfill resumes from
+    // its saved page next time.
+    let (summary, records) = match input.config.get("user_email").and_then(|v| v.as_str()).map(String::from) {
+        Some(email) if !email.is_empty() => {
+            let mut state = Backfill::from_config(&input.config);
+            if state.done {
+                (summary, records)
+            } else {
+                let run = sync.backfill(&mut state, &email, started).await;
+                input.config["backfill"] = state.to_value();
+                match run {
+                    Ok(n) => (format!("{summary}; {}", state.describe(n)), records + n as i64),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "gmail backfill stopped; it resumes on the next run");
+                        (summary, records)
+                    }
+                }
+            }
+        }
+        _ => (summary, records),
     };
 
     // A skill named `after google-gmail-sync` starts only when this is above
@@ -222,32 +269,7 @@ impl Sync<'_> {
         let query = format!("after:{after}");
 
         for _ in 0..MAX_PAGES {
-            let mut req = self.client.get(format!("{}/messages", self.gmail)).bearer_auth(self.token).query(&[
-                ("q", query.as_str()),
-                ("maxResults", &PAGE_SIZE.to_string()),
-            ]);
-            if let Some(p) = &page_token {
-                req = req.query(&[("pageToken", p.as_str())]);
-            }
-            let list_resp: Value = req
-                .send()
-                .await
-                .context("gmail list failed")?
-                .check_status("Gmail message list")
-                .await?
-                .json()
-                .await
-                .context("gmail list non-JSON")?;
-
-            let ids: Vec<String> = list_resp
-                .get("messages")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let (ids, next) = self.list_ids(&query, page_token.as_deref(), PAGE_SIZE).await?;
             if ids.is_empty() {
                 break;
             }
@@ -267,7 +289,7 @@ impl Sync<'_> {
             lake::archive_cloud(self.pool, self.storage, "google", ACTION, "gmail", &messages).await?;
             total_written += transform::write_messages(self.pool, &user_email, &messages).await?;
 
-            page_token = list_resp.get("nextPageToken").and_then(|v| v.as_str()).map(String::from);
+            page_token = next;
             if page_token.is_none() {
                 break;
             }
@@ -283,6 +305,89 @@ impl Sync<'_> {
             format!("synced {total_written} Gmail messages")
         };
         Ok((summary, total_written as i64))
+    }
+
+    /// Older mail, newest first, from where the last run stopped. Returns how
+    /// many messages it stored; `state` says where it got to.
+    /// `started` is when the run began, for [`BACKFILL_UNTIL`].
+    async fn backfill(&self, state: &mut Backfill, user_email: &str, started: std::time::Instant) -> Result<usize> {
+        let mut fetched = 0usize;
+        let mut written = 0usize;
+        let spent = |fetched: usize| fetched >= BACKFILL_FETCHES || started.elapsed() >= BACKFILL_UNTIL;
+
+        'pages: loop {
+            let query = state.query();
+            let listed = self.list_ids(&query, state.page_token.as_deref(), BACKFILL_PAGE_SIZE).await;
+            let (ids, next) = match listed {
+                Ok(page) => page,
+                // A page token Gmail no longer accepts: list the same search
+                // again from its first page, which the stored-id check makes
+                // cheap.
+                Err(e)
+                    if state.page_token.is_some()
+                        && virtues_skills::http_status(&e) == Some(reqwest::StatusCode::BAD_REQUEST) =>
+                {
+                    tracing::warn!("gmail refused the backfill's page token; listing the search again from the top");
+                    state.restart();
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+
+            let have = transform::stored(self.pool, &ids).await?;
+            let new: Vec<String> = ids.into_iter().filter(|id| !have.contains(id)).collect();
+            for chunk in new.chunks(BACKFILL_CHUNK) {
+                // Stopping inside a page keeps its token, so the next run
+                // lists this page again and fetches only what is still missing.
+                if spent(fetched) {
+                    break 'pages;
+                }
+                let mut messages = self.fetch_messages(chunk).await?;
+                fetched += chunk.len();
+                messages.retain(|m| !has_skipped_label(m.get("labelIds")));
+                for m in &messages {
+                    if let Some(ts) = internal_secs(m) {
+                        state.oldest = Some(state.oldest.map_or(ts, |o| o.min(ts)));
+                    }
+                }
+                if !messages.is_empty() {
+                    lake::archive_cloud(self.pool, self.storage, "google", ACTION, "gmail", &messages).await?;
+                    written += transform::write_messages(self.pool, user_email, &messages).await?;
+                }
+            }
+
+            state.page_token = next;
+            if state.page_token.is_none() {
+                state.done = true;
+                break;
+            }
+            if spent(fetched) {
+                break;
+            }
+        }
+        Ok(written)
+    }
+
+    /// One page of message ids for a Gmail search, and the token for the next.
+    async fn list_ids(&self, query: &str, page_token: Option<&str>, size: u32) -> Result<(Vec<String>, Option<String>)> {
+        let mut req = self
+            .client
+            .get(format!("{}/messages", self.gmail))
+            .bearer_auth(self.token)
+            .query(&[("q", query), ("maxResults", &size.to_string())]);
+        if let Some(p) = page_token {
+            req = req.query(&[("pageToken", p)]);
+        }
+        let page: Value = req
+            .send()
+            .await
+            .context("gmail list failed")?
+            .check_status("Gmail message list")
+            .await?
+            .json()
+            .await
+            .context("gmail list non-JSON")?;
+        Ok((list_page_ids(&page), page.get("nextPageToken").and_then(|v| v.as_str()).map(String::from)))
     }
 
     async fn profile(&self) -> Result<Value> {
@@ -355,6 +460,82 @@ async fn fetch_message(client: reqwest::Client, token: String, url: String, at: 
             .context("gmail get non-JSON")?;
         return Ok((at, Some(m)));
     }
+}
+
+/// Where the backfill has got to, kept in the skill's config as `backfill`.
+#[derive(Debug, Default, PartialEq)]
+struct Backfill {
+    /// Unix seconds. The listing is `before:` this, the moment the backfill
+    /// began. It never moves: a page token belongs to that one search, and
+    /// starting again from the oldest message stored would trust Gmail to list
+    /// strictly by date.
+    before: i64,
+    /// Where the last run stopped listing.
+    page_token: Option<String>,
+    /// Unix seconds of the oldest message the backfill has stored. Said in the
+    /// run's summary; nothing else reads it.
+    oldest: Option<i64>,
+    /// Gmail has no older page: the whole mailbox is here.
+    done: bool,
+}
+
+impl Backfill {
+    fn fresh() -> Backfill {
+        Backfill { before: chrono::Utc::now().timestamp(), ..Default::default() }
+    }
+
+    fn from_config(config: &Value) -> Backfill {
+        let b = &config["backfill"];
+        if b.is_null() {
+            return Backfill::fresh();
+        }
+        Backfill {
+            before: b["before"].as_i64().unwrap_or_else(|| chrono::Utc::now().timestamp()),
+            page_token: b["page_token"].as_str().map(String::from),
+            oldest: b["oldest"].as_i64(),
+            done: b["done"].as_bool().unwrap_or(false),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        serde_json::json!({
+            "before": self.before,
+            "page_token": self.page_token,
+            "oldest": self.oldest,
+            "done": self.done,
+        })
+    }
+
+    /// Drafts are left out of the search, so none is fetched only to be
+    /// dropped. Spam and trash are left out by Gmail unless asked for.
+    fn query(&self) -> String {
+        format!("before:{} -in:drafts", self.before)
+    }
+
+    /// Start the same search again from its first page.
+    fn restart(&mut self) {
+        self.page_token = None;
+    }
+
+    fn describe(&self, written: usize) -> String {
+        let back_to = self
+            .oldest
+            .and_then(|t| chrono::DateTime::<chrono::Utc>::from_timestamp(t, 0))
+            .map(|d| d.format("%B %-d, %Y").to_string());
+        match (self.done, back_to) {
+            (true, Some(d)) => format!("older mail all here, back to {d}"),
+            (true, None) => "older mail all here".to_string(),
+            (false, Some(d)) => format!("{written} older messages, back to {d} so far"),
+            (false, None) => format!("{written} older messages"),
+        }
+    }
+}
+
+fn list_page_ids(page: &Value) -> Vec<String> {
+    page.get("messages")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(String::from)).collect())
+        .unwrap_or_default()
 }
 
 /// What one page of history asks us to do, after folding repeats: a message
@@ -504,6 +685,25 @@ mod tests {
         let got = fetch_messages(&client, "token", &base, &ids).await.unwrap();
         let order: Vec<&str> = got.iter().filter_map(|m| m["id"].as_str()).collect();
         assert_eq!(order, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_backfill_resumes_from_its_saved_page_and_restarts_the_same_search() {
+        let fresh = Backfill::from_config(&json!({ "history_id": "1" }));
+        assert!(!fresh.done && fresh.page_token.is_none() && fresh.oldest.is_none());
+        assert!((chrono::Utc::now().timestamp() - fresh.before).abs() < 5, "a new backfill starts now");
+
+        let mut saved = Backfill::from_config(&json!({
+            "backfill": { "before": 1_700_000_000, "page_token": "p9", "oldest": 1_400_000_000, "done": false }
+        }));
+        assert_eq!(saved.query(), "before:1700000000 -in:drafts");
+        assert_eq!(Backfill::from_config(&json!({ "backfill": saved.to_value() })), saved, "the state survives the config");
+
+        saved.restart();
+        assert_eq!((saved.before, saved.page_token.as_deref()), (1_700_000_000, None));
+
+        let done = Backfill { done: true, oldest: Some(1_400_000_000), ..Default::default() };
+        assert_eq!(done.describe(0), "older mail all here, back to May 13, 2014");
     }
 
     #[test]
