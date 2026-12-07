@@ -108,7 +108,7 @@
 	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
-	import { deleteTaskWithUndo, isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { deleteTaskWithUndo, isClosed, putAwayTask, toggleTaskDone } from '$lib/tasks/actions';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
@@ -546,19 +546,6 @@
 		if (task.recur_every || tasksStore.find(task.id)?.status !== 'done') return;
 		toast('Done', { description: task.title, action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) } });
 	}
-	/** Put a task away: you won't do it, and it leaves your lists. */
-	async function putAway(task: Task) {
-		try {
-			await tasksStore.update(task.id, { status: 'dismissed' });
-		} catch (e) {
-			toast.error("Your server couldn't put that away", { description: e instanceof Error ? e.message : undefined });
-			return;
-		}
-		toast('Put away', {
-			description: task.title,
-			action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, { status: 'open' }).catch(() => toast.error("Your server couldn't bring that back")) },
-		});
-	}
 	/**
 	 * Take a task out of Triage as it is, with no project and no day. It goes
 	 * to Later, or to "No project" when the list is by project.
@@ -611,7 +598,7 @@
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
 			const t = it.task;
-			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAway(t) });
+			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAwayTask(t) });
 		}
 		if (it.suggestion) {
 			const s = it.suggestion;

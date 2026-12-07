@@ -1,5 +1,5 @@
 /**
- * What a to-do's check and its delete do, for every view that draws one.
+ * What a to-do's check, Put away and Delete do, for every view that draws one.
  */
 import { toast } from 'svelte-sonner';
 import type { Task } from '$lib/api/client';
@@ -31,6 +31,20 @@ export async function toggleTaskDone(task: Task): Promise<void> {
 	if (!next?.due_on) return;
 	toast(`Next one due ${dueLabel(next.due_on, null)}`, {
 		action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) },
+	});
+}
+
+/** Put a task away: you won't do it, and it leaves your lists. Undo reopens it. */
+export async function putAwayTask(task: Task): Promise<void> {
+	try {
+		await tasksStore.update(task.id, { status: 'dismissed' });
+	} catch (e) {
+		toast.error("Your server couldn't put that away", { description: e instanceof Error ? e.message : undefined });
+		return;
+	}
+	toast('Put away', {
+		description: task.title,
+		action: { label: 'Undo', onClick: () => void tasksStore.update(task.id, { status: 'open' }).catch(() => toast.error("Your server couldn't bring that back")) },
 	});
 }
 
