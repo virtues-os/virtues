@@ -9,8 +9,8 @@
 	 * opens its choices.
 	 *
 	 * The check finishes the task. A right-click on the title holds the other
-	 * moves: Later, Put away, Reopen. A closed task is read-only until it is
-	 * reopened.
+	 * moves: Later, Put away, Reopen, Delete. A closed task is read-only
+	 * until it is reopened.
 	 */
 	import type { Task, TaskPatch } from '$lib/api/client';
 	import { addTaskReminder, ApiError, getTask, removeTaskReminder, updateTask } from '$lib/api/client';
@@ -32,7 +32,7 @@
 	import { tasksStore } from '$lib/stores/tasks.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { identityOf } from '$lib/refs/identity.svelte';
-	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { deleteTaskWithUndo, isClosed, toggleTaskDone } from '$lib/tasks/actions';
 	import { withSource, withoutSource } from '$lib/tasks/source';
 	import { RECUR_CHOICES, recurLabel, recurrenceOf, type Recurrence } from '$lib/tasks/recur';
 	import { toast } from 'svelte-sonner';
@@ -62,7 +62,8 @@
 	// The store's copy when the list has it, so an edit here and in the list
 	// stay one task; else this view's own read.
 	let fetched = $state<Task | null>(null);
-	const task = $derived((taskId ? tasksStore.find(taskId) : undefined) ?? (fetched?.id === taskId ? fetched : null));
+	const deleting = $derived(!!taskId && tasksStore.isDeleting(taskId));
+	const task = $derived(deleting ? null : ((taskId ? tasksStore.find(taskId) : undefined) ?? (fetched?.id === taskId ? fetched : null)));
 	// A task that was on show and then left the store (deleted elsewhere, or a
 	// refresh that no longer lists it) is read again, which shows it or says
 	// it is gone.
@@ -70,8 +71,9 @@
 	$effect(() => {
 		if (task) wasShown = true;
 		// Only the task already on show: a switch to another task is the
-		// taskId effect's load.
-		else if (wasShown && taskId && taskId === loadedId) {
+		// taskId effect's load. A task waiting to be deleted is still on your
+		// server, so it is read again only once the delete is sent.
+		else if (wasShown && taskId && taskId === loadedId && !deleting) {
 			wasShown = false;
 			void load(taskId);
 		}
@@ -274,11 +276,13 @@
 	 * The moves the title's right-click holds. An open task can be set for
 	 * later, which takes it out of the Inbox until then, or brought back if it
 	 * already is; it can be marked done or put away. A closed one reopens.
+	 * Either can be deleted.
 	 */
 	function titleMenu(e: MouseEvent, t: Task) {
 		e.preventDefault();
 		const at = { x: e.clientX, y: e.clientY };
-		if (isClosed(t)) return contextMenu.show(at, [{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => void reopen() }]);
+		const remove: ContextMenuItem = { id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => deleteTaskWithUndo(t) };
+		if (isClosed(t)) return contextMenu.show(at, [{ id: 'reopen', label: 'Reopen', icon: 'mynaui:undo', action: () => void reopen() }, remove]);
 		const now = new Date();
 		const upcoming = reminderState(t, now).upcoming;
 		const others = upcoming.map((r) => r.id);
@@ -296,6 +300,7 @@
 		menu.push(
 			{ id: 'done', label: 'Mark done', icon: 'mynaui:check', dividerBefore: true, action: () => void toggle() },
 			{ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: dismiss },
+			remove,
 		);
 		contextMenu.show(at, menu);
 	}
@@ -314,6 +319,8 @@
 
 {#if error}
 	<div class="state">{error}</div>
+{:else if deleting}
+	<div class="state">You deleted this task.</div>
 {:else if !task}
 	<div class="state"><Icon icon="mynaui:spinner" width="18" class="spin" /> Loading…</div>
 {:else}

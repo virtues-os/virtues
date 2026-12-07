@@ -6,6 +6,7 @@
  * Checking, dismissing and deleting are optimistic: the row moves at once
  * and moves back, with a toast, if the server refuses.
  */
+import { SvelteMap } from 'svelte/reactivity';
 import {
 	addTaskReminder,
 	createTask,
@@ -132,19 +133,26 @@ class TasksStore {
 	 * Tasks taken off the lists ahead of a delete, kept so Undo can put them
 	 * back. A reload leaves them out until the delete is sent or undone.
 	 */
-	#deleting = new Map<string, Task>();
+	#deleting = new SvelteMap<string, Task>();
+
+	/** The task is off the lists and waiting to be deleted or put back. */
+	isDeleting(id: string): boolean {
+		return this.#deleting.has(id);
+	}
 
 	private shown(tasks: Task[]): Task[] {
 		return this.#deleting.size ? tasks.filter((t) => !this.#deleting.has(t.id)) : tasks;
 	}
 
-	/** Take a task off the lists now; `remove` deletes it, `unhide` puts it back. */
-	hide(id: string) {
-		const task = this.find(id);
-		if (!task) return;
-		this.#deleting.set(id, task);
-		this.open = this.open.filter((t) => t.id !== id);
-		this.closed = this.closed.filter((t) => t.id !== id);
+	/**
+	 * Take a task off the lists now; `remove` deletes it, `unhide` puts it
+	 * back. It takes the task itself because a task page may show one the
+	 * lists never loaded.
+	 */
+	hide(task: Task) {
+		this.#deleting.set(task.id, task);
+		this.open = this.open.filter((t) => t.id !== task.id);
+		this.closed = this.closed.filter((t) => t.id !== task.id);
 	}
 
 	unhide(id: string) {
@@ -155,7 +163,8 @@ class TasksStore {
 
 	/** Delete a task for good. It comes back if the server refuses. */
 	async remove(id: string): Promise<void> {
-		if (!this.#deleting.has(id)) this.hide(id);
+		const task = this.find(id);
+		if (task) this.hide(task);
 		try {
 			await deleteTask(id);
 			this.#deleting.delete(id);

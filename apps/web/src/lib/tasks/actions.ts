@@ -1,10 +1,11 @@
 /**
- * What a to-do's check does, for every view that draws one.
+ * What a to-do's check and its delete do, for every view that draws one.
  */
 import { toast } from 'svelte-sonner';
 import type { Task } from '$lib/api/client';
 import { tasksStore } from '$lib/stores/tasks.svelte';
 import { dueLabel } from '$lib/tasks/due';
+import { UNDO_DURATION } from '$lib/utils/toasts';
 
 export function isClosed(task: Pick<Task, 'status'>): boolean {
 	return task.status === 'done' || task.status === 'dismissed';
@@ -30,5 +31,33 @@ export async function toggleTaskDone(task: Task): Promise<void> {
 	if (!next?.due_on) return;
 	toast(`Next one due ${dueLabel(next.due_on, null)}`, {
 		action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) },
+	});
+}
+
+/**
+ * Delete a task for good. It leaves every list at once, and the delete goes
+ * to your server when the toast closes, so Undo needs nothing back from it.
+ */
+export function deleteTaskWithUndo(task: Task): void {
+	tasksStore.hide(task);
+	let settled = false;
+	const send = () => {
+		if (settled) return;
+		settled = true;
+		void tasksStore.remove(task.id).catch(() => toast.error("Your server couldn't delete that", { description: "It's back in your list. Try again." }));
+	};
+	toast('Deleted', {
+		description: task.title,
+		duration: UNDO_DURATION,
+		action: {
+			label: 'Undo',
+			onClick: () => {
+				if (settled) return;
+				settled = true;
+				tasksStore.unhide(task.id);
+			},
+		},
+		onAutoClose: send,
+		onDismiss: send,
 	});
 }

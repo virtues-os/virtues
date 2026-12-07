@@ -104,12 +104,11 @@
 	import { dontBringChoices } from '$lib/inbox/rules';
 	import WaitingDetail from '$lib/components/inbox/WaitingDetail.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
-	import { UNDO_DURATION } from '$lib/utils/toasts';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
-	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { deleteTaskWithUndo, isClosed, toggleTaskDone } from '$lib/tasks/actions';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
@@ -561,33 +560,6 @@
 		});
 	}
 	/**
-	 * Delete a task for good. It leaves the list at once, and the delete goes
-	 * to your server when the toast closes, so Undo needs nothing back from it.
-	 */
-	function remove(task: Task) {
-		tasksStore.hide(task.id);
-		let settled = false;
-		const send = () => {
-			if (settled) return;
-			settled = true;
-			void tasksStore.remove(task.id).catch(() => toast.error("Your server couldn't delete that", { description: "It's back in your list. Try again." }));
-		};
-		toast('Deleted', {
-			description: task.title,
-			duration: UNDO_DURATION,
-			action: {
-				label: 'Undo',
-				onClick: () => {
-					if (settled) return;
-					settled = true;
-					tasksStore.unhide(task.id);
-				},
-			},
-			onAutoClose: send,
-			onDismiss: send,
-		});
-	}
-	/**
 	 * Take a task out of Triage as it is, with no project and no day. It goes
 	 * to Later, or to "No project" when the list is by project.
 	 */
@@ -655,7 +627,7 @@
 		menu.push(...dontBring);
 		if (it.kind === 'task' && it.task) {
 			const t = it.task;
-			menu.push({ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => remove(t) });
+			menu.push({ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => deleteTaskWithUndo(t) });
 		}
 		if (menu.length === 0) return;
 		e.preventDefault();
