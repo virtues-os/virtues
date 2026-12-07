@@ -977,24 +977,6 @@ async fn build_system_prompt(
         );
     }
 
-    // Getting started: its own prompt plus the derived state, regenerated per
-    // turn so the model never holds a step done that the rows say is open.
-    if matches!(mode, ChatMode::GettingStarted) {
-        let block = match crate::api::getting_started::compute(pool).await {
-            Ok(s) => s.render_prompt_block(),
-            Err(e) => {
-                tracing::warn!(error = %e, "getting-started state unavailable for the prompt");
-                "<getting_started>\n(state unavailable this turn; say so if asked, never guess)\n</getting_started>".to_string()
-            }
-        };
-        // Regenerated per turn, but its BYTES change only when a step does, so
-        // it is stable for caching: it busts once when the state moves on.
-        return SystemPrompt::whole(
-            "getting_started",
-            crate::agent::prompt::build_getting_started_prompt(&assistant_name, &user_name, &block),
-        );
-    }
-
     let (stable, tail, blocks) = build_system_prompt_blocks(
         pool,
         chat_id,

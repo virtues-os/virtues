@@ -3318,11 +3318,6 @@ export function skipGettingStartedStep(
 	return apiSend<GettingStartedState>('POST', '/getting-started/skip', { step, skipped });
 }
 
-/** Begin the interview inside the getting-started room. Answers with the new state. */
-export function startGettingStartedInterview(): Promise<GettingStartedState> {
-	return apiSend<GettingStartedState>('POST', '/getting-started/interview');
-}
-
 export function getSetupState(): Promise<SetupState> {
 	return apiGet<SetupState>('/setup/state');
 }

@@ -1,12 +1,19 @@
 # Getting started as a single chat
 
-**Built 2026-09-08/16, unreleased.** After the founder's letter, getting
-started is a single chat instead of a page of steps. This supersedes
+**Built 2026-09-08/16, superseded by Setup on 2026-09-25, and its code
+deleted on 2026-12-07.** Setup's steps still read the derived state in
+`api/getting_started.rs`; the chat room, its cards and its two tools are gone.
+A server that ran the interview inside this chat keeps that chat, and the
+drafter still reads it through `interview_source`. An unused one is deleted at
+boot.
+
+After the founder's letter, getting started was a single chat instead of a
+page of steps. This supersedes
 `agents/plan/getting-started-plan.md` (deleted) and the seven-step Home page
 before it (archived).
 
 Setup — pairing, the airlock, claiming the box — is a different subject and
-stays with [onboarding-paradigm](../archive/onboarding-paradigm.md). This document
+stays with [onboarding-paradigm](onboarding-paradigm.md). This document
 starts where the app opens.
 
 ---

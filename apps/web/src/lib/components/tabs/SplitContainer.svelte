@@ -9,7 +9,6 @@
 		type DndTabItem,
 		type ZoneId,
 	} from "$lib/stores/dndManager.svelte";
-	import { gettingStarted } from "$lib/stores/gettingStarted.svelte";
 	import TabContent from "./TabContent.svelte";
 	import { arrive } from "$lib/tabs/arrive";
 	import { beginTabToPane, tabBecomesPane, tabRect } from "$lib/tabs/split";

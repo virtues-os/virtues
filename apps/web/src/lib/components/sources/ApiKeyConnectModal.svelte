@@ -16,7 +16,7 @@
 	 */
 	import Modal from '$lib/components/Modal.svelte';
 	// Each from its own file: the `$lib` barrel re-exports Markdown and the
-	// rest, and this modal loads with the first paint (the getting-started room).
+	// rest, and this modal can load with the first paint.
 	import Button from '$lib/components/Button.svelte';
 	import Input from '$lib/components/Input.svelte';
 	import { apikeyComplete, type SourceCatalogItem } from '$lib/api/client';

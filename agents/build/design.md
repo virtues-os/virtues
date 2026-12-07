@@ -803,18 +803,16 @@ Decide which grammar applies before styling anything.
   one reading measure, sections that hide when empty, and margins either
   side for contents and notes. For reading, with no conversation on the
   page.
-- **The room**: chat, and the getting-started chat. The thread is the whole
-  page. A picture sits inside the column at the measure of the words
-  (`chat/getting-started/RoomCover.svelte`).
+- **The room**: chat and the interview. The thread is the whole page. A
+  picture sits inside the column at the measure of the words.
 - **The tools**: Settings and the list pages. `Card` for surfaces,
   `UniversalDataGrid` for rows, and no furniture of their own.
 
 ### Sequence and progress
 
 A sequence with state is numbered on the reading axis, as headings in the
-thread (`chat/getting-started/StepEyebrow.svelte`: `1 of 4 · Connect AI`).
-Controls sit on their own line under the words they belong to
-(`chat/getting-started/ui/Choices.svelte`).
+thread (`1 of 4 · Connect AI`). Controls sit on their own line under the
+words they belong to.
 
 **Show progress as text.** `1 of 4` cannot be misread. A row of per-step marks
 rendered as `— ——` and looked like a typo.

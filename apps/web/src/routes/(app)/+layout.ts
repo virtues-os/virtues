@@ -209,7 +209,6 @@ const loadShell: LayoutLoad = async ({ fetch, url }) => {
 				// Gate on onboarding_status ONLY, never on setup_complete. Setup
 				// is the claim; whether the person has finished or dismissed the
 				// rest of Setup is onboarding_status.
-				// Connecting AI is the getting-started room's first step now.
 				// `active` covers both finished and dismissed, which is the whole
 				// reason it replaced a separate skipped flag.
 				// A status of `onboarding` opens Setup on its own, whatever the

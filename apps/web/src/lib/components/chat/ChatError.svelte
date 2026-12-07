@@ -255,8 +255,6 @@
 						{kind === "wallet_empty" || kind === "topup_disabled" ? "Add credits" : "Manage billing"}
 					</TextAction>
 				{:else if kind === "reconnect"}
-					<!-- The account gate lives on the getting-started page now,
-					     which shows itself at the app root while unsatisfied. -->
 					<TextAction href="/">Reconnect</TextAction>
 				{:else if kind === "not_connected"}
 					<TextAction href="/">Connect an AI</TextAction>

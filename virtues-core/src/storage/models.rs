@@ -79,9 +79,9 @@ pub struct UserProfile {
     /// What brings the owner to Virtues (Setup's Welcome question), as one
     /// of `api::profile::StartWith`'s ids; None when they have not said.
     pub start_with: Option<String>,
-    /// Getting-started sections the owner dismissed from Home (section ids).
-    /// Dismissed means gone, not collapsed — the features stay reachable where
-    /// they permanently live. See agents/record/getting-started.md.
+    /// Setup steps the owner skipped (step ids, `getting_started::STEP_IDS`).
+    /// A skipped step is gone from Setup; the feature stays reachable where
+    /// it permanently lives.
     pub getting_started_dismissed: Vec<String>,
     /// How the owner arranged the sidebar's doors. None is the shipped
     /// arrangement (migration 0058).

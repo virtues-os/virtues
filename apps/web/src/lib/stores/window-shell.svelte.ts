@@ -13,7 +13,6 @@
  * - Tabs (with full split-screen support)
  */
 
-import { gettingStarted } from '$lib/stores/gettingStarted.svelte';
 import {
 	type Tab,
 	type TabType,

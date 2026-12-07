@@ -790,8 +790,8 @@ pub async fn append_message(
     // The sequence number is chosen INSIDE the insert. It used to be a
     // `SELECT MAX + 1` followed by a separate statement, described in its own
     // comment as atomic; `(chat_id, sequence_num)` is UNIQUE, so two appends
-    // that read the same maximum — a turn finishing while the
-    // getting-started room's poll narrates, or one chat open on two devices —
+    // that read the same maximum — a turn finishing while a background job
+    // appends, or one chat open on two devices —
     // raced, and whichever lost was simply never written. If that was the
     // assistant row, the reply the person had just watched was gone on reload.
     let result = sqlx::query(
@@ -864,11 +864,14 @@ pub async fn delete_chat(pool: &PgPool, chat_id: String) -> Result<DeleteChatRes
             "The interview conversation can't be deleted — it is the source of \"In your own words\".".into(),
         ));
     }
-    // Same for getting started: the room is seeded, and the sidebar's way
-    // back to any open step is this chat.
-    if chat_id == crate::api::getting_started::GETTING_STARTED_CHAT_ID {
+    // On an older server the interview ran in the getting-started chat, and
+    // `interview_source` points the drafter there. That chat is then the
+    // interview's transcript and gets the same protection.
+    if chat_id == crate::api::getting_started::GETTING_STARTED_CHAT_ID
+        && crate::api::getting_started::interview_source(pool).await?.0 == chat_id
+    {
         return Err(crate::Error::InvalidInput(
-            "You can't delete the getting-started conversation.".into(),
+            "The interview conversation can't be deleted — it is the source of \"In your own words\".".into(),
         ));
     }
     crate::api::trash::trash(pool, crate::api::trash::TrashKind::Chat, &chat_id).await?;

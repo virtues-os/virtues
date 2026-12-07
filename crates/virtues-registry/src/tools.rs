@@ -69,8 +69,6 @@ pub fn default_tools() -> Vec<ToolConfig> {
         think_tool(),
         write_it_up_tool(),
         revise_article_tool(),
-        skip_step_tool(),
-        record_introductions_tool(),
         web_search_tool(),
         semantic_search_tool(),
         sql_query_tool(true),
@@ -741,57 +739,6 @@ A refused call is not an error: it returns the sentence to act on, and the inter
         tool_type: ToolType::Builtin,
         category: ToolCategory::Edit,
         icon: "ri:quill-pen-line".to_string(),
-        display_order: 0,
-        is_system: true,
-    }
-}
-
-/// Getting started's tools. Mode-only (see ChatMode::tools);
-/// is_system keeps them out of every other room. None writes anything: they
-/// return markers the client renders as cards, and the cards do the work.
-
-fn skip_step_tool() -> ToolConfig {
-    ToolConfig {
-        id: "skip_step".to_string(),
-        name: "Skip a getting-started step".to_string(),
-        description: "Mark one getting-started step skipped, on the person's ask".to_string(),
-        llm_description: "Skip one getting-started step because the person asked to. Only on their ask, never suggested. connect_ai cannot be skipped here. Pass skipped=false to un-skip.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "step": { "type": "string", "enum": ["introductions", "connect_world", "interview"] },
-                "skipped": { "type": "boolean", "default": true }
-            },
-            "required": ["step"]
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:skip-forward-line".to_string(),
-        display_order: 0,
-        is_system: true,
-    }
-}
-
-fn record_introductions_tool() -> ToolConfig {
-    ToolConfig {
-        id: "record_introductions".to_string(),
-        name: "Write the introductions down".to_string(),
-        description: "Record what the person said about themselves and show it back".to_string(),
-        llm_description: "Write down what the person said about themselves: their full name, what to call them, what they will call you, the city they live in with the IANA time zone you resolve from it, and their birth date (pass it EXACTLY as they wrote it — October 3 1984, 10/3/84, whatever they typed; it is parsed on the other side, and dropping a date you were unsure how to format is the one failure that matters here). Include only what they gave; leave the rest out rather than guessing, and each field you omit is left as it was. Call this the moment you have anything — it writes immediately and shows what it wrote under your turn, so do not ask them to confirm and do not list the fields back in your own words. If they gave only a first name, or left out the birth date, or gave a year without a day, ask once for what is missing. The result tells you what is still missing after the write; if it names anything you have not asked for yet, ask for that in one short question. If they decline, move on. If they correct something afterwards, call this again with only what changed.".to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "full_name": { "type": "string", "description": "First and last, as they gave it." },
-                "preferred_name": { "type": "string", "description": "What they like to be called." },
-                "assistant_name": { "type": "string" },
-                "home_place": { "type": "string", "description": "The city as they said it, for the card's label." },
-                "home_timezone": { "type": "string", "description": "IANA time zone, e.g. Europe/Berlin." },
-                "birth_date": { "type": "string", "description": "Exactly as they wrote it — \"March 1962\", \"the 3rd\", \"1987-04-02\". Do not reformat or complete it." }
-            }
-        }),
-        tool_type: ToolType::Builtin,
-        category: ToolCategory::Edit,
-        icon: "ri:user-smile-line".to_string(),
         display_order: 0,
         is_system: true,
     }

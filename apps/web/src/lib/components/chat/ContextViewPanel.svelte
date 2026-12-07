@@ -175,8 +175,7 @@
 		skill: 'Skill',
 		active_context: 'Open page',
 		rules: 'Rules',
-		interview: 'Interview',
-		getting_started: 'Getting started'
+		interview: 'Interview'
 	};
 
 	const ROLE_NAMES: Record<string, string> = { user: 'You', assistant: 'Assistant', tool: 'Tool result' };

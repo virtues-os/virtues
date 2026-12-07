@@ -675,7 +675,7 @@ fn public_routes() -> Router<AppState> {
             get(crate::api::narrative_draft::rules_handler)
                 .post(crate::api::narrative_draft::save_rules_handler),
         )
-        // Getting started, derived: the four steps, the lock, the first day.
+        // Getting started, derived: Setup's steps and whether AI is connected.
         // Authenticated, unlike /api/setup/state — it reads the profile — by
         // an `AuthUser` in each handler rather than the route_layer.
         .route(
@@ -685,10 +685,6 @@ fn public_routes() -> Router<AppState> {
         .route(
             "/api/getting-started/skip",
             post(crate::api::getting_started::skip_handler),
-        )
-        .route(
-            "/api/getting-started/interview",
-            post(crate::api::getting_started::start_interview_handler),
         )
         // Auth — pair-only model. Public consume + session probe (returns the
         // AuthUser resolved from the request's proven iroh key, if any).
