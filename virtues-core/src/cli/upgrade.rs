@@ -1670,7 +1670,10 @@ async fn send_get_unchecked(url: &str) -> Result<reqwest::Response, crate::Error
 /// apart.
 ///
 /// The cache lives in the process. `virtues upgrade` and the nightly pass run
-/// in their own processes and start empty, so they always ask GitHub.
+/// in their own processes and start empty, so they ask again every time. They
+/// ask the website's release index first ([`RELEASE_INDEX_URL`]), which has no
+/// per-address limit, and reach GitHub's API only when the index can't be read.
+/// The index's answer is kept in this cache too, under its own URL.
 const GITHUB_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// Bounds on the pause after GitHub refuses for the rate limit. The floor
@@ -1794,7 +1797,92 @@ fn is_box_tag(tag: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// The website's copy of this repo's release list.
+///
+/// The website reads GitHub with its own token and serves the answer from a
+/// cache, so a box asking here does not spend its network's 60 unauthenticated
+/// GitHub API requests an hour. The index lists releases only: files are still
+/// downloaded from GitHub's `/releases/download/`, and each one is still checked
+/// against the `.sha256` file published beside it there. The digests in the
+/// index are not used.
+const RELEASE_INDEX_URL: &str = "https://virtues.com/releases.json";
+
+/// The only index format this code reads. Any other value means the website
+/// changed the shape, and the server asks GitHub instead of guessing.
+const RELEASE_INDEX_SCHEMA: u64 = 1;
+
+/// Where every asset in the index must download from. An index that points an
+/// asset anywhere else is refused whole.
+fn release_download_prefix() -> String {
+    format!("https://github.com/{RELEASE_REPO}/releases/download/")
+}
+
+/// The releases in an answer from [`RELEASE_INDEX_URL`], or why the answer
+/// can't be used. Every `Err` sends the caller to GitHub's API: a non-200
+/// status, a body that isn't JSON, a schema other than
+/// [`RELEASE_INDEX_SCHEMA`], an index for another repo, or an asset URL
+/// outside [`release_download_prefix`].
+///
+/// Each entry keeps GitHub's field names (`tag_name`, `draft`, `prerelease`,
+/// `published_at`, `assets[].name`), so [`newest_box_tag`] reads it the same
+/// way it reads GitHub's own list.
+fn release_index_from_response(status: u16, body: &[u8]) -> Result<Vec<serde_json::Value>, String> {
+    if status != 200 {
+        return Err(format!("status {status}"));
+    }
+    let index: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+    match index.get("schema").and_then(|v| v.as_u64()) {
+        Some(RELEASE_INDEX_SCHEMA) => {}
+        other => return Err(format!("schema {other:?}, expected {RELEASE_INDEX_SCHEMA}")),
+    }
+    if index.get("repo").and_then(|v| v.as_str()) != Some(RELEASE_REPO) {
+        return Err(format!("index is for {:?}, expected {RELEASE_REPO}", index.get("repo")));
+    }
+    let releases = index
+        .get("releases")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "no releases array".to_string())?;
+    let prefix = release_download_prefix();
+    for r in releases {
+        let tag = release_tag(r).ok_or_else(|| "a release has no tag_name".to_string())?;
+        for asset in r.get("assets").and_then(|a| a.as_array()).into_iter().flatten() {
+            let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.starts_with(&prefix) {
+                return Err(format!("{tag} has an asset at {url:?}, outside {prefix}"));
+            }
+        }
+    }
+    Ok(releases.clone())
+}
+
+/// The release list from [`RELEASE_INDEX_URL`], through [`GITHUB_CACHE`].
+/// Never paused: GitHub's rate limit does not apply to the website.
+async fn release_index() -> Result<Vec<serde_json::Value>, String> {
+    {
+        let cache = github_cache();
+        if let Some((at, body)) = cache.bodies.get(RELEASE_INDEX_URL) {
+            if at.elapsed() < GITHUB_CACHE_TTL {
+                return body.as_array().cloned().ok_or_else(|| "cached index is not a list".to_string());
+            }
+        }
+    }
+    let resp = send_get_unchecked(RELEASE_INDEX_URL).await.map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let body = resp.bytes().await.map_err(|e| format!("read body: {e}"))?;
+    let releases = release_index_from_response(status, &body)?;
+    github_cache()
+        .bodies
+        .insert(RELEASE_INDEX_URL.to_string(), (std::time::Instant::now(), serde_json::Value::Array(releases.clone())));
+    Ok(releases)
+}
+
+/// Every release, newest first: from the website's index, or from GitHub's
+/// API when the index can't be read.
 async fn list_releases() -> Result<Vec<serde_json::Value>, crate::Error> {
+    match release_index().await {
+        Ok(releases) => return Ok(releases),
+        Err(why) => tracing::warn!("release index {RELEASE_INDEX_URL} unusable ({why}); asking GitHub's API"),
+    }
     let url = format!("https://api.github.com/repos/{RELEASE_REPO}/releases?per_page=30");
     let body = github_json(&url)
         .await
@@ -1856,7 +1944,7 @@ pub(crate) async fn fetch_latest_tag() -> Result<String, crate::Error> {
 /// Newest *prerelease* box tag (the staging/edge channel).
 pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
     newest_box_tag(&list_releases().await?, true, host_asset_name).ok_or_else(|| {
-        crate::Error::Other("no prerelease for this machine found in the latest 30 releases".to_string())
+        crate::Error::Other("no prerelease for this machine found in the recent releases".to_string())
     })
 }
 
@@ -1879,7 +1967,14 @@ pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
 /// lightweight tags (object type `commit`, one call), but a hand-cut annotated
 /// tag would otherwise resolve to a SHA that matches no commit and read as
 /// "always something newer" — the exact bug this replaces.
+///
+/// The website's index carries each tag's commit as `commit_sha`, already
+/// dereferenced, so it is asked first. GitHub's git refs are the fallback.
 pub(crate) async fn fetch_tag_sha(tag: &str) -> Result<String, crate::Error> {
+    if let Some(sha) = release_index().await.ok().and_then(|rels| index_commit_sha(&rels, tag)) {
+        return Ok(sha);
+    }
+
     let deref = |v: &serde_json::Value| -> Option<(String, String)> {
         let obj = v.get("object")?;
         Some((
@@ -1901,6 +1996,17 @@ pub(crate) async fn fetch_tag_sha(tag: &str) -> Result<String, crate::Error> {
     deref(&body)
         .map(|(sha, _)| sha)
         .ok_or_else(|| crate::Error::Other(format!("annotated tag {tag}: no target sha")))
+}
+
+/// The commit `tag` points at, as the release index records it. Only a full
+/// 40-character hex id counts; anything else is treated as absent.
+fn index_commit_sha(rels: &[serde_json::Value], tag: &str) -> Option<String> {
+    let sha = rels
+        .iter()
+        .find(|r| release_tag(r) == Some(tag))?
+        .get("commit_sha")?
+        .as_str()?;
+    (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sha.to_string())
 }
 
 /// The commit this binary was built from, if the build stamped one.
@@ -2504,6 +2610,127 @@ mod tests {
             github_pause(429, None, None, Some("120"), 0),
             Some(Duration::from_secs(120))
         );
+    }
+
+    /// An invented index in the website's shape: a box prerelease, a stable
+    /// box release, a Mac app release and the model bucket, newest first.
+    fn index_fixture() -> serde_json::Value {
+        let dl = |tag: &str, name: &str| {
+            serde_json::json!({
+                "name": name,
+                "size": 1,
+                "digest": "sha256:00",
+                "browser_download_url": format!("https://github.com/virtues-os/virtues/releases/download/{tag}/{name}"),
+            })
+        };
+        serde_json::json!({
+            "schema": 1,
+            "repo": "virtues-os/virtues",
+            "fetched_at": "2030-01-05T00:00:00Z",
+            "releases": [
+                { "tag_name": "v0.3.0-staging.2", "draft": false, "prerelease": true,
+                  "published_at": "2030-01-04T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/v0.3.0-staging.2",
+                  "commit_sha": "1111111111111111111111111111111111111111",
+                  "assets": [dl("v0.3.0-staging.2", "virtues-v0.3.0-staging.2-x86_64-linux.tar.gz")] },
+                { "tag_name": "mac-v0.3.0", "draft": false, "prerelease": false,
+                  "published_at": "2030-01-03T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/mac-v0.3.0",
+                  "commit_sha": "2222222222222222222222222222222222222222",
+                  "assets": [dl("mac-v0.3.0", "virtues-mac-v0.3.0-x86_64-linux.tar.gz")] },
+                { "tag_name": "v0.2.0", "draft": false, "prerelease": false,
+                  "published_at": "2030-01-02T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/v0.2.0",
+                  "commit_sha": "abcdef0123456789abcdef0123456789abcdef01",
+                  "assets": [dl("v0.2.0", "virtues-v0.2.0-x86_64-linux.tar.gz"), dl("v0.2.0", "virtues-v0.2.0-x86_64-linux.tar.gz.sha256")] },
+                { "tag_name": "models-1", "draft": false, "prerelease": true,
+                  "published_at": "2029-06-01T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/models-1",
+                  "commit_sha": "3333333333333333333333333333333333333333",
+                  "assets": [dl("models-1", "model.gguf")] },
+            ],
+        })
+    }
+
+    fn index_bytes(v: &serde_json::Value) -> Vec<u8> {
+        serde_json::to_vec(v).unwrap()
+    }
+
+    #[test]
+    fn the_release_index_is_read_like_githubs_list() {
+        let rels = release_index_from_response(200, &index_bytes(&index_fixture())).expect("index parses");
+        assert_eq!(rels.len(), 4);
+        let linux = |t: &str| format!("virtues-{t}-x86_64-linux.tar.gz");
+        assert_eq!(newest_box_tag(&rels, false, linux).as_deref(), Some("v0.2.0"));
+        assert_eq!(newest_box_tag(&rels, true, linux).as_deref(), Some("v0.3.0-staging.2"));
+        let mac = |t: &str| format!("virtues-{t}-aarch64-darwin.tar.gz");
+        assert_eq!(newest_box_tag(&rels, false, mac), None);
+    }
+
+    #[test]
+    fn a_tags_commit_comes_from_the_index() {
+        let rels = release_index_from_response(200, &index_bytes(&index_fixture())).unwrap();
+        assert_eq!(
+            index_commit_sha(&rels, "v0.2.0").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef01")
+        );
+        // A tag the index doesn't list goes to GitHub's git refs.
+        assert_eq!(index_commit_sha(&rels, "v9.9.9"), None);
+
+        // A missing or malformed commit_sha is treated as absent, not trusted.
+        let mut idx = index_fixture();
+        idx["releases"][2]["commit_sha"] = serde_json::json!("abcdef0");
+        idx["releases"][0]["commit_sha"] = serde_json::Value::Null;
+        let rels = release_index_from_response(200, &index_bytes(&idx)).unwrap();
+        assert_eq!(index_commit_sha(&rels, "v0.2.0"), None);
+        assert_eq!(index_commit_sha(&rels, "v0.3.0-staging.2"), None);
+        idx["releases"][2]["commit_sha"] = serde_json::json!("zzzzzz0123456789abcdef0123456789abcdef01");
+        let rels = release_index_from_response(200, &index_bytes(&idx)).unwrap();
+        assert_eq!(index_commit_sha(&rels, "v0.2.0"), None);
+    }
+
+    #[test]
+    fn an_unusable_index_sends_the_lookup_to_github() {
+        let good = index_bytes(&index_fixture());
+        // The site's 503 and any other non-200 status.
+        assert!(release_index_from_response(503, br#"{"error":"github unreachable"}"#).is_err());
+        assert!(release_index_from_response(404, &good).is_err());
+        // A body that isn't JSON, such as a proxy's HTML error page.
+        assert!(release_index_from_response(200, b"<html>bad gateway</html>").is_err());
+        assert!(release_index_from_response(200, b"").is_err());
+
+        let with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = index_fixture();
+            f(&mut v);
+            release_index_from_response(200, &index_bytes(&v))
+        };
+        // Another schema, or none.
+        assert!(with(&|v| v["schema"] = serde_json::json!(2)).is_err());
+        assert!(with(&|v| v["schema"] = serde_json::json!("1")).is_err());
+        assert!(with(&|v| { v.as_object_mut().unwrap().remove("schema"); }).is_err());
+        // An index for another repo.
+        assert!(with(&|v| v["repo"] = serde_json::json!("someone/else")).is_err());
+        // No release list, or a release without a tag.
+        assert!(with(&|v| v["releases"] = serde_json::json!({})).is_err());
+        assert!(with(&|v| { v["releases"][1].as_object_mut().unwrap().remove("tag_name"); }).is_err());
+        // An empty list is a usable answer: no releases yet.
+        assert_eq!(with(&|v| v["releases"] = serde_json::json!([])).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn an_index_with_an_asset_from_elsewhere_is_refused() {
+        for url in [
+            "https://example.com/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "https://github.com/someone/virtues/releases/download/v0.2.0/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "http://github.com/virtues-os/virtues/releases/download/v0.2.0/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "https://github.com.example.com/virtues-os/virtues/releases/download/v0.2.0/x.tar.gz",
+            "https://objects.githubusercontent.com/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "",
+        ] {
+            let mut v = index_fixture();
+            v["releases"][2]["assets"][0]["browser_download_url"] = serde_json::json!(url);
+            assert!(release_index_from_response(200, &index_bytes(&v)).is_err(), "{url:?} must be refused");
+        }
+        // An asset with no URL at all is refused too.
+        let mut v = index_fixture();
+        v["releases"][2]["assets"][0].as_object_mut().unwrap().remove("browser_download_url");
+        assert!(release_index_from_response(200, &index_bytes(&v)).is_err());
     }
 
     #[test]
