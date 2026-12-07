@@ -5,11 +5,9 @@
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
-	import ComposerMentions from "$lib/components/chat/ComposerMentions.svelte";
 	import SkillsPanel from "$lib/components/chat/SkillsPanel.svelte";
 	import { getAssistantProfile, type SkillSummary } from "$lib/api/client";
 	import type { MentionRow } from "$lib/mentions/menu";
-	import { warmRefs } from "$lib/mentions/search";
 	import { todaySky } from "$lib/components/chat/sky";
 	import { DEFAULT_ASSISTANT_NAME } from "$lib/settings";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
@@ -80,6 +78,11 @@
 		/** More rows for the (+) menu, under its own: a new chat's model and its temporary switch. */
 		plusItems?: () => ContextMenuItem[];
 	} = $props();
+
+	// The `@` list is drawn only once you type `@`, so it is not part of the
+	// first paint: it loads when the field first takes the focus.
+	let mentionsModule: Promise<typeof import("$lib/components/chat/ComposerMentions.svelte")> | undefined;
+	const loadMentions = () => (mentionsModule ??= import("$lib/components/chat/ComposerMentions.svelte"));
 
 	let fileInputEl: HTMLInputElement | null = $state(null);
 	let photoInputEl: HTMLInputElement | null = $state(null);
@@ -532,7 +535,7 @@
 				queueMicrotask(() => (isFocused = f));
 				// The first `@` opens with rows: its answers are asked for as the field takes the focus.
 				if (f) {
-					warmRefs();
+					void loadMentions().then(() => import("$lib/mentions/search")).then((m) => m.warmRefs());
 					todaySky().catch(() => {});
 				}
 			},
@@ -600,12 +603,14 @@
 				{#key viewKey}
 					<div class="tray-view panel" in:fly={viewIn}>
 						{#if shownView === "context"}
-							<ComposerMentions
-								query={shownQuery}
-								active={mention !== null}
-								onSelect={pickContext}
-								onClose={() => closeContext()}
-							/>
+							{#await loadMentions() then { default: ComposerMentions }}
+								<ComposerMentions
+									query={shownQuery}
+									active={mention !== null}
+									onSelect={pickContext}
+									onClose={() => closeContext()}
+								/>
+							{/await}
 						{:else if shownView === "skills"}
 							<SkillsPanel
 								query={shownQuery}
