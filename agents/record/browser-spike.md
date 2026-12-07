@@ -137,6 +137,10 @@ Clicks did land, but X's "Continue with Apple" and "Continue with Google" open
 popup tabs that a single-tab stream never shows. A live view has to follow
 `Target.targetCreated` popups or OAuth looks dead.
 
+The [screen-stream spike](screen-stream-spike.md) of 2026-12-07 later streamed the box
+at 60 fps over the relay with its hardware H.264 encoder, so the frame rate
+limit belonged to the CDP screencast, not to the box or the relay.
+
 **Outcome: the browser the owner sees runs on the owner's device.** That is
 where Claude's desktop browser, Atlas, Comet and Dia run it. The box engine
 above remains the option for unattended browsing that nobody watches, such as
