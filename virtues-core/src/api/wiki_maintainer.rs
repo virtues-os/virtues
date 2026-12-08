@@ -1,7 +1,7 @@
 //! The wiki editor: one role, one constitution, one brief per subject kind.
 //!
 //! Design: `agents/record/article-resolution.md`. How the prompts are
-//! organized and why: `agents/build/wiki-editor.md`.
+//! organized and why: `agents/build/wiki-maintainer.md`.
 //!
 //! This module holds the parts that are pure functions of text — prompt
 //! assembly, the lede, provenance, and the invariant the server enforces on
@@ -120,7 +120,7 @@ pub async fn standing_rules(pool: &sqlx::PgPool) -> Result<Vec<String>> {
 /// skip exists because a human edit that adds a heading above it must not turn
 /// that heading into the summary.
 ///
-/// **One rule, three languages.** [`crate::api::wiki_editor::lede_sql`] is the SQL
+/// **One rule, three languages.** [`crate::api::wiki_maintainer::lede_sql`] is the SQL
 /// spelling, for list queries that must not fetch whole articles; `lede()` in
 /// `apps/web/src/lib/wiki/lede.ts` is the client's. This one and the SQL one
 /// are checked against each other by `lede_and_lede_sql_agree`, because three
@@ -146,7 +146,7 @@ pub fn lede(article: &str) -> Option<&str> {
 /// heading into the summary.
 ///
 /// **This is one of two implementations of one rule** — the other is
-/// [`crate::api::wiki_editor::lede`], for callers that already hold the text —
+/// [`crate::api::wiki_maintainer::lede`], for callers that already hold the text —
 /// and `lede_and_lede_sql_agree` is the test that keeps them from drifting.
 /// The third, in TypeScript, is `lede()` in `apps/web/src/lib/wiki/lede.ts`,
 /// and it is one function rather than a copy per component for the same
@@ -2565,7 +2565,7 @@ mod tests {
                     .fetch_one(&pool)
                     .await
                     .expect("the lede SQL runs");
-            let from_rust = crate::api::wiki_editor::lede(case).map(str::to_string);
+            let from_rust = crate::api::wiki_maintainer::lede(case).map(str::to_string);
             assert_eq!(
                 from_sql, from_rust,
                 "the two spellings of the lede rule disagreed on {case:?}"

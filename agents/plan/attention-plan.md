@@ -187,7 +187,7 @@ Undecided:
 [day-article-plan.md](day-article-plan.md),
 [the-day.md](../build/the-day.md),
 [event-timeline.md](../build/event-timeline.md),
-[wiki-editor.md](../build/wiki-editor.md) (the note rules),
+[wiki-maintainer.md](../build/wiki-maintainer.md) (the note rules),
 [article-resolution.md](../record/article-resolution.md) and
 [privacy-boundary.md](../build/privacy-boundary.md) (message bodies reach
 the Chat slot).

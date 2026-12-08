@@ -482,7 +482,10 @@ run log already shows each run's spend.
 ## Slices
 
 1. **Rename.** Folder, bin, migration, module, docs. No behavior change.
-   The skill stays as it is on each server.
+   The skill stays as it is on each server. Built on wave 2026-12-08
+   (migration 0169, which also moves the skill's visits, ⌘K picks and
+   Inbox seen keys). Turning the skill on and `models: lite` wait for
+   slice 4.
 2. **One door creates.** `revise_article` creates a missing article
    through the create path; the subprocess hands over a FIRST WRITE for an
    entity with the `entity_article_gen` dossier. The write button runs the
@@ -542,7 +545,7 @@ All answered by the owner on 2026-12-08:
    - **The button keeps its own writer.** The article appears in
      seconds, but a first article then has two writers with two prompts,
      and prompts that say one thing twice drift apart (the reason
-     `agents/build/wiki-editor.md` gives for never paraphrasing a
+     `agents/build/wiki-maintainer.md` gives for never paraphrasing a
      prompt).
 
    With the maintainer on, most pages will already have an article, so

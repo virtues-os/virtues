@@ -58,7 +58,7 @@ owner answered "accept the picks".
 Decision 4 reverses the rule from July 2026 that only deterministic code or
 the person may write `wiki_refs`. That rule is stated in
 `virtues-core/src/entity_resolution/mod.rs`, in `api/wiki_notes.rs`, in the
-note rules of [wiki-editor.md](../build/wiki-editor.md), and in
+note rules of [wiki-maintainer.md](../build/wiki-maintainer.md), and in
 [narrative-resolution-plan.md](../archive/narrative-resolution-plan.md), since archived. Each of those
 changes when slice 4 lands. What stays from the July rule: the model never
 creates a subject, and every link it makes says why it was made and can be
@@ -78,7 +78,7 @@ one-line reason (migration 0136).
 | Filing single records into projects with Smart folder on: calendar events, transactions, saved links, documents and photo favorites | the `semantic-resolution` skill, in a second step after its conversation reads (`api::smart_folder::file_new_records`, 2026-12-03) | every 15 minutes, for records search indexed since the last run, 100 a run | Lite, one call for each 25 records with no tools; only a record clearly about a project is added |
 | Requests said out loud ("Virtues, …", "remind me") | the skill `spoken-requests` (named `semantic-resolution` before slice 3) | each new transcript | Lite agent, may add tasks |
 | Audio conversations | cut from a finished day (`sessionize/audio.rs`); since slice 5 the `semantic-resolution` skill reads each one with two or more voices like a written conversation; the day pass reads their stitched chunk summaries | nightly, then the next 15-minute pass | Lite, once cut |
-| Article upkeep | the skill `wiki-editor` | hourly, and shipped switched off | Standard |
+| Article upkeep | the skill `wiki-maintainer` | hourly, and shipped switched off | Standard |
 
 What was wrong with it on 2026-12-01, before the slices:
 
@@ -358,7 +358,7 @@ semantic resolution plan assigns to conversation resolution.
    `update_requested_at` on the subject's article when a note is accepted,
    keeping an earlier request's time. A new ref still moves only the
    evidence fingerprint, which already counts every ref, `about` links
-   included (`wiki_editor::evidence_fingerprint`). The wiki editor stays
+   included (`wiki_maintainer::evidence_fingerprint`). The wiki editor stays
    switched off, so nothing a person sees changes until the owner turns it
    on.
 7. **An evaluation.** Built. Twenty invented conversations (twenty-two since

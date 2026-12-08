@@ -862,7 +862,7 @@ fn spaced(line: &str) -> String {
 
 /// A line with its escapes and character references read.
 fn unescaped(line: &str) -> String {
-    crate::api::wiki_editor::unescape(line)
+    crate::api::wiki_maintainer::unescape(line)
 }
 
 /// A line without the veil's brackets.
@@ -2128,7 +2128,7 @@ mod tests {
         let untouched = opened_article(&pool, "day", "day_2026-03-14", "Saturday, March 14", DAY).await;
         let edited_md = PERSON.replacen("in 2019.", "in 2019. I owe Nick for the R&B tickets.", 1);
         let edited = opened_article(&pool, "person", "p_1", "Nick", &edited_md).await;
-        let (theirs, _) = crate::api::wiki_editor::provenance(PERSON, &edited_md);
+        let (theirs, _) = crate::api::wiki_maintainer::provenance(PERSON, &edited_md);
         assert_eq!(theirs, ["I owe Nick for the R&B tickets."]);
         sqlx::query("UPDATE wiki_articles SET machine_text = $1, theirs = $2 WHERE id = $3")
             .bind(PERSON)

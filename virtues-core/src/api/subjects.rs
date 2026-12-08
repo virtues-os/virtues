@@ -10,7 +10,7 @@
 //!   which is the exact hole it was added to close;
 //! * `get_subject_backlinks` carried a comment calling itself "the one place
 //!   that mapping happens" while three other matches did the same mapping;
-//! * `wiki_editor.rs` held two subject-to-table maps forty lines apart;
+//! * `wiki_maintainer.rs` held two subject-to-table maps forty lines apart;
 //! * adding the chapter rung meant touching seven sites, and three were missed.
 //!
 //! So: one table here, and every site derives. **Adding a rung is a row.**
@@ -21,7 +21,7 @@
 //! difference is why a lookup keyed on the wrong one returns nothing rather
 //! than failing.
 
-use crate::api::wiki_editor::{CHAPTER_BRIEF, ENTITY_BRIEF, THING_BRIEF, YEAR_BRIEF};
+use crate::api::wiki_maintainer::{CHAPTER_BRIEF, ENTITY_BRIEF, THING_BRIEF, YEAR_BRIEF};
 
 /// One kind of subject, and everything that varies by kind.
 #[derive(Debug, Clone, Copy)]
@@ -136,7 +136,7 @@ pub const SUBJECTS: &[Subject] = &[
     },
     Subject {
         // Something you are doing and follow. Its article is its story, which
-        // has a writer of its own (`wiki_editor::project_story`): each
+        // has a writer of its own (`wiki_maintainer::project_story`): each
         // sentence rests on a record filed in the project, and the hourly
         // editor is given no such records. So it has no brief here, as the
         // day has none, and the editor cannot take it up.

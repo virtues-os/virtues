@@ -1,10 +1,10 @@
 ---
-name: wiki-editor
+name: wiki-maintainer
 description: "Keeps the wiki's articles accurate as new data arrives."
 metadata:
   invoke: assistant
   trigger: cron 0 0 * * * *
-  run: wiki_editor
+  run: wiki_maintainer
   limit: $0.6 per run
   enabled: "false"
 ---

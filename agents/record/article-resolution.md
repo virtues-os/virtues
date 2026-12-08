@@ -4,7 +4,7 @@ Built 2026-09-15/16. Every subject of the wiki gets an article, one editor
 writes and maintains all of them, and the person can always overrule the
 editor without having to maintain the article themselves. This replaced the
 wiki plan's one-pen rule ([wiki-consolidation.md](wiki-consolidation.md)).
-The prompts are in [agents/build/wiki-editor.md](../build/wiki-editor.md).
+The prompts are in [agents/build/wiki-maintainer.md](../build/wiki-maintainer.md).
 
 ## A year is an article of its own
 
@@ -30,6 +30,8 @@ The editor is the `wiki-editor` skill. Its subprocess (`skills/wiki-editor/src`)
 picks the article and hands over what changed. The agent phase, which has
 the live document layer, researches and writes. The subprocess has a bare
 pool and no `YjsState`, so the next CRDT save would discard an edit it made.
+On 2026-12-08 the skill was renamed `wiki-maintainer` (`skills/wiki-maintainer/`,
+migration 0169), the first slice of [wiki-maintainer-plan.md](../plan/wiki-maintainer-plan.md).
 
 The agent returns the whole revised article through `revise_article`. The
 server diffs it against the live text, checks it, and applies only what

@@ -632,8 +632,8 @@ pub async fn revert_article_handler(
             "version_number is required".to_string(),
         ));
     };
-    use crate::api::wiki_editor::RevertOutcome;
-    match crate::api::wiki_editor::revert_article(
+    use crate::api::wiki_maintainer::RevertOutcome;
+    match crate::api::wiki_maintainer::revert_article(
         state.db.pool(),
         &state.yjs_state,
         &subject_type,

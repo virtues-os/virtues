@@ -6,7 +6,7 @@
 //! respect and nothing to go looking for, so one call with a dossier in the
 //! prompt is the whole job. Everything after the first draft — deciding the
 //! article is due, researching what changed, and making a surgical edit that
-//! cannot lose a sentence the person wrote — belongs to the `wiki_editor`
+//! cannot lose a sentence the person wrote — belongs to the `wiki_maintainer`
 //! skill and its agent phase, which is the only place a Yjs-aware writer can
 //! run.
 //!
@@ -32,7 +32,7 @@
 //! fears most.
 //!
 //! What makes that safe is not a second consent but four small gates, all in
-//! `wiki_editor`: `maintenance <> 'never'`, no human edit inside six hours,
+//! `wiki_maintainer`: `maintenance <> 'never'`, no human edit inside six hours,
 //! rested past its interval (30 days for an entity, 7 for a year or thing),
 //! and the evidence fingerprint actually moved — then one article per skill
 //! run, at most one run an hour. And it is disclosed where it is read rather
@@ -76,7 +76,7 @@ struct DueEntity {
 /// first open. Re-writing an existing article is refused rather than silently
 /// dropped: a subprocess has no `YjsState`, so its rewrite of a page with live
 /// CRDT state would be discarded by the next save. Revisions go through the
-/// wiki_editor skill's AGENT phase.
+/// wiki_maintainer skill's AGENT phase.
 pub async fn write_entity_article_now(
     pool: &PgPool,
     subject_type: &str,
@@ -104,9 +104,9 @@ pub async fn write_entity_article_now(
     // The constitution and the entity brief, plus the owner's standing rules:
     // the same law the editor revises under, so a draft and its later
     // revisions cannot be written to different rules.
-    let system = crate::api::wiki_editor::system_prompt(
+    let system = crate::api::wiki_maintainer::system_prompt(
         subject_type,
-        &crate::api::wiki_editor::standing_rules(pool).await?,
+        &crate::api::wiki_maintainer::standing_rules(pool).await?,
     )?;
     let raw = call_virtues_api(pool, &system, &prompt).await?;
     let article = parse_article(&raw);
@@ -139,7 +139,7 @@ pub async fn write_entity_article_now(
     // `machine_text`, and the first revision cannot tell the machine's own
     // first draft from something the person typed — it would mark the whole
     // article as theirs and then be forbidden from ever editing it.
-    crate::api::wiki_editor::record_edition(pool, &created.id, &article).await?;
+    crate::api::wiki_maintainer::record_edition(pool, &created.id, &article).await?;
 
     Ok(created)
 }
@@ -299,7 +299,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<(String, Lin
         ORDER BY d.date DESC
         LIMIT 6
         "#,
-        lede = crate::api::wiki_editor::lede_sql("dp.prose")
+        lede = crate::api::wiki_maintainer::lede_sql("dp.prose")
     ))
     .bind(&entity.id)
     .fetch_all(pool)
@@ -557,7 +557,7 @@ impl LinkAllowlist {
 ///   1. The href was never offered.
 ///   2. The href was offered, but under a name the label does not fit. This is
 ///      the observed failure: the right words over someone else's id. The test
-///      is `wiki_editor::label_fits`, shared with the revision path.
+///      is `wiki_maintainer::label_fits`, shared with the revision path.
 ///   3. The href is the article's own subject. A page does not link itself.
 ///
 /// A day link is checked for membership only. Its label is a rendering of the
@@ -587,7 +587,7 @@ fn sanitize_links(article: &str, allowed: &LinkAllowlist, self_href: &str) -> (S
                 // into disagreeing about which links are honest. It is
                 // deliberately generous: "Linnea" fits "Linnea Ekberg".
                 allowed.entities.get(href).is_some_and(|name| {
-                    crate::api::wiki_editor::label_fits(label, std::slice::from_ref(name))
+                    crate::api::wiki_maintainer::label_fits(label, std::slice::from_ref(name))
                 })
             };
             if keep {

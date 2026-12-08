@@ -32,7 +32,7 @@ use virtues_document::migrate::{ArticleCounts, Dialect, TextLoss};
 use virtues_document::{Node, Problem};
 
 use crate::api::pages::{self, PageFormat};
-use crate::api::wiki_editor::{sentence_key, sentences};
+use crate::api::wiki_maintainer::{sentence_key, sentences};
 use crate::error::Result;
 use crate::server::yjs::Written;
 
@@ -388,7 +388,7 @@ pub async fn rebase(
 ///   and character references read), else by its plain words (its text as
 ///   the converter reads it). One that matches neither keeps the article
 ///   markdown. One no longer a sentence of the source is dropped, as the
-///   next revision drops it (`wiki_editor::fold_provenance`): its words
+///   next revision drops it (`wiki_maintainer::fold_provenance`): its words
 ///   inside a longer sentence (the owner wrote "Then I ran." over "I
 ///   ran.") are not it.
 /// - `removed`: what the export says again is no longer removed.
@@ -1205,7 +1205,7 @@ mod tests {
             let theirs = ["I ran.".to_string()];
             let r = rebase_of("a_1", &stored(Some("A day.\n"), &["I ran."], &[]), source, source);
             assert_eq!(r.map(|r| r.theirs), Ok(vec![]), "{source}");
-            let (folded, _) = crate::api::wiki_editor::fold_provenance(&theirs, &[], &[], &[], source);
+            let (folded, _) = crate::api::wiki_maintainer::fold_provenance(&theirs, &[], &[], &[], source);
             assert!(folded.is_empty(), "{source}: the next revision drops it too");
         }
     }

@@ -264,7 +264,7 @@ pub struct SubjectBacklink {
 ///
 /// This used to accept a third value, `always`, described here as "for an
 /// article someone wants revisited whenever anything moves". It never did
-/// that. The only reader of the column is `wiki_editor::due_articles`, which
+/// that. The only reader of the column is `wiki_maintainer::due_articles`, which
 /// tests `maintenance <> 'never'` — so `always` and `auto` selected the same
 /// articles on the same interval behind the same drift gate, and nothing in
 /// the app could produce the third value anyway. Migration 0034 took it out of

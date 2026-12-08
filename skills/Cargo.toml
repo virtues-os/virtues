@@ -17,8 +17,8 @@ path = "src/lib.rs"
 # fans it to the right record type table; see ios-ingest/src/main.rs.
 
 [[bin]]
-name = "wiki_editor"
-path = "wiki-editor/src/main.rs"
+name = "wiki_maintainer"
+path = "wiki-maintainer/src/main.rs"
 
 [[bin]]
 name = "backup_volumes"

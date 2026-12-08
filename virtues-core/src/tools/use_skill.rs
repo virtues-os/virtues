@@ -235,7 +235,7 @@ mod tests {
             let r = execute(&serde_json::json!({ "name": name }), None).unwrap();
             assert!(!r.data["instructions"].as_str().unwrap().is_empty(), "{name}");
         }
-        for name in ["deep-research", "wiki-editor", "day-summary-eod"] {
+        for name in ["deep-research", "wiki-maintainer", "day-summary-eod"] {
             assert!(!names.contains(&serde_json::json!(name)), "{name} is listed");
         }
         // A skill's own turn reads its own files and nothing of another's.

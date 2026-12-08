@@ -1,6 +1,6 @@
 /**
  * A project's story: the written account your server keeps as the project's
- * article (API 23, `api::wiki_editor::project_story`).
+ * article (API 23, `api::wiki_maintainer::project_story`).
  */
 import { apiGet, apiSend } from './client';
 

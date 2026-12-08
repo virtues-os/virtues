@@ -1,4 +1,4 @@
-//! wiki_editor: the record's contributor.
+//! wiki_maintainer: the record's contributor.
 //!
 //! Article resolution's scheduler half. See
 //! `agents/record/article-resolution.md`.
@@ -25,21 +25,21 @@ async fn main() -> Result<()> {
     virtues_skills::init_tracing();
 
     let input = read_input()?;
-    let pool = virtues_helpers::connect_from_env("virtues-action-wiki_editor").await?;
+    let pool = virtues_helpers::connect_from_env("virtues-action-wiki_maintainer").await?;
 
-    let due = virtues::api::wiki_editor::due_articles(
+    let due = virtues::api::wiki_maintainer::due_articles(
         &pool,
-        virtues::api::wiki_editor::MAX_PER_RUN,
+        virtues::api::wiki_maintainer::MAX_PER_RUN,
     )
     .await?;
 
     for article in due {
         let fingerprint =
-            virtues::api::wiki_editor::evidence_fingerprint(&pool, &article).await?;
+            virtues::api::wiki_maintainer::evidence_fingerprint(&pool, &article).await?;
         if article.input_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             // Rested long enough, but nothing beneath it moved. Record the pass
             // so the interval restarts, and spend nothing.
-            virtues::api::wiki_editor::record_pass(&pool, &article.id, &fingerprint, None)
+            virtues::api::wiki_maintainer::record_pass(&pool, &article.id, &fingerprint, None)
                 .await?;
             continue;
         }
@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
         // article must not come back next hour to fail the same way and burn a
         // call an hour until its interval elapses. The agent's own write path
         // records the edition when it succeeds.
-        virtues::api::wiki_editor::record_pass(&pool, &article.id, &fingerprint, None).await?;
+        virtues::api::wiki_maintainer::record_pass(&pool, &article.id, &fingerprint, None).await?;
 
         // The summary IS the agent phase's brief for this run: it names the
         // one article to revise, in the vocabulary the revise_article tool
@@ -97,7 +97,7 @@ async fn main() -> Result<()> {
         );
         // The rules lead: the agent phase's own prompt carries none of them.
         let handed =
-            virtues::api::wiki_editor::handover(&pool, &article.subject_type, &run).await?;
+            virtues::api::wiki_maintainer::handover(&pool, &article.subject_type, &run).await?;
         output(&handed, &input.config)?;
         return Ok(());
     }
@@ -116,7 +116,7 @@ async fn main() -> Result<()> {
 /// points at a thing, so it is handed nothing and searches.
 async fn changed_since(
     pool: &sqlx::PgPool,
-    article: &virtues::api::wiki_editor::DueArticle,
+    article: &virtues::api::wiki_maintainer::DueArticle,
 ) -> Result<String> {
     if article.subject_type == "object" {
         // No record references a thing, so there is nothing to hand over, and
@@ -231,7 +231,7 @@ async fn chapter_handover(pool: &sqlx::PgPool, chapter_id: &str) -> Result<Strin
         LEFT JOIN app_pages p ON p.id = a.page_id
         ORDER BY yrs.y
         "#,
-        lede = virtues::api::wiki_editor::lede_sql("p.content")
+        lede = virtues::api::wiki_maintainer::lede_sql("p.content")
     ))
     .bind(chapter_id)
     .fetch_all(pool)

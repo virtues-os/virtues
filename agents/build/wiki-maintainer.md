@@ -1,4 +1,4 @@
-# The wiki editor — constitution and briefs
+# The wiki maintainer — constitution and briefs
 
 How the prompts that write the wiki's prose are organized, and what must
 stay true when you change them. The "constitution" is the shared prompt
@@ -8,7 +8,7 @@ design is [agents/record/article-resolution.md](../record/article-resolution.md)
 ## Where the prompt files live
 
 The prompts are `.md` files beside the code, compiled in with
-`include_str!` (`virtues-core/src/api/wiki_editor.rs`,
+`include_str!` (`virtues-core/src/api/wiki_maintainer.rs`,
 `api/subjects.rs`), so the text people review is the text that runs.
 
 | file | what it is |
@@ -39,7 +39,7 @@ Rules:
   it. The day has its own narrate prompt. A project's story has its own
   writer, because each sentence rests on a record filed in the project and
   the hourly editor is handed no such records:
-  `api::wiki_editor::project_story` puts its prompt together
+  `api::wiki_maintainer::project_story` puts its prompt together
   (`system_prompt`), reads the project's records (`gather`), prints a
   run's material (`run_task`), checks the reply (`check_story`) and keeps
   a first story as the project's article (`first_write`). `revise` adds

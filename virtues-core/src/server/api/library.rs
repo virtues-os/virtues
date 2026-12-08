@@ -421,7 +421,7 @@ pub async fn get_project_handler(State(state): State<AppState>, Path(id): Path<S
 /// GET /api/projects/:id/story - The project's story, or null when it has none
 pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     api_response(
-        crate::api::wiki_editor::project_story::read(state.db.pool(), &id)
+        crate::api::wiki_maintainer::project_story::read(state.db.pool(), &id)
             .await
             .map(|story| serde_json::json!({ "story": story })),
     )
@@ -431,7 +431,7 @@ pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path
 /// the one it has. It answers when the editor has finished, which takes as
 /// long as a model call.
 pub async fn write_project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::wiki_editor::project_story::write_now(state.db.pool(), &state.yjs_state, &id).await)
+    api_response(crate::api::wiki_maintainer::project_story::write_now(state.db.pool(), &state.yjs_state, &id).await)
 }
 
 /// POST /api/projects - Create a project

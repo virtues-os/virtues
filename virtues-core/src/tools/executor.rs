@@ -625,7 +625,7 @@ impl ToolExecutor {
                     arg("article")?,
                     arg("summary")?,
                 );
-                match crate::api::wiki_editor::revise_article(
+                match crate::api::wiki_maintainer::revise_article(
                     &self._pool, yjs, &st, &sid, &article, &summary,
                 )
                 .await
