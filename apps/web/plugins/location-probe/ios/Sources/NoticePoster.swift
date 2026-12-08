@@ -39,6 +39,11 @@ private func virtues_seed_notices(_ timeoutSecs: Int32)
 ///    The one summary notice leaves once none of what it summed up remains.
 /// 5. **Never ask for permission here.** Notices show only if the owner
 ///    allowed notifications from the Connection card (`PushRegistrar`).
+/// 6. **Leave a pushed notice to Apple.** When your server can reach this
+///    phone through Apple push it sends the notices itself, and the list
+///    marks each one it sends `pushed` (`api::notices::push`). Those are not
+///    posted here and not counted as shown, so if a push never went out, the
+///    next list hands the notice back unmarked and it is posted then.
 final class NoticePoster {
   static let shared = NoticePoster()
 
@@ -88,13 +93,15 @@ final class NoticePoster {
     let title: String
     let body: String
     let route: String
+    /// Absent from a server older than push.
+    let pushed: Bool?
   }
 
   private func receive(_ data: Data, backgrounded: Bool) {
     guard let list = try? JSONDecoder().decode([Notice].self, from: data) else { return }
     let stored = UserDefaults.standard.array(forKey: Self.shownKey) as? [String]
     var shown = stored ?? []
-    let fresh = list.filter { !shown.contains($0.key) }
+    let fresh = list.filter { $0.pushed != true && !shown.contains($0.key) }
     shown.append(contentsOf: fresh.map(\.key))
     UserDefaults.standard.set(Array(shown.suffix(Self.keep)), forKey: Self.shownKey)
 

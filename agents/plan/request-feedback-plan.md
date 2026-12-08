@@ -107,7 +107,10 @@ Read from the code on 2026-12-08.
   (`NoticePoster.swift`). A notice can be five minutes late, fifteen on
   cellular or in Low Power Mode, and the phone shows nothing while recording
   is off or the app is closed.
-- **Apple push.** Nothing sends. See [reminders-plan.md](reminders-plan.md).
+- **Apple push.** Built on `wave` on 2026-12-08 and in no release. Your
+  server sends each phone with a push address the notices above through
+  virtues-api, and the phone posts only the ones it was not sent. Not yet
+  tried on a phone. See [reminders-plan.md](reminders-plan.md).
 - **The day page.** It does not list what your server heard.
 - **On the phone.** No word spotter and no buzz.
 
@@ -186,8 +189,8 @@ Open:
 5. **Reminders arrive late.** The hour starts when the task is added, which
    is after the recording ends and is transcribed. The phone then learns of
    the reminder only when it next uploads, which can take another 5 to 15
-   minutes, and only while it is recording. Apple push fixes this, and waits on the owner's step
-   in the developer portal.
+   minutes, and only while it is recording. Apple push fixes this once it
+   ships: a reminder then reaches the phone within a minute of coming due.
 6. **The buzz reaches you only when the phone is on you.** On a desk it is a
    rattle, and in a bag it is nothing. Open: is that enough to start, or does
    a person wearing headphones also get a soft sound?
@@ -243,11 +246,14 @@ Open:
     the next upload. Open: the phone asks once more a short while after an
     urgent upload, or the receipt waits for Apple push. The older plan's
     decision 30 chose push first.
-22. **Apple push.** The owner turns Push on for the App ID, then the
-    entitlement is added, then the signer is built
-    ([reminders-plan.md](reminders-plan.md), phase 2). The reminder's text
-    crosses Apple and our signer in the clear until the encrypted payload
-    exists, and the manual has to say so.
+22. **Apple push.** The entitlement, the signer and the sender were built
+    on 2026-12-08 ([reminders-plan.md](reminders-plan.md), phase 2). Left:
+    the key goes into virtues-api's environment, virtues-api is deployed, a
+    phone build with the entitlement ships, and someone checks on a phone
+    that a reminder arrives. The notification's text crosses Apple and our
+    API in the clear until the encrypted payload exists.
+    `agents/build/privacy-boundary.md` says so, and the manual has to when
+    it ships.
 23. **When the hour starts.** Built in slice 2. A transcript has no time for
     each word, only the recording's start, so the hour runs from when the
     task is added, and code sets it. A said time that has passed by the time
@@ -315,5 +321,6 @@ Open:
    the widget ("The Lock Screen and the widget").
 5. **The name on the phone.** The word spotter, the buzz, the early cut and
    the urgent recording, after the audit list is closed.
-6. **Apple push**, by [reminders-plan.md](reminders-plan.md).
+6. **Apple push**, by [reminders-plan.md](reminders-plan.md). Built
+   2026-12-08; it ships with the next phone and server releases.
 7. **Reminders for a place.**

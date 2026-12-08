@@ -574,8 +574,8 @@ pub async fn inbox_waiting_handler(State(state): State<AppState>) -> Response {
 }
 
 /// GET /api/inbox/notices - What is worth a notification on your Mac and phone
-pub async fn inbox_notices_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::notices::notices(&state.db).await)
+pub async fn inbox_notices_handler(State(state): State<AppState>, user: crate::middleware::auth::AuthUser) -> Response {
+    api_response(crate::api::notices::for_device(&state.db, &user.device_id).await)
 }
 
 /// POST /api/inbox/waiting/:key/done - You answered it where your server cannot see
