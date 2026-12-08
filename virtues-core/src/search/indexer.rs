@@ -646,50 +646,71 @@ async fn evict_out_of_scope(
 /// split a group into smaller requests on a slow machine.
 const EMBED_BATCH: usize = 32;
 
+/// What [`embed_all`] got for one chunk.
+#[derive(Debug)]
+pub(super) enum Embedded {
+    Vector(Vec<f32>),
+    /// The server turned this input down. The caller skips the chunk for good.
+    Refused,
+    /// The server stopped answering before this chunk was embedded
+    /// ([`super::embedder::Unavailable`]). The caller writes nothing for it, so
+    /// the next run tries it again.
+    Unavailable,
+}
+
 /// Embed every chunk, in groups, preserving order.
 ///
-/// `None` marks a chunk the embedder refused — the caller skips it, which is the
-/// behaviour the one-at-a-time loop had. The subtlety batching introduces: a
-/// single bad input would otherwise fail its 31 innocent neighbours, so a failed
-/// group is retried one at a time. The slow path costs latency exactly where
-/// something is already wrong, and nowhere else.
+/// A single bad input would otherwise fail its 31 innocent neighbours, so a
+/// failed group is retried one at a time, and a chunk that still fails is
+/// [`Embedded::Refused`]. The slow path costs latency exactly where something
+/// is already wrong, and nowhere else.
+///
+/// A failure that says nothing about the input (the server restarting, killed
+/// at its memory ceiling, or still loading its model) stops the call instead:
+/// that chunk and every one after it come back [`Embedded::Unavailable`], and
+/// the server is not asked again in this call. `embed_rows` then ends the run.
 pub(super) async fn embed_all(
     embedder: &std::sync::Arc<super::embedder::LocalEmbedder>,
     texts: Vec<String>,
-) -> Vec<Option<Vec<f32>>> {
-    let mut out: Vec<Option<Vec<f32>>> = Vec::with_capacity(texts.len());
+) -> Vec<Embedded> {
+    use super::embedder::is_unavailable;
+    let mut out: Vec<Embedded> = Vec::with_capacity(texts.len());
 
-    for group in texts.chunks(EMBED_BATCH) {
+    'groups: for group in texts.chunks(EMBED_BATCH) {
         match embedder.embed_batch_async(group.to_vec()).await {
-            Ok(vs) if vs.len() == group.len() => out.extend(vs.into_iter().map(Some)),
+            Ok(vs) if vs.len() == group.len() => {
+                out.extend(vs.into_iter().map(Embedded::Vector));
+                continue;
+            }
             // A short/long response means the endpoint is not honouring input
             // order or count. Trust nothing about the mapping; redo it singly.
-            Ok(vs) => {
-                tracing::warn!(
-                    expected = group.len(),
-                    got = vs.len(),
-                    "embedder returned the wrong number of vectors — retrying the group singly"
-                );
-                for t in group {
-                    out.push(embedder.embed_async(t).await.ok());
-                }
+            Ok(vs) => tracing::warn!(
+                expected = group.len(),
+                got = vs.len(),
+                "embedder returned the wrong number of vectors — retrying the group singly"
+            ),
+            Err(e) if is_unavailable(&e) => {
+                tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                break 'groups;
             }
-            Err(e) => {
-                tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly");
-                for t in group {
-                    match embedder.embed_async(t).await {
-                        Ok(v) => out.push(Some(v)),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "chunk could not be embedded; skipping");
-                            out.push(None);
-                        }
-                    }
+            Err(e) => tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly"),
+        }
+        for t in group {
+            match embedder.embed_async(t).await {
+                Ok(v) => out.push(Embedded::Vector(v)),
+                Err(e) if is_unavailable(&e) => {
+                    tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                    break 'groups;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "chunk could not be embedded; skipping");
+                    out.push(Embedded::Refused);
                 }
             }
         }
     }
 
-    debug_assert_eq!(out.len(), texts.len(), "embed_all must preserve length");
+    out.resize_with(texts.len(), || Embedded::Unavailable);
     out
 }
 
@@ -828,10 +849,21 @@ async fn embed_rows(
     let flat: Vec<String> = docs.iter().flat_map(|d| d.chunks.iter().cloned()).collect();
     let mut vectors = embed_all(embedder, flat).await;
     let mut next = 0usize;
+    let mut left_for_next_run = 0usize;
 
     // ---- Phase 3: write ----------------------------------------------------
     for doc in &docs {
         let Doc { record_id, title, preview, author, doc_hash, ts: ts_parsed, chunks } = doc;
+        let first = next;
+        next += chunks.len();
+        // A chunk the server never got to: write nothing for this record, so
+        // it stays stale and the next run indexes all of it. Writing the other
+        // chunks would mark it fresh, because freshness is read off chunk 0
+        // alone, and the missing chunk would never be retried.
+        if vectors[first..next].iter().any(|v| matches!(v, Embedded::Unavailable)) {
+            left_for_next_run += 1;
+            continue;
+        }
         let mut tx = pool.begin().await?;
 
         // A re-indexed document may be SHORTER than it was — an edited page, a
@@ -869,12 +901,11 @@ async fn embed_rows(
             .await?;
         }
         for (ci, chunk) in chunks.iter().enumerate() {
-            // Phase 2 embedded these in order; `next` walks the flat list in
-            // lockstep with the nested one. A `None` is a chunk the embedder
-            // refused — warned about there, skipped here, exactly as before.
-            let slot = next;
-            next += 1;
-            let Some(embedding) = vectors[slot].take() else {
+            // Phase 2 embedded the flat list in order, so this chunk's slot is
+            // the record's first plus its index. A refused chunk was warned
+            // about there and is skipped here.
+            let Embedded::Vector(embedding) = std::mem::replace(&mut vectors[first + ci], Embedded::Refused)
+            else {
                 tracing::warn!("skipping unembeddable chunk {}/{} #{}", ont_name, record_id, ci);
                 continue;
             };
@@ -997,6 +1028,16 @@ async fn embed_rows(
         // counter beside it had no reader. The log line below is what anyone
         // actually used to follow a reindex.
         tracing::info!("Embedded {} records from {}", batch_count, ont_name);
+    }
+
+    // The server stopped answering: end the run here instead of asking it once
+    // per remaining batch. These records are still stale, so the next run
+    // starts with them.
+    if left_for_next_run > 0 {
+        return Err(super::embedder::Unavailable(format!(
+            "the embedding server stopped answering; {left_for_next_run} {ont_name} records wait for the next run"
+        ))
+        .into());
     }
 
     Ok(batch_count)
@@ -1482,6 +1523,126 @@ mod order_tests {
         assert_eq!(ordered[..INDEXED_FIRST.len()], INDEXED_FIRST);
         assert_eq!(ordered.len(), searchable.len(), "no record type is dropped");
     }
+
+    /// A stand-in endpoint that answers like llama-server while it restarts
+    /// (503) for any input with `while_down` in it until `down` is cleared,
+    /// and always turns down (400) any input with `refused` in it.
+    async fn flaky_endpoint(
+        down: Arc<std::sync::atomic::AtomicBool>,
+        while_down: &'static str,
+        refused: &'static str,
+    ) -> Arc<LocalEmbedder> {
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(|| async { "ok" }))
+            .route(
+                "/v1/models",
+                axum::routing::get(|| async { axum::Json(json!({ "data": [{ "id": "stand-in" }] })) }),
+            )
+            .route(
+                "/v1/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    let down = down.clone();
+                    async move {
+                        let inputs: Vec<String> = body["input"]
+                            .as_array()
+                            .expect("input is a list")
+                            .iter()
+                            .map(|v| v.as_str().expect("inputs are text").to_string())
+                            .collect();
+                        use axum::http::StatusCode;
+                        use std::sync::atomic::Ordering;
+                        if down.load(Ordering::SeqCst) && inputs.iter().any(|t| t.contains(while_down)) {
+                            return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": "Loading model" })));
+                        }
+                        if inputs.iter().any(|t| t.contains(refused)) {
+                            return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "bad input" })));
+                        }
+                        let data: Vec<Value> = (0..inputs.len())
+                            .map(|i| json!({ "index": i, "embedding": [1.0, 0.5, 0.25, 0.125] }))
+                            .collect();
+                        (StatusCode::OK, axum::Json(json!({ "data": data })))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let embedder = LocalEmbedder::connect(EndpointConfig {
+            base_url: format!("http://{addr}"),
+            model: "default".into(),
+            fingerprint: None,
+            query_prompt: String::new(),
+            doc_prompt: String::new(),
+            dims: None,
+        })
+        .await
+        .expect("the stand-in endpoint answers the width probe");
+        Arc::new(embedder)
+    }
+
+    /// The chunk indexes `record_id` has rows for.
+    async fn chunks_of(pool: &PgPool, record_id: &str) -> Vec<i32> {
+        sqlx::query_scalar(
+            "SELECT chunk_index FROM search_embeddings WHERE record_id = $1 ORDER BY chunk_index",
+        )
+        .bind(record_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A page long enough for three chunks, with `last` only in the last one.
+    fn long_page(first: &str, last: &str) -> String {
+        let mut words: Vec<String> = (0..2 * WINDOW_WORDS).map(|i| format!("{first}{i:04}")).collect();
+        words.push(last.to_string());
+        words.join(" ")
+    }
+
+    /// A sidecar that stops answering partway through a record (restarted, or
+    /// killed at its memory ceiling) leaves the whole record for the next run.
+    /// Writing the chunks it did embed would let chunk 0 mark the record fresh,
+    /// and the rest would never be embedded. A chunk the server turns down is
+    /// skipped for good.
+    #[sqlx::test]
+    async fn a_record_the_server_stopped_answering_for_is_indexed_on_the_next_run(pool: PgPool) {
+        let page = |id: &'static str, content: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("INSERT INTO app_pages (id, title, kind, content, updated_at) VALUES ($1, $1, 'page', $2, now())")
+                    .bind(id)
+                    .bind(content)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let embedder = flaky_endpoint(down.clone(), "lighthouse", "static").await;
+
+        // Turned down: every other chunk is written, and the record is done.
+        let refused = long_page("orchard", "static");
+        let refused_chunks = chunk_text(&refused).len();
+        assert!(refused_chunks >= 3, "the fixture page is long enough to split");
+        page("page-refused", refused).await;
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        let kept = chunks_of(&pool, "page-refused").await;
+        assert_eq!(kept, (0..refused_chunks as i32 - 1).collect::<Vec<_>>(), "only the refused chunk is missing");
+
+        // Stopped answering after chunk 0: nothing is written.
+        let stopped = long_page("meadow", "lighthouse");
+        let stopped_chunks = chunk_text(&stopped).len();
+        page("page-stopped", stopped).await;
+        let err = drain_with(&pool, &embedder, 10).await.expect_err("the run ends when the server stops answering");
+        assert!(crate::search::embedder::is_unavailable(&err), "{err:#}");
+        assert_eq!(chunks_of(&pool, "page-stopped").await, Vec::<i32>::new(), "nothing is written for it");
+
+        // Answering again: the next run indexes all of it, and doesn't retry
+        // the refused chunk.
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        assert_eq!(chunks_of(&pool, "page-stopped").await, (0..stopped_chunks as i32).collect::<Vec<_>>());
+        assert_eq!(chunks_of(&pool, "page-refused").await, kept, "a refused chunk is not tried again");
+    }
 }
 
 /// The backfill runs each record type's `timestamp_sql` against its own table, so
@@ -1625,6 +1786,7 @@ mod date_tests {
             "Messages with David Okafor, Tuesday, March 3, 2026\nPlanning dinner\nYou and David Okafor planned dinner.\nDavid Okafor: Dinner?\nYou: Sure",
         );
     }
+
 }
 
 /// The index's geometry, against the real schema the migrations leave behind.

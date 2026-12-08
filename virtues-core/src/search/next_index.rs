@@ -27,7 +27,7 @@ use pgvector::Vector;
 use sqlx::PgPool;
 
 use super::embedder::{EndpointConfig, LocalEmbedder, ENDPOINT_KEYS};
-use super::indexer::IndexerLock;
+use super::indexer::{Embedded, IndexerLock};
 
 /// Chunks read and embedded per round trip to the database. A batch's time
 /// depends on how long its chunks are: 64 short calendar events take about a
@@ -136,16 +136,20 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
 
         let texts: Vec<String> = rows.iter().map(|(_, t)| t.clone()).collect();
         let vectors = super::indexer::embed_all(&next, texts).await;
-        if vectors.iter().all(Option::is_none) {
+        if vectors.iter().all(|v| matches!(v, Embedded::Refused)) {
             return Ok(Progress::Waiting(format!(
                 "the next embedding server refused a whole batch of {} chunks",
                 rows.len()
             )));
         }
+        // Chunks the server never got to are not refused: counting them as
+        // refused would let the swap go ahead with them holding no vector.
+        // Keep what was embedded and wait for the next run.
+        let unavailable = vectors.iter().any(|v| matches!(v, Embedded::Unavailable));
         let mut tx = pool.begin().await?;
         for ((id, _), v) in rows.into_iter().zip(vectors) {
             match v {
-                Some(v) => {
+                Embedded::Vector(v) => {
                     sqlx::query(
                         "INSERT INTO search_vectors_next (embedding_id, embedding) VALUES ($1, $2) \
                          ON CONFLICT (embedding_id) DO UPDATE SET embedding = EXCLUDED.embedding",
@@ -155,10 +159,17 @@ pub(crate) async fn step(pool: &PgPool, _lock: &IndexerLock, deadline: Instant) 
                     .execute(&mut *tx)
                     .await?;
                 }
-                None => refused.push(id),
+                Embedded::Refused => refused.push(id),
+                Embedded::Unavailable => {}
             }
         }
         tx.commit().await?;
+        if unavailable {
+            let (done, total) = counts(pool).await?;
+            return Ok(Progress::Waiting(format!(
+                "the next embedding server stopped answering at {done} of {total} chunks; trying again next run"
+            )));
+        }
         last_batch = batch_started.elapsed();
     }
 
