@@ -453,7 +453,16 @@ pub async fn resolve_note_handler(
     Json(b): Json<ResolveNoteBody>,
 ) -> Response {
     match crate::api::wiki_notes::resolve_note(state.db.pool(), id, &b.resolution).await {
-        Ok(()) => success_message("Note closed"),
+        Ok(()) => {
+            // An accepted note asks for the article again. The request is kept
+            // on the article, so a start that fails leaves it to the night.
+            if b.resolution == "accepted" {
+                if let Err(e) = start_maintainer(&state).await {
+                    tracing::warn!(error = %e, "the wiki maintainer did not start for an accepted note");
+                }
+            }
+            success_message("Note closed")
+        }
         Err(e) => error_response(e),
     }
 }
@@ -529,11 +538,18 @@ pub async fn write_article_handler(
     if let Err(e) = crate::api::wiki_maintainer::request_first_article(pool, &subject_type, &subject_id).await {
         return error_response(e);
     }
-    let deps = crate::skill_runner::RunnerDeps { db: pool.clone(), yjs: state.yjs_state.clone() };
-    match crate::skill_runner::run_asked(&deps, crate::api::wiki_maintainer::SKILL_ID).await {
+    match start_maintainer(&state).await {
         Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "requested": true }))).into_response(),
         Err(e) => error_response(e),
     }
+}
+
+/// Start the wiki maintainer for a request just kept. A run already going
+/// takes the request when it ends (`skill_runner::run_asked`), so a request
+/// is never dropped as a skipped run.
+pub(crate) async fn start_maintainer(state: &AppState) -> crate::error::Result<()> {
+    let deps = crate::skill_runner::RunnerDeps { db: state.db.pool().clone(), yjs: state.yjs_state.clone() };
+    crate::skill_runner::run_asked(&deps, crate::api::wiki_maintainer::SKILL_ID).await
 }
 
 /// The owner's own page: their name, their document, and the apparatus.

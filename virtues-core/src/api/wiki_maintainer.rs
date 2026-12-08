@@ -26,6 +26,7 @@ pub const ENTITY_BRIEF: &str = include_str!("../../prompts/wiki/entity.md");
 pub const THING_BRIEF: &str = include_str!("../../prompts/wiki/thing.md");
 pub const CHAPTER_BRIEF: &str = include_str!("../../prompts/wiki/chapter.md");
 
+pub mod night;
 pub mod project_story;
 
 /// The skill that keeps the wiki's articles current, and writes a first
@@ -677,60 +678,59 @@ pub struct DueArticle {
     pub input_fingerprint: Option<String>,
 }
 
-/// At most this many articles per run. The ceiling is the cost control: there
-/// is no per-day spend limit anywhere in the system, so the editor must carry
-/// its own.
-pub const MAX_PER_RUN: i64 = 3;
-
-/// Articles whose rest is over, oldest edition first.
+/// Articles someone asked for: update now, or an accepted note. Oldest
+/// request first.
 ///
-/// Three gates, and this is only the cheap two. **Eligible**: the person has
-/// not switched maintenance off, and nobody has been editing it in the last
-/// six hours — safe under the CRDT, still jarring to watch a paragraph change
-/// under your cursor. **Ready**: the minimum interval has passed, or they
-/// pressed update now.
-///
-/// The third gate — **drift**, whether the article's inputs actually moved —
-/// is not here. It needs the fold input built, which costs a query per
-/// article, so it is checked per candidate by the caller. An article whose
-/// inputs have not changed is not rewritten; it just gets its fingerprint
-/// stored and waits.
-///
-/// Note this selects from articles that EXIST. Whether an entity deserves one
-/// in the first place is a separate question with a separate budget, because
-/// "every entity on the box" is 226 articles nobody asked for on a five-month
-/// record.
+/// Requests skip the night's judge (agents/plan/wiki-maintainer-plan.md,
+/// section 3). They are still held to eligibility: the person has not
+/// switched maintenance off, and nobody has edited it in the last six hours,
+/// which is safe under the CRDT and still jarring to watch.
 ///
 /// Only kinds with a brief. The day and the life have none and the editor
-/// never writes them, yet both default to 'auto'. Selected here, every day
-/// older than its interval stayed due forever and sorted first, so the run's
-/// few slots filled with days the editor then skipped, and nothing it does
-/// write was ever reached unless someone pressed update now.
+/// never writes them.
 pub async fn due_articles(pool: &sqlx::PgPool, limit: i64) -> Result<Vec<DueArticle>> {
+    articles_where(pool, true, None, limit).await
+}
+
+/// The subject's article, when it exists and may be written now: the same
+/// eligibility as [`due_articles`], with or without a request. A run of the
+/// night checks the top of its queue with this, since the person may have
+/// started editing it since it was judged.
+pub async fn eligible_article(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str) -> Result<Option<DueArticle>> {
+    Ok(articles_where(pool, false, Some((subject_type, subject_id)), 1)
+        .await?
+        .into_iter()
+        .next())
+}
+
+async fn articles_where(
+    pool: &sqlx::PgPool,
+    requested_only: bool,
+    subject: Option<(&str, &str)>,
+    limit: i64,
+) -> Result<Vec<DueArticle>> {
     let kinds: Vec<&str> = crate::api::subjects::SUBJECTS
         .iter()
         .filter(|s| s.brief.is_some())
         .map(|s| s.kind)
         .collect();
+    let (st, sid) = subject.unzip();
     sqlx::query_as::<_, DueArticle>(
-        r#"
-        SELECT id, subject_type, subject_id, page_id, machine_text, input_fingerprint
-        FROM wiki_articles
-        WHERE maintenance <> 'never'
-          AND subject_type = ANY($2)
-          AND (last_human_edit_at IS NULL OR last_human_edit_at < now() - interval '6 hours')
-          AND (
-                update_requested_at IS NOT NULL
-             OR last_written_at IS NULL
-             OR last_written_at < now() - make_interval(days =>
-                  CASE WHEN subject_type IN ('year', 'object') THEN 7 ELSE 30 END)
-          )
-        ORDER BY update_requested_at NULLS LAST, last_written_at NULLS FIRST
-        LIMIT $1
-        "#,
+        "SELECT id, subject_type, subject_id, page_id, machine_text, input_fingerprint \
+           FROM wiki_articles \
+          WHERE maintenance <> 'never' \
+            AND subject_type = ANY($2) \
+            AND (last_human_edit_at IS NULL OR last_human_edit_at < now() - interval '6 hours') \
+            AND ($3 = false OR update_requested_at IS NOT NULL) \
+            AND ($4::text IS NULL OR (subject_type = $4 AND subject_id = $5)) \
+          ORDER BY update_requested_at NULLS LAST \
+          LIMIT $1",
     )
     .bind(limit)
     .bind(&kinds)
+    .bind(requested_only)
+    .bind(st)
+    .bind(sid)
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to select due articles: {e}")))
@@ -1366,6 +1366,13 @@ async fn create_first_article(
             "No article for {subject_type} {subject_id}, and a {subject_type} has no brief to write one from"
         )));
     }
+    // A story rests on the records its run was handed, and only
+    // `project_story::revise_story` holds that list.
+    if subject_type == "project" {
+        return Err(Error::InvalidInput(
+            "a project's first story is written from the records its run was handed, through `project_story::revise_story`".into(),
+        ));
+    }
     let title = crate::api::wiki_articles::subject_name(pool, subject_type, subject_id)
         .await?
         .ok_or_else(|| Error::NotFound(format!("No {subject_type}: {subject_id}")))?;
@@ -1573,7 +1580,7 @@ mod tests {
         // 0022). A kind the schema allows, the UI gives a room, and the editor
         // has no brief for is an article nothing will ever write — which is
         // how chapters sat with a seeded page and no second sentence.
-        for kind in ["year", "object", "chapter", "person", "place", "organization"] {
+        for kind in ["year", "object", "chapter", "person", "place", "organization", "project"] {
             assert!(brief_for(kind).is_some(), "{kind} has no brief");
             assert!(system_prompt(kind, &[]).is_ok(), "{kind} has no prompt");
         }
@@ -2623,9 +2630,9 @@ mod tests {
         assert!(empty.contains("empty"), "{empty}");
         let missing = refused(revise_article(&pool, &yjs, "person", "person_nobody", "Someone.", "x").await);
         assert!(missing.contains("No person"), "{missing}");
-        // A project's story has its own writer for now: no brief, no article here.
+        // A project's first story needs the records its run was handed.
         let project = refused(revise_article(&pool, &yjs, "project", "proj_1", "A story.", "x").await);
-        assert!(project.contains("no brief"), "{project}");
+        assert!(project.contains("revise_story"), "{project}");
 
         let none: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_articles").fetch_one(&pool).await.unwrap();
         assert_eq!(none, 0, "a refused first article leaves no row behind");
@@ -2667,7 +2674,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn due_skips_what_is_switched_off_and_what_is_still_resting(pool: sqlx::PgPool) {
+    async fn due_is_what_was_asked_for_and_is_switched_on(pool: sqlx::PgPool) {
         for (id, name) in [("person_a", "Ada"), ("person_b", "Bo"), ("person_c", "Cy")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
                 .bind(id)
@@ -2677,8 +2684,13 @@ mod tests {
                 .unwrap();
         }
         let off = seed(&pool, "person_a", "never", Some(400)).await;
-        let resting = seed(&pool, "person_b", "auto", Some(3)).await;
-        let due = seed(&pool, "person_c", "auto", Some(90)).await;
+        let unasked = seed(&pool, "person_b", "auto", Some(400)).await;
+        let due = seed(&pool, "person_c", "auto", Some(3)).await;
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = now() WHERE id = ANY($1)")
+            .bind(vec![off.clone(), due.clone()])
+            .execute(&pool)
+            .await
+            .unwrap();
 
         let got: Vec<String> = due_articles(&pool, 10)
             .await
@@ -2687,8 +2699,8 @@ mod tests {
             .map(|a| a.id)
             .collect();
         assert!(!got.contains(&off), "maintenance 'never' means never");
-        assert!(!got.contains(&resting), "inside its interval");
-        assert!(got.contains(&due));
+        assert!(!got.contains(&unasked), "the night's judge decides what nobody asked for");
+        assert!(got.contains(&due), "a request needs no rest");
     }
 
     #[sqlx::test]
@@ -2697,7 +2709,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        seed(&pool, "person_f", "auto", Some(90)).await;
+        let fen = seed(&pool, "person_f", "auto", Some(90)).await;
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = now() WHERE id = $1")
+            .bind(&fen)
+            .execute(&pool)
+            .await
+            .unwrap();
         // Older days than the person's last edition, so they would sort first.
         for d in 1..=3 {
             let day = format!("day_2026-01-0{d}");
@@ -2710,7 +2727,7 @@ mod tests {
             let a = crate::api::wiki_articles::create_article(&pool, "day", &day, &day, "A day.")
                 .await
                 .unwrap();
-            sqlx::query("UPDATE wiki_articles SET last_written_at = now() - interval '200 days' WHERE id = $1")
+            sqlx::query("UPDATE wiki_articles SET last_written_at = now() - interval '200 days', update_requested_at = now() - interval '1 day' WHERE id = $1")
                 .bind(&a.id)
                 .execute(&pool)
                 .await
@@ -2726,7 +2743,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn update_now_beats_the_interval_and_a_recent_human_edit_defers(pool: sqlx::PgPool) {
+    async fn update_now_is_due_and_a_recent_human_edit_defers(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_d', 'Di')")
             .execute(&pool)
             .await

@@ -21,6 +21,7 @@
 //! difference is why a lookup keyed on the wrong one returns nothing rather
 //! than failing.
 
+use crate::api::wiki_maintainer::project_story::PROJECT_BRIEF;
 use crate::api::wiki_maintainer::{CHAPTER_BRIEF, ENTITY_BRIEF, THING_BRIEF, YEAR_BRIEF};
 
 /// One kind of subject, and everything that varies by kind.
@@ -43,8 +44,7 @@ pub struct Subject {
     /// **`None` is a refusal, not a gap**, and each case is load bearing:
     /// the life page is the person's, in the first person, and the editor
     /// may never touch it; the day has its own released narrator and joins
-    /// this door when its revision does; a project's story has its own
-    /// writer, which hands over the project's records.
+    /// this door when its revision does.
     pub brief: Option<&'static str>,
     /// The id carries the title — `day_2026-03-03` needs no lookup to know
     /// what it is called.
@@ -135,16 +135,16 @@ pub const SUBJECTS: &[Subject] = &[
         authored_fields: true,
     },
     Subject {
-        // Something you are doing and follow. Its article is its story, which
-        // has a writer of its own (`wiki_maintainer::project_story`): each
-        // sentence rests on a record filed in the project, and the hourly
-        // editor is given no such records. So it has no brief here, as the
-        // day has none, and the editor cannot take it up.
+        // Something you are doing and follow. Its article is its story. Each
+        // sentence rests on a record filed in the project, so the wiki
+        // maintainer is handed those records with a mark each
+        // (`wiki_maintainer::project_story::hand_over`), and a story it
+        // writes is checked against them (`revise_story`).
         kind: "project",
         prefix: crate::ids::PROJECT_PREFIX,
         table: Some("app_projects"),
         route: Some("project"),
-        brief: None,
+        brief: Some(PROJECT_BRIEF),
         id_is_title: false,
         authored_fields: true,
     },
@@ -265,10 +265,10 @@ mod tests {
             .collect();
         assert_eq!(
             briefless,
-            vec!["day", "project", "narrative_identity"],
+            vec!["day", "narrative_identity"],
             "another kind without a brief is an article nothing will ever \
              write — which is how chapters sat with a seeded page and no \
-             second sentence. Each of these three has a writer of its own, \
+             second sentence. Each of these two has a writer of its own, \
              or belongs to the person"
         );
     }

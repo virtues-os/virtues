@@ -1,6 +1,6 @@
 # One wiki maintainer for every article
 
-**Status: decided 2026-12-08; slices 1 to 3 built on wave, not run on a
+**Status: decided 2026-12-08; slices 1 to 4 built on wave, not run on a
 server.** All six decisions were answered the same day. The owner decided on
 2026-12-08 that one skill keeps the whole wiki current: "yes, one
 wiki-maintainer skill, used for all subjects and projects". This plan says
@@ -367,13 +367,17 @@ no article exists yet.
 
 The schedule stays one cron in `SKILL.md`. The first run after 2 am in
 your time zone gathers and judges; every run takes one article from the
-top of the queue (your requests first). Check at build time whether skill
-cron is read in your time zone (`agent/skill_runner.rs` has `home_zone`);
-if it is UTC, the subprocess keeps the night check that `spawn` does today.
+top of the queue (your requests first). Skill cron is read in your time
+zone (`scheduler::resolve_schedule_tz`), so the subprocess needs
+no night check of its own.
 
-Pick: every 15 minutes between 2 and 6 am, and hourly the rest of the day
-for your requests only. Ten writes empty the night's queue by about 5 am,
-and a request you make at noon waits under an hour, as now.
+Built: every 15 minutes between 2 and 6 am (`cron 0 */15 2-5 * * *`). A
+skill has one cron, so "hourly the rest of the day for your requests" became
+starting the skill at each request instead: the Write buttons already did,
+and accepting a note and naming a thing now do too
+(`server::api::wiki::start_maintainer`). A request that fails to start the
+skill waits for the night. Ten writes empty the night's queue by about 5
+am.
 
 ### What it costs
 
@@ -515,7 +519,17 @@ run log already shows each run's spend.
    calls a case (`score_the_agent_phase`, `score_the_model`).
 4. **The judge and the queue.** Candidates from every kind, the Lite call,
    `judged_due_at`, the night schedule, and the cap. Delete `project_story::spawn` and `first_write`, `revise`,
-   `ask_checked`. Privacy boundary and manual updated.
+   `ask_checked`. Privacy boundary and manual updated. Built on wave 2026-12-08:
+   `api::wiki_maintainer::night` (candidates with a digest of what moved,
+   the judge under `prompts/wiki/judge.md`, the cap, the queue). The queue
+   is a table, `app_wiki_queue` (migration 0173), not a `judged_due_at`
+   column on the article rows, because a project with no story has no
+   article row. `due_articles` takes requests only; the 7- and 30-day rests
+   are gone. The project brief is in the registry. The story button keeps a
+   request and starts the skill (API 25), and the page asks for the story
+   until the request is done. `spawn`, `pass`, `first_write`, `revise`,
+   `ask_checked` and `write_now` are deleted. Not yet measured on a server
+   with real records; slice 5's measurement covers it.
 5. **First-article nominees.** The bars, the two salience triggers, the
    removal memory. Measure on a real server; set the bars and the cap.
 

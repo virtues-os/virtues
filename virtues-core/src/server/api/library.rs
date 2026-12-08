@@ -418,20 +418,35 @@ pub async fn get_project_handler(State(state): State<AppState>, Path(id): Path<S
     api_response(crate::api::projects::get_project(state.db.pool(), &id).await)
 }
 
-/// GET /api/projects/:id/story - The project's story, or null when it has none
+/// GET /api/projects/:id/story - The project's story, or null when it has
+/// none, and whether a request for it is still being worked on (`asking`).
 pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(
-        crate::api::wiki_maintainer::project_story::read(state.db.pool(), &id)
-            .await
-            .map(|story| serde_json::json!({ "story": story })),
-    )
+    use crate::api::wiki_maintainer::project_story;
+    let pool = state.db.pool();
+    let read = async {
+        let story = project_story::read(pool, &id).await?;
+        let asking = project_story::is_asking(pool, &id).await?;
+        Ok::<_, crate::error::Error>(serde_json::json!({ "story": story, "asking": asking }))
+    };
+    api_response(read.await)
 }
 
-/// POST /api/projects/:id/story - Write the project's story now, or revise
-/// the one it has. It answers when the editor has finished, which takes as
-/// long as a model call.
+/// POST /api/projects/:id/story - Ask the wiki maintainer for the project's
+/// story: its first, or a revision from what came in since it last looked.
+///
+/// The request is kept (`project_story::request_story`) and the skill
+/// starts at once, as the Write button on a person's page does
+/// (`wiki::write_article_handler`). The page asks for the story until the
+/// request is done.
 pub async fn write_project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::wiki_maintainer::project_story::write_now(state.db.pool(), &state.yjs_state, &id).await)
+    let pool = state.db.pool();
+    if let Err(e) = crate::api::wiki_maintainer::project_story::request_story(pool, &id).await {
+        return error_response(e);
+    }
+    match super::wiki::start_maintainer(&state).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "requested": true }))).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// POST /api/projects - Create a project

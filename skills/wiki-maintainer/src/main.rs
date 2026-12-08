@@ -1,24 +1,32 @@
-//! wiki_maintainer: the record's contributor.
+//! wiki_maintainer: chooses which article the agent phase writes on this run.
 //!
-//! Article resolution's scheduler half. See
-//! `agents/record/article-resolution.md`.
+//! See `agents/build/wiki-maintainer.md`.
 //!
-//! This subprocess does not write prose. It answers one question — which
-//! article, if any, should be written or revised on this run — and hands that
-//! to the AGENT phase, which holds the live document layer and does the writing. The
-//! split is not stylistic: a skill subprocess has a bare pool and no
-//! `YjsState`, so an article edit made here would be silently discarded by the
-//! next CRDT save. That is the reason this binary stops short.
+//! This subprocess does not write prose. It answers one question, which
+//! article to write or revise on this run, and hands that to the AGENT phase,
+//! which holds the live document layer and does the writing. A skill
+//! subprocess has a bare pool and no `YjsState`, so an article edit made here
+//! would be discarded by the next CRDT save.
 //!
-//! The gate it owns is DRIFT. `due_articles` answers "has this rested long
-//! enough", which is cheap; whether the article's inputs actually moved needs
-//! the dossier built, which costs a query per candidate. An article whose
-//! evidence has not changed is not revised — it records its fingerprint and
-//! waits, which is what keeps an hourly schedule from being an hourly model
-//! call.
+//! What a run takes, in order:
+//!
+//! 1. A request from a Write button: a first article, or a project's story.
+//! 2. An article someone asked to update: update now, or an accepted note.
+//! 3. On a scheduled run, which comes every 15 minutes of the night, the
+//!    night's queue. The first scheduled run of a night asks the judge which
+//!    articles are worth writing (`wiki_maintainer::night`) and queues its
+//!    picks; each run then takes the top one.
 
 use anyhow::Result;
+use virtues::api::wiki_maintainer::{self as wm, night, project_story, DueArticle};
 use virtues_helpers::{output, read_input};
+
+/// The night is judged once. A scheduled run judges when the last judging is
+/// older than this, which only the first run of each night finds.
+const JUDGE_AGAIN_HOURS: i64 = 12;
+
+/// How many asked-for articles one run looks through for one to write.
+const ASKED_PER_RUN: i64 = 5;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -27,16 +35,16 @@ async fn main() -> Result<()> {
     let input = read_input()?;
     let pool = virtues_helpers::connect_from_env("virtues-action-wiki_maintainer").await?;
 
-    // A first article someone asked for comes before any revision: they
-    // pressed Write on the subject's page and are waiting for it. The request
-    // is marked handed over as it is taken, so a run that fails does not take
-    // it again; pressing Write again asks again.
-    let request = virtues::api::wiki_maintainer::take_request(&pool).await?;
+    // A request from a Write button comes first: the owner pressed it and is
+    // waiting. The request is marked handed over as it is taken, so a run
+    // that fails does not take it again; pressing Write again asks again.
+    let request = wm::take_request(&pool).await?;
     // A project's story is written from the records filed in it, each with a
     // mark, which the story's own hand-over prints. A project with nothing new
-    // to write about leaves the run to the revisions below.
+    // to write about leaves the run to what follows.
     if let Some(req) = request.as_ref().filter(|r| r.subject_type == "project") {
-        if let Some(handed) = virtues::api::wiki_maintainer::project_story::hand_over(&pool, &req.subject_id).await? {
+        let why = "The owner pressed the button that asks for this story.";
+        if let Some(handed) = project_story::hand_over(&pool, &req.subject_id, Some(why)).await? {
             output(&handed, &input.config)?;
             return Ok(());
         }
@@ -58,88 +66,127 @@ async fn main() -> Result<()> {
              WHAT THE RECORD HAS:\n{dossier}",
             req.subject_type, req.subject_id
         );
-        let handed = virtues::api::wiki_maintainer::handover(&pool, &req.subject_type, &run).await?;
+        let handed = wm::handover(&pool, &req.subject_type, &run).await?;
         output(&handed, &input.config)?;
         return Ok(());
     }
 
-    let due = virtues::api::wiki_maintainer::due_articles(
-        &pool,
-        virtues::api::wiki_maintainer::MAX_PER_RUN,
-    )
-    .await?;
-
-    for article in due {
-        let fingerprint =
-            virtues::api::wiki_maintainer::evidence_fingerprint(&pool, &article).await?;
-        if article.input_fingerprint.as_deref() == Some(fingerprint.as_str()) {
-            // Rested long enough, but nothing beneath it moved. Record the pass
-            // so the interval restarts, and spend nothing.
-            virtues::api::wiki_maintainer::record_pass(&pool, &article.id, &fingerprint, None)
-                .await?;
-            continue;
+    for article in wm::due_articles(&pool, ASKED_PER_RUN).await? {
+        let why = "The owner asked for this article to be brought up to date, or accepted a note on it.";
+        if let Some(handed) = article_handover(&pool, &article, why, true).await? {
+            output(&handed, &input.config)?;
+            return Ok(());
         }
+    }
 
-        // The fingerprint is stored BEFORE the agent runs, not after. If the
-        // revision fails — a refused edit, a model error, a restart — this
-        // article must not come back next hour to fail the same way and burn a
-        // call an hour until its interval elapses. The agent's own write path
-        // records the edition when it succeeds.
-        virtues::api::wiki_maintainer::record_pass(&pool, &article.id, &fingerprint, None).await?;
+    // A run someone started by hand takes requests only. The night's queue
+    // belongs to the schedule, so its cap holds.
+    if !matches!(input.trigger.as_deref(), None | Some("cron")) {
+        output("Nothing was asked for.", &input.config)?;
+        return Ok(());
+    }
 
-        // The summary IS the agent phase's brief for this run: it names the
-        // one article to revise, in the vocabulary the revise_article tool
-        // takes, so the agent never has to guess what it was woken for.
-        // The current text goes in the hand-over, not just the ids. The agent
-        // has no page id and no way to guess one, and the first real run spent
-        // its opening turns hunting for the page before giving up and editing
-        // it through the wrong door.
-        let current: String = sqlx::query_scalar(
-            "SELECT coalesce(content, '') FROM app_pages WHERE id = $1",
-        )
+    let mut config = input.config.clone();
+    let judged_at = config
+        .get("judged_at")
+        .and_then(|v| v.as_str())
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    let now = chrono::Utc::now();
+    if judged_at.is_none_or(|t| now.signed_duration_since(t) > chrono::Duration::hours(JUDGE_AGAIN_HOURS)) {
+        let judged = night::judge_night(&pool, |prompt| {
+            let pool = pool.clone();
+            async move { night::ask_lite(&pool, prompt).await }
+        })
+        .await?;
+        tracing::info!(
+            candidates = judged.candidates,
+            picked = judged.picked,
+            queued = judged.queued,
+            calls = judged.calls,
+            "wiki maintainer: the night is judged"
+        );
+        if !config.is_object() {
+            config = serde_json::json!({});
+        }
+        config["judged_at"] = serde_json::Value::String(now.to_rfc3339());
+    }
+
+    while let Some(queued) = night::take_queued(&pool).await? {
+        let handed = if queued.subject_type == "project" {
+            project_story::hand_over(&pool, &queued.subject_id, Some(&queued.reason)).await?
+        } else {
+            // The owner may have started editing it, or switched it off,
+            // since it was judged.
+            match wm::eligible_article(&pool, &queued.subject_type, &queued.subject_id).await? {
+                Some(article) => article_handover(&pool, &article, &queued.reason, false).await?,
+                None => None,
+            }
+        };
+        if let Some(handed) = handed {
+            output(&handed, &config)?;
+            return Ok(());
+        }
+    }
+
+    output("Nothing is due tonight.", &config)?;
+    Ok(())
+}
+
+/// Hand one article to the agent phase, with `why` it was woken. None when
+/// there is nothing to write.
+///
+/// The look is stored BEFORE the agent runs (`record_pass`), so a revision
+/// that fails is not taken up again until its evidence moves. When `asked`,
+/// an article whose evidence has not moved since its last look is passed
+/// over: an update asked for with nothing new would only reword it.
+async fn article_handover(pool: &sqlx::PgPool, article: &DueArticle, why: &str, asked: bool) -> Result<Option<String>> {
+    let fingerprint = wm::evidence_fingerprint(pool, article).await?;
+    let unmoved = article.input_fingerprint.as_deref() == Some(fingerprint.as_str());
+    wm::record_pass(pool, &article.id, &fingerprint, None).await?;
+
+    // A project's story has its own hand-over, with the records it may rest on.
+    if article.subject_type == "project" {
+        return Ok(project_story::hand_over(pool, &article.subject_id, Some(why)).await?);
+    }
+    if asked && unmoved {
+        return Ok(None);
+    }
+
+    // The current text goes in the hand-over, not just the ids: the agent has
+    // no page id and no way to guess one.
+    let current: String = sqlx::query_scalar("SELECT coalesce(content, '') FROM app_pages WHERE id = $1")
         .bind(&article.page_id)
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await?;
 
-        // WHAT CHANGED, not just that something did. The first year revision
-        // spent its whole budget in ten tool calls rediscovering the days it
-        // could have been handed, and wrote nothing. Research should be the
-        // agent's option, not its only way to find out why it was woken.
-        let changed = changed_since(&pool, &article).await?;
+    // What changed, not just that something did, so research is the agent's
+    // option rather than its only way to find out why it was woken.
+    let changed = changed_since(pool, article).await?;
 
-        // A FIRST WRITE is not a revision, and the difference decides the run.
-        // `machine_text` is NULL when the record has never written this article
-        // — a thing seeded with the owner's one sentence, say. Told to
-        // "revise", the editor compares the evidence against that sentence,
-        // finds it already said, and correctly declines: the restraint rule
-        // firing on a page that has never been written at all.
-        let never_written = article.machine_text.is_none();
-        let task = if never_written {
-            "WRITE this article for the first time. The record has never written it: \
-             what follows is the owner's own seeding text, which is theirs to keep \
-             and not an article. Research the subject and write the piece, unless \
-             its brief says a page like this one stays empty."
-        } else {
-            "REVISE this article. Change what the new evidence actually changes and \
-             leave every sentence that is still true exactly as it is."
-        };
+    // A FIRST WRITE is not a revision. `machine_text` is NULL when the record
+    // has never written this article, a thing seeded with the owner's one
+    // sentence, say. Told to "revise", the editor compares the evidence
+    // against that sentence, finds it already said, and declines.
+    let task = if article.machine_text.is_none() {
+        "WRITE this article for the first time. The record has never written it: \
+         what follows is the owner's own seeding text, which is theirs to keep \
+         and not an article. Research the subject and write the piece, unless \
+         its brief says a page like this one stays empty."
+    } else {
+        "REVISE this article. Change what the new evidence actually changes and \
+         leave every sentence that is still true exactly as it is."
+    };
 
-        let run = format!(
-            "{task}\n\nsubject_type={} subject_id={}\n\n\
-             WHAT THE RECORD HAS:\n{changed}\n\n\
-             THE PAGE AS IT STANDS — pass the whole finished text to \
-             `revise_article`:\n\n{current}",
-            article.subject_type, article.subject_id
-        );
-        // The rules lead: the agent phase's own prompt carries none of them.
-        let handed =
-            virtues::api::wiki_maintainer::handover(&pool, &article.subject_type, &run).await?;
-        output(&handed, &input.config)?;
-        return Ok(());
-    }
-
-    output("No article is due for revision.", &input.config)?;
-    Ok(())
+    let run = format!(
+        "{task}\n\nsubject_type={} subject_id={}\n\n\
+         WHY YOU WERE WOKEN: {why}\n\n\
+         WHAT THE RECORD HAS:\n{changed}\n\n\
+         THE PAGE AS IT STANDS — pass the whole finished text to \
+         `revise_article`:\n\n{current}",
+        article.subject_type, article.subject_id
+    );
+    // The rules lead: the agent phase's own prompt carries none of them.
+    Ok(Some(wm::handover(pool, &article.subject_type, &run).await?))
 }
 
 /// What is new beneath a subject since its article was last written.
@@ -152,7 +199,7 @@ async fn main() -> Result<()> {
 /// points at a thing, so it is handed nothing and searches.
 async fn changed_since(
     pool: &sqlx::PgPool,
-    article: &virtues::api::wiki_maintainer::DueArticle,
+    article: &DueArticle,
 ) -> Result<String> {
     if article.subject_type == "object" {
         // No record references a thing, so there is nothing to hand over, and
