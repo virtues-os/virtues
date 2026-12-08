@@ -1,13 +1,17 @@
-//! Deleting an account: `POST /account/delete { api_key }`.
+//! Deleting an account: `POST /account/delete { api_key, allow_banks }`, and
+//! `POST /account/delete/check { api_key }` → `{ banks }` before it.
 //!
 //! A server on the account asks, with its own key, after the owner confirms in
-//! Settings. Everything Virtues keeps for the account goes, in this order:
+//! Settings. It checks first, before it disconnects anything: banks recorded
+//! beyond its own are on another server or one the owner no longer has, and
+//! the owner is asked whether to delete anyway (`allow_banks`). Everything
+//! Virtues keeps for the account goes, in this order:
 //!
 //! 1. virtues-api removes the account's Truto connections, then deletes its
-//!    keys, wallet, ledger and push id. It refuses while banks are linked,
-//!    because only the server holding a bank's token can remove it at Plaid,
-//!    and Plaid bills for a bank until it is removed. The server removes its
-//!    own banks before it asks.
+//!    keys, wallet, ledger and push id. Unless `allow_banks`, it refuses while
+//!    banks are linked, because only the server holding a bank's token can
+//!    remove it at Plaid, and Plaid bills for a bank until it is removed. The
+//!    server removes its own banks before it asks.
 //! 2. Stripe deletes the account's customers, which cancels any subscription
 //!    that day, with no refund. Stripe keeps the payment records it is
 //!    required to keep.
@@ -30,22 +34,54 @@ use crate::routes::AppState;
 use crate::virtues_api_client::AccountDeletion;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/account/delete", post(delete_account))
+    Router::new()
+        .route("/account/delete", post(delete_account))
+        .route("/account/delete/check", post(check))
 }
 
 #[derive(Debug, Deserialize)]
 struct DeleteBody {
     api_key: String,
+    #[serde(default)]
+    allow_banks: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckBody {
+    api_key: String,
+}
+
+/// The caller's account, from its key. `Err` is the response to send.
+async fn caller_account(state: &AppState, api_key: &str) -> Result<String, axum::response::Response> {
+    match account_id_by_key_hash(&state.pool, &sha256(api_key.as_bytes())).await {
+        Ok(Some(a)) => Ok(a),
+        Ok(None) => Err(err(StatusCode::UNAUTHORIZED, "invalid_api_key", "unknown api key")),
+        Err(e) => {
+            tracing::warn!("account delete: key lookup failed: {e:#}");
+            Err(err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "lookup failed"))
+        }
+    }
+}
+
+/// How many banks are recorded for the caller's account. Changes nothing.
+async fn check(State(state): State<AppState>, Json(body): Json<CheckBody>) -> axum::response::Response {
+    let account_id = match caller_account(&state, &body.api_key).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    match state.virtues_api.account_banks(&account_id).await {
+        Ok(banks) => (StatusCode::OK, Json(json!({ "banks": banks }))).into_response(),
+        Err(e) => {
+            tracing::warn!("account delete check: virtues-api failed: {e:#}");
+            err(StatusCode::BAD_GATEWAY, "check_failed", "could not check the account; try again")
+        }
+    }
 }
 
 async fn delete_account(State(state): State<AppState>, Json(body): Json<DeleteBody>) -> axum::response::Response {
-    let account_id = match account_id_by_key_hash(&state.pool, &sha256(body.api_key.as_bytes())).await {
-        Ok(Some(a)) => a,
-        Ok(None) => return err(StatusCode::UNAUTHORIZED, "invalid_api_key", "unknown api key"),
-        Err(e) => {
-            tracing::warn!("account delete: key lookup failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "lookup failed");
-        }
+    let account_id = match caller_account(&state, &body.api_key).await {
+        Ok(a) => a,
+        Err(r) => return r,
     };
     let customers = match stripe_customers(&state.pool, &account_id).await {
         Ok(c) => c,
@@ -58,14 +94,17 @@ async fn delete_account(State(state): State<AppState>, Json(body): Json<DeleteBo
         return err(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable", "billing is not configured");
     }
 
-    match state.virtues_api.delete_account(&account_id).await {
+    match state.virtues_api.delete_account(&account_id, body.allow_banks).await {
         Ok(AccountDeletion::Deleted) => {}
-        Ok(AccountDeletion::BanksLinked) => {
-            return err(
+        Ok(AccountDeletion::BanksLinked(banks)) => {
+            return (
                 StatusCode::CONFLICT,
-                "banks_linked",
-                "Banks are still linked to this account. Remove them on your other servers first.",
+                Json(json!({
+                    "error": { "code": "banks_linked", "message": "banks are still linked to this account" },
+                    "banks": banks,
+                })),
             )
+                .into_response()
         }
         Err(e) => {
             tracing::warn!("account delete: virtues-api failed: {e:#}");

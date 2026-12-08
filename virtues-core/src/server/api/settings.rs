@@ -696,16 +696,25 @@ pub async fn remove_billing_server_handler(
 /// linked to (`virtues_api::delete_account`). Owner-proven: it cancels the
 /// subscription and cannot be undone. Same 200-with-`{error, code}` contract
 /// as the billing doors.
+#[derive(serde::Deserialize, Default)]
+pub struct DeleteAccountBody {
+    /// The owner chose to delete although banks are connected elsewhere.
+    #[serde(default)]
+    pub allow_banks: bool,
+}
+
 pub async fn delete_account_handler(
     State(state): State<AppState>,
     crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    body: Option<Json<DeleteAccountBody>>,
 ) -> Response {
+    let allow_banks = body.map(|Json(b)| b.allow_banks).unwrap_or_default();
     use crate::virtues_api::delete_account::{delete, Outcome};
     let pool = state.db.pool();
     let refuse = |code: &str, message: &str| {
         (StatusCode::OK, Json(serde_json::json!({ "error": message, "code": code }))).into_response()
     };
-    match delete(pool).await {
+    match delete(pool, allow_banks).await {
         Ok(Outcome::Deleted) => {
             crate::api::audit::record(pool, Some(&user.device_id), "account_deleted", serde_json::json!({}), None, None).await;
             (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
@@ -715,10 +724,16 @@ pub async fn delete_account_handler(
             "banks_kept",
             "A bank couldn't be removed yet, so your account wasn't deleted. Try again in a few minutes.",
         ),
-        Ok(Outcome::BanksElsewhere) => refuse(
-            "banks_linked",
-            "Another of your servers still has a bank connected, so your account wasn't deleted. Remove the bank there, then try again.",
-        ),
+        // The app asks whether to delete anyway, naming the count.
+        Ok(Outcome::BanksElsewhere(banks)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "error": "Banks are still connected on another server, so your account wasn't deleted.",
+                "code": "banks_elsewhere",
+                "banks": banks,
+            })),
+        )
+            .into_response(),
         Ok(Outcome::Failed(code)) if code == "atlas_unreachable" => {
             refuse(&code, "Couldn't reach the Virtues billing service. Try again.")
         }

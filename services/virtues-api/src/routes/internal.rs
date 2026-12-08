@@ -10,11 +10,14 @@
 //! balance to the monthly allotment (subscription renewal); `add` increments
 //! it (top-up). Each lands a `ledger` row so `balance == SUM(ledger)`.
 //!
+//! `POST /internal/account/banks` — how many banks are recorded for an
+//! account, so a server can warn before an account deletion starts.
+//!
 //! `POST /internal/account/delete` — atlas deletes an account: its Truto
 //! connections are removed at Truto, then its keys, wallet, ledger and push id
 //! are deleted here. Refused with 409 `banks_linked` while banks are recorded
 //! for the account, because only a server holding a bank's token can remove it
-//! at Plaid.
+//! at Plaid, unless `allow_banks` says the owner chose to go ahead.
 //!
 //! `POST /internal/block` / `/internal/unblock` / `GET /internal/blocklist` —
 //! ops-only behavioral blocklist control, keyed by an api-key hash from
@@ -41,6 +44,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/internal/device", post(register_device))
         .route("/internal/device/revoke", post(revoke_device))
         .route("/internal/credit", post(credit_account))
+        .route("/internal/account/banks", post(account_banks))
         .route("/internal/account/delete", post(delete_account))
         .route("/internal/block", post(block_key))
         .route("/internal/unblock", post(unblock_key))
@@ -86,8 +90,30 @@ async fn revoke_device(
 }
 
 #[derive(Debug, Deserialize)]
+struct AccountBody {
+    account_id: String,
+}
+
+async fn account_banks(
+    State(state): State<Arc<AppState>>,
+    _auth: AuthenticatedRequest,
+    Json(body): Json<AccountBody>,
+) -> impl IntoResponse {
+    match entitlement::linked_bank_count(&state.db, body.account_id.trim()).await {
+        Ok(n) => (StatusCode::OK, Json(json!({ "banks": n }))).into_response(),
+        Err(e) => {
+            tracing::warn!("account banks: count failed: {e:#}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "count_failed", "could not count the account's banks")
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 struct DeleteAccountBody {
     account_id: String,
+    /// The owner chose to delete although banks are still recorded.
+    #[serde(default)]
+    allow_banks: bool,
 }
 
 /// Delete an account. Banks are checked first, so a refusal changes nothing.
@@ -103,12 +129,9 @@ async fn delete_account(
     if account_id.is_empty() {
         return error(StatusCode::BAD_REQUEST, "missing_account", "account_id is required");
     }
-    let banks: Result<i64, _> = sqlx::query_scalar("SELECT count(*) FROM linked_banks WHERE account_id = $1")
-        .bind(account_id)
-        .fetch_one(&state.db)
-        .await;
-    match banks {
+    match entitlement::linked_bank_count(&state.db, account_id).await {
         Ok(0) => {}
+        Ok(_) if body.allow_banks => {}
         Ok(n) => return banks_linked(n),
         Err(e) => {
             tracing::warn!("delete account: bank count failed: {e:#}");
@@ -119,7 +142,7 @@ async fn delete_account(
         tracing::warn!("delete account: removing Truto connections failed: {e:#}");
         return error(StatusCode::BAD_GATEWAY, "connections_not_removed", "could not remove the account's connections");
     }
-    match entitlement::delete_account(&state.db, account_id).await {
+    match entitlement::delete_account(&state.db, account_id, body.allow_banks).await {
         Ok(entitlement::AccountDeletion::Deleted) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
         // A bank linked between the check above and the delete.
         Ok(entitlement::AccountDeletion::BanksLinked(n)) => banks_linked(n),

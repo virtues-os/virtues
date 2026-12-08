@@ -275,7 +275,14 @@
 		if (!ok) return;
 		deleting = true;
 		try {
-			const r = await deleteAccount();
+			let r = await deleteAccount();
+			// Banks on another server, or on one you no longer have: nothing has
+			// changed yet, and going ahead is your choice.
+			if (r.code === 'banks_elsewhere' && (await confirmBanksElsewhere(r.banks ?? 1))) {
+				r = await deleteAccount(true);
+			} else if (r.code === 'banks_elsewhere') {
+				return;
+			}
 			if (r.ok) {
 				toast.success('Your Virtues account is deleted.');
 				setTimeout(() => reloadApp(), 1200);
@@ -287,6 +294,17 @@
 		} finally {
 			deleting = false;
 		}
+	}
+
+	function confirmBanksElsewhere(banks: number) {
+		const which = banks === 1 ? 'A bank is' : `${banks} banks are`;
+		const them = banks === 1 ? 'it' : 'them';
+		return confirmAction({
+			title: 'Banks on another server',
+			body: `${which} connected on another of your servers, or on one you no longer have. Virtues can't remove ${them} without that server, so ${them} stay connected at Plaid. If you still have it, remove ${them} there first.`,
+			confirmLabel: 'Delete anyway',
+			danger: true,
+		});
 	}
 
 	// ─── Auto top-up ───────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 //!   - `register_device` — bind (or rotate) a device api key to an account.
 //!   - `revoke_device` — stop one key, when the owner removes a server.
 //!   - `credit` — fund an account on renewal (`set`) or top-up (`add`).
+//!   - `account_banks` — how many banks are recorded for an account.
 //!   - `delete_account` — delete everything virtues-api keeps for an account.
 
 use anyhow::{anyhow, Context, Result};
@@ -42,8 +43,9 @@ pub struct RegisterDevice {
 #[derive(Debug, PartialEq, Eq)]
 pub enum AccountDeletion {
     Deleted,
-    /// Banks are still linked to the account, so nothing was deleted.
-    BanksLinked,
+    /// This many banks are still linked to the account, so nothing was
+    /// deleted.
+    BanksLinked(i64),
 }
 
 #[derive(Debug, Serialize)]
@@ -103,27 +105,45 @@ impl VirtuesApiClient {
         self.post("/internal/credit", payload).await
     }
 
+    /// How many banks are recorded for an account.
+    pub async fn account_banks(&self, account_id: &str) -> Result<i64> {
+        let (status, body) = self.post_json("/internal/account/banks", &serde_json::json!({ "account_id": account_id })).await?;
+        if !status.is_success() {
+            return Err(anyhow!("/internal/account/banks failed: {status} — {body}"));
+        }
+        body["banks"].as_i64().ok_or_else(|| anyhow!("/internal/account/banks answered without a count"))
+    }
+
     /// Delete everything virtues-api keeps for an account, after it has
     /// removed the account's Truto connections. A 409 means banks are still
-    /// linked and nothing was deleted.
-    pub async fn delete_account(&self, account_id: &str) -> Result<AccountDeletion> {
-        let url = format!("{}/internal/account/delete", self.base_url.trim_end_matches('/'));
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_SECRET_HEADER, &self.internal_secret)
-            .json(&serde_json::json!({ "account_id": account_id }))
-            .send()
-            .await
-            .context("posting /internal/account/delete")?;
-        let status = resp.status();
+    /// linked and nothing was deleted; `allow_banks` deletes anyway.
+    pub async fn delete_account(&self, account_id: &str, allow_banks: bool) -> Result<AccountDeletion> {
+        let payload = serde_json::json!({ "account_id": account_id, "allow_banks": allow_banks });
+        let (status, body) = self.post_json("/internal/account/delete", &payload).await?;
         if status.is_success() {
             return Ok(AccountDeletion::Deleted);
         }
         if status == reqwest::StatusCode::CONFLICT {
-            return Ok(AccountDeletion::BanksLinked);
+            // absent-ok: a refusal without a count still means at least one bank.
+            return Ok(AccountDeletion::BanksLinked(body["banks"].as_i64().unwrap_or(1)));
         }
-        let body = resp.text().await.unwrap_or_default();
         Err(anyhow!("/internal/account/delete failed: {status} — {body}"))
+    }
+
+    /// POST with the internal secret, returning the status and the JSON body
+    /// (`null` when the body is not JSON).
+    async fn post_json(&self, path: &str, payload: &serde_json::Value) -> Result<(reqwest::StatusCode, serde_json::Value)> {
+        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
+        let resp = self
+            .http
+            .post(&url)
+            .header(INTERNAL_SECRET_HEADER, &self.internal_secret)
+            .json(payload)
+            .send()
+            .await
+            .with_context(|| format!("posting {path}"))?;
+        let status = resp.status();
+        // absent-ok: a non-JSON body carries no count or code; the status decides.
+        Ok((status, resp.json().await.unwrap_or(serde_json::Value::Null)))
     }
 }
