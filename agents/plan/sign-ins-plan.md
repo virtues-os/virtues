@@ -96,6 +96,30 @@ Tests to run before slice 4, untested in the 2026-10-23 record:
   decision 1 for the server browser.
 - A server at home on the owner's network shares the Mac's address, and the
   owner reports that moving a session between them works (2026-12-08).
+- A skill may browse. The owner, 2026-12-08: "A skill should be able to
+  browse." Today `browse` and the `browser_*` tools are taken out of every
+  skill run (`tools/mod.rs`, test
+  `an_skills_allowed_tools_narrow_what_its_run_is_offered`). A skill that
+  names `browse` in `allowed-tools` gets it whenever a browser is present:
+  the Mac's, or the server's once slice 4 exists.
+- A sign-in that needs the owner becomes one Inbox item per site, and the
+  owner signs in live for the assistant (owner, 2026-12-08, answering yes to
+  this shape):
+  - The server first signs in by itself with the saved login. It raises the
+    item only for what needs a person: an SMS or email code, a "was this
+    you?" check, a captcha, or a rejected password.
+  - One item per site, under the Virtues pill, however many skills need the
+    site. It is never repeated, and a failed sign-in is never retried on a
+    schedule.
+  - The item's "Sign in here" opens the live view of the server's browser
+    at that site's login page. The item leaves by itself once the site
+    reads as signed in.
+  - A chat waits for the owner through `browser_handoff`, as it does today.
+    A scheduled skill run does not wait: it finishes the rest, reports the
+    site as not checked, and the server reruns the skill's skipped part once
+    the owner has signed in.
+  - The live view and "Sign in here" are planned in `box-browser-plan.md`,
+    which should carry these two decisions when it is committed.
 
 ## Open decisions
 
