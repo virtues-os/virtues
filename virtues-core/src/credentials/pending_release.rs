@@ -57,6 +57,12 @@ pub async fn release(db: &PgPool, key: &str) -> Result<()> {
     release_with(db, key, through_proxy).await
 }
 
+/// How many grants are kept and not released yet.
+pub async fn kept_count(db: &PgPool) -> Result<usize> {
+    let kept = secrets::list(db, Kind::Box).await.map_err(other)?;
+    Ok(kept.iter().filter(|n| n.key.starts_with(PREFIX)).count())
+}
+
 /// Try every kept grant again. One that fails is kept for the next day.
 pub async fn release_all(db: &PgPool) -> Result<()> {
     release_all_with(db, through_proxy).await

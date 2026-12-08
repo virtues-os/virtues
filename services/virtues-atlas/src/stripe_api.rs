@@ -484,6 +484,26 @@ impl StripeClient {
         })
     }
 
+    /// Delete a customer. Stripe cancels the customer's subscriptions at once,
+    /// with no refund, and removes its saved payment methods; it keeps the
+    /// payment records it is required to keep. A customer Stripe no longer
+    /// has counts as deleted, so a retried account deletion succeeds.
+    pub async fn delete_customer(&self, customer_id: &str) -> Result<()> {
+        let resp = self
+            .http
+            .delete(format!("{}/customers/{}", STRIPE_API, customer_id))
+            .basic_auth(&self.secret_key, Some(""))
+            .send()
+            .await
+            .context("DELETE customer")?;
+        let status = resp.status();
+        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        let body = resp.text().await.unwrap_or_default();
+        Err(anyhow!("stripe customer deletion failed: {status} — {}", stripe_error_message(&body)))
+    }
+
     /// Retrieve a subscription by ID. Used by `invoice.paid` to compute
     /// `current_period_end` (which is on the subscription, NOT the invoice).
     pub async fn retrieve_subscription(&self, subscription_id: &str) -> Result<Subscription> {

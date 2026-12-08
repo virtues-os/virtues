@@ -28,8 +28,10 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// - A device link's longest use is the 25-hour redeem window (`link.rs`),
 ///   so a week covers it with room to spare. Deleting one also deletes its
 ///   login attempts (`ON DELETE CASCADE`).
-/// - An account session is kept 30 days after it ends, so the account's
-///   recent devices can still be checked after a sign-out.
+/// - Nothing writes account sessions or approve attempts since the email
+///   sign-in was removed. Their rules stay while the tables do.
+///   TODO(2026-12-07): drop `account_session` and `approve_attempt` in a
+///   migration once the rollback image no longer writes them.
 /// - A crash report is kept 90 days, as migration 0006 says.
 const RULES: [(&str, &str); 7] = [
     ("login_code", "expires_at < now() - interval '1 day'"),

@@ -490,6 +490,39 @@ async fn disconnect(p: &Provider, State(state): State<Arc<AppState>>, BearerAuth
     StatusCode::NO_CONTENT.into_response()
 }
 
+/// Remove every Truto connection an account has, for every provider. Used
+/// when the account is deleted. Stops at the first connection Truto does not
+/// remove, so the caller can refuse the deletion and the person can try again.
+/// The rows here are left for `entitlement::delete_account`.
+pub(crate) async fn remove_all(state: &AppState, account_id: &str) -> anyhow::Result<usize> {
+    let mut removed = 0;
+    for p in PROVIDERS {
+        let ids: Vec<String> = sqlx::query_scalar(&format!("SELECT truto_account_id FROM {} WHERE account_id = $1", p.table))
+            .bind(account_id)
+            .fetch_all(&state.db)
+            .await?;
+        if ids.is_empty() {
+            continue;
+        }
+        let Some(token) = state.config.truto_api_token.clone() else {
+            anyhow::bail!("{} connections exist, but Truto is not configured", p.label);
+        };
+        for truto_id in ids {
+            let path = format!("/integrated-account/{}", encode(&truto_id));
+            let status = match truto_json(state, &token, Method::DELETE, &path, None).await {
+                Ok((status, _)) => status,
+                Err(_) => anyhow::bail!("could not reach Truto to remove a {} connection", p.label),
+            };
+            // Already gone at Truto is the outcome asked for.
+            if !(200..300).contains(&status) && status != 404 {
+                anyhow::bail!("Truto answered {status} when removing a {} connection", p.label);
+            }
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// One vendor API call for a connection the caller owns.
 #[allow(clippy::too_many_arguments)]
 async fn call(

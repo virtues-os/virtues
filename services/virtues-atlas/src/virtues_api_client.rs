@@ -1,9 +1,11 @@
 //! HTTP client for the atlas → virtues-api internal surface.
 //!
-//! Two calls, both carrying only an opaque `account_id` + amounts — never a
-//! Stripe id, email, or device key:
+//! Every call carries an opaque `account_id`, a key hash or an amount, never a
+//! Stripe id or an email:
 //!   - `register_device` — bind (or rotate) a device api key to an account.
+//!   - `revoke_device` — stop one key, when the owner removes a server.
 //!   - `credit` — fund an account on renewal (`set`) or top-up (`add`).
+//!   - `delete_account` — delete everything virtues-api keeps for an account.
 
 use anyhow::{anyhow, Context, Result};
 use reqwest::Client;
@@ -34,6 +36,14 @@ pub struct RegisterDevice {
     pub api_key_hash: String,
     /// Opaque per-customer account id.
     pub account_id: String,
+}
+
+/// What virtues-api did with a deletion.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccountDeletion {
+    Deleted,
+    /// Banks are still linked to the account, so nothing was deleted.
+    BanksLinked,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,5 +101,29 @@ impl VirtuesApiClient {
     /// Credit an account: `set` (renewal overwrite) or `add` (top-up).
     pub async fn credit(&self, payload: &Credit) -> Result<()> {
         self.post("/internal/credit", payload).await
+    }
+
+    /// Delete everything virtues-api keeps for an account, after it has
+    /// removed the account's Truto connections. A 409 means banks are still
+    /// linked and nothing was deleted.
+    pub async fn delete_account(&self, account_id: &str) -> Result<AccountDeletion> {
+        let url = format!("{}/internal/account/delete", self.base_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(&url)
+            .header(INTERNAL_SECRET_HEADER, &self.internal_secret)
+            .json(&serde_json::json!({ "account_id": account_id }))
+            .send()
+            .await
+            .context("posting /internal/account/delete")?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(AccountDeletion::Deleted);
+        }
+        if status == reqwest::StatusCode::CONFLICT {
+            return Ok(AccountDeletion::BanksLinked);
+        }
+        let body = resp.text().await.unwrap_or_default();
+        Err(anyhow!("/internal/account/delete failed: {status} — {body}"))
     }
 }

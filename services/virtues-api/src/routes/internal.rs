@@ -10,6 +10,12 @@
 //! balance to the monthly allotment (subscription renewal); `add` increments
 //! it (top-up). Each lands a `ledger` row so `balance == SUM(ledger)`.
 //!
+//! `POST /internal/account/delete` — atlas deletes an account: its Truto
+//! connections are removed at Truto, then its keys, wallet, ledger and push id
+//! are deleted here. Refused with 409 `banks_linked` while banks are recorded
+//! for the account, because only a server holding a bank's token can remove it
+//! at Plaid.
+//!
 //! `POST /internal/block` / `/internal/unblock` / `GET /internal/blocklist` —
 //! ops-only behavioral blocklist control, keyed by an api-key hash from
 //! virtues-api's own abuse logs.
@@ -35,6 +41,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/internal/device", post(register_device))
         .route("/internal/device/revoke", post(revoke_device))
         .route("/internal/credit", post(credit_account))
+        .route("/internal/account/delete", post(delete_account))
         .route("/internal/block", post(block_key))
         .route("/internal/unblock", post(unblock_key))
         .route("/internal/blocklist", get(blocklist_state))
@@ -76,6 +83,59 @@ async fn revoke_device(
             error(StatusCode::INTERNAL_SERVER_ERROR, "revoke_failed", "could not revoke the key")
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteAccountBody {
+    account_id: String,
+}
+
+/// Delete an account. Banks are checked first, so a refusal changes nothing.
+/// Truto connections go next, because a row deleted here before Truto removed
+/// its connection would leave that connection running with nobody to remove
+/// it.
+async fn delete_account(
+    State(state): State<Arc<AppState>>,
+    _auth: AuthenticatedRequest,
+    Json(body): Json<DeleteAccountBody>,
+) -> impl IntoResponse {
+    let account_id = body.account_id.trim();
+    if account_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "missing_account", "account_id is required");
+    }
+    let banks: Result<i64, _> = sqlx::query_scalar("SELECT count(*) FROM linked_banks WHERE account_id = $1")
+        .bind(account_id)
+        .fetch_one(&state.db)
+        .await;
+    match banks {
+        Ok(0) => {}
+        Ok(n) => return banks_linked(n),
+        Err(e) => {
+            tracing::warn!("delete account: bank count failed: {e:#}");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "delete_failed", "could not delete the account");
+        }
+    }
+    if let Err(e) = super::vendor::remove_all(&state, account_id).await {
+        tracing::warn!("delete account: removing Truto connections failed: {e:#}");
+        return error(StatusCode::BAD_GATEWAY, "connections_not_removed", "could not remove the account's connections");
+    }
+    match entitlement::delete_account(&state.db, account_id).await {
+        Ok(entitlement::AccountDeletion::Deleted) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        // A bank linked between the check above and the delete.
+        Ok(entitlement::AccountDeletion::BanksLinked(n)) => banks_linked(n),
+        Err(e) => {
+            tracing::warn!("delete account failed: {e:#}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "delete_failed", "could not delete the account")
+        }
+    }
+}
+
+fn banks_linked(n: i64) -> axum::response::Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": { "code": "banks_linked", "message": "banks are still linked to this account" }, "banks": n })),
+    )
+        .into_response()
 }
 
 async fn register_device(

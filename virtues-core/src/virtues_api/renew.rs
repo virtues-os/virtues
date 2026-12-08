@@ -49,6 +49,17 @@ pub async fn read_api_key(db: &PgPool) -> Result<Option<String>> {
         .map(|s| s.to_string()))
 }
 
+/// Forget the api_key, which leaves the box unlinked. Called once atlas has
+/// deleted the account the key belonged to.
+pub async fn forget_api_key(db: &PgPool) -> Result<()> {
+    sqlx::query("DELETE FROM credentials WHERE kind = 'source' AND key = $1")
+        .bind(SOURCE_ID)
+        .execute(db)
+        .await
+        .context("forget the api_key")?;
+    Ok(())
+}
+
 /// Whether the box has linked a subscription (an api_key is present).
 pub async fn has_api_key(db: &PgPool) -> Result<bool> {
     Ok(read_api_key(db).await?.is_some())

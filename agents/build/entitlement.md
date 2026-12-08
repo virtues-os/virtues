@@ -110,8 +110,7 @@ a device-authorization flow (RFC 8628 shape,
 1. The server calls `POST /init/start` and gets a `device_code` (secret,
    stored in `credentials`) plus a short `user_code` and a verification URL.
 2. The person opens the URL, enters an email and opens the magic link Atlas
-   sends. The app's own sign-in does the same through `/init/approve` or
-   `/init/grant`. A new address creates the account when the link is opened.
+   sends. A new address creates the account when the link is opened.
 3. The confirm page approves the link for that account. No key exists yet.
    An approved link can be collected for 24 hours (`GRANT_TTL_HOURS`).
 4. The server polls `POST /init/poll`. The poll that finds the link approved

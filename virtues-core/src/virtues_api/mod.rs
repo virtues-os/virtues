@@ -8,6 +8,7 @@
 
 pub mod client;
 pub mod completion;
+pub mod delete_account;
 pub mod link;
 pub mod relay;
 pub mod renew;
