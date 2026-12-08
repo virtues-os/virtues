@@ -16,8 +16,11 @@ week of the same messages, another visit to the same place, a newsletter, a
 reminder or a receipt is not a reason to write. Most articles on most nights
 should be left.
 
-A line marked FIRST has no article yet. Pick it when a person reading their
-own wiki would want a page about it, from what the line shows.
+A line marked FIRST has no article yet. Its "what moved" is what the record
+has on it so far: how often it comes up, and why. Pick it when a person
+reading their own wiki would want a page about it, from what the line shows.
+A shop you pay, a sender of newsletters or a place you pass through is not
+enough on its own.
 
 Answer with JSON and nothing else:
 

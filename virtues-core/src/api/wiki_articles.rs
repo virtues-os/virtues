@@ -246,7 +246,20 @@ pub async fn delete_article(pool: &PgPool, subject_type: &str, subject_id: &str)
     // The hard delete, not the trash: an article page belongs to its
     // `wiki_articles` row, and a trashed one would sit in Recently deleted
     // with the row still answering `get_article`. Cascades the row.
-    crate::api::trash::purge(pool, crate::api::trash::TrashKind::Page, &article.page_id).await
+    crate::api::trash::purge(pool, crate::api::trash::TrashKind::Page, &article.page_id).await?;
+
+    // Your choice wins: the wiki maintainer's night never nominates this
+    // subject again (`wiki_maintainer::night`). Pressing Write asks again.
+    sqlx::query(
+        "INSERT INTO app_subject_looks (subject_type, subject_id, removed_at) VALUES ($1, $2, now()) \
+         ON CONFLICT (subject_type, subject_id) DO UPDATE SET removed_at = now()",
+    )
+    .bind(subject_type)
+    .bind(subject_id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to remember the removal: {e}")))?;
+    Ok(())
 }
 
 /// One page that mentions a subject.
@@ -264,8 +277,8 @@ pub struct SubjectBacklink {
 ///
 /// This used to accept a third value, `always`, described here as "for an
 /// article someone wants revisited whenever anything moves". It never did
-/// that. The only reader of the column is `wiki_maintainer::due_articles`, which
-/// tests `maintenance <> 'never'` — so `always` and `auto` selected the same
+/// that. Its readers (`wiki_maintainer::due_articles`, the night's
+/// candidates) test `maintenance <> 'never'` — so `always` and `auto` selected the same
 /// articles on the same interval behind the same drift gate, and nothing in
 /// the app could produce the third value anyway. Migration 0034 took it out of
 /// the constraint; this is the same removal one layer up.
@@ -855,6 +868,7 @@ pub async fn subject_name(pool: &PgPool, subject_type: &str, subject_id: &str) -
         "place" => "SELECT name FROM wiki_places WHERE id = $1",
         "organization" => "SELECT name FROM wiki_orgs WHERE id = $1",
         "object" => "SELECT title FROM wiki_objects WHERE id = $1",
+        "year" => "SELECT coalesce(NULLIF(btrim(title), ''), year::text) FROM wiki_years WHERE id = $1",
         _ => return Ok(None),
     };
     sqlx::query_scalar::<_, String>(sql)

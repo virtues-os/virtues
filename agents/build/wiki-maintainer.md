@@ -74,6 +74,19 @@ one article, in this order (`skills/wiki-maintainer/src/main.rs`):
    judge's sentence as the reason it was woken. A candidate the judge left
    records its look, so it is judged again only when its evidence moves.
 
+The night's list also holds **nominees**: subjects with no article that
+clear their bar (`night::nominees`). A person seen on 8 days of the last 12
+months, a named place you were at on 3 days, an organization that is more
+than a shop or that you paid in 3 different months, a year with 20 days
+written up. A burst of conversations about a subject, or a trip far from
+home, brings one up below its bar. A nominee the judge left
+(`app_subject_looks`) comes back only when its count doubles, or after a
+week when a burst or trip fires again. Deleting an article records a
+removal, and a removed subject is never nominated again until you press
+Write on its page. Nothing is nominated while a source is on its first
+import. Chapters and things get their page when they are made, so they
+reach the night as revisions.
+
 ## Decisions already made
 
 - **Second person, past tense.** The wiki has its own style; no house style

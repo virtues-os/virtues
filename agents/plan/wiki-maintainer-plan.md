@@ -1,6 +1,6 @@
 # One wiki maintainer for every article
 
-**Status: decided 2026-12-08; slices 1 to 4 built on wave, not run on a
+**Status: decided 2026-12-08; slices 1 to 5 built on wave, not run on a
 server.** All six decisions were answered the same day. The owner decided on
 2026-12-08 that one skill keeps the whole wiki current: "yes, one
 wiki-maintainer skill, used for all subjects and projects". This plan says
@@ -344,7 +344,7 @@ no article exists yet.
   a last Lite call ranks the picks of those calls into one queue,
   because rankings from separate calls cannot be compared. Each nominee
   the judge saw records its look, so a rejected one comes back only
-  when its fingerprint moves. That is a few Lite calls, once.
+  when its count doubles. That is a few Lite calls, once.
 - **The queue then drains at 10 a night**, since there is nothing to
   revise yet. A first month writes up to about 300 pages, the ones the
   judge ranked highest first.
@@ -356,9 +356,11 @@ no article exists yet.
   would look like a burst.
 - **Wait for the import.** The night run nominates no first article
   until the first sync of each connected source has finished, so the
-  judge never ranks a half-imported record. Where a source has no
-  "first sync done" state today, slice 5 adds it or uses the oldest
-  record's arrival as the signal; check at build time.
+  judge never ranks a half-imported record. Built as: every enabled
+  source with a credential has a successful run that started at least
+  2 days ago (`app_skill_runs`). A source added more than 14 days ago
+  stops counting, so one that never runs well does not hold the night
+  back for good.
 - **Years and chapters come later anyway.** A year's bar is written-up
   days, and day narration of the imported history runs at its own pace,
   so year articles arrive as their days are written.
@@ -453,6 +455,36 @@ subjects each bar nominates on a server with real records, without
 copying any of them into the repo, and sets the bars so a night's
 nominees fit one judge call.
 
+**Built in slice 5** (`night::nominees`), after measuring each bar on a
+server with real records:
+
+- The person, place and year bars stay as written. A place counts days
+  with a visit ref (`data_location_visit`); no ref has the role
+  `location`.
+- An organization is nominated when its `relationship_type` is anything
+  but `vendor`, which is the default every imported organization gets,
+  or when it is a merchant in 3 distinct months. "Someone there you wrote
+  to" is left out: nothing links a person to an organization yet.
+- Objects and chapters get no nominee code. A thing gets its page when
+  you name it and a chapter when you draw it, so both reach the night as
+  revisions.
+- A burst is about-links from at least 3 distinct sources in the last 7
+  days, after fewer than 13 in the 90 days before (under one a week).
+- Away from home is read from `home_place_id`'s coordinates: a named
+  place more than 100 km away with a visit in the last 30 days, and a
+  person who attended or was talked about on one of those days. Not
+  organizations: a trip's shops and cafes would crowd the list.
+- A subject the judge left (`app_subject_looks`, migration 0174) comes
+  back when its count is at least double the one it was judged on, or
+  when a burst or trip fires again and its last look is a week old.
+  A nominee the judge picked records its look when a run hands it over,
+  so a pick the cap had no room for is judged again.
+- Until subject cleanup is built, the bars count raw rows: the row that
+  is you and rows with no name are left out, duplicates are not merged.
+- On the server measured, the first night fits in a few judge calls, and
+  most nights after it add a handful of nominees. The cap stays 10, with
+  3 for first articles.
+
 ## Personas
 
 **Narrative seeker (primary).** Gets articles they did not have to ask
@@ -532,6 +564,11 @@ run log already shows each run's spend.
    with real records; slice 5's measurement covers it.
 5. **First-article nominees.** The bars, the two salience triggers, the
    removal memory. Measure on a real server; set the bars and the cap.
+   Built on wave 2026-12-08, as written at the end of section 4. Deleting
+   an article records a removal and pressing Write clears it. A nominee's
+   first article is handed over with the same dossier a Write button
+   sends; a year's with its written-up days, and its `wiki_years` row is
+   made on the way.
 
 Slices 1 and 2 can ship alone. Slice 2 turns the skill on, so from it on
 every server pays for the hourly revisions today's due rule allows: one

@@ -15,7 +15,8 @@
 //! 3. On a scheduled run, which comes every 15 minutes of the night, the
 //!    night's queue. The first scheduled run of a night asks the judge which
 //!    articles are worth writing (`wiki_maintainer::night`) and queues its
-//!    picks; each run then takes the top one.
+//!    picks; each run then takes the top one. A pick is a revision, a
+//!    project's story, or a first article for a subject that cleared its bar.
 
 use anyhow::Result;
 use virtues::api::wiki_maintainer::{self as wm, night, project_story, DueArticle};
@@ -50,23 +51,8 @@ async fn main() -> Result<()> {
         }
     }
     if let Some(req) = request.filter(|r| r.subject_type != "project") {
-        let dossier =
-            virtues::api::entity_article_gen::dossier(&pool, &req.subject_type, &req.subject_id).await?;
-        let run = format!(
-            "WRITE this article for the first time. The owner asked for it. The \
-             subject has no page yet: `revise_article` makes the page when you \
-             call it with the whole article.\n\n\
-             Everything the record has on this subject is gathered below: its \
-             span, the records that mention it from first to last, and the days \
-             it appears in. Write the article from this. Look something up only \
-             when a sentence you want to write needs a detail that is not here, \
-             ask for all of those lookups in one turn, and then write. Most \
-             first writes need no lookups at all.\n\n\
-             subject_type={} subject_id={}\n\n\
-             WHAT THE RECORD HAS:\n{dossier}",
-            req.subject_type, req.subject_id
-        );
-        let handed = wm::handover(&pool, &req.subject_type, &run).await?;
+        let why = "The owner pressed the button that asks for this article.";
+        let handed = first_write(&pool, &req.subject_type, &req.subject_id, why).await?;
         output(&handed, &input.config)?;
         return Ok(());
     }
@@ -114,6 +100,19 @@ async fn main() -> Result<()> {
     while let Some(queued) = night::take_queued(&pool).await? {
         let handed = if queued.subject_type == "project" {
             project_story::hand_over(&pool, &queued.subject_id, Some(&queued.reason)).await?
+        } else if let Some(measure) = queued.look_measure {
+            // A subject nominated for its first article. Its look is stored
+            // before the agent runs, so a write that fails is not nominated
+            // again until its count doubles.
+            night::record_look(&pool, &queued.subject_type, &queued.subject_id, measure).await?;
+            let exists = virtues::api::wiki_articles::get_article(&pool, &queued.subject_type, &queued.subject_id)
+                .await?
+                .is_some();
+            if exists {
+                None
+            } else {
+                Some(first_write(&pool, &queued.subject_type, &queued.subject_id, &queued.reason).await?)
+            }
         } else {
             // The owner may have started editing it, or switched it off,
             // since it was judged.
@@ -161,7 +160,7 @@ async fn article_handover(pool: &sqlx::PgPool, article: &DueArticle, why: &str, 
 
     // What changed, not just that something did, so research is the agent's
     // option rather than its only way to find out why it was woken.
-    let changed = changed_since(pool, article).await?;
+    let changed = changed_since(pool, &article.subject_type, &article.subject_id).await?;
 
     // A FIRST WRITE is not a revision. `machine_text` is NULL when the record
     // has never written this article, a thing seeded with the owner's one
@@ -189,6 +188,32 @@ async fn article_handover(pool: &sqlx::PgPool, article: &DueArticle, why: &str, 
     Ok(Some(wm::handover(pool, &article.subject_type, &run).await?))
 }
 
+/// Hand over a subject's FIRST article, one with no page yet: a person,
+/// place or organization with its dossier, or a year with its written-up
+/// days. `why` is the reason it was woken: a button press, or the judge's
+/// sentence.
+async fn first_write(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str, why: &str) -> Result<String> {
+    let material = if subject_type == "year" {
+        changed_since(pool, subject_type, subject_id).await?
+    } else {
+        virtues::api::entity_article_gen::dossier(pool, subject_type, subject_id).await?
+    };
+    let run = format!(
+        "WRITE this article for the first time. The subject has no page yet: \
+         `revise_article` makes the page when you call it with the whole \
+         article.\n\n\
+         Everything the record has on this subject is gathered below. Write \
+         the article from this. Look something up only when a sentence you \
+         want to write needs a detail that is not here, ask for all of those \
+         lookups in one turn, and then write. Most first writes need no \
+         lookups at all.\n\n\
+         subject_type={subject_type} subject_id={subject_id}\n\n\
+         WHY YOU WERE WOKEN: {why}\n\n\
+         WHAT THE RECORD HAS:\n{material}"
+    );
+    Ok(wm::handover(pool, subject_type, &run).await?)
+}
+
 /// What is new beneath a subject since its article was last written.
 ///
 /// Each rung rests on a different thing, so each is handed a different thing.
@@ -197,25 +222,21 @@ async fn article_handover(pool: &sqlx::PgPool, article: &DueArticle, why: &str, 
 /// rests on records that reference it, and those are better searched than
 /// dumped, so it gets a count and goes looking if it wants detail. No record
 /// points at a thing, so it is handed nothing and searches.
-async fn changed_since(
-    pool: &sqlx::PgPool,
-    article: &DueArticle,
-) -> Result<String> {
-    if article.subject_type == "object" {
+async fn changed_since(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str) -> Result<String> {
+    if subject_type == "object" {
         // No record references a thing, so there is nothing to hand over, and
         // saying "new records reference this" would be false.
         return Ok("Nothing is gathered for a thing. Its material is wherever the \
                    record happens to keep it, so searching IS the work here."
             .to_string());
     }
-    if article.subject_type == "chapter" {
-        return chapter_handover(pool, &article.subject_id).await;
+    if subject_type == "chapter" {
+        return chapter_handover(pool, subject_id).await;
     }
-    if article.subject_type != "year" {
+    if subject_type != "year" {
         return Ok("New records reference this subject. Search for them.".to_string());
     }
-    let Some(year) = article
-        .subject_id
+    let Some(year) = subject_id
         .strip_prefix("year_")
         .and_then(|y| y.parse::<i32>().ok())
     else {

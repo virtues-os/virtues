@@ -50,6 +50,9 @@ const WORDS_MAX: usize = 160;
 pub enum Look {
     Article { id: String, fingerprint: String },
     Project { fingerprint: String },
+    /// A subject with no article, nominated by its bar or a trigger.
+    /// `measure` is the bar's count, kept in `app_subject_looks`.
+    Nominee { measure: i32 },
 }
 
 /// One article the judge is shown.
@@ -82,6 +85,8 @@ pub struct Queued {
     pub subject_id: String,
     pub is_first: bool,
     pub reason: String,
+    /// A nominee's bar count, recorded as its look when it is handed over.
+    pub look_measure: Option<i32>,
 }
 
 /// What one night's judging came to.
@@ -158,6 +163,8 @@ pub async fn candidates(pool: &PgPool) -> Result<Vec<Candidate>> {
         "SELECT p.id, p.name, p.story_fingerprint FROM app_projects p \
           WHERE p.archived_at IS NULL AND p.deleted_at IS NULL \
             AND EXISTS (SELECT 1 FROM wiki_project_records r WHERE r.project_id = p.id) \
+            AND NOT EXISTS (SELECT 1 FROM app_subject_looks l \
+                             WHERE l.subject_type = 'project' AND l.subject_id = p.id AND l.removed_at IS NOT NULL) \
             AND NOT EXISTS (SELECT 1 FROM wiki_articles a \
                              WHERE a.subject_type = 'project' AND a.subject_id = p.id \
                                AND (a.maintenance = 'never' OR a.update_requested_at IS NOT NULL \
@@ -183,13 +190,254 @@ pub async fn candidates(pool: &PgPool) -> Result<Vec<Candidate>> {
             look: Look::Project { fingerprint },
         });
     }
+    out.extend(nominees(pool).await?);
     Ok(out)
+}
+
+// ── Nominees ─────────────────────────────────────────────────────────────────
+
+/// A person counts toward the bar on a day they sent you something, got
+/// something from you, were at an event with you, or were talked about.
+const PERSON_DAYS: i64 = 8;
+
+/// A named place counts on a day you were there.
+const PLACE_DAYS: i64 = 3;
+
+/// A shop or merchant counts in a month you paid it.
+const MERCHANT_MONTHS: i64 = 3;
+
+/// A year counts its days written up.
+const YEAR_DAYS: i64 = 20;
+
+/// A burst: conversations about a subject from this many sources in a week...
+const BURST_WEEK: i64 = 3;
+
+/// ...after fewer than this many in the ninety days before it.
+const BURST_BEFORE: i64 = 13;
+
+/// A trip: a named place at least this far from home.
+const AWAY_KM: f64 = 100.0;
+
+/// A subject a trigger brings back is shown again only this long after its
+/// last look.
+const LOOK_AGAIN_DAYS: i64 = 7;
+
+/// A new source's first import fills the record with years of rows at once.
+/// No subject is nominated until each source has had a good run this long
+/// ago, so the first nights judge a settled record.
+const SETTLE_DAYS: i64 = 2;
+
+/// A source that never runs well stops holding the nominees back this long
+/// after it was added.
+const SETTLE_GIVE_UP_DAYS: i64 = 14;
+
+#[derive(sqlx::FromRow)]
+struct NomineeRow {
+    subject_type: String,
+    subject_id: String,
+    title: String,
+    measure: i32,
+    /// Distinct sources that talked about it in the last week, when that is a burst.
+    burst: i32,
+    /// Days of the last month it was part of a trip far from home.
+    away: i32,
+    /// What an organization is to you, when it is more than a shop.
+    relationship: Option<String>,
+}
+
+/// Every subject with no article that clears its bar, or that a burst or a
+/// trip brings up (agents/plan/wiki-maintainer-plan.md, section 4).
+///
+/// A subject the judge has looked at before comes back only when its count
+/// has doubled since, or when a trigger fires and its last look is a week
+/// old. A subject whose article you deleted never comes back. Nothing is
+/// nominated while a source is still on its first import.
+pub async fn nominees(pool: &PgPool) -> Result<Vec<Candidate>> {
+    if !imports_settled(pool).await? {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<NomineeRow> = sqlx::query_as(
+        r#"
+        WITH home AS (
+            SELECT pl.latitude AS lat, pl.longitude AS lon
+              FROM app_user_profile u JOIN wiki_places pl ON pl.id = u.home_place_id
+             WHERE pl.latitude IS NOT NULL AND pl.longitude IS NOT NULL
+             LIMIT 1),
+        counts AS (
+            SELECT entity_type, entity_id,
+                   count(DISTINCT occurred_at::date)
+                       FILTER (WHERE role IN ('sender', 'recipient', 'attendee', 'about')) AS days,
+                   count(DISTINCT occurred_at::date) AS any_days,
+                   count(DISTINCT occurred_at::date)
+                       FILTER (WHERE source_table = 'data_location_visit') AS visit_days,
+                   count(DISTINCT date_trunc('month', occurred_at))
+                       FILTER (WHERE role = 'merchant') AS months
+              FROM wiki_refs
+             WHERE occurred_at > now() - interval '12 months'
+             GROUP BY 1, 2),
+        burst AS (
+            SELECT entity_type, entity_id,
+                   count(DISTINCT source_id) FILTER (WHERE occurred_at > now() - interval '7 days') AS week
+              FROM wiki_refs
+             WHERE role = 'about' AND occurred_at > now() - interval '97 days'
+             GROUP BY 1, 2
+            HAVING count(DISTINCT source_id) FILTER (WHERE occurred_at > now() - interval '7 days') >= $5
+               AND count(DISTINCT source_id) FILTER (WHERE occurred_at <= now() - interval '7 days') < $6),
+        far AS (
+            SELECT pl.id
+              FROM wiki_places pl, home h
+             WHERE pl.is_named AND pl.latitude IS NOT NULL AND pl.longitude IS NOT NULL
+               AND 2 * 6371 * asin(sqrt(
+                     power(sin(radians(pl.latitude - h.lat) / 2), 2)
+                   + cos(radians(h.lat)) * cos(radians(pl.latitude))
+                     * power(sin(radians(pl.longitude - h.lon) / 2), 2))) > $7),
+        trip_days AS (
+            SELECT DISTINCT r.entity_id AS place_id, r.occurred_at::date AS day
+              FROM wiki_refs r JOIN far ON far.id = r.entity_id
+             WHERE r.entity_type = 'place' AND r.source_table = 'data_location_visit'
+               AND r.occurred_at > now() - interval '30 days'),
+        away AS (
+            SELECT 'place'::text AS entity_type, place_id AS entity_id, count(*) AS days
+              FROM trip_days GROUP BY place_id
+            UNION ALL
+            SELECT 'person', r.entity_id, count(DISTINCT r.occurred_at::date)
+              FROM wiki_refs r
+             WHERE r.entity_type = 'person' AND r.role IN ('attendee', 'about')
+               AND r.occurred_at::date IN (SELECT day FROM trip_days)
+             GROUP BY r.entity_id),
+        entities AS (
+            SELECT 'person'::text AS subject_type, p.id AS subject_id, p.name AS title,
+                   coalesce(c.days, 0) AS measure, NULL::text AS relationship,
+                   coalesce(c.days, 0) >= $1 AS clears
+              FROM wiki_people p LEFT JOIN counts c ON c.entity_type = 'person' AND c.entity_id = p.id
+             WHERE p.id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1)
+            UNION ALL
+            SELECT 'place', pl.id, pl.name, coalesce(c.visit_days, 0), NULL,
+                   coalesce(c.visit_days, 0) >= $2
+              FROM wiki_places pl LEFT JOIN counts c ON c.entity_type = 'place' AND c.entity_id = pl.id
+             WHERE pl.is_named
+            UNION ALL
+            SELECT 'organization', o.id, o.name,
+                   CASE WHEN o.relationship_type IS DISTINCT FROM 'vendor'
+                        THEN coalesce(c.any_days, 0) ELSE coalesce(c.months, 0) END,
+                   CASE WHEN o.relationship_type IS DISTINCT FROM 'vendor' THEN o.relationship_type END,
+                   o.relationship_type IS DISTINCT FROM 'vendor' OR coalesce(c.months, 0) >= $3
+              FROM wiki_orgs o LEFT JOIN counts c ON c.entity_type = 'organization' AND c.entity_id = o.id
+            UNION ALL
+            SELECT 'year', 'year_' || y.year, coalesce(NULLIF(btrim(wy.title), ''), y.year::text),
+                   y.days, NULL, y.days >= $4
+              FROM (SELECT EXTRACT(YEAR FROM date)::int AS year, count(*) AS days
+                      FROM wiki_days WHERE narrated_at IS NOT NULL GROUP BY 1) y
+              LEFT JOIN wiki_years wy ON wy.id = 'year_' || y.year),
+        found AS (
+            SELECT e.*, coalesce(b.week, 0) AS burst, coalesce(a.days, 0) AS away
+              FROM entities e
+              LEFT JOIN burst b ON b.entity_type = e.subject_type AND b.entity_id = e.subject_id
+              LEFT JOIN away a ON a.entity_type = e.subject_type AND a.entity_id = e.subject_id
+             WHERE btrim(coalesce(e.title, '')) <> '')
+        SELECT f.subject_type, f.subject_id, btrim(f.title) AS title, f.measure::int AS measure,
+               f.burst::int AS burst, f.away::int AS away, f.relationship
+          FROM found f
+          LEFT JOIN app_subject_looks l ON l.subject_type = f.subject_type AND l.subject_id = f.subject_id
+         WHERE (f.clears OR f.burst > 0 OR f.away > 0)
+           AND NOT EXISTS (SELECT 1 FROM wiki_articles a
+                            WHERE a.subject_type = f.subject_type AND a.subject_id = f.subject_id)
+           AND (l.subject_id IS NULL
+                OR (l.removed_at IS NULL
+                    AND ((f.clears AND f.measure >= greatest(2 * l.measure, l.measure + 1))
+                         OR ((f.burst > 0 OR f.away > 0)
+                             AND l.looked_at < now() - make_interval(days => $8)))))
+         ORDER BY f.subject_type, f.measure DESC, f.subject_id
+        "#,
+    )
+    .bind(PERSON_DAYS)
+    .bind(PLACE_DAYS)
+    .bind(MERCHANT_MONTHS)
+    .bind(YEAR_DAYS)
+    .bind(BURST_WEEK)
+    .bind(BURST_BEFORE)
+    .bind(AWAY_KM)
+    .bind(LOOK_AGAIN_DAYS as i32)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to read the subjects worth a first article: {e}")))?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let mut lines = Vec::new();
+        let m = r.measure;
+        match (r.subject_type.as_str(), r.relationship.as_deref()) {
+            ("person", _) => {
+                lines.push(format!("- in your messages, calendar or conversations on {m} days of the last twelve months"))
+            }
+            ("place", _) => lines.push(format!("- you were there on {m} days of the last twelve months")),
+            ("organization", Some(rel)) => {
+                lines.push(format!("- it is your {rel}, seen on {m} days of the last twelve months"))
+            }
+            ("organization", None) => lines.push(format!("- you paid it in {m} different months of the last twelve")),
+            _ => {}
+        }
+        if r.burst > 0 {
+            lines.push(format!("- talked about in {} conversations this week, more than in the three months before", r.burst));
+        }
+        if r.away > 0 {
+            lines.push(format!("- part of a trip far from home on {} days of the last month", r.away));
+        }
+        lines.push(article_digest(pool, &r.subject_type, &r.subject_id, None).await?);
+        out.push(Candidate {
+            subject_type: r.subject_type,
+            subject_id: r.subject_id,
+            title: r.title,
+            lede: None,
+            digest: lines.join("\n"),
+            is_first: true,
+            look: Look::Nominee { measure: m },
+        });
+    }
+    Ok(out)
+}
+
+/// Whether every source is past its first import: each enabled source has a
+/// good run that started [`SETTLE_DAYS`] ago, or was added long enough ago
+/// that it no longer counts.
+pub async fn imports_settled(pool: &PgPool) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS ( \
+             SELECT 1 FROM app_skills s \
+              WHERE s.enabled AND s.archived_at IS NULL AND s.credential_id IS NOT NULL \
+                AND s.created_at > now() - make_interval(days => $2) \
+                AND NOT EXISTS (SELECT 1 FROM app_skill_runs r \
+                                 WHERE r.skill_id = s.id AND r.status = 'success' \
+                                   AND r.started_at < now() - make_interval(days => $1)))",
+    )
+    .bind(SETTLE_DAYS as i32)
+    .bind(SETTLE_GIVE_UP_DAYS as i32)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to read whether the sources have settled: {e}")))
+}
+
+/// Remember that the judge looked at a subject with no article, and its count
+/// then. A removal stays.
+pub async fn record_look(pool: &PgPool, subject_type: &str, subject_id: &str, measure: i32) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO app_subject_looks (subject_type, subject_id, measure) VALUES ($1, $2, $3) \
+         ON CONFLICT (subject_type, subject_id) DO UPDATE SET measure = EXCLUDED.measure, looked_at = now()",
+    )
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(measure)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to record the look at {subject_type} {subject_id}: {e}")))?;
+    Ok(())
 }
 
 /// What moved beneath an article since `since`, its last edition. Each kind
 /// rests on something different (`evidence_fingerprint`), so each is
 /// described from that.
 async fn article_digest(pool: &PgPool, kind: &str, id: &str, since: Option<DateTime<Utc>>) -> Result<String> {
+    let written = since.is_some();
     // absent-ok: an article never written has seen nothing yet.
     let since = since.unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
     let mut lines: Vec<String> = Vec::new();
@@ -289,7 +537,8 @@ async fn article_digest(pool: &PgPool, kind: &str, id: &str, since: Option<DateT
         lines.push(format!("- a note the owner accepted: {}", clip(&note)));
     }
 
-    if let Some(s) = crate::api::subjects::by_kind(kind).filter(|s| s.authored_fields) {
+    // Fields you filled in before the first article are its material, not a change.
+    if let Some(s) = crate::api::subjects::by_kind(kind).filter(|s| written && s.authored_fields) {
         let table = s.table.expect("a subject with authored fields has a table");
         let edited: Option<DateTime<Utc>> =
             sqlx::query_scalar::<_, Option<DateTime<Utc>>>(&format!("SELECT updated_at FROM {table} WHERE id = $1"))
@@ -480,13 +729,18 @@ where
     for (rank, p) in kept.iter().enumerate() {
         let c = &candidates[p.index];
         sqlx::query(
-            "INSERT INTO app_wiki_queue (subject_type, subject_id, is_first, reason, rank) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO app_wiki_queue (subject_type, subject_id, is_first, reason, rank, look_measure) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(&c.subject_type)
         .bind(&c.subject_id)
         .bind(c.is_first)
         .bind(&p.why)
         .bind(rank as i32)
+        .bind(match c.look {
+            Look::Nominee { measure } => Some(measure),
+            _ => None,
+        })
         .execute(&mut *tx)
         .await?;
     }
@@ -500,6 +754,7 @@ where
         match &c.look {
             Look::Article { id, fingerprint } => super::record_pass(pool, id, fingerprint, None).await?,
             Look::Project { fingerprint } => project_story::mark_checked(pool, &c.subject_id, fingerprint).await?,
+            Look::Nominee { measure } => record_look(pool, &c.subject_type, &c.subject_id, *measure).await?,
         }
     }
     Ok(Judged { candidates: candidates.len(), picked: picks.len(), queued: kept.len(), calls })
@@ -526,7 +781,7 @@ pub async fn take_queued(pool: &PgPool) -> Result<Option<Queued>> {
           WHERE (subject_type, subject_id) = ( \
                 SELECT subject_type, subject_id FROM app_wiki_queue \
                  ORDER BY rank, judged_at LIMIT 1 FOR UPDATE SKIP LOCKED) \
-          RETURNING subject_type, subject_id, is_first, reason",
+          RETURNING subject_type, subject_id, is_first, reason, look_measure",
     )
     .fetch_optional(pool)
     .await?)
@@ -658,6 +913,175 @@ mod tests {
 
         let again = judge_night(&pool, |_| async { Ok(r#"{"picks": []}"#.to_string()) }).await.unwrap();
         assert_eq!(again.candidates, 1, "the project the judge left is not judged again");
+    }
+
+    /// `days` refs to a subject, one a day going back from `from_days_ago`.
+    async fn refs(pool: &PgPool, kind: &str, id: &str, table: &str, role: &str, from_days_ago: i64, days: i64) {
+        for d in 0..days {
+            sqlx::query(
+                "INSERT INTO wiki_refs (id, entity_type, entity_id, source_table, source_id, role, occurred_at) \
+                 VALUES ($1, $2, $3, $4, $1, NULLIF($5, ''), now() - make_interval(days => $6))",
+            )
+            .bind(format!("ref_{id}_{role}_{}", from_days_ago + d))
+            .bind(kind)
+            .bind(id)
+            .bind(table)
+            .bind(role)
+            .bind((from_days_ago + d) as i32)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn nominated(pool: &PgPool) -> Vec<String> {
+        let mut ids: Vec<String> = nominees(pool).await.unwrap().into_iter().map(|c| c.subject_id).collect();
+        ids.sort();
+        ids
+    }
+
+    async fn exec(pool: &PgPool, sql: &str) {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    }
+
+    /// Each kind is nominated by its own bar, and a subject below it is not.
+    #[sqlx::test]
+    async fn each_kind_is_nominated_by_its_bar(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor'), ('person_blank', ' ')").await;
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
+        refs(&pool, "person", "person_david", "data_communication_email", "sender", 1, 7).await;
+        refs(&pool, "person", "person_blank", "data_communication_email", "sender", 1, 30).await;
+        exec(&pool, "INSERT INTO wiki_places (id, name, is_named) VALUES ('place_lake', 'Lakeside', true), ('place_cafe', 'Cafe', true), ('place_raw', 'A stop', false)").await;
+        refs(&pool, "place", "place_lake", "data_location_visit", "", 1, 3).await;
+        refs(&pool, "place", "place_cafe", "data_location_visit", "", 1, 2).await;
+        refs(&pool, "place", "place_raw", "data_location_visit", "", 1, 30).await;
+        exec(&pool, "INSERT INTO wiki_orgs (id, name, relationship_type) VALUES ('org_bakery', 'Bakery', 'vendor'), ('org_kiosk', 'Kiosk', 'vendor'), ('org_lab', 'The Lab', 'employer')").await;
+        refs(&pool, "organization", "org_bakery", "data_financial_transaction", "merchant", 1, 1).await;
+        refs(&pool, "organization", "org_bakery", "data_financial_transaction", "merchant", 40, 1).await;
+        refs(&pool, "organization", "org_bakery", "data_financial_transaction", "merchant", 80, 1).await;
+        refs(&pool, "organization", "org_kiosk", "data_financial_transaction", "merchant", 1, 20).await;
+        for (year, days) in [(2027, 20), (2028, 19)] {
+            for d in 0..days {
+                sqlx::query("INSERT INTO wiki_days (id, date, narrated_at) VALUES ($1, $2, now())")
+                    .bind(format!("day_{year}_{d}"))
+                    .bind(chrono::NaiveDate::from_ymd_opt(year, 1, 1).unwrap() + chrono::Duration::days(d))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        assert_eq!(nominated(&pool).await, ["org_bakery", "org_lab", "person_nick", "place_lake", "year_2027"]);
+        let all = nominees(&pool).await.unwrap();
+        let nick = all.iter().find(|c| c.subject_id == "person_nick").unwrap();
+        assert_eq!((nick.title.as_str(), nick.is_first, &nick.look), ("Nick", true, &Look::Nominee { measure: 8 }));
+        assert!(nick.digest.contains("on 8 days of the last twelve months"), "{}", nick.digest);
+
+        // A subject with an article is a revision's business, not a nominee.
+        crate::api::wiki_articles::create_article(&pool, "person", "person_nick", "Nick", "Nick is a friend.").await.unwrap();
+        assert!(!nominated(&pool).await.contains(&"person_nick".to_string()));
+    }
+
+    /// A subject the judge left comes back only when its count doubles.
+    #[sqlx::test]
+    async fn a_subject_left_comes_back_when_its_count_doubles(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
+        judge_night(&pool, |_| async { Ok(r#"{"picks": []}"#.to_string()) }).await.unwrap();
+        assert!(nominated(&pool).await.is_empty(), "the look is recorded");
+
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 9, 7).await;
+        assert!(nominated(&pool).await.is_empty(), "15 days is not double 8");
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 16, 1).await;
+        assert_eq!(nominated(&pool).await, ["person_nick"]);
+    }
+
+    /// A burst of conversations brings up a subject below its bar, and brings
+    /// a subject the judge left back after a week.
+    #[sqlx::test]
+    async fn a_burst_brings_a_subject_up_and_back_after_a_week(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor')").await;
+        refs(&pool, "person", "person_nick", "data_message_session", "about", 1, 3).await;
+        // David is talked about all the time, so three this week is no burst.
+        refs(&pool, "person", "person_david", "data_message_session", "about", 1, 2).await;
+        refs(&pool, "person", "person_david", "data_message_session", "about", 10, 13).await;
+        let all = nominees(&pool).await.unwrap();
+        assert_eq!(all.iter().map(|c| c.subject_id.as_str()).collect::<Vec<_>>(), ["person_david", "person_nick"]);
+        // David clears the person bar on his own; only Nick is a burst.
+        let nick = all.iter().find(|c| c.subject_id == "person_nick").unwrap();
+        assert!(nick.digest.contains("talked about in 3 conversations this week"), "{}", nick.digest);
+        assert!(!all[0].digest.contains("this week"), "{}", all[0].digest);
+
+        record_look(&pool, "person", "person_nick", 3).await.unwrap();
+        record_look(&pool, "person", "person_david", 15).await.unwrap();
+        assert!(nominated(&pool).await.is_empty());
+        exec(&pool, "UPDATE app_subject_looks SET looked_at = now() - interval '8 days'").await;
+        assert_eq!(nominated(&pool).await, ["person_nick"], "the burst brings Nick back; David's count has not doubled");
+    }
+
+    /// A named place far from home that you were at this month is a trip,
+    /// and so is the person who was with you there.
+    #[sqlx::test]
+    async fn a_trip_brings_up_the_place_and_who_was_there(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_places (id, name, is_named, latitude, longitude) VALUES \
+                     ('place_home', 'Home', true, 0, 0), ('place_far', 'Lakeside', true, 0, 2), ('place_near', 'Cafe', true, 0, 0.1)").await;
+        exec(&pool, "UPDATE app_user_profile SET home_place_id = 'place_home'").await;
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
+        refs(&pool, "place", "place_far", "data_location_visit", "", 2, 1).await;
+        refs(&pool, "place", "place_near", "data_location_visit", "", 2, 1).await;
+        refs(&pool, "person", "person_nick", "data_calendar_event", "attendee", 2, 1).await;
+
+        assert_eq!(nominated(&pool).await, ["person_nick", "place_far"]);
+    }
+
+    /// A subject whose article you deleted is never nominated again, until
+    /// you ask for its article.
+    #[sqlx::test]
+    async fn a_deleted_article_is_not_nominated_again_until_asked(pool: PgPool) {
+        use crate::api::{wiki_articles, wiki_maintainer};
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 30).await;
+        wiki_articles::create_article(&pool, "person", "person_nick", "Nick", "Nick is a friend.").await.unwrap();
+        wiki_articles::delete_article(&pool, "person", "person_nick").await.unwrap();
+        assert!(nominated(&pool).await.is_empty());
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 31, 200).await;
+        assert!(nominated(&pool).await.is_empty(), "no count brings a removed subject back");
+
+        wiki_maintainer::request_first_article(&pool, "person", "person_nick").await.unwrap();
+        assert_eq!(nominated(&pool).await, ["person_nick"]);
+    }
+
+    /// Nothing is nominated while a new source is on its first import.
+    #[sqlx::test]
+    async fn nothing_is_nominated_during_a_first_import(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
+        exec(&pool, "INSERT INTO credentials (id, key, name, status, secrets_ciphertext) VALUES \
+                     ('cred_mail', 'mail', 'Mail', 'active', ''), ('cred_cal', 'cal', 'Calendar', 'active', '')").await;
+        exec(&pool, "INSERT INTO app_skills (id, name, credential_id) VALUES ('skill_mail', 'Mail', 'cred_mail')").await;
+        assert!(nominated(&pool).await.is_empty());
+
+        exec(&pool, "INSERT INTO app_skill_runs (id, skill_id, status, started_at) VALUES ('run_1', 'skill_mail', 'success', now() - interval '1 day')").await;
+        assert!(nominated(&pool).await.is_empty(), "a run from yesterday is still the first import");
+        exec(&pool, "UPDATE app_skill_runs SET started_at = now() - interval '3 days'").await;
+        assert_eq!(nominated(&pool).await, ["person_nick"]);
+
+        // A source that never runs well stops holding the night back.
+        exec(&pool, "INSERT INTO app_skills (id, name, credential_id, created_at) VALUES ('skill_cal', 'Calendar', 'cred_cal', now() - interval '15 days')").await;
+        assert_eq!(nominated(&pool).await, ["person_nick"]);
+    }
+
+    /// A nominee the judge picks waits in the queue with its count, and its
+    /// look is not recorded until a run takes it.
+    #[sqlx::test]
+    async fn a_picked_nominee_is_queued_with_its_count(pool: PgPool) {
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick')").await;
+        refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
+        judge_night(&pool, |_| async { Ok(r#"{"picks": [{"n": 1, "why": "a close friend"}]}"#.to_string()) }).await.unwrap();
+        let looks: i64 = sqlx::query_scalar("SELECT count(*) FROM app_subject_looks").fetch_one(&pool).await.unwrap();
+        assert_eq!(looks, 0);
+        let top = take_queued(&pool).await.unwrap().unwrap();
+        assert_eq!((top.subject_id.as_str(), top.is_first, top.look_measure), ("person_nick", true, Some(8)));
     }
 
     /// One night's judging against a database, through the real Lite slot,
