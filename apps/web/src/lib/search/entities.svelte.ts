@@ -8,6 +8,7 @@
 import { ApiError } from '$lib/api/client';
 import { listOrganizations, listPeople, listPlaces, listThings } from '$lib/wiki/api';
 import { matchRank } from '$lib/search/match';
+import { visits } from '$lib/stores/visits.svelte';
 
 export type EntityKind = 'person' | 'place' | 'org' | 'object';
 
@@ -63,14 +64,15 @@ export const entities = {
 };
 
 /** Subjects whose names match `text` with their `matchRank`, best match
- *  first, then the most mentioned. */
+ *  first, then the ones you open most and latest, then the most mentioned. */
 export function matchEntities(text: string, limit: number): { row: EntityRow; rank: number }[] {
 	if (text.length < 2) return [];
 	return rows
 		.filter((row) => row.name.trim())
 		.map((row) => ({ row, rank: matchRank(row.name, text) }))
 		.filter((x) => x.rank >= 2)
-		.sort((a, b) => b.rank - a.rank || b.row.refs - a.row.refs)
+		.map((x) => ({ ...x, f: visits.score(x.row.kind, x.row.id) }))
+		.sort((a, b) => b.rank - a.rank || b.f - a.f || b.row.refs - a.row.refs)
 		.slice(0, limit)
 		.map(({ row, rank }) => ({ row, rank }));
 }

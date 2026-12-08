@@ -16,6 +16,25 @@ vi.mock('$lib/search/entities.svelte', async (orig) => ({
 	],
 }));
 
+// Frecency by `kind:id`, set per test.
+const scores = vi.hoisted(() => new Map<string, number>());
+vi.mock('$lib/stores/visits.svelte', async (orig) => {
+	const real = await orig<typeof import('$lib/stores/visits.svelte')>();
+	const score = (kind: string, id: string) => scores.get(`${kind}:${id}`) ?? 0;
+	return {
+		...real,
+		visits: {
+			score,
+			scoreOf: (route: string) => {
+				const v = real.visitOf(route);
+				return v ? score(v.kind, v.id) : 0;
+			},
+			refresh: () => Promise.resolve(),
+			lastVisit: () => 0,
+		},
+	};
+});
+
 const { searchGroups } = await import('./results');
 
 describe('names across sections', () => {
@@ -26,5 +45,40 @@ describe('names across sections', () => {
 		// The org and the chat both start with "harbor" (3); on a tie the record
 		// you opened comes first. The page only contains it as a word (2).
 		expect(order).toEqual(['/chat/c1', '/org/o1', '/page/pg1']);
+	});
+});
+
+describe('what you open most', () => {
+	it('breaks a tie between a record and a subject', () => {
+		scores.clear();
+		scores.set('org:o1', 300);
+		const groups = searchGroups({ query: 'harbor', here: null, commands: [], content: [] });
+		const named = groups.find((g) => g.rows.some((r) => r.kind === 'entity'))!;
+		const order = named.rows.map((r) => (r.kind === 'entity' ? r.entity.url : r.kind === 'record' ? r.record.url : ''));
+		expect(order).toEqual(['/org/o1', '/chat/c1', '/page/pg1']);
+		scores.clear();
+	});
+
+	it('never lifts a looser match above a better one', () => {
+		scores.clear();
+		scores.set('page:pg1', 1000);
+		const groups = searchGroups({ query: 'harbor', here: null, commands: [], content: [] });
+		const named = groups.find((g) => g.rows.some((r) => r.kind === 'entity'))!;
+		expect(named.rows.at(-1)).toMatchObject({ kind: 'record', record: { url: '/page/pg1' } });
+		scores.clear();
+	});
+
+	it('orders commands with equal matches by use', () => {
+		scores.clear();
+		scores.set('command:new-page', 100);
+		const run = () => {};
+		const commands = [
+			{ id: 'new-chat', label: 'New chat', icon: 'x', run },
+			{ id: 'new-page', label: 'New page', icon: 'x', run },
+		];
+		const groups = searchGroups({ query: 'new', here: null, commands, content: [] });
+		const rows = groups.find((g) => g.label === 'Commands')!.rows;
+		expect(rows.map((r) => (r.kind === 'command' ? r.command.id : ''))).toEqual(['new-page', 'new-chat']);
+		scores.clear();
 	});
 });

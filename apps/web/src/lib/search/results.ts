@@ -21,6 +21,10 @@
  *   - matches inside your records, last, because they arrive from the box
  *     after the rest and rows appearing above the selection would move it.
  *
+ * Inside each group, what you open most and latest comes first among equal
+ * name matches (`visits`), and moves up the box's order for bookmarks and
+ * matches inside your records.
+ *
  * A leading `#chats`, `#pages`, `#projects`, `#sites`, `#bookmarks`,
  * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
  * still work.
@@ -151,9 +155,22 @@ export function isQuestion(text: string): boolean {
 	return words.length >= 2 && (QUESTION_WORDS.has(words[0]) || words.length >= 5);
 }
 
-/** Frecency for the kinds the box keeps it for. */
+/** How often and lately you open what a row opens; 0 for rows that open nothing kept. */
+export function rowFrecency(row: SearchRow): number {
+	switch (row.kind) {
+		case 'setting':
+			return visits.score('setting', row.setting.id);
+		case 'command':
+			return visits.score('command', row.command.id);
+		default: {
+			const route = rowRoute(row);
+			return route ? visits.scoreOf(route) : 0;
+		}
+	}
+}
+
 function frecency(row: RecentRow): number {
-	return row.kind === 'skill' ? 0 : visits.score(row.kind, row.url.slice(row.url.lastIndexOf('/') + 1));
+	return visits.scoreOf(row.url);
 }
 
 /** Records by match quality (their `matchRank`, returned with them), then
@@ -169,6 +186,16 @@ function rankedMatches(rows: RecentRow[], text: string, limit: number): { row: R
 		.map(({ row, rank }) => ({ row, rank }));
 }
 
+/** The box's order, with what you open most and latest moved up. The box
+ *  ranks bookmarks on title, address, notes and tags, which the device cannot
+ *  repeat, so frecency only reorders what it already chose. */
+function byFrecency<T>(items: T[], score: (item: T) => number): T[] {
+	return items
+		.map((item, order) => ({ item, order, f: score(item) }))
+		.sort((a, b) => b.f - a.f || a.order - b.order)
+		.map((x) => x.item);
+}
+
 function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
 	return rankedMatches(rows, text, limit).map((x) => x.row);
 }
@@ -177,18 +204,23 @@ function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
  *  name), then the order Settings lists them. Unscoped, only names that start
  *  a word with what was typed, so a loose match does not crowd the records. */
 function settingsMatching(text: string, assistantName: string | null, minRank: number, limit: number): Setting[] {
-	return SETTINGS.map((setting, order) => ({ setting, order, rank: settingRank(setting, text, assistantName) }))
+	return SETTINGS.map((setting, order) => ({
+		setting,
+		order,
+		rank: settingRank(setting, text, assistantName),
+		f: visits.score('setting', setting.id),
+	}))
 		.filter((x) => x.rank >= minRank)
-		.sort((a, b) => b.rank - a.rank || a.order - b.order)
+		.sort((a, b) => b.rank - a.rank || b.f - a.f || a.order - b.order)
 		.slice(0, limit)
 		.map((x) => x.setting);
 }
 
 function commandsMatching(commands: Command[], text: string, limit: number): { rows: Command[]; leading: boolean } {
 	const ranked = commands
-		.map((command) => ({ command, rank: matchRank(command.label, text) }))
+		.map((command) => ({ command, rank: matchRank(command.label, text), f: visits.score('command', command.id) }))
 		.filter((x) => x.rank >= 2)
-		.sort((a, b) => b.rank - a.rank);
+		.sort((a, b) => b.rank - a.rank || b.f - a.f);
 	return { rows: ranked.slice(0, limit).map((x) => x.command), leading: text.length >= 2 && ranked[0]?.rank === 3 };
 }
 
@@ -254,7 +286,7 @@ export function searchGroups(input: {
 	}
 
 	if (scope === 'bookmark') {
-		const rows = (input.bookmarks ?? []).slice(0, SCOPED_ROWS);
+		const rows = byFrecency(input.bookmarks ?? [], (b) => visits.score('bookmark', b.id)).slice(0, SCOPED_ROWS);
 		return [{ label: 'Bookmarks', rows: rows.map((bookmark) => ({ kind: 'bookmark', bookmark })) }];
 	}
 
@@ -288,16 +320,19 @@ export function searchGroups(input: {
 
 	// Your chats, pages, projects and sites and the wiki's subjects form one
 	// list ranked by how well the name matches, so an exact name is not
-	// listed under a looser title. On a tie the record you opened comes first.
+	// listed under a looser title. On a tie, what you open most and latest
+	// comes first.
 	const ranked = rankedMatches(recentRows(), text, MATCH_ROWS);
 	const records = ranked.map((x) => x.row);
 	const named: { row: SearchRow; rank: number }[] = [
 		...ranked.map(({ row, rank }) => ({ row: { kind: 'record' as const, record: row }, rank })),
 		...matchEntities(text, ENTITY_ROWS).map(({ row, rank }) => ({ row: { kind: 'entity' as const, entity: row }, rank })),
-	].sort((a, b) => b.rank - a.rank);
+	]
+		.map((x) => ({ ...x, f: rowFrecency(x.row) }))
+		.sort((a, b) => b.rank - a.rank || b.f - a.f);
 	if (named.length) groups.push({ label: null, rows: named.map((x) => x.row) });
 
-	const bookmarks = (input.bookmarks ?? []).slice(0, BOOKMARK_ROWS);
+	const bookmarks = byFrecency(input.bookmarks ?? [], (b) => visits.score('bookmark', b.id)).slice(0, BOOKMARK_ROWS);
 	if (bookmarks.length) groups.push({ label: 'Bookmarks', rows: bookmarks.map((bookmark) => ({ kind: 'bookmark', bookmark })) });
 
 	const settings = settingsMatching(text, name, 2, SETTING_ROWS);
@@ -309,8 +344,9 @@ export function searchGroups(input: {
 	// A chat, page or bookmark already listed by name is not listed again for its text.
 	const listed = new Set([...records.map((r) => r.url), ...bookmarks.map((b) => `/bookmark/${b.id}`)]);
 	// A hit with neither a title nor matched text gives nothing to choose by.
-	const content = input.content.filter(
-		(hit) => (!isUntitled(hit.title) || previewOf(hit)) && !listed.has(contentTarget(hit).route),
+	const content = byFrecency(
+		input.content.filter((hit) => (!isUntitled(hit.title) || previewOf(hit)) && !listed.has(contentTarget(hit).route)),
+		(hit) => visits.scoreOf(contentTarget(hit).route),
 	);
 	if (content.length) {
 		groups.push({ label: 'In your records', rows: content.map((hit) => ({ kind: 'content', hit })) });

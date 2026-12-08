@@ -242,6 +242,7 @@
 				askVirtues(row.query);
 				break;
 			case "command":
+				visits.pick("command", row.command.id);
 				void row.command.run();
 				if (row.command.keepOpen) return;
 				break;
@@ -259,6 +260,7 @@
 			case "bookmark":
 				return handOff(() => windowShellStore.openTabFromRoute(rowRoute(row)!, { label: row.bookmark.crumb, focusExisting: true }));
 			case "setting":
+				visits.pick("setting", row.setting.id);
 				// Two settings work right here; the rest open on their page.
 				if (row.setting.id === "theme") return enterThemeMode();
 				if (row.setting.id === "reduce-motion") {

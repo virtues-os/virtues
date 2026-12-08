@@ -2086,7 +2086,22 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'project' | 'skill';
+/** What a visit can be of: everything ⌘K finds. The box's `api::visits::KINDS` names the same set. */
+export type VisitKind =
+	| 'chat'
+	| 'page'
+	| 'project'
+	| 'skill'
+	| 'person'
+	| 'place'
+	| 'org'
+	| 'object'
+	| 'day'
+	| 'bookmark'
+	| 'photo'
+	| 'record'
+	| 'setting'
+	| 'command';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -2105,7 +2120,7 @@ export interface RecentVisit {
 	last_visited_at: string;
 }
 
-/** GET /api/visits/recent — each record's last visit, newest first. */
+/** GET /api/visits/recent — each chat, page, project or skill's last visit, newest first. */
 export function getRecentVisits(): Promise<RecentVisit[]> {
 	return apiGet<RecentVisit[]>('/visits/recent', undefined, { priority: 'low' });
 }

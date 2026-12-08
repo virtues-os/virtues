@@ -8,11 +8,15 @@
  * serves the frecency read that ⌘K ranks by.
  *
  * What counts:
- *   - a chat, page, project or skill route;
+ *   - a route to something ⌘K finds: a chat, page, project, skill, person,
+ *     place, organization, object, day, bookmark, photo or record;
  *   - reached by a gesture of theirs — the shell marks opens the assistant
  *     made on their behalf, and those are dropped;
  *   - held for a few seconds. Flicking through tabs is not visiting them.
  * A second activation of the same route inside a minute is the same visit.
+ *
+ * Settings and commands have no route of their own, so ⌘K reports choosing
+ * one through `pick`, and that counts at once.
  *
  * Nothing here is shown. No screen carries the count; the number only
  * orders. "Viewed 14 times" is the register this app refuses.
@@ -23,6 +27,7 @@
  */
 import { getFrecency, getRecentVisits, recordVisit, type VisitKind } from '$lib/api/client';
 import { parseRef } from '$lib/utils/refRoutes';
+import { decoded } from '$lib/utils/urlUtils';
 import { readAddress } from '$lib/skills/routes';
 
 /** How long a route has to stay active before it is a visit. */
@@ -38,15 +43,23 @@ function whenIdle(fn: () => void): void {
 	else setTimeout(fn, 0);
 }
 
-/** Visits are kept for chats, pages and projects (⌘K ranks these) and skills (Recent shows them). */
-function parseVisit(route: string): { kind: VisitKind; id: string } | null {
+/** The `parseRef` kinds a visit is kept for. */
+const REF_KINDS = new Set<string>(['chat', 'page', 'project', 'person', 'place', 'org', 'object', 'day', 'record']);
+
+/** Bookmarks and photos open on routes `parseRef` does not read. */
+const OWN_ROUTE = /^\/(bookmark|photo)\/([^/?#]+)/;
+
+/** What a route is a visit to, or null for a route that is not kept (a list, Settings, a year). */
+export function visitOf(route: string): { kind: VisitKind; id: string } | null {
 	const address = readAddress(route);
 	if (address) {
 		return { kind: 'skill', id: address.id };
 	}
+	const own = OWN_ROUTE.exec(route);
+	if (own) return { kind: own[1] as VisitKind, id: decoded(own[2]) };
 	const ref = parseRef(route);
-	if (ref && (ref.kind === 'chat' || ref.kind === 'page' || ref.kind === 'project')) {
-		return { kind: ref.kind, id: ref.id };
+	if (ref && REF_KINDS.has(ref.kind)) {
+		return { kind: ref.kind as VisitKind, id: ref.id };
 	}
 	return null;
 }
@@ -70,24 +83,33 @@ class VisitsStore {
 			this.dwellTimer = null;
 		}
 		if (!route || programmatic) return;
-		const visit = parseVisit(route);
+		const visit = visitOf(route);
 		if (!visit) return;
-		const key = `${visit.kind}:${visit.id}`;
 		this.dwellTimer = setTimeout(() => {
 			this.dwellTimer = null;
-			const now = Date.now();
-			const last = this.lastNoted.get(key) ?? 0;
-			if (now - last < DEDUPE_MS) return;
-			this.lastNoted.set(key, now);
-			// Recent re-sorts and its rows animate to their places. Done when
-			// the window is idle, so it does not land inside the next click,
-			// key or scroll.
-			whenIdle(() => (this.lastAt = new Map(this.lastAt).set(key, now)));
-			// Fire and forget: a lost visit is a lost visit. Logged, never surfaced.
-			recordVisit(visit.kind, visit.id).catch((e) => {
-				console.warn('[visits] not recorded:', e);
-			});
+			this.record(visit.kind, visit.id);
 		}, DWELL_MS);
+	}
+
+	/** ⌘K calls this when you choose a setting or command, which have no route to dwell on. */
+	pick(kind: 'setting' | 'command', id: string) {
+		this.record(kind, id);
+	}
+
+	private record(kind: VisitKind, id: string) {
+		const key = `${kind}:${id}`;
+		const now = Date.now();
+		const last = this.lastNoted.get(key) ?? 0;
+		if (now - last < DEDUPE_MS) return;
+		this.lastNoted.set(key, now);
+		// Recent re-sorts and its rows animate to their places. Done when
+		// the window is idle, so it does not land inside the next click,
+		// key or scroll.
+		whenIdle(() => (this.lastAt = new Map(this.lastAt).set(key, now)));
+		// Fire and forget: a lost visit is a lost visit. Logged, never surfaced.
+		recordVisit(kind, id).catch((e) => {
+			console.warn('[visits] not recorded:', e);
+		});
 	}
 
 	/** When a record was last visited, ms since the epoch; 0 when never. */
@@ -116,6 +138,12 @@ class VisitsStore {
 	/** Frecency for one record; 0 when never visited. */
 	score(kind: VisitKind, id: string): number {
 		return this.scores.get(`${kind}:${id}`) ?? 0;
+	}
+
+	/** Frecency for whatever `route` opens; 0 for a route no visit is kept for. */
+	scoreOf(route: string): number {
+		const visit = visitOf(route);
+		return visit ? this.score(visit.kind, visit.id) : 0;
 	}
 
 	/** Refresh the scores if they are stale. Safe to call on every ⌘K open. */
