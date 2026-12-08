@@ -139,6 +139,13 @@
 		? window.location.origin
 		: 'http://localhost';
 
+	// Which hrefs Streamdown lets through to our `link` snippet. `'*'` admits
+	// http(s) and absolute paths only; everything else renders as dead text
+	// with a `[blocked]` suffix. `mailto:` is added because the parser
+	// autolinks a bare email address in prose to it, and the app already
+	// opens it (webLinks.ts hands it to the mail app). No other scheme is.
+	const LINK_PREFIXES = ['*', 'mailto:'];
+
 	/**
 	 * Streamdown's own theme with its look taken out: prose.css styles every
 	 * element both renderers share, and Streamdown's default classes leaked
@@ -170,7 +177,7 @@
 			mergeTheme={false}
 			defaultOrigin={origin}
 			components={mathElement ? { math: mathElement } : undefined}
-			allowedLinkPrefixes={['*']}
+			allowedLinkPrefixes={LINK_PREFIXES}
 			animation={{
 				enabled: animate,
 				type: 'fade',
