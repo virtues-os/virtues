@@ -1,15 +1,16 @@
 # Sites that save your answers
 
 **Status:** Proposed 2026-12-08. The owner asked for this plan the same day
-("Yes, plan it"). Nothing is built, and the decisions below are open.
+("Yes, plan it") and decided two of its four questions (below). Nothing is
+built.
 
 A site is a skill with a view (`agents/build/skill-shape.md`, "What a row
 is"). Today a site can only read: `virtues.query` runs in a read-only
 transaction as `virtues_view_reader`, and `virtues.open` asks the app to open
 one of its routes (`virtues-core/src/server/faces.rs`). So a site can show a
 list of things for you to decide, and cannot keep your decision. This plan
-lets a site save what you answer into its own skill's tables, and nowhere
-else.
+lets a site save what you answer into its own skill's tables, and change
+your records (tasks, pages, data) through the same paths chat uses.
 
 ## Why now
 
@@ -68,6 +69,17 @@ and `virtues.remove(table, id)`. Each one:
 - **has a size limit,** a row count and a byte cap per token, so a broken
   page cannot fill the disk.
 
+**Your records.** A site may also make and change your tasks, pages and
+records (owner, 2026-12-08: "Yes write to your records tasks/pages/data
+etc."). It does that through calls named for what they change, such as
+`virtues.tasks.create` and `virtues.pages.update`, which run the same server
+code chat's tools run (`api/tasks.rs`, `api/pages.rs`), so a task made from a
+site follows every rule a task made in chat follows. A record a site adds to
+a `data_*` table is one of the tables its skill declares in `writes`, as a
+skill's code does today. Deleting one of your records still goes through the
+`delete_data` card and `api::deletions`, which keeps the tombstone that stops
+it coming back. The write log names the record a site changed.
+
 Deleting a row from the skill's own table does not go through the
 `delete_data` card: that card is for the owner's records (`data_*` tables),
 and a skill's own tables are its working state. A skill that wants a row to
@@ -81,15 +93,18 @@ with `pending`, `approved` and `skipped`, and the site offers Undo.
    per-token caps, the write log. Tests: a write to another skill's table, to
    `public`, to a column that does not exist, and from a `panel` token are
    all refused; a write to the skill's own table lands and is logged.
-2. **`virtues.js`.** `save`, `update` and `remove`, each returning the row or
+2. **Your records.** `virtues.tasks`, `virtues.pages` and declared `data_*`
+   writes, each calling the existing server function, with refusal tests for
+   a `data_*` table the skill does not declare and for a delete of a record.
+3. **`virtues.js`.** `save`, `update` and `remove`, each returning the row or
    throwing with the server's sentence. The `skill` tool's description
    (`crates/virtues-registry/src/tools.rs`) learns that a view may save to its
    own tables, with one example, so the assistant can write a site that
    records answers.
-3. **The surface in the token.** `mint_face_token_handler` takes the surface
+4. **The surface in the token.** `mint_face_token_handler` takes the surface
    the app is about to load, and `FaceFrame` passes it.
-4. **The write log on the skill's page,** next to its runs.
-5. **After it ships:** `skill-shape.md` ("What a skill may do") and the
+5. **The write log on the skill's page,** next to its runs.
+6. **After it ships:** `skill-shape.md` ("What a skill may do") and the
    manual's page on skills say that a site may save your answers to its own
    tables, and this plan is deleted.
 
@@ -99,13 +114,12 @@ with `pending`, `approved` and `skipped`, and the site offers Undo.
    `virtues.query(sql)` would be smaller to build, but the writer login can
    reach every skill's schema, so SQL from one site could change another
    skill's tables. Pick: structured calls only.
-2. **Whether a site may write to the owner's records** (`data_*`, tasks,
-   pages). Pick: no. A site that wants a task made opens chat or the task
-   page with `virtues.open`. This keeps every change to the owner's records
-   on paths that already show what they did.
-3. **Whether a site's writes start a run.** A `new <table>` data trigger
-   already starts a skill when rows arrive. Pick: allowed, because it is the
-   existing trigger, and it is how "approve" can lead to a follow-up run.
+2. **Whether a site may write to the owner's records.** Decided: yes, for
+   tasks, pages and data (owner, 2026-12-08), through the paths chat uses,
+   with deletes still going through the delete card.
+3. **Whether a site's writes start a run.** Decided: yes (owner,
+   2026-12-08), through the existing `new <table>` data trigger, which is
+   how "approve" can lead to a follow-up run.
 4. **The caps.** Pick: 500 writes and 1 MB per token, which is an hour of a
    person clicking.
 
@@ -119,6 +133,6 @@ with `pending`, `approved` and `skipped`, and the site offers Undo.
   page, and the write log shows what each did.
 - **Recovery:** nothing here adds a count or a streak. A site that logs
   something is still subject to the design rules against them.
-- **Data sovereign:** answers stay in the skill's own tables on your server,
-  every write is logged, and a site cannot reach your records or another
-  skill's data.
+- **Data sovereign:** answers stay on your server, every write is logged
+  and names what it changed, a site cannot reach another skill's tables, and
+  nothing a site does deletes one of your records without the delete card.
