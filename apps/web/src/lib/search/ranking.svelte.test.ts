@@ -16,8 +16,9 @@ vi.mock('$lib/search/entities.svelte', async (orig) => ({
 	],
 }));
 
-// Frecency by `kind:id`, set per test.
+// Frecency by `kind:id`, and past picks as `kind:id` → [typed text, score], set per test.
 const scores = vi.hoisted(() => new Map<string, number>());
+const picks = vi.hoisted(() => new Map<string, [string, number][]>());
 vi.mock('$lib/stores/visits.svelte', async (orig) => {
 	const real = await orig<typeof import('$lib/stores/visits.svelte')>();
 	const score = (kind: string, id: string) => scores.get(`${kind}:${id}`) ?? 0;
@@ -29,6 +30,11 @@ vi.mock('$lib/stores/visits.svelte', async (orig) => {
 				const v = real.visitOf(route);
 				return v ? score(v.kind, v.id) : 0;
 			},
+			pickScore: (text: string, kind: string, id: string) =>
+				(picks.get(`${kind}:${id}`) ?? []).reduce(
+					(sum, [q, score]) => sum + score * real.pickWeight(q, real.pickQuery(text)),
+					0,
+				),
 			refresh: () => Promise.resolve(),
 			lastVisit: () => 0,
 		},
@@ -80,5 +86,35 @@ describe('what you open most', () => {
 		const rows = groups.find((g) => g.label === 'Commands')!.rows;
 		expect(rows.map((r) => (r.kind === 'command' ? r.command.id : ''))).toEqual(['new-page', 'new-chat']);
 		scores.clear();
+	});
+});
+
+describe('what you chose for these letters', () => {
+	const namedOrder = (query: string) => {
+		const groups = searchGroups({ query, here: null, commands: [], content: [] });
+		const named = groups.find((g) => g.rows.some((r) => r.kind === 'entity'))!;
+		return named.rows.map((r) => (r.kind === 'entity' ? r.entity.url : r.kind === 'record' ? r.record.url : ''));
+	};
+
+	it('puts the row you chose for the same text first', () => {
+		picks.clear();
+		picks.set('page:pg1', [['harbor', 100]]);
+		expect(namedOrder('harbor')[0]).toBe('/page/pg1');
+		picks.clear();
+	});
+
+	it('counts a pick made with longer or shorter text', () => {
+		picks.clear();
+		picks.set('page:pg1', [['harbor n', 100]]);
+		expect(namedOrder('Harbor')[0]).toBe('/page/pg1');
+		picks.clear();
+	});
+
+	it('ignores a pick made for other letters', () => {
+		picks.clear();
+		scores.clear();
+		picks.set('page:pg1', [['notes', 100]]);
+		expect(namedOrder('harbor')).toEqual(['/chat/c1', '/org/o1', '/page/pg1']);
+		picks.clear();
 	});
 });

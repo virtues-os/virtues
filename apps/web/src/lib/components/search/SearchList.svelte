@@ -36,6 +36,7 @@
 		contentGlyph,
 		contentTarget,
 		parseQuery,
+		rowVisit,
 		previewOf,
 		rowNoun,
 		rowRoute,
@@ -234,6 +235,9 @@
 	});
 
 	function run(row: SearchRow) {
+		// What you typed and what you chose for it, so the same letters find it first next time.
+		const picked = rowVisit(row);
+		if (picked) visits.choose(parsed.text, picked.kind, picked.id);
 		switch (row.kind) {
 			case "open":
 				void openWebLink(row.url);

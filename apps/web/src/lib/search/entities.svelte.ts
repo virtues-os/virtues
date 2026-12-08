@@ -63,16 +63,17 @@ export const entities = {
 	},
 };
 
-/** Subjects whose names match `text` with their `matchRank`, best match
- *  first, then the ones you open most and latest, then the most mentioned. */
+/** Subjects whose names match `text` with their `matchRank`: the ones you
+ *  chose before for this text first, then best match, then the ones you open
+ *  most and latest, then the most mentioned. */
 export function matchEntities(text: string, limit: number): { row: EntityRow; rank: number }[] {
 	if (text.length < 2) return [];
 	return rows
 		.filter((row) => row.name.trim())
 		.map((row) => ({ row, rank: matchRank(row.name, text) }))
 		.filter((x) => x.rank >= 2)
-		.map((x) => ({ ...x, f: visits.score(x.row.kind, x.row.id) }))
-		.sort((a, b) => b.rank - a.rank || b.f - a.f || b.row.refs - a.row.refs)
+		.map((x) => ({ ...x, f: visits.score(x.row.kind, x.row.id), p: visits.pickScore(text, x.row.kind, x.row.id) }))
+		.sort((a, b) => b.p - a.p || b.rank - a.rank || b.f - a.f || b.row.refs - a.row.refs)
 		.slice(0, limit)
 		.map(({ row, rank }) => ({ row, rank }));
 }

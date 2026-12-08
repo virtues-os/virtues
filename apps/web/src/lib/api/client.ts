@@ -2130,6 +2130,24 @@ export function getFrecency(): Promise<Frecency[]> {
 	return apiGet<Frecency[]>('/visits/frecency');
 }
 
+/** A typed text in ⌘K and the row chosen for it, scored like frecency. */
+export interface SearchPick {
+	query: string;
+	kind: VisitKind;
+	record_id: string;
+	score: number;
+}
+
+/** POST /api/visits/picks — the owner chose this row in ⌘K after typing `query`. 204. */
+export function recordPick(query: string, kind: VisitKind, recordId: string): Promise<void> {
+	return apiSend<void>('POST', '/visits/picks', { query, kind, record_id: recordId });
+}
+
+/** GET /api/visits/picks — every typed text and choice, highest first. */
+export function getPicks(): Promise<SearchPick[]> {
+	return apiGet<SearchPick[]>('/visits/picks', undefined, { priority: 'low' });
+}
+
 /**
  * Empty entire trash (permanently delete all trashed files)
  */

@@ -1,6 +1,6 @@
 // Which routes count as a visit, and to what. The ids here are invented.
 import { describe, expect, it } from 'vitest';
-import { visitOf } from './visits.svelte';
+import { pickQuery, pickWeight, visitOf } from './visits.svelte';
 
 describe('visitOf', () => {
 	it('reads every kind search finds', () => {
@@ -20,5 +20,19 @@ describe('visitOf', () => {
 		expect(visitOf('/day')).toBeNull();
 		expect(visitOf('/year/2026')).toBeNull();
 		expect(visitOf('/recents')).toBeNull();
+	});
+});
+
+describe('picks', () => {
+	it('keep the typed text the way the box does', () => {
+		expect(pickQuery('  Maya   Chen ')).toBe('maya chen');
+	});
+
+	it('weigh the same text fully and a shorter or longer one by half', () => {
+		expect(pickWeight('ma', 'ma')).toBe(1);
+		expect(pickWeight('maya', 'ma')).toBe(0.5);
+		expect(pickWeight('ma', 'may')).toBe(0.5);
+		expect(pickWeight('ma', 'no')).toBe(0);
+		expect(pickWeight('ma', '')).toBe(0);
 	});
 });

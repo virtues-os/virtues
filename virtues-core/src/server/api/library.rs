@@ -75,6 +75,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/visits", post(record_visit_handler))
         .route("/api/visits/frecency", get(frecency_handler))
         .route("/api/visits/recent", get(recent_visits_handler))
+        .route("/api/visits/picks", get(picks_handler).post(record_pick_handler))
         // What the owner has shared through the door (`api::publications`).
         .route(
             "/api/publications",
@@ -746,7 +747,7 @@ pub async fn empty_trash_handler(State(state): State<AppState>) -> Response {
 // Visits — the frecency log behind ⌘K (`api::visits`)
 // ============================================================================
 
-/// POST /api/visits — the owner opened a chat, page, project or skill themselves.
+/// POST /api/visits — the owner opened something ⌘K finds themselves.
 pub async fn record_visit_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::visits::RecordVisitRequest>,
@@ -765,6 +766,22 @@ pub async fn recent_visits_handler(State(state): State<AppState>) -> Response {
 /// GET /api/visits/frecency — every visited record's score, highest first.
 pub async fn frecency_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::visits::frecency(state.db.pool()).await)
+}
+
+/// POST /api/visits/picks — the owner chose a row in ⌘K after typing `query`.
+pub async fn record_pick_handler(
+    State(state): State<AppState>,
+    Json(req): Json<crate::api::visits::RecordPickRequest>,
+) -> Response {
+    match crate::api::visits::record_pick(state.db.pool(), req).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/visits/picks — every typed text and choice, scored, highest first.
+pub async fn picks_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::visits::picks(state.db.pool()).await)
 }
 
 // ============================================================================
