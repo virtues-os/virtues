@@ -178,6 +178,10 @@ targets:
       # system_configuration) calls SystemConfiguration for proxy/DNS/interface
       # discovery — must be linked or the app fails at link time.
       - sdk: SystemConfiguration.framework
+      # netdev reads the phone's DNS servers through res_9_ninit and
+      # res_9_getservers. Its #[link(name = "resolv")] does not carry through
+      # the static libapp.a, so the app links libresolv itself.
+      - sdk: libresolv.tbd
       - sdk: UIKit.framework
       - sdk: WebKit.framework
     preBuildScripts:
