@@ -50,6 +50,12 @@ PURPOSE_STRINGS = {
     "com.apple.developer.financekit": ("NSFinancialDataUsageDescription",),
 }
 
+# Entitlement values an App Store export signs differently from the
+# entitlements file. The file says `aps-environment: development` so that
+# builds signed for a device reach Apple's sandbox push server. An App Store
+# export signs it as `production`, which is the value its profile carries.
+EXPORTED_AS = {"aps-environment": "production"}
+
 
 def check_version(app: Path, expected: str, build: "str | None" = None) -> None:
     with (app / "Info.plist").open("rb") as fh:
@@ -211,10 +217,18 @@ def check_entitlements(app: Path, project: Path) -> None:
     ]
     for bundle, name in bundles:
         want = source_entitlements(project, name)
+        want.update({key: value for key, value in EXPORTED_AS.items() if key in want})
         got = signed_entitlements(bundle)
-        wrong = sorted(key for key, value in want.items() if got.get(key) != value)
-        if wrong:
-            fail(f"{bundle.name} is signed without {', '.join(wrong)} from {name}.entitlements")
+        missing = sorted(key for key in want if key not in got)
+        if missing:
+            fail(f"{bundle.name} is signed without {', '.join(missing)} from {name}.entitlements")
+        changed = sorted(
+            f"{key} = {got[key]!r} (want {value!r})"
+            for key, value in want.items()
+            if got[key] != value
+        )
+        if changed:
+            fail(f"{bundle.name} is signed with different values: {'; '.join(changed)}")
     print(f"  {len(bundles)} bundle(s) carry their declared entitlements")
 
 
