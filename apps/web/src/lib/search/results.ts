@@ -36,7 +36,7 @@ import { recentRows, type RecentKind, type RecentRow } from '$lib/sidebar/recent
 import { parseRef } from '$lib/utils/refRoutes';
 import { isUntitled } from '$lib/refs/identity.svelte';
 import { namedDays, type NamedDay } from '$lib/search/dates';
-import { matchEntities, type EntityRow } from '$lib/search/entities.svelte';
+import { ENTITY_NOUN, matchEntities, type EntityRow } from '$lib/search/entities.svelte';
 import { SETTINGS, settingRank, type Setting } from '$lib/settings';
 import type { BookmarkApi } from '$lib/bookmarks/api';
 
@@ -156,17 +156,21 @@ function frecency(row: RecentRow): number {
 	return row.kind === 'skill' ? 0 : visits.score(row.kind, row.url.slice(row.url.lastIndexOf('/') + 1));
 }
 
-/** Records by match quality, then how often and lately you open them, then
- *  how recently they changed. A stand-in title ("New chat") is not a name,
- *  so untitled records never match. */
-function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
+/** Records by match quality (their `matchRank`, returned with them), then
+ *  how often and lately you open them, then how recently they changed. A
+ *  stand-in title ("New chat") is not a name, so untitled records never match. */
+function rankedMatches(rows: RecentRow[], text: string, limit: number): { row: RecentRow; rank: number }[] {
 	return rows
 		.filter((row) => !row.untitled)
 		.map((row) => ({ row, rank: matchRank(row.title, text), f: frecency(row) }))
 		.filter((x) => x.rank > 0)
 		.sort((a, b) => b.rank - a.rank || b.f - a.f || b.row.ts - a.row.ts)
 		.slice(0, limit)
-		.map((x) => x.row);
+		.map(({ row, rank }) => ({ row, rank }));
+}
+
+function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
+	return rankedMatches(rows, text, limit).map((x) => x.row);
 }
 
 /** Settings by match quality (`settingRank`, which includes the page's
@@ -282,11 +286,16 @@ export function searchGroups(input: {
 	};
 	if (commands.leading) groups.push(commandGroup);
 
-	const records = matching(recentRows(), text, MATCH_ROWS);
-	if (records.length) groups.push({ label: null, rows: records.map((record) => ({ kind: 'record', record })) });
-
-	const people = matchEntities(text, ENTITY_ROWS);
-	if (people.length) groups.push({ label: null, rows: people.map((entity) => ({ kind: 'entity', entity })) });
+	// Your chats, pages, projects and sites and the wiki's subjects form one
+	// list ranked by how well the name matches, so an exact name is not
+	// listed under a looser title. On a tie the record you opened comes first.
+	const ranked = rankedMatches(recentRows(), text, MATCH_ROWS);
+	const records = ranked.map((x) => x.row);
+	const named: { row: SearchRow; rank: number }[] = [
+		...ranked.map(({ row, rank }) => ({ row: { kind: 'record' as const, record: row }, rank })),
+		...matchEntities(text, ENTITY_ROWS).map(({ row, rank }) => ({ row: { kind: 'entity' as const, entity: row }, rank })),
+	].sort((a, b) => b.rank - a.rank);
+	if (named.length) groups.push({ label: null, rows: named.map((x) => x.row) });
 
 	const bookmarks = (input.bookmarks ?? []).slice(0, BOOKMARK_ROWS);
 	if (bookmarks.length) groups.push({ label: 'Bookmarks', rows: bookmarks.map((bookmark) => ({ kind: 'bookmark', bookmark })) });
@@ -338,7 +347,7 @@ export function rowNoun(row: SearchRow): string | null {
 		case 'day':
 			return 'Day';
 		case 'entity':
-			return row.entity.kind === 'person' ? 'Person' : 'Place';
+			return ENTITY_NOUN[row.entity.kind];
 		case 'content':
 			return contentNoun(row.hit);
 		case 'setting':

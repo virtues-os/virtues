@@ -18,6 +18,7 @@
 	import { loadRecentSources } from "$lib/sidebar/recents.svelte";
 	import { searchLocal, type LocalSearchHit } from "$lib/api/client";
 	import { entities } from "$lib/search/entities.svelte";
+	import { entityTypeIcon } from "$lib/utils/refRoutes";
 	import { handOff } from "$lib/search/handoff";
 	import { openWebLink } from "$lib/utils/webLinks";
 	import { newTabMenuItems } from "$lib/utils/newActions";
@@ -343,7 +344,7 @@
 			<span class="row-label">{titleOf(item.setting.title, assistantName)}<span class="muted">&ensp;{settingPlace(item.setting, assistantName)}</span></span>
 			{#if settingNote(item.setting.id)}<span class="row-note">{settingNote(item.setting.id)}</span>{/if}
 		{:else if item.kind === "entity"}
-			<Icon icon={item.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin"} width="16" class="row-icon" />
+			<Icon icon={entityTypeIcon(item.entity.kind)} width="16" class="row-icon" />
 			<span class="row-label">{item.entity.name}</span>
 		{:else if item.kind === "bookmark"}
 			{@const tags = item.bookmark.tags ?? []}
