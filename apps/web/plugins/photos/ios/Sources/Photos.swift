@@ -21,18 +21,19 @@ private let iso: ISO8601DateFormatter = {
   return f
 }()
 
-/// Photo favorites collector: one record per favorite photo or video → shared
-/// outbox → server. Nothing is read or sent for a photo that is not a favorite.
+/// Photos collector: one record per photo or video in the library → shared
+/// outbox → server. The Hidden album and shared albums are never read.
 ///
-/// Each record carries the photo's details and a JPEG at most 2048 pixels on
-/// its longest side. The original stays on the phone.
+/// Every record carries what PhotoKit says about the photo: when and where it
+/// was taken, its kind and its size. A favorite's record also carries a JPEG
+/// at most 2048 pixels on its longest side. The original stays on the phone.
 ///
-/// A pass compares the favorites in the library now with the ledger: what this
-/// phone has already sent to this server. A favorite the ledger does not have,
-/// or has at an older edit, is sent. One the ledger has and the library no
-/// longer offers (unfavorited, deleted, hidden, or left out of Limited access)
-/// is sent as removed. The ledger names the pairing it belongs to, so a phone
-/// paired again sends everything again.
+/// A pass compares the library now with the ledger: what this phone has
+/// already sent to this server. A photo the ledger does not have, or has at an
+/// older edit or with the other favorite state, is sent. One the ledger has and
+/// the library no longer offers (deleted, hidden, or left out of Limited
+/// access) is sent as removed. The ledger names the pairing it belongs to, so a
+/// phone paired again sends everything again.
 public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   public static let shared = PhotosCollector()
 
@@ -40,12 +41,21 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
 
   /// The longest side of a favorite's picture, in pixels.
   private static let pictureMaxPixel: CGFloat = 2048
-  /// Records waiting in the outbox before a pass stops to let them leave. A
-  /// picture is several hundred kilobytes, and the photo library keeps every
-  /// one, so there is no reason to hold many copies in the queue.
-  private static let maxWaiting: Int64 = 20
-  /// Favorites sent between two saves of the ledger.
-  private static let saveEvery = 10
+  /// Records waiting in the outbox before a pass stops to let them leave, when
+  /// the next record carries a picture. A picture is several hundred
+  /// kilobytes, and the photo library keeps every one, so there is no reason
+  /// to hold many copies in the queue.
+  private static let maxWaitingWithPicture: Int64 = 20
+  /// The same, when the next record is details only. A few hundred bytes each,
+  /// and one drain sends up to a thousand records in one request, so a first
+  /// sync of a large library is not sent twenty at a time.
+  private static let maxWaitingDetails: Int64 = 1000
+  /// Work sent between two saves of the ledger, where a favorite's picture
+  /// counts `pictureWeight` and a record of details counts one. The ledger has
+  /// one entry per photo in the library, so it is saved by work done, not
+  /// after every few records.
+  private static let saveEvery = 500
+  private static let pictureWeight = 50
   /// How long one picture may take, including its download from iCloud.
   private static let pictureTimeout: TimeInterval = 60
 
@@ -208,17 +218,17 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     let startedOnCheapNetwork = onCheapNetwork
     lock.unlock()
     var ledger = loadLedger(pairing)
-    let favorites = fetchFavorites()
+    let photos = fetchPhotos()
 
-    if !sendRemovals(favorites, &ledger) { return }
+    if !sendRemovals(photos, &ledger) { return }
 
-    var sent = 0
+    var unsaved = 0
     var missing = false
-    for index in 0..<favorites.count {
-      let asset = favorites.object(at: index)
+    for index in 0..<photos.count {
+      let asset = photos.object(at: index)
       let stamp = Self.stamp(asset)
       if ledger[asset.localIdentifier] == stamp { continue }
-      guard makeRoom() else {
+      guard makeRoom(Self.limit(asset)) else {
         // The queue is full and the server did not take any of it. What is
         // left goes on a later pass: the next launch, library change, sync or
         // this retry, whichever comes first.
@@ -229,7 +239,9 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
       var ok = true
       autoreleasepool {
         guard let record = record(asset) else {
-          missing = true
+          // Only a favorite's picture can arrive later. A photo with no
+          // creation date never will, so it does not ask for a retry.
+          if asset.isFavorite { missing = true }
           return
         }
         ok = enqueue(record)
@@ -239,8 +251,11 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
         saveLedger(ledger, pairing)
         return
       }
-      sent += 1
-      if sent % Self.saveEvery == 0 { saveLedger(ledger, pairing) }
+      unsaved += asset.isFavorite ? Self.pictureWeight : 1
+      if unsaved >= Self.saveEvery {
+        saveLedger(ledger, pairing)
+        unsaved = 0
+      }
     }
     saveLedger(ledger, pairing)
     lock.lock()
@@ -263,8 +278,8 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 300, execute: work)
   }
 
-  /// Favorite photos and videos, newest first, never the Hidden album.
-  private func fetchFavorites() -> PHFetchResult<PHAsset> {
+  /// Every photo and video, newest first, never the Hidden album.
+  private func fetchPhotos() -> PHFetchResult<PHAsset> {
     let opts = PHFetchOptions()
     // PhotoKit's default, set here so that no later edit can turn it on by
     // accident.
@@ -273,15 +288,16 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     // albums hold other people's photos, so they stay out.
     opts.includeAssetSourceTypes = [.typeUserLibrary, .typeiTunesSynced]
     opts.predicate = NSPredicate(
-      format: "isFavorite == YES AND (mediaType == %d OR mediaType == %d)",
+      format: "mediaType == %d OR mediaType == %d",
       PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
     opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
     return PHAsset.fetchAssets(with: opts)
   }
 
-  /// Send each photo the ledger has and the library no longer offers as a
-  /// favorite. False when the outbox refused one.
-  private func sendRemovals(_ favorites: PHFetchResult<PHAsset>, _ ledger: inout [String: String]) -> Bool {
+  /// Send each photo the ledger has and the library no longer offers. A photo
+  /// that is only unfavorited is still offered, and its new record says so.
+  /// False when the outbox refused one.
+  private func sendRemovals(_ photos: PHFetchResult<PHAsset>, _ ledger: inout [String: String]) -> Bool {
     if ledger.isEmpty { return true }
     // An empty library means it could not be read (it is still loading, or
     // iCloud Photos was just turned off), so it removes nothing.
@@ -290,7 +306,7 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     if PHAsset.fetchAssets(with: any).count == 0 { return true }
 
     var now = Set<String>()
-    favorites.enumerateObjects { asset, _, _ in now.insert(asset.localIdentifier) }
+    photos.enumerateObjects { asset, _, _ in now.insert(asset.localIdentifier) }
     for id in ledger.keys.filter({ !now.contains($0) }) {
       guard enqueue(["local_id": id, "deleted": true]) else { return false }
       ledger[id] = nil
@@ -298,12 +314,17 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     return true
   }
 
-  /// Wait for the outbox to have room, sending what is in it. False when it
-  /// is still full afterward.
-  private func makeRoom() -> Bool {
-    if waiting() < Self.maxWaiting { return true }
+  /// How many records may wait in the outbox before this photo's is added.
+  private static func limit(_ a: PHAsset) -> Int64 {
+    a.isFavorite ? maxWaitingWithPicture : maxWaitingDetails
+  }
+
+  /// Wait for the outbox to have fewer than `limit` records, sending what is
+  /// in it. False when it is still full afterward.
+  private func makeRoom(_ limit: Int64) -> Bool {
+    if waiting() < limit { return true }
     _ = virtues_drain_blocking(25)
-    return waiting() < Self.maxWaiting
+    return waiting() < limit
   }
 
   /// Photo records in the outbox. An error reads as full, so a queue that
@@ -321,6 +342,8 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     var sent: [String: String]
   }
 
+  /// The file keeps the name it had when only favorites were sent, so a phone
+  /// that updates does not send its favorites' pictures again.
   private var ledgerURL: URL? {
     try? FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -328,7 +351,7 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
   }
 
   /// What was sent to the server this phone is paired with. Empty for another
-  /// pairing, so a new server gets every favorite.
+  /// pairing, so a new server gets every photo.
   private func loadLedger(_ pairing: String) -> [String: String] {
     guard let url = ledgerURL, let data = try? Data(contentsOf: url),
       let ledger = try? JSONDecoder().decode(Ledger.self, from: data), ledger.pairing == pairing
@@ -354,11 +377,14 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     return String(cString: buffer)
   }
 
-  /// The edit of a photo as this version of the collector sends it. A change
-  /// to the picture's size changes every stamp, so each one is sent again.
+  /// The edit of a photo as this version of the collector sends it. A
+  /// favorite's stamp names the picture's size, so a change to that size sends
+  /// every picture again. Favoriting or unfavoriting a photo changes its stamp,
+  /// so the new state is sent.
   private static func stamp(_ a: PHAsset) -> String {
     let edited = a.modificationDate ?? a.creationDate
-    return "\(edited?.timeIntervalSince1970 ?? 0)|\(Int(pictureMaxPixel))"
+    let sent = a.isFavorite ? "\(Int(pictureMaxPixel))" : "details"
+    return "\(edited?.timeIntervalSince1970 ?? 0)|\(sent)"
   }
 
   // MARK: Records
@@ -370,21 +396,25 @@ public final class PhotosCollector: NSObject, PHPhotoLibraryChangeObserver {
     return "photo"
   }
 
-  /// One favorite's record, or nil when its picture is not available now: it
-  /// is only in iCloud and the phone is offline or on a metered connection.
-  /// Nothing goes in the ledger then, so the next pass tries again.
+  /// One photo's record. Nil for a photo with no creation date, and for a
+  /// favorite whose picture is not available now: it is only in iCloud and the
+  /// phone is offline or on a metered connection. Nothing goes in the ledger
+  /// then, so the next pass tries again.
   private func record(_ a: PHAsset) -> [String: Any]? {
-    guard let created = a.creationDate, let jpeg = picture(a) else { return nil }
+    guard let created = a.creationDate else { return nil }
     var rec: [String: Any] = [
       "local_id": a.localIdentifier,
       "created_at": iso.string(from: created),
       "kind": Self.kind(a),
-      "is_favorite": true,
+      "is_favorite": a.isFavorite,
       "width_px": a.pixelWidth,
       "height_px": a.pixelHeight,
-      "image_data": jpeg.base64EncodedString(),
-      "image_mime": "image/jpeg",
     ]
+    if a.isFavorite {
+      guard let jpeg = picture(a) else { return nil }
+      rec["image_data"] = jpeg.base64EncodedString()
+      rec["image_mime"] = "image/jpeg"
+    }
     // JSONSerialization raises on NaN or infinity, so only finite, valid
     // coordinates go.
     if let c = a.location?.coordinate, CLLocationCoordinate2DIsValid(c),

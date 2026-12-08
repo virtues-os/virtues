@@ -114,6 +114,10 @@
 					</div>
 				{:else if photo.deleted_at_source}
 					<p class="state">
+						This photo was deleted or hidden on your iPhone, so its picture was removed. Your note stays here.
+					</p>
+				{:else if photo.is_favorite === false}
+					<p class="state">
 						This photo is no longer a favorite on your iPhone, so its picture was removed. Your note stays here.
 					</p>
 				{:else}

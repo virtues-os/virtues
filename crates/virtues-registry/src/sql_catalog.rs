@@ -386,9 +386,9 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
         note: None,
     });
     m.insert("data_content_photo", TableMetadata {
-        description: "Photo favorites from the iPhone",
+        description: "Every photo and video in the iPhone's library: when and where it was taken. Only favorites (is_favorite) have a picture (asset_id) and a description (extraction_text)",
         category: "content",
-        key_columns: &["occurred_at", "kind", "latitude", "longitude", "note", "extraction_text", "deleted_at_source"],
+        key_columns: &["occurred_at", "kind", "is_favorite", "latitude", "longitude", "note", "extraction_text", "deleted_at_source"],
         join_hint: Some("JOIN app_drive_files f ON f.id = data_content_photo.asset_id"),
         note: None,
     });
@@ -669,13 +669,14 @@ mod tests {
     /// The block sits in every turn. The budget is the size of the prose
     /// list it replaced plus the columns, a line for each table added since
     /// (photos, listening, purchases, projects, chats, aliases, a project's
-    /// records) and the `about` role on `wiki_refs` — if it grows past this,
+    /// records), the `about` role on `wiki_refs` and `is_favorite` on photos,
+    /// once every photo had a row — if it grows past this,
     /// something is being rendered that belongs in `get_schema`.
     #[test]
     fn prompt_block_stays_within_budget() {
         let block = prompt_block();
         assert!(
-            block.len() < 6_000,
+            block.len() < 6_100,
             "prompt block is {} bytes; descriptions or join hints leaking in?",
             block.len()
         );

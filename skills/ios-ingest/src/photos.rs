@@ -1,18 +1,22 @@
-//! iOS photo favorites → `data_content_photo`.
+//! iOS photos → `data_content_photo`.
 //!
-//! The phone sends one record per favorite photo or video: what PhotoKit says
-//! about it (`local_id` is PhotoKit's local identifier; `id` is that plus a
-//! suffix, because the phone's outbox keeps one row per `id`), and a picture
-//! at most 2048 pixels on its longest side as `image_data` (base64) with
-//! `image_mime`. Nothing is sent for a photo that is not a favorite. The
-//! picture becomes a file in Drive and the row names it; `photo_enrichment`
-//! then describes it.
+//! The phone sends one record per photo or video in its library: what
+//! PhotoKit says about it (`local_id` is PhotoKit's local identifier; `id` is
+//! that plus a suffix, because the phone's outbox keeps one row per `id`),
+//! including `is_favorite`. A favorite's record also carries a picture at most
+//! 2048 pixels on its longest side as `image_data` (base64) with
+//! `image_mime`. The picture becomes a file in Drive and the row names it;
+//! `photo_enrichment` then describes it. Only favorites have a picture.
 //!
-//! A record with `deleted: true` is a photo that stopped being a favorite, or
-//! was hidden or deleted on the phone. Its row keeps the owner's note and gets
-//! `deleted_at_source`; its picture, its place and its description go. The
-//! phone sends a photo's records in order, so the last one is what the phone
-//! says now.
+//! A photo that stops being a favorite keeps its row, date and place; its
+//! picture and description go. A record with `deleted: true` is a photo that
+//! was hidden or deleted on the phone, or left out of Limited access. Its row
+//! keeps the owner's note and gets `deleted_at_source`; its picture, its place
+//! and its description go. The phone sends a photo's records in order, so the
+//! last one is what the phone says now.
+//!
+//! A phone from before every photo was sent sends only favorites, and sends
+//! an unfavorited photo as removed. Both shapes are handled.
 
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
@@ -28,9 +32,9 @@ use crate::bookmark::{take_shared_image, SharedImage};
 
 const KINDS: [&str; 4] = ["photo", "live_photo", "screenshot", "video"];
 
-/// Keep each picture in Drive and point its record at it. A photo the owner
-/// deleted from this server is dropped first, so its picture is not stored
-/// again.
+/// Keep each favorite's picture in Drive and point its record at it. A photo
+/// the owner deleted from this server is dropped first, so its picture is not
+/// stored again. A picture on a record that is not a favorite is dropped.
 ///
 /// A picture that can never be kept (it will not decode, is not an image, is
 /// over the cap) is dropped and the photo's row is still written; anything
@@ -41,8 +45,10 @@ pub async fn externalize_pictures(db: &PgPool, storage: &Storage, records: &[Val
     let mut out = Vec::with_capacity(records.len());
     for record in records.iter() {
         let mut rec = record.clone();
+        let favorite = rec.get("is_favorite").and_then(Value::as_bool) == Some(true);
         match take_shared_image(&mut rec) {
             SharedImage::Absent => {}
+            SharedImage::Keep { .. } if !favorite => {}
             SharedImage::Unusable(why) => tracing::warn!(why, "photo picture dropped; keeping the photo without it"),
             SharedImage::Keep { bytes, declared_mime } => {
                 match store_image_bytes_at(db, &config, PHOTOS_DIR, &bytes, &declared_mime).await {
@@ -70,6 +76,7 @@ struct PhotoRow {
     width_px: Option<i32>,
     height_px: Option<i32>,
     duration_seconds: Option<f64>,
+    is_favorite: bool,
     asset_id: Option<String>,
     metadata: Value,
 }
@@ -96,9 +103,7 @@ fn shape(rec: &Value) -> Shaped {
     if rec.get("deleted").and_then(Value::as_bool) == Some(true) {
         return Shaped::Removed(stream_id);
     }
-    if rec.get("is_favorite").and_then(Value::as_bool) != Some(true) {
-        return Shaped::Skip("not a favorite");
-    }
+    let is_favorite = rec.get("is_favorite").and_then(Value::as_bool) == Some(true);
     let Some(occurred_at) = rec
         .get("created_at")
         .and_then(Value::as_str)
@@ -136,7 +141,9 @@ fn shape(rec: &Value) -> Shaped {
         width_px: px("width_px"),
         height_px: px("height_px"),
         duration_seconds: f("duration_seconds").filter(|d| *d > 0.0),
-        asset_id: rec.get("asset_id").and_then(Value::as_str).map(String::from),
+        is_favorite,
+        // Only a favorite shows a picture.
+        asset_id: rec.get("asset_id").and_then(Value::as_str).filter(|_| is_favorite).map(String::from),
         metadata,
     }))
 }
@@ -151,8 +158,10 @@ pub struct Written {
 
 /// Write a batch of photo records.
 ///
-/// A picture a photo no longer shows (replaced or removed) is let go of here,
-/// and the photo job deletes the file (`api::photos::release_unused`).
+/// A picture a photo no longer shows (replaced, unfavorited or removed) is let
+/// go of here, and the photo job deletes the file
+/// (`api::photos::release_unused`). An unfavorited photo also loses its
+/// description, which was written from that picture.
 ///
 /// One batch can hold several records for one photo. Postgres refuses an
 /// `ON CONFLICT DO UPDATE` that meets one row twice, which would fail the
@@ -198,18 +207,24 @@ pub async fn write_photos(db: &PgPool, records: &[Value]) -> Result<Written> {
         let width: Vec<Option<i32>> = chunk.iter().map(|r| r.width_px).collect();
         let height: Vec<Option<i32>> = chunk.iter().map(|r| r.height_px).collect();
         let duration: Vec<Option<f64>> = chunk.iter().map(|r| r.duration_seconds).collect();
+        let favorite: Vec<bool> = chunk.iter().map(|r| r.is_favorite).collect();
         let metadata: Vec<Value> = chunk.iter().map(|r| r.metadata.clone()).collect();
-        let done = sqlx::query(
+        // `asset` is the picture the row shows after this write: a favorite's
+        // new picture, else the one it had; none for a photo that is not a
+        // favorite. Written out in each place, since SQL has no local names.
+        let asset = "CASE WHEN EXCLUDED.is_favorite THEN COALESCE(EXCLUDED.asset_id, p.asset_id) END";
+        let same = format!("p.asset_id IS NOT DISTINCT FROM ({asset})");
+        let done = sqlx::query(&format!(
             "INSERT INTO data_content_photo AS p \
                  (id, source_stream_id, kind, asset_id, occurred_at, latitude, longitude, \
                   width_px, height_px, duration_seconds, metadata, is_favorite, source_table, source_provider) \
-             SELECT *, true, $12, $13 FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], \
-                  $6::float8[], $7::float8[], $8::int4[], $9::int4[], $10::float8[], $11::jsonb[]) \
+             SELECT *, $13, $14 FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], \
+                  $6::float8[], $7::float8[], $8::int4[], $9::int4[], $10::float8[], $11::jsonb[], $12::bool[]) \
              ON CONFLICT (source_stream_id) DO UPDATE SET \
                  kind = EXCLUDED.kind, \
-                 asset_id = COALESCE(EXCLUDED.asset_id, p.asset_id), \
+                 asset_id = {asset}, \
                  occurred_at = EXCLUDED.occurred_at, \
-                 is_favorite = true, \
+                 is_favorite = EXCLUDED.is_favorite, \
                  latitude = EXCLUDED.latitude, \
                  longitude = EXCLUDED.longitude, \
                  width_px = EXCLUDED.width_px, \
@@ -217,20 +232,21 @@ pub async fn write_photos(db: &PgPool, records: &[Value]) -> Result<Written> {
                  duration_seconds = EXCLUDED.duration_seconds, \
                  metadata = EXCLUDED.metadata, \
                  deleted_at_source = NULL, \
-                 enrichment_status = CASE WHEN p.asset_id IS NOT DISTINCT FROM COALESCE(EXCLUDED.asset_id, p.asset_id) \
-                                          THEN p.enrichment_status ELSE 'pending' END, \
-                 enrichment_attempts = CASE WHEN p.asset_id IS NOT DISTINCT FROM COALESCE(EXCLUDED.asset_id, p.asset_id) \
-                                            THEN p.enrichment_attempts ELSE 0 END, \
-                 enrichment_last_attempt = CASE WHEN p.asset_id IS NOT DISTINCT FROM COALESCE(EXCLUDED.asset_id, p.asset_id) \
-                                                THEN p.enrichment_last_attempt END, \
+                 extraction = CASE WHEN EXCLUDED.is_favorite THEN p.extraction END, \
+                 extraction_text = CASE WHEN EXCLUDED.is_favorite THEN p.extraction_text END, \
+                 enrichment_model = CASE WHEN EXCLUDED.is_favorite THEN p.enrichment_model END, \
+                 enriched_at = CASE WHEN EXCLUDED.is_favorite THEN p.enriched_at END, \
+                 enrichment_status = CASE WHEN {same} THEN p.enrichment_status ELSE 'pending' END, \
+                 enrichment_attempts = CASE WHEN {same} THEN p.enrichment_attempts ELSE 0 END, \
+                 enrichment_last_attempt = CASE WHEN {same} THEN p.enrichment_last_attempt END, \
                  updated_at = now() \
              WHERE (p.kind, p.asset_id, p.occurred_at, p.is_favorite, p.latitude, p.longitude, \
                     p.width_px, p.height_px, p.duration_seconds, p.metadata, p.deleted_at_source) \
                    IS DISTINCT FROM \
-                   (EXCLUDED.kind, COALESCE(EXCLUDED.asset_id, p.asset_id), EXCLUDED.occurred_at, \
-                    true, EXCLUDED.latitude, EXCLUDED.longitude, EXCLUDED.width_px, \
+                   (EXCLUDED.kind, {asset}, EXCLUDED.occurred_at, \
+                    EXCLUDED.is_favorite, EXCLUDED.latitude, EXCLUDED.longitude, EXCLUDED.width_px, \
                     EXCLUDED.height_px, EXCLUDED.duration_seconds, EXCLUDED.metadata, NULL::timestamptz)",
-        )
+        ))
         .bind(&ids)
         .bind(&streams)
         .bind(&kinds)
@@ -242,6 +258,7 @@ pub async fn write_photos(db: &PgPool, records: &[Value]) -> Result<Written> {
         .bind(&height)
         .bind(&duration)
         .bind(&metadata)
+        .bind(&favorite)
         .bind(PHOTOS_STREAM_TABLE)
         .bind(IOS_PROVIDER)
         .execute(db)
@@ -311,12 +328,24 @@ mod tests {
         let mut odd = photo("y");
         odd["kind"] = json!("hologram");
         assert_eq!(shape(&odd), Shaped::Skip("unknown kind"));
-        let mut plain = photo("w");
-        plain["is_favorite"] = json!(false);
-        assert_eq!(shape(&plain), Shaped::Skip("not a favorite"));
         let mut undated = photo("z");
         undated["created_at"] = json!("yesterday");
         assert_eq!(shape(&undated), Shaped::Skip("no creation date"));
+    }
+
+    #[test]
+    fn a_photo_that_is_not_a_favorite_is_a_row_without_a_picture() {
+        let mut plain = photo("w");
+        plain["is_favorite"] = json!(false);
+        plain["asset_id"] = json!("file_stray");
+        let Shaped::Row(r) = shape(&plain) else { panic!("not a row") };
+        assert!(!r.is_favorite);
+        assert_eq!(r.asset_id, None);
+        assert_eq!((r.latitude, r.longitude), (Some(30.2672), Some(-97.7431)));
+        // A record with no favorite flag at all is not a favorite.
+        plain.as_object_mut().unwrap().remove("is_favorite");
+        let Shaped::Row(r) = shape(&plain) else { panic!("not a row") };
+        assert!(!r.is_favorite);
     }
 
     #[test]
@@ -364,7 +393,7 @@ mod tests {
         let r = row(&pool, "f1").await;
         assert_eq!((r.1.as_deref(), r.4.as_str()), (Some("file_2"), "pending"));
 
-        // No longer a favorite: the note stays, and nothing else about it.
+        // Deleted on the phone: the note stays, and nothing else about it.
         let w = write_photos(&pool, &[json!({ "local_id": "f1", "id": "f1#x", "deleted": true })]).await.unwrap();
         assert_eq!(w.removed, 1);
         assert_eq!(row(&pool, "f1").await, (false, None, None, None, "pending".into(), true));
@@ -379,6 +408,49 @@ mod tests {
         write_photos(&pool, &[first]).await.unwrap();
         let r = row(&pool, "f1").await;
         assert_eq!((r.0, r.1.as_deref(), r.5), (true, Some("file_1"), false));
+    }
+
+    #[sqlx::test(migrations = "../virtues-core/migrations")]
+    async fn an_unfavorited_photo_keeps_its_date_and_place_and_loses_its_picture(pool: PgPool) {
+        let mut fav = photo("u1");
+        fav["asset_id"] = json!("file_1");
+        let mut plain = photo("u2");
+        plain["is_favorite"] = json!(false);
+        let w = write_photos(&pool, &[fav.clone(), plain.clone()]).await.unwrap();
+        assert_eq!(w, Written { written: 2, removed: 0, skipped: 0 });
+        assert_eq!(row(&pool, "u2").await, (false, None, Some(30.2672), None, "pending".into(), false));
+        sqlx::query(
+            "UPDATE data_content_photo SET enrichment_status = 'done', enrichment_attempts = 1,
+                    extraction_text = 'a kite over the dunes', note = 'windy day'
+              WHERE source_stream_id = $1",
+        )
+        .bind(stream_id("u1"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Unfavorited: the row, its date, its place and the note stay; the
+        // picture and the description written from it go.
+        let mut unfav = fav.clone();
+        unfav["is_favorite"] = json!(false);
+        unfav.as_object_mut().unwrap().remove("asset_id");
+        assert_eq!(write_photos(&pool, &[unfav.clone()]).await.unwrap().written, 1);
+        assert_eq!(row(&pool, "u1").await, (false, None, Some(30.2672), None, "pending".into(), false));
+        let note: Option<String> = sqlx::query_scalar("SELECT note FROM data_content_photo WHERE source_stream_id = $1")
+            .bind(stream_id("u1"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(note.as_deref(), Some("windy day"));
+        // Sent again unchanged, it writes nothing.
+        assert_eq!(write_photos(&pool, &[unfav]).await.unwrap().written, 0);
+
+        // A favorite again, with a picture: described afresh.
+        let mut again = fav.clone();
+        again["asset_id"] = json!("file_2");
+        write_photos(&pool, &[again]).await.unwrap();
+        let r = row(&pool, "u1").await;
+        assert_eq!((r.0, r.1.as_deref(), r.4.as_str()), (true, Some("file_2"), "pending"));
     }
 
     #[sqlx::test(migrations = "../virtues-core/migrations")]

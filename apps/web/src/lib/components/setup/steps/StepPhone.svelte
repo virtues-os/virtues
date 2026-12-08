@@ -2,11 +2,11 @@
 	The phone step. What it asks depends on the device in hand:
 
 	  - This iPhone (or iPad): one row per thing it can share, in order:
-	    Location, Health, Microphone, Photo favorites, Contacts, Calendar.
+	    Location, Health, Microphone, Photos, Contacts, Calendar.
 	    Each says what it brings, its state in words, and offers "Turn on".
 	    iOS shows a sheet once; after a refusal the row sends the person to
 	    Settings. The microphone first shows the same consent Settings shows,
-	    because it records everyone in the room. Photo favorites, Contacts
+	    because it records everyone in the room. Photos, Contacts
 	    and Calendar start sending as soon as they are on, so they arrive
 	    ahead of the Health backlog.
 	    The rows are the app's Card list, each with its state in a word at
@@ -267,7 +267,7 @@
 							</div>
 						{/if}
 					</li>
-					{@render sheetRow("photos", "Photo favorites", "A copy of each photo you favorite, with when and where you took it. Virtues describes each one so you can search them.")}
+					{@render sheetRow("photos", "Photos", "When and where you took each photo, and a copy of each one you favorite. Virtues describes your favorites so you can search them.")}
 					{@render sheetRow("contacts", "Contacts", "The people in your contacts, so your server knows who is who.")}
 					{@render sheetRow("calendar", "Calendar", "The events on your calendar.")}
 				</ul>

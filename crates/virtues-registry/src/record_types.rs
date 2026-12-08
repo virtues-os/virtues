@@ -614,8 +614,8 @@ pub fn registered_record_types() -> Vec<RecordType> {
         },
         RecordType {
             name: "content_photo",
-            display_name: "Photo favorites",
-            description: "Photos and videos the owner favorited on their iPhone: when, where, a picture, and what it shows",
+            display_name: "Photos",
+            description: "Photos and videos from the owner's iPhone: when and where each was taken, and for a favorite, a picture and what it shows",
             domain: "content",
             // No lane. Taking photos is not a rhythm worth plotting beside sleep
             // and movement, and a lane would show a count of them on every day.
