@@ -116,28 +116,36 @@ Read from the code on 2026-11-30.
 ## How it is built: one skill
 
 Spoken requests are a skill, `skills/spoken-requests/SKILL.md`. The rules about
-what counts live in its prompt, in prose; the filter lives in its gate, in SQL.
-Code keeps only what must hold every time, inside the tools.
+what counts live in its prompt, in prose. Its gate only keeps phone speech and
+adds what the prompt needs to look up. Code keeps only what must hold every
+time, inside the tools.
 
 | Part | Where | What it does |
 |---|---|---|
 | Trigger | `trigger: new data_communication_transcription` | wakes on each new transcript |
-| Gate | SQL in the file | keeps phone transcripts whose text, or the end of the transcript before, has the name or a reminder phrase; adds the end of the transcript before; no rows means no model call |
-| Prompt | the body, on the Lite slot | decides which matches are requests, writes each as a task, finds a named thread with `sql_query`, skips a request already made in the last hour |
-| Tools | `sql_query`, `create_task` | `create_task` takes the transcript as the task's source and the quote as its notes |
+| Gate | SQL in the file | keeps phone transcripts with more than five words, and a shorter one after a recording with words; adds the end of the transcript before, the open projects and the open tasks added in the last hour; no rows means no model call |
+| Prompt | the body, on the Lite slot | decides which recordings hold requests, writes each as a task or a note, picks a named project from the gate's list, skips a request already made in the last hour |
+| Tools | `create_task`, `add_note`, `answer_in_chat`, `suggest_task`, `tell_skill` | `create_task` takes the transcript as the task's source and the quote as its notes |
 
 ### The gate
 
-It reads `new_rows` and returns, for each matching transcript, its id, when it
-started, its text, how many voices it heard, its sounds, and the last 400
-characters of the phone transcript before it when that started less than ten
-minutes earlier. The pattern, ignoring case: the name ("virtue", "virtues",
-"virtue's") or "remind me", "remind myself", "note to self", "make a note",
-"don't let me forget". "By virtue of" wakes it too; the prompt decides.
+It reads `new_rows` and keeps every phone transcript with a word in it. For
+each it returns its id, when it started, its text, how many voices it heard,
+its sounds, the last 400 characters of the phone transcript before it when
+that one started less than ten minutes earlier, the open projects as routes
+and names, and the titles of the open tasks added in the last hour. It
+matches no words: the prompt decides what counts.
+
+The project owner, 2026-12-08, on dropping the word list: "phone recordings
+that contain speech, more than like 5 words or something too". A review found
+that a request said alone in a quiet room ("Virtues, add oat milk") is
+shorter than five words, and recordings of one to five words are a small
+share of the total. Asked whether the gate should read any phone speech, the
+owner answered "Yes, any words".
 
 A gate that reads `new_rows` decides what the prompt sees. The runner hands
-the prompt the gate's rows and not every new row, so transcripts with no
-match never reach the model.
+the prompt the gate's rows and not every new row, so transcripts with no words
+never reach the model.
 
 ### Chunk edges
 
@@ -228,7 +236,7 @@ the Control Center pause, because nothing is recorded.
 
 ## Without a model
 
-A pattern match never makes a task by itself. With no Lite slot, a spending
+The gate matches no words and never makes a task by itself. With no Lite slot, a spending
 limit reached or a failed call, the run fails and shows on the skill's page.
 
 A run that fails or stops on its limit gives its rows back, and they are
@@ -246,9 +254,9 @@ stays in your list. This holds for a task made from any record.
 ## What leaves the server
 
 The transcript already left as audio to the Omni slot's provider. The skill's
-run sends the matching transcripts' text, the end of the transcript before,
-your local time and the names of your active threads when it looks one up, to
-the Lite slot's provider. A question goes to the chat slot's provider as any
+run sends each phone transcript with words in it, the end of the transcript
+before, your local time, the names of your open projects and the titles of
+the open tasks added in the last hour, to the Lite slot's provider. A question goes to the chat slot's provider as any
 chat message does. Slice 1 adds a row to
 [privacy-boundary.md](../build/privacy-boundary.md) and a line to the manual.
 Nothing on a page marks it.
@@ -456,9 +464,10 @@ with it.
 
 ## What "remind me" means
 
-A task. With no time said, it has no date. With a time said ("remind me at
-nine tomorrow"), the task is planned for then, and once your phone can get
-notifications it tells you at that time (decision 18).
+A task with a reminder. Decision 18 is replaced by decisions 4, 6 and 7 of
+[request-feedback-plan.md](request-feedback-plan.md): with no time said, the
+reminder comes an hour after the task is added; a day alone reminds at 9 am;
+a said time reminds then and also plans the task for then.
 
 ## The day page says what it heard
 
@@ -799,11 +808,9 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    Chats imported from other assistants (`data_ai_chat_session`) are read by
    neither half.
 2. **The words on the Audio card** (decision 25).
-3. **Fewer tools for the skill's run.** It has `sql_query` to find a thread
-   and to check for a repeat, which lets a model driven by overheard speech
-   read any table. Proposed: the gate hands it your active threads' names and
-   the open tasks from the last hour, and the run keeps `create_task` alone.
-   It is also one model step in place of three.
+3. **Fewer tools for the skill's run.** Built: the gate hands the run your
+   open projects and the open tasks added in the last hour, and the run has
+   no `sql_query`, so a model driven by overheard speech reads no table.
 4. **Scoring.** The invented utterance set needs a way to run the prompt
    against it with no phone. Proposed: a hidden command beside
    `virtues search-eval` that runs one skill's prompt over a file of invented
@@ -917,13 +924,13 @@ After the audit of 2026-11-30.
 
 - A request cut by a chunk edge reads as two fragments. Read across the edge
   before deciding.
-- The name is also an ordinary English word. "By virtue of" passes the
-  gate, and the prompt decides.
+- The name is also an ordinary English word ("by virtue of"). The gate
+  passes all phone speech, and the prompt decides.
 - Background media says "remind me" too. The Omni prompt tells the model not
   to write media as the wearer's speech and to list `background_media` in the
   scene. When the scene lists it, the Lite call is told so.
 - A gate that does not read `new_rows` lets the prompt see every new row.
-  This one reads it, so the prompt sees only the matches.
+  This one reads it, so the prompt sees only phone transcripts with words.
 - A request finished from the end of the transcript before must not be
   made again by that transcript's own run. The prompt leaves a request that
   runs off the end.
