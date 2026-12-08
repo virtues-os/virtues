@@ -1,11 +1,12 @@
 # One wiki maintainer for every article
 
-**Status: proposed 2026-12-08, nothing built.** The owner decided on
+**Status: decided 2026-12-08, nothing built.** All six decisions were
+answered the same day. The owner decided on
 2026-12-08 that one skill keeps the whole wiki current: "yes, one
 wiki-maintainer skill, used for all subjects and projects". This plan says
 how. It covers the rename, folding the project story pass into the skill,
 one rule for when an article is due, and which subjects get a first
-article. The open decisions at the end each carry a pick.
+article. The decisions at the end record the owner's answers.
 
 It runs after [subject-cleanup-plan.md](subject-cleanup-plan.md). That plan
 makes one row for each person, place, organization and object, and leaves
@@ -125,8 +126,8 @@ every run:         take one article (your requests first, then the queue)
   and say why in the migration's header, as 0150 does.
 - **Whether the skill is on.** Today every server has it off, and project
   stories run without it. Folding stories into a disabled skill turns them
-  off. Decision 1 below covers this; the migration is where its answer
-  lands (`UPDATE app_skills SET enabled = true …` or not).
+  off. Decision 1: the migration turns it on
+  (`UPDATE app_skills SET enabled = true WHERE id = 'wiki-maintainer'`).
 - Add `models: lite` to `SKILL.md`: the subprocess now calls the Lite
   slot for the judge, and `BearerClient::post_json` refuses a model call
   from a run whose skill declares no `models:`
@@ -165,7 +166,7 @@ Swept in the same change (`git grep -n -e wiki-editor -e wiki_editor`):
 | `agents/record/article-resolution.md` | A record keeps its history, so its account of the `wiki-editor` design stays. Add one line saying the skill is now `wiki-maintainer` and link this plan's record once it ships. |
 | `agents/plan/project-story-plan.md` | Its night pass section points here. |
 | `agents/plan/attention-plan.md`, `resolution-pipeline-plan.md`, `wiki-notes-plan.md`, `agents/archive/narrative-resolution-plan.md` | Plans name the skill in passing; update the name. The archive keeps its text. |
-| `docs/understand/glossary.md` | The manual says "If you turn on the Wiki Editor". The manual publishes from `main` and claims only what ships, so this changes in the release that ships the rename, with the UI copy (decision 5). |
+| `docs/understand/glossary.md` | The manual says "If you turn on the Wiki Editor". The manual publishes from `main` and claims only what ships, so this changes in the release that ships the rename, with the UI copy (decision 4). |
 | This plan | Deleted when the work ships, leaving a record and the manual page. |
 
 ## 2. Project stories inside the skill
@@ -187,7 +188,7 @@ Swept in the same change (`git grep -n -e wiki-editor -e wiki_editor`):
   brief" rule loses project from its list.
 - `first_write`, `revise` and `ask_checked` are deleted once the agent
   phase writes stories (below). `write_now`, the page's button, becomes a
-  request (decision 4).
+  request (decision 6).
 
 ### The constraint
 
@@ -282,11 +283,12 @@ night by the Lite slot over what changed. In order:
 3. **Movement, in code.** The article's fingerprint differs from the one
    stored at its last look: `evidence_fingerprint` for subjects,
    `project_story::fingerprint` for projects. Nothing that has not moved
-   reaches a model. This is what keeps a large wiki cheap.
-4. **A short rest, in code.** An article written in the last 3 days is
-   left for later (decision 3), so a busy subject is not rewritten every
-   night while its week is still happening. The 7- and 30-day rests go.
-5. **The judge, once a night, Lite.** Every candidate that passed 2 to 4
+   reaches a model. This is what keeps a large wiki cheap. The 7- and
+   30-day rests go, and no other minimum rest replaces them (owner,
+   2026-12-08). What stops a subject in a busy week being rewritten every
+   night is the judge's "more of the same is not a reason" and the
+   writer's own choice to leave an article alone.
+4. **The judge, once a night, Lite.** Every candidate that passed 2 and 3
    is put in one list. Each line carries the article's kind, its title, its
    opening line (`lede`), and a digest of what moved since its last look:
    for a person, place, organization or object, the number of new records
@@ -298,17 +300,64 @@ night by the Lite slot over what changed. In order:
    saying what a revision would change. The prompt names the failure it
    exists to prevent: "more of what the article already says is not a
    reason to write".
-6. **The picks become a queue** on the article rows (a nullable
-   `judged_due_at` and the judge's sentence), at most the night's cap
-   (decision 2), ordered by the judge. The judge's sentence goes into the
-   hand-over as "why you were woken", which also answers the agent's first
-   question and saves it research.
-7. **Every candidate the judge saw records its look** (`record_pass` /
+5. **The picks become a queue** on the article rows (a nullable
+   `judged_due_at` and the judge's sentence), ordered by the judge, and
+   the night takes as many as its cap allows (section 3, "The nightly
+   cap"). The judge's sentence goes into the hand-over as "why you were
+   woken", which also answers the agent's first question and saves it
+   research.
+6. **Every candidate the judge saw records its look** (`record_pass` /
    `mark_checked`), so an unchanged article is not judged again tomorrow.
 
 `SKILL.md`'s rule that the agent may still decide to leave an article
 alone stays. The judge decides what is worth a look; the writer decides
 whether a sentence changes.
+
+### The nightly cap
+
+At most 10 writes a night (owner, 2026-12-08: "Maybe make 10 and 3?").
+Your requests do not count against it. The 10 are filled in this order:
+
+1. First articles get up to 3 slots when the judge picked any, so
+   revisions on a busy record never stop new pages entirely.
+2. Revisions take the remaining slots.
+3. Any slot revisions leave empty goes to further first articles.
+
+So 3 is the share first articles always get, not a ceiling. On a
+settled server, where most nights have a few revisions, the wiki gains
+up to 3 pages a night. On a new server, where nothing has an article
+yet and so nothing needs revising, first articles take all 10.
+
+### The first days on a new server
+
+A new server is the case where the rule above is under the most
+pressure. Setup imports years of history in its first hours and days,
+so on the first night almost every subject clears its bar at once and
+no article exists yet.
+
+- **The backlog is judged once, not every night.** The first night may
+  have a few hundred nominees. They go to the judge in calls of 40, and
+  a last Lite call ranks the picks of those calls into one queue,
+  because rankings from separate calls cannot be compared. Each nominee
+  the judge saw records its look, so a rejected one comes back only
+  when its fingerprint moves. That is a few Lite calls, once.
+- **The queue then drains at 10 a night**, since there is nothing to
+  revise yet. A first month writes up to about 300 pages, the ones the
+  judge ranked highest first.
+- **Bars and triggers read when things happened, not when they arrived.**
+  The bars count distinct days by `occurred_at`, so a backfilled year of
+  messages counts the way it would have counted live. The burst trigger
+  in section 4 also reads `occurred_at`: an import puts hundreds of
+  about-links on one evening, and read by `created_at` every subject
+  would look like a burst.
+- **Wait for the import.** The night run nominates no first article
+  until the first sync of each connected source has finished, so the
+  judge never ranks a half-imported record. Where a source has no
+  "first sync done" state today, slice 5 adds it or uses the oldest
+  record's arrival as the signal; check at build time.
+- **Years and chapters come later anyway.** A year's bar is written-up
+  days, and day narration of the imported history runs at its own pace,
+  so year articles arrive as their days are written.
 
 ### When it runs
 
@@ -319,8 +368,8 @@ cron is read in your time zone (`agent/skill_runner.rs` has `home_zone`);
 if it is UTC, the subprocess keeps the night check that `spawn` does today.
 
 Pick: every 15 minutes between 2 and 6 am, and hourly the rest of the day
-for your requests only. With a cap of 8, the night's queue empties by
-about 4 am, and a request you make at noon waits under an hour, as now.
+for your requests only. Ten writes empty the night's queue by about 5 am,
+and a request you make at noon waits under an hour, as now.
 
 ### What it costs
 
@@ -334,8 +383,10 @@ here.
 - **Writes:** at most the night's cap of agent runs, each bounded by the
   run limit in `SKILL.md` (`$0.6 per run` today). The worst night is the
   cap times that limit. Today's worst day is 24 runs at the same limit
-  plus 10 story projects at up to two Standard calls each, so the cap
-  lowers the ceiling.
+  plus 10 story projects at up to two Standard calls each, so a cap of
+  10 lowers the ceiling.
+- **A new server's first month** is the most expensive stretch: the full
+  10 writes most nights, plus the one-time judging of the backlog.
 - **Typical:** most nights, most articles have not moved, and step 3 drops
   them for nothing. On a server with a few months of records, expect a
   handful of candidates and one to three writes a night. Measure this on
@@ -381,9 +432,8 @@ nominated when something recent makes it stand out:
 
 **The judge decides.** Nominees go into the night's list with their
 counts and the reasons of their latest about-links, and the prompt asks
-whether a person reading their own wiki would want a page here. At most 3
-first articles a night (decision 2), so a first run on a large record
-fills the wiki over weeks.
+whether a person reading their own wiki would want a page here. How many
+are written each night is the cap in section 3.
 
 **Your choice wins.** A subject whose article you deleted, or whose
 maintenance you set to `never`, is never nominated again. Deleting a first
@@ -436,7 +486,7 @@ run log already shows each run's spend.
 2. **One door creates.** `revise_article` creates a missing article
    through the create path; the subprocess hands over a FIRST WRITE for an
    entity with the `entity_article_gen` dossier. The write button runs the
-   skill for that subject (decision 4).
+   skill for that subject (decision 6).
 3. **Stories through the agent phase.** The project branch of
    `revise_article` (marks, `check_story`, `with_sources`), the story
    hand-over in the subprocess, the six eval runs through the agent phase.
@@ -452,36 +502,48 @@ Slices 1 and 2 can ship alone. Slice 4 is the one that changes what every
 server spends, so it waits for the measurement in slice 5's method run
 against slice 4's candidates.
 
-## Open decisions
+## Decisions
 
-1. **Is the skill on by default?** Every server has `wiki-editor` off
-   today, and project stories run anyway. Folding stories in means a
-   server that keeps the skill off loses them. **Pick:** ship
-   `wiki-maintainer` enabled, and have the migration turn it on for every
-   server. No server can tell "off by choice" from "off as shipped", and
-   the header of `entity_article_gen.rs` records the earlier fear
-   (unrequested spending with nothing in the UI) that the nightly cap and
-   the run log now answer. This reverses the "the gate is consent" rule in
-   that header, so it is the owner's call.
-2. **The nightly caps.** **Pick:** 8 writes a night, of which at most 3
-   are first articles, plus your requests uncapped. Revisit after the
-   slice 5 measurement.
-3. **The short rest.** **Pick:** 3 days between editions of one article
-   unless you request one. Without it, a subject in the middle of a busy
-   week is rewritten each night of that week.
-4. **The write buttons.** Today the entity button writes at once
-   (`write_entity_article_now`) and the project button too (`write_now`).
-   Under pick A both would request the article and run the skill now,
-   which takes a minute or so instead of seconds. **Pick:** request and
-   run now, with the page showing that the article is being written. One
-   writer is worth the wait.
-5. **The name people see.** The UI says "the wiki editor" in the article
-   colophon and the object page (`EntityArticleSection.svelte`,
-   `ThingPage.svelte`), and the manual says "Wiki Editor". The Skills list
-   will say `wiki-maintainer`. **Pick:** "the wiki maintainer" everywhere a
-   person reads it, changed in the release that ships the rename, so one
-   thing has one name. Check `agents/build/ontology.md` first and add the
-   word there.
-6. **Days.** The day page has its own writer and no brief, and stays
-   outside this skill. **Pick:** leave it out; "every wiki article" here
-   means every kind with a brief.
+All answered by the owner on 2026-12-08:
+
+1. **The skill is on by default, and the migration turns it on for every
+   server.** Owner: "yes". No server can tell "off by choice" from "off
+   as shipped", and a server with it off would lose its project stories.
+   This replaces the rule in the header of `entity_article_gen.rs` that
+   an entity gets an article only when someone asks for one ("the gate is
+   consent"). That rule was written because automatic first drafts spent
+   money with nothing in the UI saying so; the nightly cap and the
+   skill's run log answer that now. The header is rewritten in slice 2.
+2. **10 writes a night, 3 of them kept for first articles.** Owner:
+   "Maybe make 10 and 3?" How the slots fill, and what happens on a new
+   server, is in section 3.
+3. **No minimum rest between versions of one article.** Owner: "dont
+   like this, rm". The judge and the writer decide when a busy subject
+   has changed enough.
+4. **The name people read is "the wiki maintainer".** Owner: "yes wiki
+   maintainer". The UI copy (`EntityArticleSection.svelte`,
+   `ThingPage.svelte`) and the manual's glossary change in the release
+   that ships the rename. Add the word to `agents/build/ontology.md`
+   first.
+5. **The day page stays outside this skill.** Owner: "yes day page is a
+   separate skill". "Every wiki article" here means every kind with a
+   brief; the day has its own writer.
+6. **The Write button asks the skill.** Owner, 2026-12-08: "Ask the
+   skill". A person, place or organization page with no article has a button that writes one, and a project page has
+   one that writes its story. Today each button calls a model directly
+   inside the server, and the article appears a few seconds later
+   (`write_entity_article_now`, `project_story::write_now`). Under this
+   plan the skill becomes the only thing that writes articles. The two
+   ways that were weighed:
+   - **The button asks the skill** (chosen). Pressing it marks the article as
+     requested and starts a skill run at once. The article appears in
+     about a minute, written by the same writer with the same checks as
+     every other article, and the page shows that it is being written.
+   - **The button keeps its own writer.** The article appears in
+     seconds, but a first article then has two writers with two prompts,
+     and prompts that say one thing twice drift apart (the reason
+     `agents/build/wiki-editor.md` gives for never paraphrasing a
+     prompt).
+
+   With the maintainer on, most pages will already have an article, so
+   the button is pressed rarely, and one writer is worth a minute's wait.
