@@ -226,7 +226,13 @@
 	}
 
 	/** The description as the editor shows it: what you wrote, then where the task came from (lib/tasks/source.ts). */
-	const described = $derived(task ? withSource(task.notes, task.source_url, task.source_url ? identityOf(task.source_url)?.title : null) : '');
+	const described = $derived(task ? withSource(task.notes, task.source_url, task.source_url ? sourceName(task.source_url) : null) : '');
+
+	/** The source's name, or null while it has none: an unnamed source reads "Where this came from", never its route. */
+	function sourceName(url: string): string | null {
+		const title = identityOf(url)?.title?.trim();
+		return title && title !== url ? title : null;
+	}
 
 	let dueOpen = $state(false);
 	let plannedOpen = $state(false);

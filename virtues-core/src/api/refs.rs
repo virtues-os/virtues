@@ -16,6 +16,7 @@
 //! at a deleted row, and a missing name is a cosmetic loss — never an error
 //! worth failing a chat turn over.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -222,6 +223,24 @@ fn web_title(url_str: &str) -> String {
 /// Returns `(id, title, mime, extraction_status)`. Only drive files populate
 /// the last two. A database error resolves to no rows rather than propagating:
 /// see the module note on why a missing name must not fail the caller.
+/// A record with no title column, named by what it is and when it started,
+/// for the record types a person meets as a link: a task made from something
+/// you said cites the recording as "What you said Monday morning". Other
+/// untitled records stay unnamed, and the page writes its own fallback.
+async fn untitled_name(pool: &PgPool, table: &str, at: Option<DateTime<Utc>>) -> Option<String> {
+    let what = match table {
+        "data_communication_transcription" => "What you said",
+        _ => return None,
+    };
+    match crate::api::conversations::label_at(pool, at?).await {
+        Ok(when) => Some(format!("{what} {when}")),
+        Err(e) => {
+            tracing::warn!("[refs] could not find the day's zone for a record: {}", e);
+            None
+        }
+    }
+}
+
 async fn fetch_names(
     pool: &PgPool,
     kind: &str,
@@ -236,13 +255,21 @@ async fn fetch_names(
             .collect();
         let keys: Vec<(String, String)> = keyed.iter().map(|(key, _)| key.clone()).collect();
         return match crate::api::record_refs::record_facts(pool, &keys).await {
-            Ok(facts) => keyed
-                .into_iter()
-                .filter_map(|(key, id)| {
-                    let title = facts.get(&key)?.title.clone().filter(|t| !t.trim().is_empty())?;
-                    Some((id.clone(), title, None, None))
-                })
-                .collect(),
+            Ok(facts) => {
+                let mut named = Vec::with_capacity(keyed.len());
+                for (key, id) in keyed {
+                    let Some(f) = facts.get(&key) else { continue };
+                    let title = match f.title.clone().filter(|t| !t.trim().is_empty()) {
+                        Some(t) => t,
+                        None => match untitled_name(pool, &key.0, f.at).await {
+                            Some(n) => n,
+                            None => continue,
+                        },
+                    };
+                    named.push((id.clone(), title, None, None));
+                }
+                named
+            }
             Err(e) => {
                 tracing::warn!("[refs] record lookup failed: {}", e);
                 Vec::new()
@@ -491,6 +518,23 @@ mod tests {
 
     /// Live, trashed and gone for the owned kinds; a wiki name; an app screen
     /// as unknown.
+    /// A recording has no title, so a task made from it cites it by when it
+    /// was said. Its route is never its name.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_recording_is_named_by_when_it_was_said(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO data_communication_transcription (id, text, started_at, source_stream_id, source_table, source_provider) \
+             VALUES ('tr_n1', 'Virtues, remind me to water the ferns.', '2026-12-07T15:14:00Z', 'rec_1', 'stream_ios_microphone', 'ios')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let url = "/record/communication_transcription/tr_n1".to_string();
+        let refs = resolve_refs(&pool, std::slice::from_ref(&url)).await;
+        let title = &refs[&url].title;
+        assert!(title.starts_with("What you said Monday "), "{title}");
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn identities_say_what_is_there(pool: PgPool) {
         sqlx::query("INSERT INTO app_pages (id, title) VALUES ('page_l', 'Live'), ('page_t', 'Binned')")
