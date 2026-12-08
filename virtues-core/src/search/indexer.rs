@@ -60,10 +60,17 @@ enum Band {
 /// record types go in [`INDEXED_FIRST`] order.
 const PASSES: [&[Band]; 2] = [&[Band::Recent, Band::Undated], &[Band::Older]];
 
+/// How much text is embedded before its vectors are written. A run can be
+/// killed at any point (the skill's time limit, a restart), and everything not
+/// yet written is embedded again by the next one. A slice has to be small
+/// enough to finish inside the gap between [`MAX_DRAIN_DURATION`] and that
+/// limit on a CPU-only server: this is about 100 chunks.
+const SLICE_CHARS: usize = 60_000;
+
 /// Wall-clock ceiling for one invocation in drain mode. A fresh corpus drains
 /// in one long run (~200 windows/sec sustained), but a wedged state — embedder
 /// returning instantly-failing results, a table that never shrinks — must not
-/// run forever. Checked between batches, so one batch may overshoot slightly.
+/// run forever. Checked between slices, so one slice may overshoot it.
 const MAX_DRAIN_DURATION: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// Advisory lock key for the single-flight guard (arbitrary but stable —
@@ -345,26 +352,32 @@ async fn drain_with(
                 let mut after: Option<Cursor> = None;
                 let mut batches_run = 0u64;
                 loop {
-                    if started.elapsed() >= MAX_DRAIN_DURATION {
-                        tracing::warn!(
-                            record_type = record_type.name,
-                            band = ?band,
-                            records = records_this_run,
-                            "Embedding indexer: {}s drain ceiling reached; stopping — the \
-                             remaining backlog resumes on the next cron tick",
-                            MAX_DRAIN_DURATION.as_secs(),
-                        );
-                        break 'passes;
-                    }
-
                     let rows =
                         fetch_backlog(pool, record_type, band, cutoff, after.as_ref(), batch_size)
                             .await?;
                     let Some(last) = rows.last() else { break };
                     after = Some(Cursor { ts: last.ts, id: last.id.clone() });
-                    total_embedded +=
-                        embed_rows(pool, embedder, record_type.name, record_type.table_name, &rows)
-                            .await?;
+                    for slice in slices(&rows) {
+                        if started.elapsed() >= MAX_DRAIN_DURATION {
+                            tracing::warn!(
+                                record_type = record_type.name,
+                                band = ?band,
+                                records = records_this_run,
+                                "Embedding indexer: {}s drain ceiling reached; stopping — the \
+                                 remaining backlog resumes on the next cron tick",
+                                MAX_DRAIN_DURATION.as_secs(),
+                            );
+                            break 'passes;
+                        }
+                        total_embedded += embed_rows(
+                            pool,
+                            embedder,
+                            record_type.name,
+                            record_type.table_name,
+                            slice,
+                        )
+                        .await?;
+                    }
                     records_this_run += rows.len() as u64;
                     batches_run += 1;
 
@@ -397,6 +410,27 @@ async fn drain_with(
     }
 
     Ok(total_embedded)
+}
+
+/// Cut a batch, in order, into runs of about [`SLICE_CHARS`] of text. A record
+/// longer than that gets a slice to itself.
+fn slices(mut rows: &[BacklogRow]) -> impl Iterator<Item = &[BacklogRow]> {
+    std::iter::from_fn(move || {
+        if rows.is_empty() {
+            return None;
+        }
+        let mut chars = 0;
+        let end = rows
+            .iter()
+            .position(|row| {
+                chars += row.embed_text.as_deref().map_or(0, str::len);
+                chars > SLICE_CHARS
+            })
+            .map_or(rows.len(), |over| over.max(1));
+        let (slice, rest) = rows.split_at(end);
+        rows = rest;
+        Some(slice)
+    })
 }
 
 /// The searchable record types with [`INDEXED_FIRST`] at the front, in that
@@ -1526,7 +1560,8 @@ mod order_tests {
 
     /// A stand-in endpoint that answers like llama-server while it restarts
     /// (503) for any input with `while_down` in it until `down` is cleared,
-    /// and always turns down (400) any input with `refused` in it.
+    /// always turns down (400) any input with `refused` in it, and never
+    /// answers an input with `neveranswers` in it.
     async fn flaky_endpoint(
         down: Arc<std::sync::atomic::AtomicBool>,
         while_down: &'static str,
@@ -1551,6 +1586,9 @@ mod order_tests {
                             .collect();
                         use axum::http::StatusCode;
                         use std::sync::atomic::Ordering;
+                        if inputs.iter().any(|t| t.contains("neveranswers")) {
+                            std::future::pending::<()>().await;
+                        }
                         if down.load(Ordering::SeqCst) && inputs.iter().any(|t| t.contains(while_down)) {
                             return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": "Loading model" })));
                         }
@@ -1642,6 +1680,37 @@ mod order_tests {
         drain_with(&pool, &embedder, 10).await.unwrap();
         assert_eq!(chunks_of(&pool, "page-stopped").await, (0..stopped_chunks as i32).collect::<Vec<_>>());
         assert_eq!(chunks_of(&pool, "page-refused").await, kept, "a refused chunk is not tried again");
+    }
+
+    /// A run killed partway keeps what it had embedded. A batch that takes
+    /// longer than the skill's time limit would otherwise save nothing and
+    /// start over on every run.
+    #[sqlx::test]
+    async fn a_run_killed_partway_through_a_batch_keeps_its_finished_slices(pool: PgPool) {
+        // The newer page fills a slice by itself, so it is written before the
+        // older one is asked for.
+        let first = "orchard ".repeat(SLICE_CHARS / "orchard ".len() + 1);
+        for (id, content, age_days) in [("page-first", first.as_str(), 1), ("page-stuck", "neveranswers", 2)] {
+            sqlx::query(
+                "INSERT INTO app_pages (id, title, kind, content, updated_at) \
+                 VALUES ($1, $1, 'page', $2, now() - make_interval(days => $3))",
+            )
+            .bind(id)
+            .bind(content)
+            .bind(age_days)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let embedder = flaky_endpoint(down, "unused", "static").await;
+
+        let run = drain_with(&pool, &embedder, 10);
+        let killed = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+
+        assert!(killed.is_err(), "the run was still waiting on the second page");
+        assert!(!chunks_of(&pool, "page-first").await.is_empty(), "the first page was saved");
+        assert!(chunks_of(&pool, "page-stuck").await.is_empty());
     }
 }
 
