@@ -10,7 +10,9 @@
 	 * Linked with no subscription: Subscribe, never Connect, because
 	 * connecting again would make a second account. Standing unknown (the
 	 * billing service unreachable, nothing cached): say so rather than offer a
-	 * subscription to someone who may have one. Not linked: the connect flow.
+	 * subscription to someone who may have one. Not linked: the connect flow,
+	 * which also covers a key the billing service refused (the account was
+	 * deleted, or this server was removed from it), with a line saying so.
 	 *
 	 * Payments are Stripe's invoices, opened from here. The ledger this server
 	 * can read is the last few dozen rows, mostly per-call charges, and a
@@ -490,6 +492,12 @@
 			help="Sign in with your email. A new address creates your account, and you can subscribe once your server is connected. Your server never sees a payment key."
 			block
 		>
+			{#if subscriptionStore.keyRefused && !linkDone}
+				<p class="note note-info">
+					This server isn't connected to a Virtues account anymore. The account was deleted, or this server was removed
+					from it. Connect again to use Virtues AI.
+				</p>
+			{/if}
 			{#if linkError}
 				<p class="note note-error">{linkError}</p>
 			{/if}
