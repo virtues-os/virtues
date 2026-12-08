@@ -1373,6 +1373,14 @@ async fn create_first_article(
             "a project's first story is written from the records its run was handed, through `project_story::revise_story`".into(),
         ));
     }
+    // A year's row is made when something first needs it.
+    if subject_type == "year" {
+        let year: i32 = subject_id
+            .strip_prefix("year_")
+            .and_then(|y| y.parse().ok())
+            .ok_or_else(|| Error::InvalidInput(format!("not a year id: {subject_id}")))?;
+        crate::api::years::ensure_year(pool, year).await?;
+    }
     let title = crate::api::wiki_articles::subject_name(pool, subject_type, subject_id)
         .await?
         .ok_or_else(|| Error::NotFound(format!("No {subject_type}: {subject_id}")))?;
@@ -1433,6 +1441,13 @@ pub async fn request_first_article(pool: &sqlx::PgPool, subject_type: &str, subj
     .execute(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to ask for the article: {e}")))?;
+    // Asking for the article takes back an earlier removal of it.
+    sqlx::query("UPDATE app_subject_looks SET removed_at = NULL WHERE subject_type = $1 AND subject_id = $2")
+        .bind(subject_type)
+        .bind(subject_id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to take back the removal: {e}")))?;
     Ok(())
 }
 
@@ -2636,6 +2651,17 @@ mod tests {
 
         let none: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_articles").fetch_one(&pool).await.unwrap();
         assert_eq!(none, 0, "a refused first article leaves no row behind");
+    }
+
+    /// A year's first article makes the year's row on the way.
+    #[sqlx::test]
+    async fn a_year_first_article_makes_the_year(pool: sqlx::PgPool) {
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        revise_article(&pool, &yjs, "year", "year_2027", "The year the lake house was finished.", "first").await.unwrap();
+        let article = crate::api::wiki_articles::get_article(&pool, "year", "year_2027").await.unwrap().unwrap();
+        assert_eq!(article.subject_id, "year_2027");
+        let year: i32 = sqlx::query_scalar("SELECT year FROM wiki_years WHERE id = 'year_2027'").fetch_one(&pool).await.unwrap();
+        assert_eq!(year, 2027);
     }
 
     #[sqlx::test]
