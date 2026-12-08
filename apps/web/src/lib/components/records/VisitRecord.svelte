@@ -22,7 +22,7 @@
 <div class="view">
 	{#if lat !== null && lon !== null}
 		<div class="map">
-			<ShowMap rows={[{ lat, lon, label: place }]} />
+			<ShowMap rows={[{ lat, lon, label: place }]} readout={false} />
 		</div>
 	{/if}
 

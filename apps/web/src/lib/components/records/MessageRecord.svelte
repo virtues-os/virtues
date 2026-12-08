@@ -86,7 +86,7 @@
 	<Panel label="Messages" foot={conversation ? foot : undefined}>
 		<ol class="thread">
 			{#each bubbles as b, i (b.id)}
-				<li class="row" class:mine={b.mine}>
+				<li class="row" class:mine={b.mine} aria-current={bubbles.length > 1 && b.id === record.record_id ? "true" : undefined}>
 					{#if group && !b.mine && startsRun(i)}<span class="name">{b.who}</span>{/if}
 					<span class="bubble" class:this={bubbles.length > 1 && b.id === record.record_id}>
 						{#if b.body}{b.body}{:else if b.files}<span class="file">{b.files === 1 ? "An attachment" : `${b.files} attachments`}</span>{/if}
@@ -110,7 +110,7 @@
 {#snippet foot()}
 	{#if conversation}
 		{@const to = conversationRoute(conversation.id, record.record_id)}
-		<span>{conversation.label}</span>
+		<span>{bubbles.length > 1 ? `This message and the ${bubbles.length - 1} around it` : ""}</span>
 		<a href={to} onclick={(e) => conversation && open(e, to, conversation.label)}>Open the conversation</a>
 	{/if}
 {/snippet}

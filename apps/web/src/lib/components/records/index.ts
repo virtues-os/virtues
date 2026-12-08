@@ -11,7 +11,7 @@ import type { Component } from "svelte";
 import type { TypedRecord } from "$lib/api/client";
 import EmailRecord from "./EmailRecord.svelte";
 import EventRecord from "./EventRecord.svelte";
-import { str, workoutName } from "./format";
+import { date, str, workoutName } from "./format";
 import GenericRecord from "./GenericRecord.svelte";
 import MessageRecord from "./MessageRecord.svelte";
 import PurchaseRecord from "./PurchaseRecord.svelte";
@@ -51,6 +51,19 @@ export function viewTitle(name: string, row: Record<string, unknown>): string | 
 		}
 		case "location_visit":
 			return str(row, "place_name");
+		case "communication_message": {
+			const meta = (row.metadata ?? {}) as Record<string, unknown>;
+			if (meta.is_from_me === true || meta.is_from_me === "true") return "A message you sent";
+			const who = str(row, "from_name") ?? str(row, "from_handle");
+			return who ? `A message from ${who}` : null;
+		}
+		case "health_sleep": {
+			const start = date(row, "started_at");
+			if (!start) return null;
+			// A night that starts after midnight still belongs to the evening before.
+			const night = new Date(start.getTime() - (start.getHours() < 6 ? 86400000 : 0));
+			return `Sleep, ${night.toLocaleDateString(undefined, { weekday: "long" })} night`;
+		}
 		default:
 			return null;
 	}

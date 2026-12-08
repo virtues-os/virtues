@@ -65,7 +65,7 @@
 
 	const lines = $derived(
 		[
-			description ? { label: "Description", value: description } : null,
+			description ? { label: "On your statement", value: description } : null,
 			category ? { label: "Category", value: category } : null,
 			account ? { label: "Account", value: account } : null,
 			channel ? { label: "Paid", value: channel } : null,
@@ -80,7 +80,6 @@
 			<span class="amount">{amount.text}</span>
 			{#if amount.refund}<span class="refund">Refund</span>{/if}
 		{/if}
-		{#if merchant}<span class="merchant">{merchant}</span>{/if}
 	</div>
 	<dl class="lines">
 		{#each lines as l (l.label)}
@@ -108,10 +107,6 @@
 	.refund {
 		font-size: 0.8rem;
 		color: var(--color-primary);
-	}
-	.merchant {
-		font-size: 0.95rem;
-		color: var(--color-foreground-muted);
 	}
 	.lines {
 		margin: 0;

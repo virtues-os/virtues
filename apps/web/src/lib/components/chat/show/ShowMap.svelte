@@ -24,8 +24,10 @@
 
 	interface Props {
 		rows: Row[];
+		/** The count-and-spread line above the map. A record page showing its one place leaves it off. */
+		readout?: boolean;
 	}
-	let { rows }: Props = $props();
+	let { rows, readout = true }: Props = $props();
 	const uid = $props.id();
 	const hintId = `${uid}-hint`;
 
@@ -499,13 +501,15 @@
 	});
 </script>
 
-<div class="readout" aria-live="polite">
-	{#if hovered !== null && places[hovered]?.label}
-		<span class="name">{places[hovered].label}</span>
-	{:else}
-		<b>{count}</b>{#if spread}<span>, {spread}</span>{/if}
-	{/if}
-</div>
+{#if readout}
+	<div class="readout" aria-live="polite">
+		{#if hovered !== null && places[hovered]?.label}
+			<span class="name">{places[hovered].label}</span>
+		{:else}
+			<b>{count}</b>{#if spread}<span>, {spread}</span>{/if}
+		{/if}
+	</div>
+{/if}
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	class="map"

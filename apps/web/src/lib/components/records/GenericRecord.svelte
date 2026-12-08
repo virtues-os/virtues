@@ -14,6 +14,12 @@
 	/** Columns about the row rather than the thing it records. */
 	const BOOKKEEPING = /^(source_|created_at$|updated_at$|is_archived$|deleted_at_source$|metadata$|entities$|record_id$)/;
 
+	/** "is_active" as "Active", "account_name" as "Account name": sentence case, like the other views. */
+	function label(key: string): string {
+		const words = key.replace(/^(is|has)_/, "").replace(/_/g, " ");
+		return words.charAt(0).toUpperCase() + words.slice(1);
+	}
+
 	const fields = $derived(
 		recordFields(record, recordTitle(record.row, record.display_name))
 			// The page heading already shows the lead time.
@@ -33,7 +39,7 @@
 		{#each fields as f (f.key)}
 			{@const r = renderValue(f.value)}
 			<div class="field">
-				<dt>{f.label}</dt>
+				<dt>{label(f.key)}</dt>
 				<dd>
 					{#if r.kind === "link"}
 						<a href={r.text} target="_blank" rel="noopener noreferrer">{r.text}<Icon icon="mynaui:external-link" width="12" /></a>

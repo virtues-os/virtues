@@ -32,7 +32,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
+		flex-wrap: wrap;
+		gap: 0.25rem 1rem;
 		padding: 0.85rem 1.4rem;
 		font-size: 0.9rem;
 		color: var(--color-foreground);
@@ -56,6 +57,7 @@
 		padding: 0.4rem 0;
 		cursor: pointer;
 		font-family: inherit;
+		white-space: nowrap;
 	}
 	.head :global(a:hover),
 	.foot :global(a:hover),

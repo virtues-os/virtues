@@ -85,6 +85,12 @@
 
 	const View = $derived(recordView(table));
 
+	// The tab opens named after the table, from the route alone; once the row is
+	// here it takes the record's own title, as a conversation's tab does.
+	$effect(() => {
+		if (record) windowShellStore.updateTab(tab.id, { label: title });
+	});
+
 	// Every column as stored, but the search plumbing: an embedding is a wall of
 	// numbers nobody reads.
 	const columns = $derived(Object.entries(row).filter(([k]) => !HIDDEN_FIELD.test(k)));
