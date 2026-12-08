@@ -478,11 +478,9 @@
 	.row-preview {
 		font-size: 12px;
 		color: var(--color-foreground-subtle);
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
+		white-space: nowrap;
 		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	/* What the row is, at the right edge so the nouns line up down the list. */
