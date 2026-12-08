@@ -38,6 +38,12 @@ async fn main() -> Result<()> {
             "WRITE this article for the first time. The owner asked for it. The \
              subject has no page yet: `revise_article` makes the page when you \
              call it with the whole article.\n\n\
+             Everything the record has on this subject is gathered below: its \
+             span, the records that mention it from first to last, and the days \
+             it appears in. Write the article from this. Look something up only \
+             when a sentence you want to write needs a detail that is not here, \
+             ask for all of those lookups in one turn, and then write. Most \
+             first writes need no lookups at all.\n\n\
              subject_type={} subject_id={}\n\n\
              WHAT THE RECORD HAS:\n{dossier}",
             req.subject_type, req.subject_id
