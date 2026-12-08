@@ -35,6 +35,9 @@ describe('email addresses in Markdown', () => {
 		const a = body.querySelector<HTMLAnchorElement>('a[href^="mailto:"]');
 		expect(a?.getAttribute('href')).toBe('mailto:nick@example.com');
 		expect(a?.textContent).toBe('nick@example.com');
+		// Quiet like a link to the web, and no empty new tab in a browser.
+		expect(a?.classList.contains('ref-link--quiet')).toBe(true);
+		expect(a?.hasAttribute('target')).toBe(false);
 	});
 
 	it('renders a written mailto link', async () => {
