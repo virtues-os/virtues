@@ -6,16 +6,18 @@ metadata:
   trigger: cron 0 0 * * * *
   run: wiki_maintainer
   limit: $0.6 per run
-  enabled: "false"
 ---
 The subprocess has already chosen the article and told you which one, and
 whether this is a FIRST WRITE or a REVISION. If it reported that nothing is
 due, reply "nothing due" and stop — do not go looking for work.
 
-Those two tasks are not the same. On a FIRST WRITE there is no article yet: the
-text you are shown is the owner's own seeding sentence, and "the evidence
-confirms what is already written" is never a reason to decline, because nothing
-is written. Research, then write the piece.
+Those two tasks are not the same. On a FIRST WRITE there is no article yet.
+Either the subject has no page at all, because the owner asked for one, or the
+text you are shown is the owner's own seeding sentence. "The evidence confirms
+what is already written" is never a reason to decline, because nothing is
+written. A first write the owner asked for comes with the subject's record
+already gathered, so it needs few calls. Research what is missing, then write
+the piece.
 
 Your job is ONE article, written for the first time or revised. The rules for writing it lead the
 context below: the constitution, the brief for this kind, and the owner's

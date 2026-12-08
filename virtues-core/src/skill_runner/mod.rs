@@ -493,6 +493,8 @@ fn owe(skill_id: &str, channels: &[serde_json::Value]) {
 struct Again {
     /// An `after <skill>` start was skipped.
     after: bool,
+    /// A start the owner asked for ([`run_asked`]) was skipped.
+    asked: bool,
     /// Change signals that were skipped, merged ([`owe_signals`]).
     push_channels: Vec<serde_json::Value>,
 }
@@ -512,6 +514,39 @@ fn start_again(deps: &RunnerDeps, skill_id: &str, owed: Again) {
     }
     if owed.after {
         start_run(deps.clone(), skill_id.to_string(), "after", false);
+    }
+    if owed.asked {
+        start_run(deps.clone(), skill_id.to_string(), "manual", false);
+    }
+}
+
+/// Start a skill because the owner asked for something it does, such as a
+/// first article (`wiki_maintainer::request_first_article`). The work is
+/// kept by the caller, so the run finds it. A run already going would make
+/// this start a skipped run and the ask would wait for the schedule; instead
+/// the skill starts again when that run ends.
+///
+/// Returns once the run has started or is owed. A skill that is off or does
+/// not exist is an error the caller can show.
+pub async fn run_asked(deps: &RunnerDeps, skill_id: &str) -> Result<()> {
+    let result = run_skill_detached(deps, skill_id, "manual", None).await?;
+    match result.status {
+        SkillRunStatus::NotFound => Err(Error::NotFound(format!(
+            "The {skill_id} skill is off or missing. Turn it on in Skills, then try again."
+        ))),
+        SkillRunStatus::Skipped if result.summary == STILL_RUNNING => {
+            START_AGAIN.lock().expect("start-again map").entry(skill_id.to_string()).or_default().asked = true;
+            // The run may have ended between the busy check and the line
+            // above, and its end would then have found nothing to start.
+            if !skills::has_active_run(&deps.db, skill_id).await? {
+                let owed = START_AGAIN.lock().expect("start-again map").remove(skill_id);
+                if let Some(owed) = owed {
+                    start_again(deps, skill_id, owed);
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 

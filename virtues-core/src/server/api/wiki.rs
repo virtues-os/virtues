@@ -498,19 +498,6 @@ pub async fn subject_backlinks_handler(
     )
 }
 
-/// Write a subject's article, now, because someone asked for it.
-///
-/// A plain handler rather than a trip through the skill runner. The skill
-/// path looked available — `entity_article` declares a `manual` trigger — but
-/// it ships `default_enabled = false` and `prepare_run` refuses disabled
-/// skills, so the button would 404 on a fresh box; its singleton concurrency
-/// gate turns a second click into a `skipped` run, which is wrong for
-/// per-subject work; and its entry point takes no target, so there is no way to
-/// say *this one*. The skill stays the cron host; this is the door.
-///
-/// Synchronous on purpose: it is one model call the user is waiting for, and
-/// returning 202 would mean polling `app_skill_runs` to find out whether your
-/// own click worked.
 /// GET one subject's article row — the join, not the prose. The frontend
 /// uses `page_id` to open the article in the page editor.
 pub async fn get_article_handler(
@@ -525,18 +512,28 @@ pub async fn get_article_handler(
     }
 }
 
+/// POST: ask for a subject's first article. The Write button on a person,
+/// place or organization page.
+///
+/// The request is kept (`wiki_maintainer::request_first_article`) and the
+/// `wiki-maintainer` skill starts at once, so the article is written by the
+/// same writer, through the same door, as every other article. It appears in
+/// about a minute; the page asks for the article until it does. A run already
+/// going takes the request when it ends (`skill_runner::run_asked`), so a
+/// click is never dropped as a skipped run.
 pub async fn write_article_handler(
     State(state): State<AppState>,
     Path((subject_type, subject_id)): Path<(String, String)>,
 ) -> Response {
-    api_response(
-        crate::api::entity_article_gen::write_entity_article_now(
-            state.db.pool(),
-            &subject_type,
-            &subject_id,
-        )
-        .await,
-    )
+    let pool = state.db.pool();
+    if let Err(e) = crate::api::wiki_maintainer::request_first_article(pool, &subject_type, &subject_id).await {
+        return error_response(e);
+    }
+    let deps = crate::skill_runner::RunnerDeps { db: pool.clone(), yjs: state.yjs_state.clone() };
+    match crate::skill_runner::run_asked(&deps, crate::api::wiki_maintainer::SKILL_ID).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "requested": true }))).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// The owner's own page: their name, their document, and the apparatus.

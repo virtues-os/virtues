@@ -47,8 +47,8 @@ pub struct Article {
 /// Look up a subject's article. `None` is an ordinary answer, not an error:
 /// days, years, chapters and the narrative identity get articles from their
 /// own pipelines, but a person, place or org gets one only when someone asks
-/// (`entity_article_gen::write_entity_article_now`), so most entities never
-/// have one.
+/// (`wiki_maintainer::request_first_article`), so most entities never have
+/// one.
 pub async fn get_article<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     subject_type: &str,

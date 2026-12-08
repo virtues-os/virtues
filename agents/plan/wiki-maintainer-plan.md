@@ -1,7 +1,7 @@
 # One wiki maintainer for every article
 
-**Status: decided 2026-12-08, nothing built.** All six decisions were
-answered the same day. The owner decided on
+**Status: decided 2026-12-08; slices 1 and 2 built on wave, not run on a
+server.** All six decisions were answered the same day. The owner decided on
 2026-12-08 that one skill keeps the whole wiki current: "yes, one
 wiki-maintainer skill, used for all subjects and projects". This plan says
 how. It covers the rename, folding the project story pass into the skill,
@@ -489,21 +489,30 @@ run log already shows each run's spend.
 2. **One door creates.** `revise_article` creates a missing article
    through the create path; the subprocess hands over a FIRST WRITE for an
    entity with the `entity_article_gen` dossier. The write button runs the
-   skill for that subject (decision 6).
+   skill for that subject (decision 6). Built on wave 2026-12-08: the
+   button keeps a request (`app_article_requests`, migration 0170) and
+   starts the skill, a click while a run is going starts it again when
+   that run ends, and the one-shot writer is deleted. The migration also
+   turns the skill on (decision 1), moved here from slice 4 because a
+   button that asks a skill needs the skill on (owner, 2026-12-08: "Turn
+   the skill on now"). Until slice 4 the skill runs on its hourly schedule
+   with today's due rule.
 3. **Stories through the agent phase.** The project branch of
    `revise_article` (marks, `check_story`, `with_sources`), the story
    hand-over in the subprocess, the six eval runs through the agent phase.
    The tokio loop still runs.
 4. **The judge and the queue.** Candidates from every kind, the Lite call,
-   `judged_due_at`, the night schedule, and the cap. Turn the skill on per
-   decision 1. Delete `project_story::spawn` and `first_write`, `revise`,
+   `judged_due_at`, the night schedule, and the cap. Delete `project_story::spawn` and `first_write`, `revise`,
    `ask_checked`. Privacy boundary and manual updated.
 5. **First-article nominees.** The bars, the two salience triggers, the
    removal memory. Measure on a real server; set the bars and the cap.
 
-Slices 1 and 2 can ship alone. Slice 4 is the one that changes what every
-server spends, so it waits for the measurement in slice 5's method run
-against slice 4's candidates.
+Slices 1 and 2 can ship alone. Slice 2 turns the skill on, so from it on
+every server pays for the hourly revisions today's due rule allows: one
+article an hour at most, an existing article only after its rest, and only
+when its evidence moved. Slice 4 changes that rule for every kind, so it
+waits for the measurement in slice 5's method run against slice 4's
+candidates.
 
 ## Decisions
 
@@ -516,7 +525,8 @@ All answered by the owner on 2026-12-08:
    an entity gets an article only when someone asks for one ("the gate is
    consent"). That rule was written because automatic first drafts spent
    money with nothing in the UI saying so; the nightly cap and the
-   skill's run log answer that now. The header is rewritten in slice 2.
+   skill's run log answer that now. The header is rewritten in slice 2,
+   and slice 2's migration (0170) turns the skill on.
 2. **10 writes a night, 3 of them kept for first articles.** Owner:
    "Maybe make 10 and 3?" How the slots fill, and what happens on a new
    server, is in section 3.

@@ -31,11 +31,12 @@ pub struct WikiPerson {
     pub id: String,
     pub name: String,
     pub content: Option<String>,
-    /// Machine-written wikipedia-style record (entity_article skill). Never
-    /// user-edited — `content`/`notes` carry the user's own writing.
+    /// The article the wiki maintainer wrote about them, as it now reads.
+    /// `content`/`notes` carry the user's own writing.
     pub article: Option<String>,
     pub article_updated_at: Option<DateTime<Utc>>,
-    /// Is this article being kept up to date? Off unless the user asked.
+    /// Is this article being kept up to date? `auto` unless the user
+    /// switched it off (`never`).
     #[serde(default)]
     pub article_maintained: bool,
     pub picture: Option<String>,
@@ -76,7 +77,8 @@ pub struct WikiPlace {
     pub content: Option<String>,
     pub article: Option<String>,
     pub article_updated_at: Option<DateTime<Utc>>,
-    /// Is this article being kept up to date? Off unless the user asked.
+    /// Is this article being kept up to date? `auto` unless the user
+    /// switched it off (`never`).
     #[serde(default)]
     pub article_maintained: bool,
     pub cover_image: Option<String>,
@@ -106,7 +108,8 @@ pub struct WikiOrganization {
     pub content: Option<String>,
     pub article: Option<String>,
     pub article_updated_at: Option<DateTime<Utc>>,
-    /// Is this article being kept up to date? Off unless the user asked.
+    /// Is this article being kept up to date? `auto` unless the user
+    /// switched it off (`never`).
     #[serde(default)]
     pub article_maintained: bool,
     pub cover_image: Option<String>,

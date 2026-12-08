@@ -28,6 +28,10 @@ pub const CHAPTER_BRIEF: &str = include_str!("../../prompts/wiki/chapter.md");
 
 pub mod project_story;
 
+/// The skill that keeps the wiki's articles current, and writes a first
+/// article when someone asks for one.
+pub const SKILL_ID: &str = "wiki-maintainer";
+
 /// Which brief a subject type gets, from the registry.
 ///
 /// Three absences are refusals rather than gaps, and all are structural on
@@ -1145,6 +1149,10 @@ impl EditorArticle {
 ///
 /// Returns what the agent should report. A revision whose save failed is on
 /// the page all the same and is recorded as made, with `saved: false`.
+///
+/// A subject with no article gets its first one here too
+/// ([`create_first_article`]), so this is the one door every article is
+/// written through.
 pub async fn revise_article(
     pool: &sqlx::PgPool,
     yjs: &crate::server::yjs::YjsState,
@@ -1153,15 +1161,17 @@ pub async fn revise_article(
     new_text: &str,
     summary: &str,
 ) -> Result<Revision> {
-    let page_id: String = sqlx::query_scalar(
+    let page_id: Option<String> = sqlx::query_scalar(
         "SELECT page_id FROM wiki_articles WHERE subject_type = $1 AND subject_id = $2",
     )
     .bind(subject_type)
     .bind(subject_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to load article: {e}")))?
-    .ok_or_else(|| Error::NotFound(format!("No article for {subject_type} {subject_id}")))?;
+    .map_err(|e| Error::Database(format!("Failed to load article: {e}")))?;
+    let Some(page_id) = page_id else {
+        return create_first_article(pool, subject_type, subject_id, new_text).await;
+    };
 
     let _turn = yjs.write_turn(&page_id).await;
     // The text and its state from one read, so the person's version below
@@ -1244,6 +1254,7 @@ pub async fn revise_article(
         .map_err(|e| Error::InvalidInput(e.to_string()))?;
     check_edit(&draft.text, &theirs, &removed)?;
     check_links(pool, &draft.text).await?;
+    check_self_link(subject_type, subject_id, &draft.text)?;
 
     // ── 3. The page as it stands, the edition, then only what changed ──
     //
@@ -1315,6 +1326,143 @@ async fn put_back_edition(pool: &sqlx::PgPool, article: &EditorArticle) {
     if let Err(e) = put_back {
         tracing::error!(article = %article.id, error = %e,
             "a revision that changed nothing left its edition recorded");
+    }
+}
+
+/// Refuse prose that links the article's own subject. A page does not link
+/// itself, and the link would only reopen the page you are reading.
+fn check_self_link(subject_type: &str, subject_id: &str, text: &str) -> Result<()> {
+    let Some(route) = crate::api::subjects::by_kind(subject_type).and_then(|s| s.route) else {
+        return Ok(());
+    };
+    if linked_refs(text).iter().any(|(_, r, id)| r == route && id == subject_id) {
+        return Err(Error::InvalidInput(format!(
+            "the article links to its own page, /{route}/{subject_id}. Name the subject \
+             without linking it"
+        )));
+    }
+    Ok(())
+}
+
+/// Write a subject's first article, through the create path.
+///
+/// A subject with no article has no live document, so this needs no
+/// `YjsState`: the page is made with the text as its content, and its first
+/// open builds the document from it. Only a kind with a brief gets one, and
+/// only a subject that exists. The checks are the ones a revision makes, less
+/// the owner's sentences, which a page that does not exist cannot hold.
+///
+/// The page's first version is the draft itself (`create_article`), and the
+/// edition is recorded so the first revision can tell the writer's sentences
+/// from the owner's. A request for this article is done once it exists.
+async fn create_first_article(
+    pool: &sqlx::PgPool,
+    subject_type: &str,
+    subject_id: &str,
+    new_text: &str,
+) -> Result<Revision> {
+    if brief_for(subject_type).is_none() {
+        return Err(Error::NotFound(format!(
+            "No article for {subject_type} {subject_id}, and a {subject_type} has no brief to write one from"
+        )));
+    }
+    let title = crate::api::wiki_articles::subject_name(pool, subject_type, subject_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("No {subject_type}: {subject_id}")))?;
+    let text = new_text.trim();
+    if text.is_empty() {
+        return Err(Error::InvalidInput("the article is empty".into()));
+    }
+    check_links(pool, text).await?;
+    check_self_link(subject_type, subject_id, text)?;
+
+    let created =
+        crate::api::wiki_articles::create_article(pool, subject_type, subject_id, &title, text).await?;
+    record_edition(pool, &created.id, text).await?;
+    sqlx::query("DELETE FROM app_article_requests WHERE subject_type = $1 AND subject_id = $2")
+        .bind(subject_type)
+        .bind(subject_id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the article's request: {e}")))?;
+    Ok(Revision { change: change_line("", text), saved: true, page_id: created.page_id })
+}
+
+/// The kinds whose first article someone can ask for: the three whose page
+/// has a Write button.
+pub const REQUESTABLE: [&str; 3] = ["person", "place", "organization"];
+
+/// A first article someone asked for, which a skill run writes.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ArticleRequest {
+    pub subject_type: String,
+    pub subject_id: String,
+}
+
+/// Ask for a subject's first article. The skill's next run writes it; the
+/// caller starts that run.
+///
+/// Asking again for a subject already asked for clears its hand-over, so a
+/// run that wrote nothing can be asked again.
+pub async fn request_first_article(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str) -> Result<()> {
+    if !REQUESTABLE.contains(&subject_type) {
+        return Err(Error::InvalidInput(format!(
+            "A first article can be asked for a person, place or organization, not a {subject_type}"
+        )));
+    }
+    if crate::api::wiki_articles::get_article(pool, subject_type, subject_id).await?.is_some() {
+        return Err(Error::InvalidInput(format!("This {subject_type} already has an article")));
+    }
+    if crate::api::wiki_articles::subject_name(pool, subject_type, subject_id).await?.is_none() {
+        return Err(Error::NotFound(format!("No {subject_type}: {subject_id}")));
+    }
+    sqlx::query(
+        "INSERT INTO app_article_requests (subject_type, subject_id) VALUES ($1, $2) \
+         ON CONFLICT (subject_type, subject_id) \
+         DO UPDATE SET requested_at = now(), handed_over_at = NULL",
+    )
+    .bind(subject_type)
+    .bind(subject_id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to ask for the article: {e}")))?;
+    Ok(())
+}
+
+/// The oldest request not yet handed to a run, marked handed over.
+///
+/// Marked before the run writes, as `record_pass` is for a revision: a run
+/// that fails must not take the same request every hour. A request whose
+/// subject is gone, or which has an article by now, is removed on the way.
+pub async fn take_request(pool: &sqlx::PgPool) -> Result<Option<ArticleRequest>> {
+    loop {
+        let taken: Option<ArticleRequest> = sqlx::query_as(
+            "UPDATE app_article_requests SET handed_over_at = now() \
+             WHERE (subject_type, subject_id) = ( \
+                 SELECT subject_type, subject_id FROM app_article_requests \
+                 WHERE handed_over_at IS NULL \
+                 ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED) \
+             RETURNING subject_type, subject_id",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to take an article request: {e}")))?;
+        let Some(req) = taken else { return Ok(None) };
+
+        let has_article =
+            crate::api::wiki_articles::get_article(pool, &req.subject_type, &req.subject_id).await?.is_some();
+        let exists = crate::api::wiki_articles::subject_name(pool, &req.subject_type, &req.subject_id)
+            .await?
+            .is_some();
+        if exists && !has_article {
+            return Ok(Some(req));
+        }
+        sqlx::query("DELETE FROM app_article_requests WHERE subject_type = $1 AND subject_id = $2")
+            .bind(&req.subject_type)
+            .bind(&req.subject_id)
+            .execute(pool)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to remove a spent article request: {e}")))?;
     }
 }
 
@@ -2398,6 +2546,109 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("maintenance off"), "{err}");
+    }
+
+    async fn person(pool: &sqlx::PgPool, id: &str, name: &str) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
+            .bind(id)
+            .bind(name)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// The Write button's whole path, less the model: the request is taken
+    /// once, `revise_article` makes the article, records what it wrote, and
+    /// the request is done.
+    #[sqlx::test]
+    async fn an_asked_for_first_article_is_written_through_revise_article(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        let taken = take_request(&pool).await.unwrap();
+        assert_eq!(taken, Some(ArticleRequest { subject_type: "person".into(), subject_id: "person_n".into() }));
+        assert_eq!(take_request(&pool).await.unwrap(), None, "a request is handed over once");
+
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        let text = "Nick lives two doors down and waters your plants in August.";
+        let revision = revise_article(&pool, &yjs, "person", "person_n", text, "first article").await.unwrap();
+        assert!(revision.saved);
+
+        let article = crate::api::wiki_articles::get_article(&pool, "person", "person_n").await.unwrap().unwrap();
+        assert_eq!(article.page_id, revision.page_id);
+        assert_eq!(article.maintenance, "auto");
+        let (content, machine_text): (String, Option<String>) = sqlx::query_as(
+            "SELECT p.content, a.machine_text FROM app_pages p JOIN wiki_articles a ON a.page_id = p.id WHERE a.id = $1",
+        )
+        .bind(&article.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(content, text);
+        assert_eq!(machine_text.as_deref(), Some(text), "the first revision needs the edition");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app_article_requests").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0, "the request is done once the article exists");
+
+        // From here the same call revises.
+        let more = format!("{text} He also feeds the cat.");
+        revise_article(&pool, &yjs, "person", "person_n", &more, "the cat").await.unwrap();
+        assert_eq!(yjs.read_text(&revision.page_id).await.unwrap().trim(), more);
+    }
+
+    #[sqlx::test]
+    async fn a_first_article_is_refused_what_a_revision_is_refused(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        let refused = |r: Result<Revision>| r.unwrap_err().to_string();
+
+        let own = refused(revise_article(&pool, &yjs, "person", "person_n", "[Nick](/person/person_n) waves.", "x").await);
+        assert!(own.contains("its own page"), "{own}");
+        let dead = refused(revise_article(&pool, &yjs, "person", "person_n", "Nick knows [Ada](/person/person_gone).", "x").await);
+        assert!(dead.contains("does not exist"), "{dead}");
+        let empty = refused(revise_article(&pool, &yjs, "person", "person_n", "  \n", "x").await);
+        assert!(empty.contains("empty"), "{empty}");
+        let missing = refused(revise_article(&pool, &yjs, "person", "person_nobody", "Someone.", "x").await);
+        assert!(missing.contains("No person"), "{missing}");
+        // A project's story has its own writer for now: no brief, no article here.
+        let project = refused(revise_article(&pool, &yjs, "project", "proj_1", "A story.", "x").await);
+        assert!(project.contains("no brief"), "{project}");
+
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_articles").fetch_one(&pool).await.unwrap();
+        assert_eq!(none, 0, "a refused first article leaves no row behind");
+    }
+
+    #[sqlx::test]
+    async fn asking_again_hands_the_request_over_again(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        assert!(take_request(&pool).await.unwrap().is_some());
+        // The run wrote nothing. Pressing Write again asks again.
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        assert!(take_request(&pool).await.unwrap().is_some());
+
+        // Only the three kinds with a Write button, only a subject that
+        // exists, and only one with no article yet.
+        assert!(request_first_article(&pool, "year", "year_2026").await.is_err());
+        assert!(request_first_article(&pool, "person", "person_nobody").await.is_err());
+        crate::api::wiki_articles::create_article(&pool, "person", "person_n", "Nick", "Nick waves.").await.unwrap();
+        let has = request_first_article(&pool, "person", "person_n").await.unwrap_err().to_string();
+        assert!(has.contains("already has an article"), "{has}");
+    }
+
+    /// A subject merged away or deleted after the click leaves a request no
+    /// run can write. Taking requests removes it and moves on.
+    #[sqlx::test]
+    async fn a_request_whose_subject_is_gone_is_removed(pool: sqlx::PgPool) {
+        person(&pool, "person_a", "Ada").await;
+        person(&pool, "person_b", "Bo").await;
+        request_first_article(&pool, "person", "person_a").await.unwrap();
+        request_first_article(&pool, "person", "person_b").await.unwrap();
+        sqlx::query("DELETE FROM wiki_people WHERE id = 'person_a'").execute(&pool).await.unwrap();
+
+        let taken = take_request(&pool).await.unwrap().unwrap();
+        assert_eq!(taken.subject_id, "person_b");
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT subject_id FROM app_article_requests").fetch_all(&pool).await.unwrap();
+        assert_eq!(left, ["person_b"]);
     }
 
     #[sqlx::test]

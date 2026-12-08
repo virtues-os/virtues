@@ -21,6 +21,10 @@ revision is an agent loop with tools: it must read the current article, find
 what is new, decide whether anything changes, and make a small edit, and
 none of that is known in advance.
 
+Since 2026-12-08 an entity's first article is written by the agent phase
+too, through `revise_article`, from the same dossier, when someone presses
+Write ([wiki-maintainer-plan.md](../plan/wiki-maintainer-plan.md), slice 2).
+
 A thing (called a story until 2026-11-16) is why revision needs an agent. A
 day has its events, a year its days, a person the records that mention them.
 No record points at a thing, so the only way to write about one is to search
@@ -90,7 +94,7 @@ eight kinds.
 | year | one call (`years::write_year_article`) | yes |
 | thing | the person's own sentence | yes, when asked |
 | chapter | seeded from the interview | yes |
-| person, place, organization | one call, only when someone asks (`entity_article_gen`) | yes |
+| person, place, organization | the agent phase, only when someone asks (`entity_article_gen::dossier`, through `revise_article`) | yes |
 | life (`narrative_identity`) | the interview write-up | Never. The only channel is a note. |
 
 `brief_for` returns `None` for the day and the life, so code enforces both

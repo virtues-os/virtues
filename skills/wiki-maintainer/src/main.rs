@@ -4,8 +4,8 @@
 //! `agents/record/article-resolution.md`.
 //!
 //! This subprocess does not write prose. It answers one question — which
-//! article, if any, should be revised on this run — and hands that to the
-//! AGENT phase, which holds the live document layer and does the writing. The
+//! article, if any, should be written or revised on this run — and hands that
+//! to the AGENT phase, which holds the live document layer and does the writing. The
 //! split is not stylistic: a skill subprocess has a bare pool and no
 //! `YjsState`, so an article edit made here would be silently discarded by the
 //! next CRDT save. That is the reason this binary stops short.
@@ -26,6 +26,26 @@ async fn main() -> Result<()> {
 
     let input = read_input()?;
     let pool = virtues_helpers::connect_from_env("virtues-action-wiki_maintainer").await?;
+
+    // A first article someone asked for comes before any revision: they
+    // pressed Write on the subject's page and are waiting for it. The request
+    // is marked handed over as it is taken, so a run that fails does not take
+    // it again; pressing Write again asks again.
+    if let Some(req) = virtues::api::wiki_maintainer::take_request(&pool).await? {
+        let dossier =
+            virtues::api::entity_article_gen::dossier(&pool, &req.subject_type, &req.subject_id).await?;
+        let run = format!(
+            "WRITE this article for the first time. The owner asked for it. The \
+             subject has no page yet: `revise_article` makes the page when you \
+             call it with the whole article.\n\n\
+             subject_type={} subject_id={}\n\n\
+             WHAT THE RECORD HAS:\n{dossier}",
+            req.subject_type, req.subject_id
+        );
+        let handed = virtues::api::wiki_maintainer::handover(&pool, &req.subject_type, &run).await?;
+        output(&handed, &input.config)?;
+        return Ok(());
+    }
 
     let due = virtues::api::wiki_maintainer::due_articles(
         &pool,
