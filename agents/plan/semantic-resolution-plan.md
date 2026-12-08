@@ -297,9 +297,31 @@ gave it and for "Virtues" (decision 24). The gate reads the name from
 it, and the transcription prompt is given it so it is spelled
 the way you spell it. Slice 1 as built knows only "Virtues".
 
-A wake-word model is trained for one word, so slice 11 hears "Virtues" and
-not a name you chose. A name you chose still works through the ordinary
-five-minute path.
+The phone listens for the name you chose, and for "Virtues" only while that
+is still the name (decision 35). A wake-word model is trained for one word,
+so a new model is trained each time you choose a name, and the phone
+downloads it. Until it arrives, the name works through the ordinary
+five-minute path. "Virtues" is an ordinary English word, and a company's
+staff say it all day, so it makes a poor wake word for anyone who uses the
+word at work.
+
+### Choosing a name
+
+Settings helps you pick a name the phone can hear without waking by
+mistake:
+
+- **Advice beside the field.** Two to four syllables, sounds that are not
+  common together, and not a word you use in ordinary speech. Invented names
+  work best.
+- **A check against your own speech.** Before the name is saved, your
+  server counts how often it appears in the last 30 days of your
+  transcripts and says so: "You said 'Max' 12 times last week. It would
+  wake often. Try another?" It catches a name you say at work, and the name
+  of someone you talk to. The count runs on your server and is shown only
+  to you.
+- **The count is advice.** You can keep a name the check warns about.
+
+Where the model is trained is open (open item 8).
 
 ## On by default
 
@@ -627,13 +649,19 @@ Two ways to hear the name, and one recommendation:
 - **A small wake-word model** (recommended). The kind that runs on a
   Raspberry Pi: a few megabytes, trained on synthetic speech of the one
   word. It can run in the app's Rust side or as Core ML. It needs a model
-  trained for "Virtues".
+  trained for each name you choose (see "Choosing a name").
 - **Apple's on-device speech recognizer.** No training, but it is built for
   short sessions, and running it all day costs far more battery.
 
 A false wake costs one early cut and one short transcription, and the
 server still decides whether anything was asked. "Virtuous" and "virtual"
-will wake it sometimes.
+will wake it sometimes while the name is "Virtues".
+
+The spotter's battery cost is expected to be small next to what the app
+spends today. The mic, the audio tap and the awake process are already paid
+for while recording, so the spotter adds only its own arithmetic on 16 kHz
+audio. Running it only on audio that holds speech makes that smaller. This
+is an estimate until the day on a phone below measures it.
 
 ### What only a phone can answer
 
@@ -698,8 +726,10 @@ will wake it sometimes.
     developer portal, which is the project owner's step: one quiet notification per request,
     one when a question's answer is ready, and one at a time you said.
 11. **The name heard on the phone:** the wake-word model, the early cut,
-    the urgent recording and the tones. After a model is trained for
-    "Virtues" and a day's battery is measured on a phone.
+    the urgent recording and the tones, for the name you chose; a new model
+    for each name (decision 35); the advice and the check against your own
+    speech in Settings. After a model is trained for one name and a day's
+    battery is measured on a phone.
 
 ## A fault found on 2026-11-30, and fixed
 
@@ -827,6 +857,11 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
 7. **The other plans.** [thread-agent-plan.md](thread-agent-plan.md) still
    says filing by a model's judgment was cut, and needs a line saying a
    model now files conversations. `skills/AUTHORING.md` has its lines.
+8. **Where a name's model is trained.** On your server, which keeps the
+   name on it but may take a long time without a GPU, or on a Virtues
+   service, which is faster and sends the name off your server. A service
+   needs a row in [privacy-boundary.md](../build/privacy-boundary.md) and a
+   line in the manual. Not decided.
 
 ## Decisions
 
@@ -919,6 +954,15 @@ After the audit of 2026-11-30.
     The stage and the skill are semantic resolution. Migrations 0133 and 0139 cite this plan by its
     earlier file name, `spoken-capture-plan.md`; a migration that has run is
     not edited.
+
+After the speed spike, 2026-12-08.
+
+35. **The name on the phone.** The owner: "I suspect the wake word on device
+    should be the user's assistants name that's configurable". Then, to
+    training a model for each name, advice on choosing one, and checking the
+    name against your own speech: "Yes -- good guidance for the users for
+    sure." Decision 24 is unchanged for the server, which still listens for
+    both names in transcripts.
 
 ## Traps
 
