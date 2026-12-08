@@ -82,18 +82,6 @@ async fn main() -> Result<()> {
             topup_min_micros: cfg.topup_min_micros,
             topup_max_micros: cfg.topup_max_micros,
         },
-        preorder: routes::PreorderPolicy {
-            amount_cents: cfg.preorder_deposit_amount_cents,
-            currency: cfg.preorder_deposit_currency.clone(),
-            product_name: cfg.preorder_product_name.clone(),
-            product_image: cfg.preorder_product_image.clone(),
-            price_id: cfg.preorder_deposit_price_id.clone(),
-            success_url: cfg.preorder_success_url.clone(),
-            cancel_url: cfg.preorder_cancel_url.clone(),
-            allowed_countries: cfg.preorder_allowed_countries.clone(),
-            email_from: cfg.preorder_email_from.clone(),
-            email_reply_to: cfg.preorder_email_reply_to.clone(),
-        },
         relay: routes::RelayPolicy {
             relay_url: cfg.relay_url.clone(),
         },

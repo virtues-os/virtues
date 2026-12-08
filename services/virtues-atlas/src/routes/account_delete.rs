@@ -21,8 +21,7 @@
 //! that stops partway is finished by trying again. The key stays valid until
 //! the last step, so a retry is always possible.
 //!
-//! The data on the owner's servers is not touched. Pre-orders are not part of
-//! an account; they are kept as orders.
+//! The data on the owner's servers is not touched.
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::post, Json, Router};
 use serde::Deserialize;

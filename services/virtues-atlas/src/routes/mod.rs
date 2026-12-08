@@ -14,7 +14,6 @@ mod credits;
 mod diag;
 mod health;
 mod link;
-mod preorder;
 mod relay;
 mod servers;
 mod settings;
@@ -38,33 +37,6 @@ pub struct CreditPolicy {
     pub topup_max_micros: i64,
 }
 
-/// Pre-order deposit parameters, passed into the /preorder/checkout handler.
-#[derive(Clone)]
-pub struct PreorderPolicy {
-    /// Deposit amount in the smallest currency unit (e.g. cents). Default 5000.
-    pub amount_cents: i64,
-    /// ISO currency code for the deposit. Default "usd".
-    pub currency: String,
-    /// Line-item name shown on the Stripe Checkout page.
-    pub product_name: String,
-    /// Optional product image URL shown on the Checkout page. Empty → none.
-    pub product_image: String,
-    /// Optional Stripe Price ID. Empty → the amount is defined inline, so no
-    /// dashboard Price is required.
-    pub price_id: String,
-    /// Where Stripe sends the browser after a completed / cancelled deposit —
-    /// point these at the marketing site.
-    pub success_url: String,
-    pub cancel_url: String,
-    /// ISO alpha-2 countries Checkout collects a shipping address for and
-    /// restricts to. US-only for the first batch.
-    pub allowed_countries: Vec<String>,
-    /// "From" header on the founder thank-you email (Resend-verified sender).
-    pub email_from: String,
-    /// Reply-to on the thank-you email so replies reach Adam directly.
-    pub email_reply_to: String,
-}
-
 /// Relay control-plane params for the iroh reach layer. See `routes::relay`.
 #[derive(Clone)]
 pub struct RelayPolicy {
@@ -85,9 +57,8 @@ pub struct AppState {
     /// Public base URL Atlas is reachable at (for building link/checkout URLs).
     pub public_url: String,
     pub credit: CreditPolicy,
-    pub preorder: PreorderPolicy,
     pub relay: RelayPolicy,
-    /// Resend API key for transactional email (the pre-order thank-you note).
+    /// Resend API key for transactional email (the sign-in link email).
     /// Empty → email sends are skipped. See `Config::resend_api_key`.
     pub resend_api_key: String,
     /// Staging escape hatch — surface promo-code field at Checkout AND accept
@@ -101,7 +72,6 @@ pub fn router() -> Router<AppState> {
         .merge(account_delete::router())
         .merge(health::router())
         .merge(link::router())
-        .merge(preorder::router())
         .merge(credits::router())
         .merge(relay::router())
         .merge(billing_checkout::router())

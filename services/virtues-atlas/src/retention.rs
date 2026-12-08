@@ -8,7 +8,7 @@
 //! days), `0007_login_attempt.sql` and `0014_approve_attempt.sql` (a cleanup
 //! sweep by expiry).
 //!
-//! Accounts, customers, subscriptions, box keys, top-ups, preorders and
+//! Accounts, customers, subscriptions, box keys, top-ups and
 //! claimed checkout sessions are not swept here. They last as long as the
 //! account does.
 
