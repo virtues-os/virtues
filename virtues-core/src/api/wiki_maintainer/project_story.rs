@@ -24,6 +24,14 @@
 //! is on the project (`story_fingerprint`, `story_checked_at`), so a
 //! project it found nothing to say about is not paid for again.
 //!
+//! The wiki maintainer's agent phase writes a story the same way, through
+//! the `revise_article` tool: [`hand_over`] prints the run's material with
+//! its closing instruction ([`agent_task`]) and stores the run's list on the
+//! project (`story_marks`), and [`revise_story`] checks the story it hands
+//! back against that list, turns the marks into links and keeps it. The
+//! pass above still writes the nightly stories until the skill takes them
+//! over (agents/plan/wiki-maintainer-plan.md, slice 4).
+//!
 //! The page reads a story with [`read`] and asks for one with
 //! [`write_now`] (`GET` and `POST /api/projects/:id/story`).
 //!
@@ -92,14 +100,51 @@ pub fn mark(index: usize) -> String {
     format!("r{}", index + 1)
 }
 
-/// What one run hands the editor.
+/// What one run hands the one-shot writer ([`ask_checked`]): the run's
+/// material, then how to reply.
+pub fn run_task(
+    project: &StoryProject,
+    records: &[StoryRecord],
+    standing: Option<(&str, usize)>,
+    today: NaiveDate,
+) -> String {
+    let mut t = material(project, records, standing, today);
+    t.push_str(&format!(
+        "\nReply with the whole story as it should now read, or with `{NOTHING}`. After the \
+         story put a line holding only `{SUMMARY_RULE}`, then your one-line summary of what \
+         you changed.\n"
+    ));
+    t
+}
+
+/// What the wiki maintainer's agent phase is handed for one project: the
+/// run's material, then how to write it through `revise_article`.
+pub fn agent_task(
+    project_id: &str,
+    project: &StoryProject,
+    records: &[StoryRecord],
+    standing: Option<(&str, usize)>,
+    today: NaiveDate,
+) -> String {
+    let mut t = material(project, records, standing, today);
+    t.push_str(&format!(
+        "\nThe records above are all you need: do not look anything up. Write the whole \
+         story as it should now read, with its marks, and call `revise_article` once with \
+         subject_type=project, subject_id={project_id}, the story as `article`, and a \
+         one-line `summary` of what you changed. Your server turns each mark into a link to \
+         its record. If the records show no step, do not call it: reply `{NOTHING}`.\n"
+    ));
+    t
+}
+
+/// The project and its records, as one run shows them.
 ///
 /// `records` is every record filed in the project, oldest first. On a first
 /// write (`standing` is None) all of them are shown. On a revision the story
 /// as it stands is shown with only the records from `since` on: the marks in
 /// the story point at the earlier ones, and showing those again would invite
 /// a rewrite of sections that stand.
-pub fn run_task(
+fn material(
     project: &StoryProject,
     records: &[StoryRecord],
     standing: Option<(&str, usize)>,
@@ -141,11 +186,6 @@ pub fn run_task(
             r.words.split_whitespace().collect::<Vec<_>>().join(" ")
         ));
     }
-    t.push_str(&format!(
-        "\nReply with the whole story as it should now read, or with `{NOTHING}`. After the \
-         story put a line holding only `{SUMMARY_RULE}`, then your one-line summary of what \
-         you changed.\n"
-    ));
     t
 }
 
@@ -631,33 +671,10 @@ pub async fn revise(pool: &PgPool, yjs: &YjsState, project_id: &str, today: Naiv
     let (project, gathered) = gather(pool, project_id)
         .await?
         .ok_or_else(|| Error::NotFound(format!("Project not found: {project_id}")))?;
-    let checked: Option<DateTime<Utc>> =
-        sqlx::query_scalar("SELECT story_checked_at FROM app_projects WHERE id = $1").bind(project_id).fetch_one(pool).await?;
-    // absent-ok: before the first look, what the story has seen is dated by the story.
-    let since = checked.unwrap_or(story.updated_at);
-    let cited: HashSet<String> = sources_in(&story.text).into_iter().collect();
-    let (new, old): (Vec<Gathered>, Vec<Gathered>) =
-        gathered.into_iter().partition(|g| g.added_at > since && !cited.contains(&g.url));
-    if new.is_empty() {
+    let since = looked_since(pool, project_id, &story).await?;
+    let Some(RunList { records, urls, first_new }) = revision_list(&story.text, gathered, since, today) else {
         return Ok(Revised::Unchanged);
-    }
-
-    // The run's list: what the story already had, then what came in. A
-    // record the story rests on that has since left the project keeps a
-    // place, so its mark still names something; it is never shown.
-    let mut records: Vec<StoryRecord> = old.iter().map(|g| g.record.clone()).collect();
-    let mut urls: Vec<String> = old.into_iter().map(|g| g.url).collect();
-    for url in sources_in(&story.text) {
-        if !urls.contains(&url) {
-            records.push(StoryRecord { date: today, kind: "record no longer in the project".into(), who: String::new(), words: String::new() });
-            urls.push(url);
-        }
-    }
-    let first_new = records.len();
-    for g in new {
-        records.push(g.record);
-        urls.push(g.url);
-    }
+    };
 
     let standing = with_marks(&story.text, &urls);
     let task = run_task(&project, &records, Some((&standing, first_new)), today);
@@ -674,6 +691,188 @@ pub async fn revise(pool: &PgPool, yjs: &YjsState, project_id: &str, today: Naiv
         Err(Error::InvalidInput(reason)) => Ok(Revised::Refused(reason)),
         Err(e) => Err(e),
     }
+}
+
+/// A revision's list of records, in mark order, and where the new ones start.
+struct RunList {
+    records: Vec<StoryRecord>,
+    urls: Vec<String>,
+    first_new: usize,
+}
+
+/// When the editor last looked at a project with a story. Before the first
+/// look, what the story has seen is dated by the story.
+async fn looked_since(pool: &PgPool, project_id: &str, story: &Story) -> Result<DateTime<Utc>> {
+    let checked: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT story_checked_at FROM app_projects WHERE id = $1").bind(project_id).fetch_one(pool).await?;
+    // absent-ok: a project never looked at has no `story_checked_at`.
+    Ok(checked.unwrap_or(story.updated_at))
+}
+
+/// The list a revision is handed: what the story already had, then what came
+/// in since the editor last looked. None when nothing came in.
+///
+/// A record is new when it was filed after the last look and no sentence
+/// rests on it yet. A record the story rests on that has since left the
+/// project keeps a place, so its mark still names something; it is never
+/// shown.
+fn revision_list(story: &str, gathered: Vec<Gathered>, since: DateTime<Utc>, today: NaiveDate) -> Option<RunList> {
+    let cited: HashSet<String> = sources_in(story).into_iter().collect();
+    let (new, old): (Vec<Gathered>, Vec<Gathered>) =
+        gathered.into_iter().partition(|g| g.added_at > since && !cited.contains(&g.url));
+    if new.is_empty() {
+        return None;
+    }
+    let mut records: Vec<StoryRecord> = old.iter().map(|g| g.record.clone()).collect();
+    let mut urls: Vec<String> = old.into_iter().map(|g| g.url).collect();
+    for url in sources_in(story) {
+        if !urls.contains(&url) {
+            records.push(StoryRecord { date: today, kind: "record no longer in the project".into(), who: String::new(), words: String::new() });
+            urls.push(url);
+        }
+    }
+    let first_new = records.len();
+    for g in new {
+        records.push(g.record);
+        urls.push(g.url);
+    }
+    Some(RunList { records, urls, first_new })
+}
+
+// ── Through the wiki maintainer ──────────────────────────────────────────────
+
+/// One record in a run's list, as the hand-over stores it for
+/// [`revise_story`] (`app_projects.story_marks`): the page a mark links to,
+/// and its kind, which [`check_story`] reads.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct Mark {
+    pub url: String,
+    pub kind: String,
+}
+
+/// Hand one project to the wiki maintainer's agent phase: the project brief,
+/// the person's standing rules, and the run's material with its closing
+/// instruction ([`agent_task`]). None when there is nothing to write: the
+/// project is gone, nothing is filed in it, or its story has seen every
+/// record.
+///
+/// The list the marks name is stored on the project, for [`revise_story`].
+/// The look is recorded whatever comes of it ([`mark_checked`]), as the pass
+/// records it, so the same records are not paid for twice.
+pub async fn hand_over(pool: &PgPool, project_id: &str) -> Result<Option<String>> {
+    let Some((project, gathered)) = gather(pool, project_id).await? else {
+        return Ok(None);
+    };
+    let seen = fingerprint(pool, project_id).await?;
+    let day = today(pool).await?;
+    let planned = match read(pool, project_id).await? {
+        None if gathered.is_empty() => None,
+        None => {
+            let records: Vec<StoryRecord> = gathered.iter().map(|g| g.record.clone()).collect();
+            let urls: Vec<String> = gathered.into_iter().map(|g| g.url).collect();
+            Some((records, urls, None))
+        }
+        Some(story) => {
+            let since = looked_since(pool, project_id, &story).await?;
+            revision_list(&story.text, gathered, since, day).map(|l| {
+                let standing = with_marks(&story.text, &l.urls);
+                (l.records, l.urls, Some((standing, l.first_new)))
+            })
+        }
+    };
+    mark_checked(pool, project_id, &seen).await?;
+    let Some((records, urls, standing)) = planned else {
+        return Ok(None);
+    };
+
+    let marks: Vec<serde_json::Value> = urls
+        .iter()
+        .zip(&records)
+        .map(|(url, r)| serde_json::json!({ "url": url, "kind": r.kind }))
+        .collect();
+    sqlx::query("UPDATE app_projects SET story_marks = $2 WHERE id = $1")
+        .bind(project_id)
+        .bind(serde_json::Value::Array(marks))
+        .execute(pool)
+        .await?;
+
+    let task = agent_task(project_id, &project, &records, standing.as_ref().map(|(s, n)| (s.as_str(), *n)), day);
+    let rules = system_prompt(&super::standing_rules(pool).await?);
+    Ok(Some(format!("{rules}\n\n---\n\n# This run\n\n{task}")))
+}
+
+/// Keep the story the agent phase wrote, through the editor's door.
+///
+/// The story comes with marks, which name places in the list its run was
+/// handed (`story_marks`). It is checked against that list
+/// ([`check_story`]), each mark becomes a link to its record
+/// ([`with_sources`]), and the text is written by `revise_article` when the
+/// project has a story, or made the project's article when it has none. A
+/// fault comes back as a refusal for the agent to put right in the same
+/// turn. The list is cleared once the story is kept, so marks from one run
+/// cannot be read against another's list, and a request for the story is
+/// done.
+pub async fn revise_story(
+    pool: &PgPool,
+    yjs: &YjsState,
+    project_id: &str,
+    marked: &str,
+    summary: &str,
+) -> Result<super::Revision> {
+    let row: Option<(String, Option<serde_json::Value>)> =
+        sqlx::query_as("SELECT name, story_marks FROM app_projects WHERE id = $1 AND deleted_at IS NULL")
+            .bind(project_id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((name, marks)) = row else {
+        return Err(Error::NotFound(format!("No project: {project_id}")));
+    };
+    let Some(marks) = marks else {
+        return Err(Error::InvalidInput(
+            "no records were handed over for this project's story, so its marks name nothing. \
+             Write a story only for the project this run was handed"
+                .into(),
+        ));
+    };
+    let marks: Vec<Mark> =
+        serde_json::from_value(marks).map_err(|e| Error::Other(format!("the run's list of records is unreadable: {e}")))?;
+    let text = marked.trim();
+    if text.is_empty() {
+        return Err(Error::InvalidInput("the story is empty".into()));
+    }
+    let records: Vec<StoryRecord> = marks
+        .iter()
+        .map(|m| StoryRecord { date: NaiveDate::default(), kind: m.kind.clone(), who: String::new(), words: String::new() })
+        .collect();
+    let faults = check_story(text, &records);
+    if !faults.is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "the story cannot be kept:\n{}",
+            faults.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")
+        )));
+    }
+    let urls: Vec<String> = marks.into_iter().map(|m| m.url).collect();
+    let kept = with_sources(text, &urls);
+
+    let revision = match read(pool, project_id).await? {
+        Some(story) if story.text.trim() == kept.trim() => {
+            super::Revision { change: super::change_line(&story.text, &kept), saved: true, page_id: story.page_id }
+        }
+        Some(_) => super::revise_article(pool, yjs, "project", project_id, &kept, summary).await?,
+        None => {
+            super::check_links(pool, &kept).await?;
+            super::check_self_link("project", project_id, &kept)?;
+            let article = crate::api::wiki_articles::create_article(pool, "project", project_id, &name, &kept).await?;
+            super::record_edition(pool, &article.id, &kept).await?;
+            super::Revision { change: super::change_line("", &kept), saved: true, page_id: article.page_id }
+        }
+    };
+    sqlx::query("UPDATE app_projects SET story_marks = NULL WHERE id = $1").bind(project_id).execute(pool).await?;
+    sqlx::query("DELETE FROM app_article_requests WHERE subject_type = 'project' AND subject_id = $1")
+        .bind(project_id)
+        .execute(pool)
+        .await?;
+    Ok(revision)
 }
 
 // ── The pass ─────────────────────────────────────────────────────────────────
@@ -1281,6 +1480,143 @@ mod tests {
         assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default(), "looked at once, it waits");
     }
 
+    /// The wiki maintainer's way through, with no model: the hand-over prints
+    /// the records with marks and stores the list, and the story the agent
+    /// phase hands back is checked against that list, linked, and kept, first
+    /// as the project's article and then as a revision.
+    #[sqlx::test]
+    async fn a_story_from_the_agent_phase_is_checked_against_its_hand_over(pool: PgPool) {
+        use crate::api::{project_records, projects};
+
+        let yjs = YjsState::new(pool.clone());
+        let p = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest {
+                name: "Lakeside talk".into(),
+                icon: None,
+                accent_color: None,
+                main_subject_url: None,
+                goal: Some("Give a forty-minute talk at the Lakeside Design Conference".into()),
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
+             VALUES ('ev_dry', 'Dry run with Maya', '2027-02-12T17:30:00Z', '2027-02-12T18:30:00Z', 'ev_dry', 'stream_calendar', 'google')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO data_content_document (id, title, content, occurred_at, source_stream_id, source_table, source_provider) VALUES \
+             ('doc_invite', 'An invitation to speak at Lakeside', 'We would love a forty-minute talk on March 3.', '2027-02-03T15:00:00Z', 'doc_invite', 'stream_docs', 'virtues')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for url in ["/record/calendar_event/ev_dry", "/record/content_document/doc_invite"] {
+            project_records::file_by_model(&pool, &p.id, url, "About the talk.").await.unwrap();
+        }
+        let refused = |r: Result<super::super::Revision>| match r {
+            Err(Error::InvalidInput(why)) => why,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+
+        // Nothing handed over: the marks name nothing.
+        let why = refused(revise_story(&pool, &yjs, &p.id, "You were asked on February 3 [r1].", "Wrote it.").await);
+        assert!(why.contains("no records were handed over"), "{why}");
+
+        let handed = hand_over(&pool, &p.id).await.unwrap().expect("a project with records is handed over");
+        assert!(handed.contains("You are writing the story of ONE PROJECT"), "the project brief leads");
+        assert!(handed.contains("This is a FIRST WRITE."));
+        assert!(handed.contains("[r1] 2027-02-03 · document\n    An invitation to speak at Lakeside."));
+        assert!(handed.contains("[r2] 2027-02-12 · calendar event · your calendar"));
+        assert!(handed.contains(&format!("subject_type=project, subject_id={}", p.id)));
+        let stored: serde_json::Value =
+            sqlx::query_scalar("SELECT story_marks FROM app_projects WHERE id = $1").bind(&p.id).fetch_one(&pool).await.unwrap();
+        let marks: Vec<Mark> = serde_json::from_value(stored).unwrap();
+        assert_eq!(
+            marks,
+            vec![
+                Mark { url: "/record/content_document/doc_invite".into(), kind: "document".into() },
+                Mark { url: "/record/calendar_event/ev_dry".into(), kind: "calendar event".into() },
+            ]
+        );
+
+        // A fault is a refusal, and nothing is kept.
+        let why = refused(revise_story(&pool, &yjs, &p.id, "You were asked on February 3 [r1]. Maya was pleased.", "x").await);
+        assert!(why.contains("names no record: \"Maya was pleased.\""), "{why}");
+        let why = refused(revise_story(&pool, &yjs, &p.id, "You were asked on February 3 [r3].", "x").await);
+        assert!(why.contains("[r3] is not one of the records"), "{why}");
+        assert_eq!(read(&pool, &p.id).await.unwrap(), None);
+
+        let first = "The conference asked you for a talk on February 3 [r1]. You ran it once with Maya on February 12 [r2].";
+        let wrote = revise_story(&pool, &yjs, &p.id, first, "Wrote the story.").await.unwrap();
+        let story = read(&pool, &p.id).await.unwrap().expect("the story is the project's article");
+        assert_eq!(
+            story.text,
+            "The conference asked you for a talk on February 3 [source](/record/content_document/doc_invite). \
+             You ran it once with Maya on February 12 [source](/record/calendar_event/ev_dry)."
+        );
+        assert_eq!(wrote.page_id, story.page_id);
+        let why = refused(revise_story(&pool, &yjs, &p.id, first, "Again.").await);
+        assert!(why.contains("no records were handed over"), "the list is spent once the story is kept: {why}");
+        assert_eq!(hand_over(&pool, &p.id).await.unwrap(), None, "the story has seen every record");
+
+        // A record filed later is a revision: the story with its marks, and only the new record.
+        sqlx::query(
+            "INSERT INTO data_content_document (id, title, content, occurred_at, source_stream_id, source_table, source_provider) VALUES \
+             ('doc_notes', 'Notes from Maya after the dry run', 'Maya: That ran four minutes long. Cut the pricing section?', '2027-02-13T02:00:00Z', 'doc_notes', 'stream_docs', 'virtues')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE app_projects SET story_checked_at = now() - interval '1 minute' WHERE id = $1")
+            .bind(&p.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        project_records::file_by_model(&pool, &p.id, "/record/content_document/doc_notes", "About the talk.").await.unwrap();
+        let handed = hand_over(&pool, &p.id).await.unwrap().expect("a new record is a revision");
+        assert!(handed.contains("This is a REVISION."));
+        assert!(handed.contains(first), "the story is shown with its marks");
+        assert!(handed.contains("[r3] 2027-02-13 · document"));
+        assert!(!handed.contains("[r1] 2027-02-03"), "an earlier record is not shown again");
+
+        let revised = format!("{first} Maya's notes asked you to cut the pricing section [r3].");
+        revise_story(&pool, &yjs, &p.id, &revised, "Added Maya's notes.").await.unwrap();
+        let after = read(&pool, &p.id).await.unwrap().unwrap().text;
+        assert!(after.starts_with(&story.text), "the story as it was stands: {after}");
+        assert!(after.contains("the pricing section [source](/record/content_document/doc_notes)."), "{after}");
+    }
+
+    /// A request for a project's story is taken whether or not the project has
+    /// a story, since it asks for a revision too, and a deleted project's
+    /// request is removed.
+    #[sqlx::test]
+    async fn a_request_for_a_story_is_taken_until_the_story_is_written(pool: PgPool) {
+        use crate::api::projects;
+        let p = projects::create_project(
+            &pool,
+            projects::CreateProjectRequest { name: "Hallway bookshelf".into(), icon: None, accent_color: None, main_subject_url: None, goal: None },
+        )
+        .await
+        .unwrap();
+        let story = "You bought the boards [source](/record/content_document/doc_boards).";
+        crate::api::wiki_articles::create_article(&pool, "project", &p.id, "Hallway bookshelf", story).await.unwrap();
+        sqlx::query("INSERT INTO app_article_requests (subject_type, subject_id) VALUES ('project', $1), ('project', 'proj_gone')")
+            .bind(&p.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let taken = super::super::take_request(&pool).await.unwrap().expect("the project's request");
+        assert_eq!((taken.subject_type.as_str(), taken.subject_id.as_str()), ("project", p.id.as_str()));
+        assert_eq!(super::super::take_request(&pool).await.unwrap(), None, "a request for a project that is not there is removed");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app_article_requests").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 1, "the project's own request waits for its story");
+    }
+
     /// A first write from end to end, with a real call to the Standard slot:
     /// invented records in a database made for the test, and the story kept
     /// as the project's article. Ignored by default because it spends money:
@@ -1374,6 +1710,120 @@ mod tests {
         let first_section = text.split("\n\n").nth(2).expect("the first section's paragraph");
         assert!(after.contains(first_section), "an earlier section stands as written");
         assert_eq!(pass(&pool, &yjs, PASS_MAX).await.unwrap(), PassOutcome::default(), "looked at once, it waits");
+    }
+
+    /// The six cases through the wiki maintainer's agent phase: the skill's
+    /// own row, prompt and tools, the hand-over [`hand_over`] builds, and the
+    /// story kept through `revise_article`. Each case makes a project in the
+    /// database, stores its run's list with invented record pages, and
+    /// removes the project and its story when it is scored. Ignored by
+    /// default because it spends money and needs a database whose models
+    /// answer, with the `wiki-maintainer` skill reconciled:
+    ///
+    ///   DATABASE_URL=postgres://… cargo test -p virtues --lib score_the_agent_phase -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn score_the_agent_phase() {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for a database whose models answer");
+        let pool = sqlx::PgPool::connect(&url).await.expect("the database");
+        let yjs = YjsState::new(pool.clone());
+        let skill = crate::scheduler::skills::get_skill(&pool, super::super::SKILL_ID).await.expect("the skill");
+        let prompt = skill.agent.clone().expect("the skill's prompt");
+        let e = eval();
+        let mut failed = Vec::new();
+        for c in &e.cases {
+            let p = crate::api::projects::create_project(
+                &pool,
+                crate::api::projects::CreateProjectRequest {
+                    name: project(&e, c).name,
+                    icon: None,
+                    accent_color: None,
+                    main_subject_url: None,
+                    goal: None,
+                },
+            )
+            .await
+            .expect("a project for the case");
+            let records = records(&e, c);
+            let urls: Vec<String> = (1..=records.len()).map(|n| format!("/record/content_document/eval_{}_{n}", c.id)).collect();
+            if let Some(key) = &c.story {
+                let kept = with_sources(&e.stories[key], &urls);
+                let article = crate::api::wiki_articles::create_article(&pool, "project", &p.id, &p.name, &kept).await.unwrap();
+                super::super::record_edition(&pool, &article.id, &kept).await.unwrap();
+            }
+            let marks: Vec<serde_json::Value> =
+                urls.iter().zip(&records).map(|(u, r)| serde_json::json!({ "url": u, "kind": r.kind })).collect();
+            sqlx::query("UPDATE app_projects SET story_marks = $2 WHERE id = $1")
+                .bind(&p.id)
+                .bind(serde_json::Value::Array(marks))
+                .execute(&pool)
+                .await
+                .unwrap();
+            // Shown as `hand_over` shows a kept story: its links turned back
+            // into marks, which puts a space between two adjacent marks.
+            let shown = c.story.as_ref().map(|key| with_marks(&with_sources(&e.stories[key], &urls), &urls));
+            let standing = shown.as_deref().map(|story| (story, c.since));
+            let task = agent_task(&p.id, &project(&e, c), &records, standing, c.today);
+            let handed = format!("{}\n\n---\n\n# This run\n\n{task}", system_prompt(&[]));
+
+            let run_id = format!("run_eval_{}_{}", c.id, p.id);
+            let ran = crate::agent::skill_runner::run_agent_loop(&pool, &yjs, &skill, &prompt, Some(&handed), &run_id, None, false, None).await;
+            let (calls, input_tokens): (i64, Option<i64>) =
+                sqlx::query_as("SELECT count(*), sum(prompt_tokens)::bigint FROM app_ai_calls WHERE skill_run_id = $1")
+                    .bind(&run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+
+            let before = c.story.as_ref().map(|key| with_sources(&e.stories[key], &urls));
+            let after = read(&pool, &p.id).await.unwrap().map(|s| s.text);
+            // A revision that leaves the page as it was is scored as that
+            // page: the story as it stood, or `nothing` where the case
+            // expects nothing, since on the page the two are the same.
+            let changed = after.as_deref().map(str::trim) != before.as_deref().map(str::trim);
+            let reply = match after {
+                // The case's stories write adjacent marks with no space.
+                Some(text) if changed || c.expect != "nothing" => {
+                    StoryReply::Story { text: with_marks(&text, &urls).replace("] [r", "][r"), summary: None }
+                }
+                _ => StoryReply::Nothing,
+            };
+            crate::api::wiki_articles::delete_article(&pool, "project", &p.id).await.unwrap();
+            sqlx::query("DELETE FROM app_projects WHERE id = $1").bind(&p.id).execute(&pool).await.unwrap();
+
+            let mut wrong = verdict(&e, c, &reply);
+            match &ran {
+                Err(err) => wrong.push(format!("the run failed: {err}")),
+                Ok(r) => {
+                    if let Some(err) = r.error.as_ref().or(r.budget_stopped.as_ref()).or(r.step_stopped.as_ref()) {
+                        wrong.push(format!("the run stopped: {err}"));
+                    }
+                }
+            }
+            println!(
+                "\n===== {} ({}): {} — {}, {calls} calls, {} input tokens",
+                c.id,
+                c.why,
+                if wrong.is_empty() { "as expected" } else { "NOT as expected" },
+                if changed { "the page changed" } else { "the page is as it was" },
+                input_tokens.unwrap_or(0)
+            );
+            match &reply {
+                StoryReply::Nothing => println!("{NOTHING}"),
+                StoryReply::Story { text, .. } => println!("{text}"),
+            }
+            if let Ok(r) = &ran {
+                println!("  agent: {}", r.message.as_deref().unwrap_or("").trim());
+            }
+            for w in &wrong {
+                println!("  !! {w}");
+            }
+            if !wrong.is_empty() {
+                failed.push(c.id.clone());
+            }
+        }
+        println!("\n{} of {} as expected", e.cases.len() - failed.len(), e.cases.len());
+        assert!(failed.is_empty(), "not as expected: {failed:?}");
     }
 
     #[tokio::test]

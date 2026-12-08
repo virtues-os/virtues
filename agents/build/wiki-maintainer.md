@@ -45,10 +45,19 @@ Rules:
   a first story as the project's article (`first_write`). `revise` adds
   what new records show through `revise_article`, and `pass` runs both in
   the small hours for each project whose records have moved; the plan is
-  [project-story-plan.md](../plan/project-story-plan.md). Its six invented
-  runs are in `virtues-core/tests/fixtures/project_story_eval.json`, and
-  the model run is `cargo test -p virtues --lib project_story -- --ignored
-  --nocapture` with a `DATABASE_URL` whose Standard slot works. A model can
+  [project-story-plan.md](../plan/project-story-plan.md). The wiki
+  maintainer's agent phase can write a story too: `hand_over` stores the
+  run's list of records on the project (`story_marks`) and prints the
+  material with `agent_task`, and the `revise_article` tool sends a
+  project to `revise_story`, which checks the marks against that list,
+  turns them into links and writes through the same door
+  ([wiki-maintainer-plan.md](../plan/wiki-maintainer-plan.md), slice 3).
+  Its six invented runs are in
+  `virtues-core/tests/fixtures/project_story_eval.json`. The one-shot run
+  is `cargo test -p virtues --lib score_the_model -- --ignored
+  --nocapture` with a `DATABASE_URL` whose Standard slot works;
+  `score_the_agent_phase` runs the same cases through the skill and needs
+  the skill reconciled and a model key (`VIRTUES_API_KEY` on a dev box). A model can
   weigh a prompt rule against its other rules; it cannot work around a
   brief that does not exist.
 

@@ -20,6 +20,12 @@ already gathered: write from it, and look up only what a sentence needs and
 the gathered record lacks. A first write on the owner's seeding sentence has
 to find its material first.
 
+A PROJECT'S STORY is handed over with every record it may rest on, each
+with a mark such as `r7`. It needs no lookups. Write the story with its marks
+and call `revise_article` once; your server checks each mark against the
+records you were handed and turns it into a link. A refusal names the
+sentence to put right.
+
 Your job is ONE article, written for the first time or revised. The rules for writing it lead the
 context below: the constitution, the brief for this kind, and the owner's
 standing rules. This says only how to go about it.

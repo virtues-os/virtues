@@ -1433,7 +1433,9 @@ pub async fn request_first_article(pool: &sqlx::PgPool, subject_type: &str, subj
 ///
 /// Marked before the run writes, as `record_pass` is for a revision: a run
 /// that fails must not take the same request every hour. A request whose
-/// subject is gone, or which has an article by now, is removed on the way.
+/// subject is gone, or a person, place or organization that has an article
+/// by now, is removed on the way. A project's request is for its story,
+/// written or revised, and `project_story::revise_story` removes it.
 pub async fn take_request(pool: &sqlx::PgPool) -> Result<Option<ArticleRequest>> {
     loop {
         let taken: Option<ArticleRequest> = sqlx::query_as(
@@ -1449,12 +1451,25 @@ pub async fn take_request(pool: &sqlx::PgPool) -> Result<Option<ArticleRequest>>
         .map_err(|e| Error::Database(format!("Failed to take an article request: {e}")))?;
         let Some(req) = taken else { return Ok(None) };
 
-        let has_article =
-            crate::api::wiki_articles::get_article(pool, &req.subject_type, &req.subject_id).await?.is_some();
-        let exists = crate::api::wiki_articles::subject_name(pool, &req.subject_type, &req.subject_id)
-            .await?
-            .is_some();
-        if exists && !has_article {
+        // A project's request asks for its story to be written or revised,
+        // so a story that exists does not answer it.
+        let due = if req.subject_type == "project" {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM app_projects WHERE id = $1 AND deleted_at IS NULL)",
+            )
+            .bind(&req.subject_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to read the requested project: {e}")))?
+        } else {
+            let has_article =
+                crate::api::wiki_articles::get_article(pool, &req.subject_type, &req.subject_id).await?.is_some();
+            let exists = crate::api::wiki_articles::subject_name(pool, &req.subject_type, &req.subject_id)
+                .await?
+                .is_some();
+            exists && !has_article
+        };
+        if due {
             return Ok(Some(req));
         }
         sqlx::query("DELETE FROM app_article_requests WHERE subject_type = $1 AND subject_id = $2")

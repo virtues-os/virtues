@@ -31,7 +31,17 @@ async fn main() -> Result<()> {
     // pressed Write on the subject's page and are waiting for it. The request
     // is marked handed over as it is taken, so a run that fails does not take
     // it again; pressing Write again asks again.
-    if let Some(req) = virtues::api::wiki_maintainer::take_request(&pool).await? {
+    let request = virtues::api::wiki_maintainer::take_request(&pool).await?;
+    // A project's story is written from the records filed in it, each with a
+    // mark, which the story's own hand-over prints. A project with nothing new
+    // to write about leaves the run to the revisions below.
+    if let Some(req) = request.as_ref().filter(|r| r.subject_type == "project") {
+        if let Some(handed) = virtues::api::wiki_maintainer::project_story::hand_over(&pool, &req.subject_id).await? {
+            output(&handed, &input.config)?;
+            return Ok(());
+        }
+    }
+    if let Some(req) = request.filter(|r| r.subject_type != "project") {
         let dossier =
             virtues::api::entity_article_gen::dossier(&pool, &req.subject_type, &req.subject_id).await?;
         let run = format!(

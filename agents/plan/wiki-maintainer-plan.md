@@ -1,6 +1,6 @@
 # One wiki maintainer for every article
 
-**Status: decided 2026-12-08; slices 1 and 2 built on wave, not run on a
+**Status: decided 2026-12-08; slices 1 to 3 built on wave, not run on a
 server.** All six decisions were answered the same day. The owner decided on
 2026-12-08 that one skill keeps the whole wiki current: "yes, one
 wiki-maintainer skill, used for all subjects and projects". This plan says
@@ -185,7 +185,9 @@ Swept in the same change (`git grep -n -e wiki-editor -e wiki_editor`):
   `run_task` to build the hand-over. The project brief (`prompts/wiki/
   project.md`) is handed over the way `handover` hands every brief, so
   `brief_for("project")` returns it and the registry's "three kinds have no
-  brief" rule loses project from its list.
+  brief" rule loses project from its list. That waits for slice 4: with a
+  brief, `due_articles` would hand a story to the revision path, which has
+  no marks, while the loop still writes stories.
 - `first_write`, `revise` and `ask_checked` are deleted once the agent
   phase writes stories (below). `write_now`, the page's button, becomes a
   request (decision 6).
@@ -204,9 +206,11 @@ with marks and calls `revise_article` with `subject_type = project`. The
 tool's server half does what `revise` and `first_write` do now:
 
 1. Read the run's mark list. The subprocess stores it when it hands the
-   project over, as `wiki_articles.marks` (the URLs in mark order) or, for
-   a project with no article yet, on `app_projects`. A mark is a position
-   in one run's list, so the tool refuses a list older than the run.
+   project over, on `app_projects.story_marks` (migration 0172), whether
+   or not the project has a story yet: each record's page and kind, in
+   mark order. A mark is a position in one run's list, so the list is
+   cleared once the story is kept, and a call with no list waiting is
+   refused.
 2. `check_story` on the text. A fault comes back to the agent as a
    refusal, as a lost sentence of yours does today. This replaces
    `ask_checked`'s one retry with the agent's own turn.
@@ -500,7 +504,15 @@ run log already shows each run's spend.
 3. **Stories through the agent phase.** The project branch of
    `revise_article` (marks, `check_story`, `with_sources`), the story
    hand-over in the subprocess, the six eval runs through the agent phase.
-   The tokio loop still runs.
+   The tokio loop still runs. Built on wave 2026-12-08:
+   `project_story::hand_over` and `revise_story`, the column
+   `app_projects.story_marks` (migration 0172), the tool sending a project
+   to `revise_story`, and a project request in `app_article_requests`
+   handed over by the subprocess. Nothing makes a project request yet;
+   the page's button still calls `write_now` until slice 4. Through the
+   agent phase the six cases came out as expected 18 times in 18 (three
+   runs), and through `ask_checked` 18 in 18, with one to three model
+   calls a case (`score_the_agent_phase`, `score_the_model`).
 4. **The judge and the queue.** Candidates from every kind, the Lite call,
    `judged_due_at`, the night schedule, and the cap. Delete `project_story::spawn` and `first_write`, `revise`,
    `ask_checked`. Privacy boundary and manual updated.

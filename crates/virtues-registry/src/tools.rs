@@ -678,7 +678,7 @@ A refused call is not an error. It returns the sentence to act on — most often
             "properties": {
                 "subject_type": {
                     "type": "string",
-                    "description": "The article's subject type, e.g. person, place, organization, year."
+                    "description": "The article's subject type, e.g. person, place, organization, year, project."
                 },
                 "subject_id": {
                     "type": "string",
