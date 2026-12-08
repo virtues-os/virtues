@@ -413,6 +413,11 @@ fn embed_unit(bin: &Path, model: &Path, supp_groups: &str) -> String {
 /// (the GGUF is mmap'd read-only; PrivateTmp covers scratch). The
 /// sidecar's flags are `platform::embed_sidecar_args`, which explains each.
 ///
+/// The resource lines (low CPU and I/O weight, a memory ceiling) are core's
+/// `cli::model_set::SIDECAR_LIMITS`, which explains the numbers; a test there
+/// fails if these drift from it. Existing boxes get them from the
+/// `sidecar-limits` system repair on their next upgrade.
+///
 /// `__SUPP_GROUPS__` is replaced at install time with a `SupplementaryGroups=`
 /// line for whatever GPU groups exist (see `gpu_access_groups`), or removed
 /// entirely on a CPU-only host — an undefined supplementary group would make
@@ -434,6 +439,16 @@ Group=virtues
 __SUPP_GROUPS__ExecStart=__BIN__ __ARGS__
 Restart=on-failure
 RestartSec=5
+
+# Low CPU and I/O priority so a backfill yields to chat and the server, and a
+# memory ceiling so a runaway sidecar is killed and restarted before the box
+# runs out of memory.
+CPUWeight=20
+IOWeight=20
+Nice=10
+MemoryHigh=2560M
+MemoryMax=3G
+MemorySwapMax=0
 
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -1864,6 +1879,7 @@ mod unit_tests {
         ));
         let grouped = embed_unit(Path::new("/b"), Path::new("/m.gguf"), "SupplementaryGroups=video\n");
         assert!(grouped.contains("\nSupplementaryGroups=video\nExecStart=/b --embedding"));
+        assert!(embed.contains("\nCPUWeight=20\n") && embed.contains("\nMemoryMax=3G\n"));
 
         let mut cfg = InstallConfig::at(
             &<crate::platform::linux::Linux as crate::platform::Platform>::LAYOUT,

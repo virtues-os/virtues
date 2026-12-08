@@ -36,6 +36,7 @@
 	import type { DayEvent } from "$lib/wiki/types";
 	import DayCard from "./DayCard.svelte";
 	import DayRouteMaps from "./DayRouteMaps.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	interface Props {
 		events: DayEvent[];
@@ -92,10 +93,11 @@
 	);
 
 	let listed = $state(false);
-	let all: HTMLButtonElement | null = $state(null);
+	let records: HTMLParagraphElement | null = $state(null);
 
 	/** Bring the way to the records back into view with focus on it, for whoever returns from them. */
 	export function focusRecords() {
+		const all = records?.querySelector("button");
 		all?.scrollIntoView({ block: "center" });
 		all?.focus({ preventScroll: true });
 	}
@@ -123,9 +125,9 @@
 					{/if}
 				</div>
 				{#if drawn}
-					<button type="button" class="toggle" aria-expanded={listed} onclick={() => (listed = !listed)}>
+					<TextAction class="toggle" expanded={listed} onclick={() => (listed = !listed)}>
 						{listed ? "Hide the list" : "Show it as a list"}
-					</button>
+					</TextAction>
 				{/if}
 			</DayCard>
 		{/if}
@@ -134,9 +136,9 @@
 				<DayRouteMaps {route} height={300} interactive={finePointer} />
 			</div>
 		{/if}
-		<p class="records">
-			<button type="button" class="all" bind:this={all} onclick={onrecords}
-				>{total === 0 ? "See this day's records" : `See ${total === 1 ? "the 1 record" : `all ${total.toLocaleString("en-US")} records`} from this day`} →</button
+		<p class="records" bind:this={records}>
+			<TextAction onclick={onrecords}
+				>{total === 0 ? "See this day's records" : `See ${total === 1 ? "the 1 record" : `all ${total.toLocaleString("en-US")} records`} from this day`} →</TextAction
 			>
 		</p>
 		{#if total}<p class="kinds">{counts}</p>{/if}
@@ -203,25 +205,9 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.toggle,
-	.all {
-		border: none;
-		background: none;
-		padding: 0;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-
-	.toggle {
+	.day-hours :global(.v-textaction.toggle) {
 		display: block;
 		margin-top: 0.25rem;
-		font-size: 0.8125rem;
-	}
-
-	.toggle:hover,
-	.all:hover {
-		color: var(--color-foreground);
 	}
 
 	.records {

@@ -1,16 +1,19 @@
 <script lang="ts">
 	/**
 	 * The dialog that picks a cover for a page or a project: a photo search
-	 * with the photos large enough to judge.
+	 * with the photos large enough to judge, each drawn in dots as the cover
+	 * will be (`CoverImage`).
 	 *
 	 * Searches Unsplash through your server (api/unsplash.rs, then
 	 * virtues-api). A photo you pick is saved as its Unsplash URL, as
 	 * Unsplash's terms ask, so nothing is downloaded.
 	 */
 	import { untrack } from 'svelte';
+	import CoverImage from './CoverImage.svelte';
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import Button from './Button.svelte';
+	import Chip from './Chip.svelte';
 	import { searchUnsplash as searchUnsplashApi, ApiError } from '$lib/api/client';
 
 	interface Props {
@@ -167,9 +170,9 @@
 		/>
 		<div class="topics">
 			{#each UNSPLASH_TOPICS as topic}
-				<button type="button" class="topic" class:active={!unsplashQuery.trim() && shownQuery === topic} onclick={() => selectTopic(topic)}>
+				<Chip selected={!unsplashQuery.trim() && shownQuery === topic} onclick={() => selectTopic(topic)}>
 					{topic}
-				</button>
+				</Chip>
 			{/each}
 		</div>
 
@@ -193,7 +196,7 @@
 						onclick={() => selectUnsplashPhoto(photo)}
 						title={photo.description || `Photo by ${photo.user.name} on Unsplash`}
 					>
-						<img src={photo.urls.small} alt={photo.description || `Photo by ${photo.user.name}`} loading="lazy" />
+						<CoverImage src={photo.urls.small} alt={photo.description || `Photo by ${photo.user.name}`} lazy />
 						<span class="photo-credit">{photo.user.name}</span>
 					</button>
 				{/each}
@@ -262,28 +265,6 @@
 		gap: 6px;
 	}
 
-	.topic {
-		height: 28px;
-		padding: 0 12px;
-		font: inherit;
-		font-size: var(--text-small);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: none;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-
-	.topic:hover {
-		color: var(--color-foreground);
-	}
-
-	.topic.active {
-		color: var(--color-foreground);
-		background: var(--fill-bg);
-		border-color: transparent;
-	}
-
 	/* Each row is as tall as its photos, and the grid scrolls inside the dialog. */
 	.photo-grid {
 		display: grid;
@@ -314,15 +295,6 @@
 		overflow: hidden;
 		cursor: pointer;
 		background: var(--fill-bg);
-	}
-
-	.photo-item img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
 	}
 
 	.photo-credit {

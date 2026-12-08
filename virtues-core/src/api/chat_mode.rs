@@ -67,8 +67,6 @@ pub enum ChatMode {
     Chat,
     /// The narrative interview: its standalone prompt, one tool, no pin.
     Interview,
-    /// The getting-started room: its own prompt and tools, no data.
-    GettingStarted,
     /// A skill `/name` starts (`api::chat_skills`): its body, tools and
     /// ceilings shape the turn. Deep research is the shipped skill
     /// `deep-research`.
@@ -89,7 +87,7 @@ pub struct Limits {
 /// a skill the box did not ship may not take one as its `/name`: an app that
 /// still sends `sudo` gets ordinary chat, never an imported skill of that name.
 pub(crate) const RESERVED_CHAT_NAMES: &[&str] =
-    &["chat", "interview", "local", getting_started::AGENT_MODE, "sudo", "deep_research"];
+    &["chat", "interview", "local", "getting_started", "sudo", "deep_research"];
 
 impl ChatMode {
     /// The mode the client asked for. Unknown strings are ordinary chat.
@@ -98,11 +96,11 @@ impl ChatMode {
         let skill = match requested {
             "chat" => return Self::Chat,
             "interview" => return Self::Interview,
-            getting_started::AGENT_MODE => return Self::GettingStarted,
             // What a client from before deep research was a skill sends.
             "deep_research" => DEEP_RESEARCH_SKILL,
-            // An older app's root-shell mode, which this box does not have.
-            "sudo" => return Self::Chat,
+            // An older app's root-shell mode and its getting-started chat's
+            // mode, which this box does not have.
+            "sudo" | "getting_started" => return Self::Chat,
             other => other,
         };
         turn_named(skill).map_or(Self::Chat, Self::Skill)
@@ -115,17 +113,15 @@ impl ChatMode {
         if chat_id == crate::api::narrative_draft::INTERVIEW_CHAT_ID {
             return Self::Interview;
         }
-        // Getting started is the same kind of room: its mode is the chat id's
-        // — and, once the interview has begun inside it, the interviewer's.
+        // An older server's getting-started chat, where an interview may
+        // have begun: the interviewer's until it is written up, and ordinary
+        // chat after.
         if chat_id == getting_started::GETTING_STARTED_CHAT_ID {
-            return match getting_started::compute(pool).await {
-                Ok(s) if s.interview_underway() => Self::Interview,
-                Ok(_) => Self::GettingStarted,
-                Err(e) => {
-                    tracing::warn!(error = %e, "getting-started state unavailable; setup mode");
-                    Self::GettingStarted
-                }
-            };
+            match getting_started::compute(pool).await {
+                Ok(s) if s.interview_underway() => return Self::Interview,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "getting-started state unavailable; ordinary chat"),
+            }
         }
         Self::from_wire(requested)
     }
@@ -136,7 +132,6 @@ impl ChatMode {
         match self {
             Self::Chat => "chat",
             Self::Interview => "interview",
-            Self::GettingStarted => getting_started::AGENT_MODE,
             Self::Skill(skill) => &skill.name,
         }
     }
@@ -167,7 +162,7 @@ impl ChatMode {
                 spend((skill.max_cost_usd * 1_000_000.0).round() as i64, skill.max_minutes),
                 Thinking::Default,
             ),
-            Self::Chat | Self::Interview | Self::GettingStarted => (
+            Self::Chat | Self::Interview => (
                 20,
                 TurnBudget { tool_caps: CHAT_TOOL_CAPS, ..spend(2_500_000, 8) },
                 Thinking::Low,
@@ -197,9 +192,6 @@ impl ChatMode {
             // no data, no pages: it must not read the record mid-confession
             // or claim capabilities.
             Self::Interview => tools_named(&["write_it_up"]),
-            // The room is about the box, not the record. Skip a step, play
-            // introductions back. No search, no data.
-            Self::GettingStarted => tools_named(getting_started::TOOLS),
             // The tools its file declares, and its own files when it has any.
             Self::Skill(skill) => {
                 let mut tools = tools_named(&skill.tools.iter().map(String::as_str).collect::<Vec<_>>());
@@ -293,7 +285,7 @@ pub(crate) mod tests {
     }
 
     fn all_modes() -> Vec<ChatMode> {
-        ["chat", "deep-research", "interview", "getting_started", "local"]
+        ["chat", "deep-research", "interview", "local"]
             .into_iter()
             .map(ChatMode::from_wire)
             .collect()
@@ -308,7 +300,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_known_wire_name_round_trips() {
-        for name in ["chat", "deep-research", "interview", "getting_started"] {
+        for name in ["chat", "deep-research", "interview"] {
             assert_eq!(ChatMode::from_wire(name).wire_name(), name);
         }
         // A client from before deep research was a skill.
@@ -316,7 +308,8 @@ pub(crate) mod tests {
         // An older app's root-shell mode is ordinary chat.
         assert!(matches!(ChatMode::from_wire("sudo"), ChatMode::Chat));
         assert!(matches!(ChatMode::from_wire("interview"), ChatMode::Interview));
-        assert!(matches!(ChatMode::from_wire("getting_started"), ChatMode::GettingStarted));
+        // So is the retired getting-started chat's mode.
+        assert!(matches!(ChatMode::from_wire("getting_started"), ChatMode::Chat));
         // Council was removed; a client that still sends it gets chat.
         assert!(matches!(ChatMode::from_wire("council"), ChatMode::Chat));
     }
@@ -366,7 +359,7 @@ pub(crate) mod tests {
     #[test]
     fn limits_are_todays_figures() {
         let secs = |m: u64| Some(Duration::from_secs(m * 60));
-        let chat_like = [ChatMode::Chat, ChatMode::Interview, ChatMode::GettingStarted];
+        let chat_like = [ChatMode::Chat, ChatMode::Interview];
         for mode in chat_like {
             let l = mode.limits();
             assert_eq!(l.max_steps, 20, "{mode:?}");
@@ -409,7 +402,6 @@ pub(crate) mod tests {
             set(&["think", "web_search", "semantic_search", "sql_query", "shell", "dispatch_subagents", "create_page"])
         );
         assert_eq!(tool_names(&ChatMode::Interview), set(&["write_it_up"]));
-        assert_eq!(tool_names(&ChatMode::GettingStarted), set(&["skip_step", "record_introductions"]));
         assert_eq!(tool_names(&fixture_skill()), set(&["think", "semantic_search", "sql_query"]));
     }
 
@@ -498,7 +490,6 @@ pub(crate) mod tests {
             // Mode-only tools, each set just above its 2026-09-29 size.
             ("dispatch", &["dispatch_subagents"], 3_300),
             ("interview", &["write_it_up"], 1_500),
-            ("getting_started", &["skip_step", "record_introductions"], 2_200),
         ];
         // (mode's wire name, total ceiling). Chat's was the sum of its group
         // ceilings, and rose 1,300 on 2026-10-27 for `use_skill` listing the
@@ -521,7 +512,6 @@ pub(crate) mod tests {
         const MODES: &[(&str, usize)] = &[
             ("chat", 33_500),
             ("interview", 1_500),
-            ("getting_started", 2_200),
             ("local", 0),
             // The shipped chat skills, each just above its 2026-10-22 size as a
             // skill; deep research just above its size as a mode. Clarity
@@ -559,7 +549,6 @@ pub(crate) mod tests {
         let mut modes = vec![
             ChatMode::Chat,
             ChatMode::Interview,
-            ChatMode::GettingStarted,
         ];
         modes.extend(
             crate::skill_templates::chat_skills()
@@ -630,14 +619,15 @@ pub(crate) mod tests {
     }
 
     /// The chat id beats the wire: the interview's chat is the interviewer,
-    /// the getting-started room is setup until the interview begins in it.
+    /// and an older server's getting-started chat is the interviewer while an
+    /// interview begun in it is underway, and ordinary chat otherwise.
     #[sqlx::test]
     async fn some_chats_are_a_mode_by_id(pool: PgPool) {
         let interview = crate::api::narrative_draft::INTERVIEW_CHAT_ID;
         let room = getting_started::GETTING_STARTED_CHAT_ID;
 
         assert!(matches!(ChatMode::resolve(&pool, interview, "deep-research").await, ChatMode::Interview));
-        assert!(matches!(ChatMode::resolve(&pool, room, "deep-research").await, ChatMode::GettingStarted));
+        assert!(matches!(ChatMode::resolve(&pool, room, "chat").await, ChatMode::Chat));
         assert!(matches!(ChatMode::resolve(&pool, "chat_other", "deep-research").await, ChatMode::Skill(_)));
         assert!(matches!(ChatMode::resolve(&pool, "chat_other", "nope").await, ChatMode::Chat));
 

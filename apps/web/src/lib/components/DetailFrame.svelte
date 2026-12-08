@@ -54,7 +54,7 @@
 		max-width: calc(var(--frame-width) + 2 * var(--frame-gutter));
 		margin: 0 auto;
 		padding: 48px var(--frame-gutter) 96px;
-		transition: max-width var(--motion-hover-out, 0.2s) var(--ease-premium, ease-out);
+		transition: max-width var(--motion-hover-out, var(--motion-hover-out)) var(--ease-premium, ease-out);
 	}
 	.detail-frame > :global(main) {
 		min-width: 0;

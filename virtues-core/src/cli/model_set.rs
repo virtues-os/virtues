@@ -122,6 +122,66 @@ fn retarget_unit(unit_text: &str, model: &Path, port: u16) -> String {
         + "\n"
 }
 
+/// The resource lines every llama-server sidecar unit carries, inserted after
+/// `RestartSec=`. The installer's `EMBED_UNIT_TEMPLATE` carries the same lines
+/// (a test below compares them), and the `sidecar-limits` system repair adds
+/// them to the units existing boxes already have.
+///
+/// The sidecar shares a small box with Postgres, the server and chat. A
+/// backfill runs llama-server on every core it can get, so the CPU and I/O
+/// share is a low weight rather than a quota: the backfill still uses idle
+/// cores, and the server's work runs first when both want a core. The memory
+/// ceiling is for a runaway. The embedding sidecar's cgroup measures about
+/// 1.9 GB under a backfill; past MemoryHigh the kernel reclaims, and past
+/// MemoryMax it kills the sidecar, which `Restart=on-failure` brings back,
+/// instead of the whole box swapping until the watchdog resets it. These are
+/// fixed sizes, not a share of RAM, because the model's footprint doesn't grow
+/// with the box. 8 GB is the smallest box we support.
+pub(crate) const SIDECAR_LIMITS: &str = "\
+# Low CPU and I/O priority so a backfill yields to chat and the server, and a
+# memory ceiling so a runaway sidecar is killed and restarted before the box
+# runs out of memory.
+CPUWeight=20
+IOWeight=20
+Nice=10
+MemoryHigh=2560M
+MemoryMax=3G
+MemorySwapMax=0
+";
+
+/// The keys [`SIDECAR_LIMITS`] sets.
+const LIMIT_KEYS: [&str; 6] = ["CPUWeight", "IOWeight", "Nice", "MemoryHigh", "MemoryMax", "MemorySwapMax"];
+
+/// `unit_text` with [`SIDECAR_LIMITS`] in it, right after `RestartSec=`, and
+/// any earlier value of those keys or copy of their comment removed. Equal to
+/// `unit_text` when the unit already carries them. `None` for a unit with no
+/// `RestartSec=` line, which is not one Virtues wrote.
+pub(crate) fn with_sidecar_limits(unit_text: &str) -> Option<String> {
+    let comment: Vec<&str> = SIDECAR_LIMITS.lines().filter(|l| l.starts_with('#')).collect();
+    let is_limit = |line: &str| {
+        let t = line.trim();
+        comment.contains(&t)
+            || t.split_once('=').is_some_and(|(k, _)| LIMIT_KEYS.contains(&k.trim()))
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for line in unit_text.lines() {
+        if is_limit(line) {
+            // The blank line that set the old block apart goes with it.
+            if kept.last().is_some_and(|l| l.trim().is_empty()) {
+                kept.pop();
+            }
+            continue;
+        }
+        kept.push(line);
+    }
+    let at = kept.iter().position(|l| l.trim_start().starts_with("RestartSec="))?;
+    let mut out: Vec<&str> = kept[..=at].to_vec();
+    out.push("");
+    out.extend(SIDECAR_LIMITS.lines());
+    out.extend(&kept[at + 1..]);
+    Some(out.join("\n") + "\n")
+}
+
 /// Whether this machine's sidecars are systemd units, the only kind this
 /// module writes. See the module doc.
 fn units_are_systemd() -> bool {
@@ -364,6 +424,8 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16, user: &str) -> Strin
          Restart=on-failure\n\
          RestartSec=5\n\
          \n\
+         {limits}\
+         \n\
          NoNewPrivileges=true\n\
          ProtectSystem=strict\n\
          ProtectHome=true\n\
@@ -380,6 +442,7 @@ fn embed_unit(llama_server: &Path, model: &Path, port: u16, user: &str) -> Strin
         stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         bin = llama_server.display(),
         model = model.display(),
+        limits = SIDECAR_LIMITS,
     )
 }
 
@@ -512,6 +575,50 @@ mod tests {
         assert_eq!(unit_model(unit).as_deref(), Some(Path::new("/m/old.gguf")));
         assert_eq!(unit_model(&next).as_deref(), Some(model));
         assert!(next.contains("--port=18183"), "{next}");
+    }
+
+    /// The unit a box installed before the limits existed.
+    const UNLIMITED: &str = "[Unit]\nDescription=Virtues embedding sidecar (llama-server, embeddinggemma-2)\n\n[Service]\nType=simple\nUser=virtues\nExecStart=/usr/local/bin/llama-server --embedding -m /m.gguf --port 18181\nRestart=on-failure\nRestartSec=5\n\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n";
+
+    #[test]
+    fn an_existing_unit_gains_the_limits_once() {
+        let limited = with_sidecar_limits(UNLIMITED).unwrap();
+        assert!(limited.contains(&format!("RestartSec=5\n\n{SIDECAR_LIMITS}\nNoNewPrivileges=true\n")), "{limited}");
+        assert_eq!(with_sidecar_limits(&limited).as_deref(), Some(limited.as_str()));
+        // Everything else in the unit is kept as it was.
+        let rest: Vec<&str> = limited.lines().filter(|l| !SIDECAR_LIMITS.contains(*l) || l.is_empty()).collect();
+        assert_eq!(rest.join("\n") + "\n", UNLIMITED.replace("RestartSec=5\n", "RestartSec=5\n\n"));
+    }
+
+    /// A unit with an older value, or a hand-set one, ends up with these
+    /// values and one copy of each line.
+    #[test]
+    fn an_older_value_is_replaced_without_a_second_copy() {
+        let old = UNLIMITED.replace("RestartSec=5\n", "RestartSec=5\nMemoryMax=2G\nNice=5\n");
+        let limited = with_sidecar_limits(&old).unwrap();
+        assert_eq!(limited, with_sidecar_limits(UNLIMITED).unwrap());
+        assert_eq!(limited.matches("MemoryMax=").count(), 1);
+    }
+
+    #[test]
+    fn a_unit_virtues_did_not_write_is_left_alone() {
+        assert_eq!(with_sidecar_limits("[Service]\nExecStart=/bin/true\n"), None);
+    }
+
+    /// The units this module writes, the copies it makes, and the installer's
+    /// template all carry the same limits.
+    #[test]
+    fn every_sidecar_unit_carries_the_limits() {
+        let model = Path::new("/var/lib/virtues/models/embeddinggemma-2-Q8_0.gguf");
+        let fresh = embed_unit(Path::new("/usr/local/bin/llama-server"), model, 18181, "virtues");
+        assert_eq!(with_sidecar_limits(&fresh).as_deref(), Some(fresh.as_str()));
+        let next = retarget_unit(&fresh, model, 18183);
+        assert_eq!(with_sidecar_limits(&next).as_deref(), Some(next.as_str()));
+        const INSTALLER: &str = include_str!("../../../tools/virtues-installer/src/install.rs");
+        assert!(
+            INSTALLER.contains(&format!("RestartSec=5\n\n{SIDECAR_LIMITS}\nNoNewPrivileges=true\n")),
+            "the installer's EMBED_UNIT_TEMPLATE must carry SIDECAR_LIMITS as written here"
+        );
     }
 
     #[test]

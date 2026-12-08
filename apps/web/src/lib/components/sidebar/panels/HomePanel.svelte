@@ -2054,7 +2054,7 @@
 	}
 
 	/* The sidebar fills the row under the pointer, heads and items alike,
-	   with one fill that glides between rows (hoverGlide, on
+	   with one fill that glides between rows (glide, on
 	   UnifiedSidebar's .panel-body). In the rail the fill is a circle
 	   behind the glyph. */
 
@@ -2094,7 +2094,7 @@
 
 	.panel-row:active :global(.atlas-icon),
 	.panel-row:active .project-glyph {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 
@@ -2353,7 +2353,7 @@
 	/* Avenir's regular is thin at row size on a 1x display; its medium holds up. */
 	@media (max-resolution: 1.5dppx) {
 		.panel-row {
-			font-weight: 500;
+			font-weight: 400;
 		}
 	}
 

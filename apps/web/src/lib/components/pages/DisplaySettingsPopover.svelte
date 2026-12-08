@@ -199,12 +199,12 @@
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.seg:hover {
@@ -246,8 +246,8 @@
 		border-radius: var(--radius-md);
 		cursor: pointer;
 		transition:
-			color 0.12s ease,
-			background-color 0.12s ease;
+			color var(--motion-exit) ease,
+			background-color var(--motion-exit) ease;
 	}
 
 	.focus-toggle:hover {
@@ -259,7 +259,7 @@
 		flex: 1;
 		text-align: left;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 

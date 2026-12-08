@@ -11,7 +11,7 @@
 	import Modal from "$lib/components/Modal.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	// Each from its own file: the `$lib` barrel re-exports Markdown and the
-	// rest, and this modal loads with the first paint (the getting-started room).
+	// rest, and this modal can load with the first paint.
 	import Button from "$lib/components/Button.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { openExternal } from "$lib/tauri/bridge";
@@ -380,7 +380,7 @@
 
 	.notice-title {
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-warning);
 	}
 
@@ -432,7 +432,7 @@
 		border-radius: 50%;
 		background: color-mix(in srgb, var(--wash-ink) 8%, transparent);
 		font-size: 0.6875rem;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	@reference "../../../app.css";

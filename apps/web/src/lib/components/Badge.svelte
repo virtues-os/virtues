@@ -58,7 +58,7 @@
 		border-radius: var(--radius-full);
 		font-family: var(--font-sans);
 		font-size: 11px;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.4;
 		white-space: nowrap;
 	}

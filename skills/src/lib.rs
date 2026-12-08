@@ -77,12 +77,13 @@ pub fn http_client_no_redirects() -> reqwest::Client {
         .expect("failed to build reqwest client")
 }
 
-/// Install the ring crypto provider once (reqwest here is rustls-tls-no-provider,
-/// so direct external HTTPS panics with "No provider set" without this).
+/// Install virtues-pqkx's crypto provider once: ring, with the post-quantum
+/// hybrid offered first. reqwest here is rustls-tls-no-provider, so direct
+/// external HTTPS panics with "No provider set" without this.
 fn ensure_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = virtues_pqkx::provider().install_default();
     });
 }
 

@@ -69,7 +69,16 @@ esac
 
 command -v curl >/dev/null 2>&1 || die "curl is required but not installed"
 
-# Resolve "latest" via the GitHub Releases API — the newest stable box tag.
+# Resolve "latest" — the newest stable box tag — from virtues.com's release
+# index, or from the GitHub Releases API when the index can't be read.
+#
+# The index (virtues.com/releases.json) is the website's cached copy of this
+# repo's release list, kept in GitHub's field names and order. GitHub allows 60
+# unauthenticated API requests an hour per address, and a network that runs
+# installs, upgrades and update checks used them up; the index has no such
+# limit. It lists releases only: the files below still download from GitHub
+# and are checked against their `.sha256` files there. It is used only when it
+# says `"schema":1` and names this repo, and only for virtues-os/virtues.
 #
 # This used to hit `/releases/latest`, which is wrong here for a reason that
 # stayed hidden for months: ONE repo publishes both products. The Linux box ships
@@ -95,12 +104,25 @@ command -v curl >/dev/null 2>&1 || die "curl is required but not installed"
 # an installer fails on the one machine that matters. GitHub emits `tag_name`,
 # `draft` and `prerelease` in that order per release, and then the release's
 # assets, so awk remembers the three and prints the tag at the first installer
-# asset named for this machine. Releases come back newest-first, so the first
-# match wins. Asset objects carry none of those three keys, and no other
+# asset named for this machine. Both answers list releases newest-first (the
+# index sorts by `published_at`), so the first match wins. Asset objects carry none of those three keys, and no other
 # `name` in the answer starts with `virtues-installer-`.
-resolve_tag() {
+release_list() {
+    local index="https://virtues.com/releases.json"
     local api="https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=30"
-    curl -sSLf -H "Accept: application/vnd.github+json" "$api" 2>/dev/null \
+    local body
+    if [ "${GITHUB_OWNER}/${GITHUB_REPO}" = "virtues-os/virtues" ] \
+        && body=$(curl -sSLf --max-time 20 "$index" 2>/dev/null) \
+        && printf '%s' "$body" | grep -qE '"schema":[[:space:]]*1[[:space:]]*[,}]' \
+        && printf '%s' "$body" | grep -qE '"repo":[[:space:]]*"virtues-os/virtues"'; then
+        printf '%s\n' "$body"
+        return 0
+    fi
+    curl -sSLf -H "Accept: application/vnd.github+json" "$api" 2>/dev/null
+}
+
+resolve_tag() {
+    release_list \
         | grep -oE '"tag_name":[[:space:]]*"[^"]*"|"(draft|prerelease)":[[:space:]]*(true|false)|"name":[[:space:]]*"virtues-installer-[^"]*"' \
         | awk -v machine="-${ARCH}-${PLATFORM}\"" '
             /^"tag_name"/ { tag = $0; sub(/^"tag_name":[[:space:]]*"/, "", tag); sub(/"$/, "", tag); draft = 1; pre = 1; next }

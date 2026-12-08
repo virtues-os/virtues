@@ -120,7 +120,7 @@
 		color: var(--color-foreground);
 	}
 	.door:active {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
 

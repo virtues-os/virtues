@@ -10,8 +10,9 @@
 //! something in common (`crate::api::project_records::ask_about_removals`).
 //! Saying yes writes the note of what belongs in the project that your
 //! server proposed, so records like them stop being added.
-//! "Not now" sets any of them aside. Nothing here changes your data until you
-//! accept or answer.
+//! "Not now" sets any of them aside. Delete ([`delete`]) also takes its
+//! words out and keeps only what stops it coming back. Nothing here changes
+//! your data until you accept or answer.
 //!
 //! Your server never suggests adding a record to a project, since Smart
 //! folder adds it or nothing does, and never suggests archiving one, since
@@ -27,13 +28,15 @@
 //!   from real rows, so its text is written by the server, never the model.
 //! - Its key is new. The key is built here from the kind, the project and what
 //!   the suggestion is about, and it is unique across every status, so
-//!   something you accepted or set aside is never suggested again.
+//!   something you accepted, set aside or deleted is never suggested again.
+//!   A deleted suggestion keeps only a hash of its key ([`deleted_key`]).
 //! - Its project is not archived, and the owner's Settings switch for
 //!   suggestions is on. With no project, only the Settings switch applies.
 //! - It is the only one made for its project today. With no project there is
 //!   no daily limit.
 //! - A task suggestion does not repeat a task you already have open, or one
 //!   already offered from the same record in other words ([`same_task`]).
+//!   No task is offered from a record you deleted a task suggestion from.
 //!
 //! An open suggestion withdraws itself once life settles it
 //! ([`withdraw_settled`]): you added the task yourself, your server learned
@@ -296,6 +299,13 @@ pub fn key(kind: Kind, project_id: Option<&str>, about: &str) -> String {
     format!("{}:{}:{}", kind.as_str(), project_id.unwrap_or_default(), fold(about))
 }
 
+/// What a deleted suggestion keeps of its key: a hash, which still matches
+/// the same suggestion made again but holds none of its words.
+fn deleted_key(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("deleted:{}", hex::encode(Sha256::digest(key.as_bytes())))
+}
+
 /// Lowercase letters and digits, one space between words.
 pub(crate) fn fold(s: &str) -> String {
     s.chars()
@@ -381,8 +391,9 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
     }
 
     let key = key(new.kind, project_id, &about);
-    let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1)")
+    let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_suggestions WHERE key = $1 OR key = $2)")
         .bind(&key)
+        .bind(deleted_key(&key))
         .fetch_one(pool)
         .await?;
     if seen {
@@ -430,6 +441,19 @@ pub async fn propose(pool: &PgPool, new: NewSuggestion) -> Result<Proposed> {
             .fetch_all(pool)
             .await?;
             if offered.iter().any(|t| same_task(t, raw)) {
+                return Ok(Proposed::Refused(Refused::Repeat));
+            }
+            // A deleted task suggestion keeps no title to compare, so no
+            // task is offered again from a record you deleted one from.
+            let deleted_from: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM app_suggestions \
+                  WHERE kind = 'task' AND status = 'deleted' \
+                    AND EXISTS (SELECT 1 FROM jsonb_array_elements(evidence) e WHERE e->>'route' = ANY($1)))",
+            )
+            .bind(&routes)
+            .fetch_one(pool)
+            .await?;
+            if deleted_from {
                 return Ok(Proposed::Refused(Refused::Repeat));
             }
         }
@@ -646,6 +670,34 @@ pub async fn dismiss(pool: &PgPool, id: &str) -> Result<()> {
     decide(pool, id, "dismissed").await
 }
 
+/// Delete a suggestion you have not accepted. It leaves the Inbox like one
+/// set aside, and its words go: the sentence and the task, name or
+/// description it carried are emptied, each evidence line keeps only its
+/// record's route, and the key becomes [`deleted_key`]. The row stays so the
+/// same suggestion is not made again.
+pub async fn delete(pool: &PgPool, id: &str) -> Result<()> {
+    let key: Option<String> =
+        sqlx::query_scalar("SELECT key FROM app_suggestions WHERE id = $1 AND status IN ('open', 'dismissed', 'withdrawn')")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    let Some(key) = key else {
+        return Err(Error::NotFound(format!("No suggestion to delete {id}")));
+    };
+    sqlx::query(
+        "UPDATE app_suggestions SET status = 'deleted', decided_at = COALESCE(decided_at, now()), \
+                key = $2, sentence = '', payload = '{}'::jsonb, withdrawn_reason = NULL, \
+                evidence = (SELECT coalesce(jsonb_agg(jsonb_build_object('route', e->>'route', 'text', '')), '[]'::jsonb) \
+                              FROM jsonb_array_elements(evidence) e) \
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(deleted_key(&key))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn decide(pool: &PgPool, id: &str, status: &str) -> Result<()> {
     sqlx::query("UPDATE app_suggestions SET status = $2, decided_at = now() WHERE id = $1 AND status = 'open'")
         .bind(id)
@@ -817,6 +869,14 @@ pub async fn answer_handler(
 /// POST /api/suggestions/:id/dismiss
 pub async fn dismiss_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match dismiss(state.db.pool(), &id).await {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `DELETE /api/suggestions/:id`.
+pub async fn delete_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match delete(state.db.pool(), &id).await {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => e.into_response(),
     }
@@ -1018,6 +1078,35 @@ mod tests {
         sqlx::query("UPDATE app_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();
         let again = propose(&pool, task("nb_sp", "reply to Maya.")).await.unwrap();
         assert_eq!(again, Proposed::Refused(Refused::Repeat));
+    }
+
+    /// A deleted suggestion keeps none of its words and is not made again,
+    /// in the same words or, from the same record, in others.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_deleted_suggestion_keeps_no_words_and_is_never_made_again(pool: PgPool) {
+        project(&pool, "nb_sp").await;
+        let Proposed::Made(id) = propose(&pool, task("nb_sp", "Reply to Maya")).await.unwrap() else {
+            panic!("the first suggestion passes the gate");
+        };
+        delete(&pool, &id).await.unwrap();
+
+        let (status, key, sentence, payload, evidence): (String, String, String, serde_json::Value, serde_json::Value) =
+            sqlx::query_as("SELECT status, key, sentence, payload, evidence FROM app_suggestions WHERE id = $1")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "deleted");
+        assert!(key.starts_with("deleted:") && !key.contains("maya"), "{key}");
+        assert_eq!(sentence, "");
+        assert_eq!(payload, serde_json::json!({}));
+        assert!(evidence.as_array().unwrap().iter().all(|e| e["text"] == "" && e["route"].as_str().is_some_and(|r| !r.is_empty())));
+        assert!(list_open(&pool).await.unwrap().iter().all(|s| s.id != id), "it leaves the Inbox");
+
+        sqlx::query("UPDATE app_suggestions SET created_at = now() - interval '2 days'").execute(&pool).await.unwrap();
+        assert_eq!(propose(&pool, task("nb_sp", "reply to Maya.")).await.unwrap(), Proposed::Refused(Refused::Repeat));
+        assert_eq!(propose(&pool, task("nb_sp", "Write back to Maya")).await.unwrap(), Proposed::Refused(Refused::Repeat), "same record, other words");
+        assert!(matches!(delete(&pool, &id).await, Err(Error::NotFound(_))), "a second delete finds nothing");
     }
 
     #[sqlx::test(migrations = "./migrations")]

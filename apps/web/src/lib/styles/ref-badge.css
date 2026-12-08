@@ -66,7 +66,7 @@
 	font: inherit;
 	text-decoration: none;
 	cursor: pointer;
-	transition: border-color 0.15s ease;
+	transition: border-color var(--motion-state) ease;
 	/* A <button> cannot be display: inline; browsers draw it inline-block.
 	   A title longer than the line then became a centered block as wide as
 	   the column, its underline across the bottom. One line, left-aligned,
@@ -107,8 +107,8 @@
 	overflow: visible;
 	vertical-align: baseline;
 	transition:
-		color 0.15s ease,
-		border-color 0.15s ease;
+		color var(--motion-state) ease,
+		border-color var(--motion-state) ease;
 }
 
 .ref-link.ref-link--quiet:hover {

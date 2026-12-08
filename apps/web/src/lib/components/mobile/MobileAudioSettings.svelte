@@ -21,6 +21,9 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { untrack } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import Segmented from "$lib/components/Segmented.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import MobilePlacePicker from "./MobilePlacePicker.svelte";
 	import {
 		PLACE_RADII,
@@ -71,6 +74,12 @@
 
 	// ── Recording hours ─────────────────────────────────────────────────
 	type Mode = "always" | "except" | "only";
+	const MODE_OPTIONS: { value: Mode; label: string }[] = [
+		{ value: "always", label: "Always" },
+		{ value: "except", label: "Not during" },
+		{ value: "only", label: "Only during" },
+	];
+	const RADIUS_OPTIONS = PLACE_RADII.map((r) => ({ value: String(r), label: `${r} m` }));
 	const sched = $derived(audio.schedule ?? null);
 	/** A native build that predates the schedule: fall back to the quiet-hours pair. */
 	const legacy = $derived(sched == null);
@@ -222,16 +231,8 @@
 	</div>
 {:else}
 	<div class="card editor">
-		<div class="seg" role="radiogroup" aria-label="Recording hours">
-			{#each [["always", "Always"], ["except", "Not during"], ["only", "Only during"]] as [m, label] (m)}
-				<button
-					type="button"
-					role="radio"
-					aria-checked={mode === m}
-					class:sel={mode === m}
-					onclick={() => setMode(m as Mode)}>{label}</button
-				>
-			{/each}
+		<div class="seg">
+			<Segmented value={mode} options={MODE_OPTIONS} label="Recording hours" onchange={setMode} />
 		</div>
 		{#if mode !== "always"}
 			{#each windows as w, i (`${w.start}-${w.end}-${i}`)}
@@ -270,13 +271,13 @@
 					</div>
 					{#if windows.length > 1}
 						<div class="win-foot">
-							<button class="linkish" type="button" onclick={() => removeWindow(i)}>Remove window</button>
+							<TextAction onclick={() => removeWindow(i)}>Remove window</TextAction>
 						</div>
 					{/if}
 				</div>
 			{/each}
 			<div class="add">
-				<button class="linkish" type="button" onclick={addWindow}>+ Add another window</button>
+				<TextAction onclick={addWindow}>+ Add another window</TextAction>
 			</div>
 		{/if}
 	</div>
@@ -302,19 +303,14 @@
 			{#if open}
 				<div class="place-edit">
 					<span class="t-label">Covers</span>
-					{#each PLACE_RADII as r (r)}
-						<button
-							type="button"
-							class="radius"
-							class:on={effectiveRadius(p) === r}
-							aria-pressed={effectiveRadius(p) === r}
-							disabled={placeBusy}
-							onclick={() => setRadius(p, r)}>{r} m</button
-						>
-					{/each}
-					<button class="linkish remove" type="button" onclick={() => unmute(p)} disabled={placeBusy}>
-						Remove
-					</button>
+					<Segmented
+						value={String(effectiveRadius(p))}
+						options={RADIUS_OPTIONS}
+						label="Covers"
+						disabled={placeBusy}
+						onchange={(v) => setRadius(p, Number(v))}
+					/>
+					<TextAction class="remove" onclick={() => unmute(p)} disabled={placeBusy}>Remove</TextAction>
 				</div>
 			{/if}
 		{/each}
@@ -354,10 +350,7 @@
 {#if aboutOpen}
 	<div class="about-page">
 		<div class="about-head">
-			<button class="back" type="button" onclick={() => (aboutOpen = false)}>
-				<Icon icon="mynaui:chevron-left" width={22} />
-				<span>Audio</span>
-			</button>
+			<Button variant="ghost" icon="mynaui:chevron-left" onclick={() => (aboutOpen = false)}>Audio</Button>
 		</div>
 		<div class="about-body">
 			<h2>How recording works</h2>
@@ -424,31 +417,13 @@
 	.editor {
 		padding: 12px 14px;
 	}
-	.seg {
-		display: flex;
-		gap: 2px;
-		padding: 3px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-xl);
-		background: color-mix(in srgb, var(--wash-ink) 3%, transparent);
+	/* The three choices share the card's width. */
+	.seg :global(.segmented) {
+		width: 100%;
 	}
-	.seg button {
-		flex: 1;
-		min-height: 40px;
-		padding: 6px 4px;
-		border: 0;
-		border-radius: var(--radius-lg);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: 13px;
-		line-height: 1.2;
-		cursor: pointer;
-	}
-	.seg button.sel {
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		box-shadow: 0 0 0 1px var(--color-border);
+	.seg :global(.segmented button) {
+		flex: 1 1 0;
+		padding-inline: 0;
 	}
 	.win {
 		margin-top: 14px;
@@ -491,8 +466,7 @@
 		font-size: 13px;
 		cursor: pointer;
 	}
-	.chip.on,
-	.radius.on {
+	.chip.on {
 		border-color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 		color: var(--color-primary);
@@ -517,20 +491,7 @@
 	.place-edit .t-label {
 		margin-right: 2px;
 	}
-	.radius {
-		padding: 4px 10px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font: inherit;
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.radius:disabled {
-		opacity: 0.5;
-	}
-	.linkish.remove {
+	.place-edit :global(.remove) {
 		margin-left: auto;
 	}
 	.r-label {
@@ -612,17 +573,6 @@
 	.about-head {
 		padding: max(10px, env(safe-area-inset-top)) 8px 4px;
 	}
-	.back {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font-size: 15px;
-		padding: 6px 8px 6px 2px;
-		cursor: pointer;
-	}
 	.about-body {
 		flex: 1;
 		overflow-y: auto;
@@ -640,19 +590,6 @@
 		color: var(--color-foreground-muted);
 		margin: 0 4px;
 	}
-	.linkish {
-		border: 0;
-		background: transparent;
-		padding: 0;
-		font: inherit;
-		font-size: 13px;
-		color: var(--color-primary);
-		cursor: pointer;
-		white-space: nowrap;
-	}
-	.linkish:disabled {
-		opacity: 0.5;
-	}
 	.switch {
 		flex: none;
 		width: 38px;
@@ -662,8 +599,8 @@
 		opacity: 0.4;
 		position: relative;
 		transition:
-			background 0.15s,
-			opacity 0.15s;
+			background var(--motion-state),
+			opacity var(--motion-state);
 	}
 	.switch::after {
 		content: "";
@@ -674,7 +611,7 @@
 		height: 18px;
 		border-radius: 50%;
 		background: #fff;
-		transition: transform 0.15s;
+		transition: transform var(--motion-state);
 	}
 	.switch.on {
 		background: var(--color-success);

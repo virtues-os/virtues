@@ -7,17 +7,17 @@
 	 * they were written.
 	 *
 	 * - **Goal** is the goal in your words.
-	 * - **End date** is a day, week, month or season
+	 * - **End date** is a day, the week of a day or the month of a day
 	 *   (`$lib/projects/target`), with or without a goal. Pressing it opens
-	 *   its picker: the kind of span, a date inside it, and a line that
-	 *   says which span that is. A choice is saved as it is made. A date
-	 *   past is a plain date.
+	 *   its picker (`EndDatePicker`), which saves each choice as it is made.
+	 *   A date past is a plain date.
 	 * - **Links** are the people, places, organizations and objects its items
 	 *   link, the main one first in darker text. A name opens its menu: open
 	 *   it, make it the main link, or take it out of the project when the
 	 *   project holds it directly.
 	 *
-	 * The controls are Ask (a chat about the project, beside it), Add, and
+	 * The controls are Ask (a chat about the project, beside it), Add
+	 * (`ProjectAddMenu`), and
 	 * More, which holds the cover, icon and color, Write its story or Update
 	 * its story (for a project with records),
 	 * whether chats answer only from this project, Archive and Delete. In a
@@ -38,15 +38,14 @@
 	import IconPicker from '$lib/components/IconPicker.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
-	import { Button, IconButton, Input } from '$lib';
-	import Segmented from '$lib/components/Segmented.svelte';
+	import { Button, IconButton } from '$lib';
+	import EndDatePicker from '$lib/components/projects/EndDatePicker.svelte';
+	import ProjectAddMenu from '$lib/components/projects/ProjectAddMenu.svelte';
 	import { Popover } from '$lib/floating';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { usePageActions } from '$lib/stores/paneActions.svelte';
 	import { projectColor } from '$lib/sidebar/pin-colors';
-	import { TARGET_MIN_API, spanEnd, spanStart, targetLabel, targetOf, type ProjectTarget, type TargetSpan } from '$lib/projects/target';
-	import { getLocalDateSlug, parseDateSlug } from '$lib/utils/dateUtils';
-	import { untrack } from 'svelte';
+	import { TARGET_MIN_API, targetLabel, targetOf, type ProjectTarget } from '$lib/projects/target';
 	import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -197,51 +196,11 @@
 	});
 
 	// ── the properties ───────────────────────────────────────────────────
-	// The end date: a date you set, shown as written. Its picker holds a
-	// kind of span and a day inside it, and saves each change as it is made.
+	// The end date: a date you set, shown as written.
 	const target = $derived(targetOf(project));
 	const targetText = $derived(target ? `${target.span === 'day' ? 'By ' : ''}${targetLabel(target)}` : '');
 	const canTarget = $derived(!ended && boxApi >= TARGET_MIN_API);
-	const SPANS: { value: TargetSpan; label: string }[] = [
-		{ value: 'day', label: 'Day' },
-		{ value: 'week', label: 'Week' },
-		{ value: 'month', label: 'Month' },
-		{ value: 'season', label: 'Season' },
-	];
-	let targetDay = $state(getLocalDateSlug());
-	let targetSpan = $state<TargetSpan>('day');
 	let targetOpen = $state(false);
-	// The picker starts from the saved date each time it opens, and only
-	// then: a project read again while it is open must not put back what
-	// you are changing.
-	$effect(() => {
-		if (!targetOpen) return;
-		untrack(() => {
-			targetDay = target?.on ?? getLocalDateSlug();
-			targetSpan = target?.span ?? 'day';
-		});
-	});
-	/** The span the picker's day and kind make, or null while the date field is cleared or half typed. */
-	const picked = $derived.by((): ProjectTarget | null => {
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDay)) return null;
-		return { on: getLocalDateSlug(spanStart(parseDateSlug(targetDay), targetSpan)), span: targetSpan };
-	});
-	/** What the picked span covers, in words: "Spring 2027, Mar 1 to May 31". */
-	const pickedText = $derived.by(() => {
-		if (!picked) return '';
-		const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-		const name = targetLabel(picked);
-		return picked.span === 'day' ? name : `${name}, ${short(parseDateSlug(picked.on))} to ${short(spanEnd(picked))}`;
-	});
-	function saveTarget() {
-		if (!picked) return;
-		if (target && target.on === picked.on && target.span === picked.span) return;
-		void save({ target_on: picked.on, target_span: picked.span });
-	}
-	function chooseSpan(span: TargetSpan) {
-		targetSpan = span;
-		saveTarget();
-	}
 
 	/** Who and what it is about can be added: in words while there is none, and as a plus after the names once there is. */
 	const canLink = $derived(!ended && linksReady && !!onAddLink);
@@ -314,30 +273,7 @@
 	<div class="actions">
 		{#if !ended}
 			<button type="button" class="tool" onclick={ask}><Icon icon="mynaui:message" width="14" />Ask</button>
-			<Popover placement="bottom-end" offset={4}>
-				{#snippet trigger({ open, toggle }: { open: boolean; toggle: () => void })}
-					<button type="button" class="tool" aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
-						<Icon icon="mynaui:plus" width="14" />Add
-					</button>
-				{/snippet}
-				{#snippet children({ close }: { close: () => void })}
-					<div class="menu" role="menu" aria-label="Add">
-						<MenuItem icon="mynaui:check-circle" label="Task" onclick={() => choose(close, onNewTask)} />
-						<MenuItem icon="mynaui:file-text" label="Page" onclick={() => choose(close, onNewPage)} />
-						<MenuItem icon="mynaui:message" label="Chat" onclick={() => choose(close, () => newChatInProject(project, { beside: true }))} />
-						<div class="gap"></div>
-						<MenuItem icon="mynaui:upload" label="Upload files…" onclick={() => choose(close, onUpload)} />
-						<MenuItem
-							icon="mynaui:link"
-							label="A link, or something you have"
-							onclick={(e: MouseEvent) => {
-								close();
-								onPick(e);
-							}}
-						/>
-					</div>
-				{/snippet}
-			</Popover>
+			<ProjectAddMenu {project} {onNewTask} {onNewPage} {onUpload} {onPick} />
 		{/if}
 
 		<Popover bind:open={menuOpen} placement="bottom-end" offset={4}>
@@ -499,16 +435,11 @@
 							>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
-							<div class="aim" role="dialog" aria-label="End date">
-								<Segmented value={targetSpan} options={SPANS} label="The end date is a" onchange={chooseSpan} />
-								<Input type="date" bind:value={targetDay} id={`target-${project.id}`} onchange={saveTarget} />
-								<p class="aim-says" aria-live="polite">{pickedText || 'Choose a date.'}</p>
-								{#if target}
-									<div class="aim-foot">
-										<Button variant="ghost" onclick={() => choose(close, () => save({ target_on: null }))}>Remove end date</Button>
-									</div>
-								{/if}
-							</div>
+							<EndDatePicker
+								{target}
+								onPick={(next) => save({ target_on: next.on, target_span: next.span })}
+								onRemove={() => choose(close, () => save({ target_on: null }))}
+							/>
 						{/snippet}
 					</Popover>
 				{:else}
@@ -811,32 +742,6 @@
 	.add-link:hover {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
-	}
-	/* The end date's picker: the kind of span, a day in it, and what that makes. */
-	.aim {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		width: 320px;
-		padding: 12px;
-	}
-	.aim :global(.segmented) {
-		display: flex;
-		width: 100%;
-	}
-	.aim :global(.segmented button) {
-		flex: 1 1 0;
-	}
-	.aim-says {
-		margin: 0;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-	.aim-foot {
-		display: flex;
-		justify-content: flex-end;
-		margin: 0 -4px -4px;
 	}
 	.menu {
 		display: flex;

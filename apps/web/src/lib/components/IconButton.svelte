@@ -76,6 +76,7 @@
 		pressed,
 		expanded,
 		haspopup,
+		controls,
 		shortcut,
 		disabled = false,
 		type = "button",
@@ -98,6 +99,8 @@
 		expanded?: boolean;
 		/** For a popover trigger: renders `aria-haspopup`. */
 		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		/**
 		 * The key that does the same thing, as the platform writes it ("⌘B").
 		 * Shown after the label in the tooltip and said by `aria-keyshortcuts`,
@@ -123,6 +126,7 @@
 	aria-pressed={pressed}
 	aria-expanded={expanded}
 	aria-haspopup={haspopup}
+	aria-controls={controls}
 	{onclick}
 >
 	<!-- The glyph is decoration: `label` above is the whole accessible name, so
@@ -139,9 +143,9 @@
 		flex-shrink: 0;
 		padding: 0;
 		border: 1px solid transparent;
-		/* One radius at every size. The shell's 6px (design.md), which grammar
-		   §6 allows and which was already the plurality of the seventeen. */
-		border-radius: var(--radius-md);
+		/* A circle at every size, as the website draws an icon beside a
+		   label (design.md, "Radius"). */
+		border-radius: var(--radius-full);
 		background: transparent;
 		color: var(--color-foreground-muted);
 		font-family: var(--font-sans);
@@ -164,7 +168,7 @@
 	}
 
 	.v-iconbtn:active:not(:disabled) {
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 

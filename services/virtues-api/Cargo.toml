@@ -13,6 +13,8 @@ name = "virtues-api"
 path = "src/main.rs"
 
 [dependencies]
+# ring plus the hybrid post-quantum TLS group, installed as the rustls default.
+virtues-pqkx = { path = "../../crates/virtues-pqkx" }
 # Shared registry
 virtues-registry = { path = "../../crates/virtues-registry" }
 

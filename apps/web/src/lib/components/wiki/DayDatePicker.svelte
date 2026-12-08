@@ -8,6 +8,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import { Popover } from "$lib/floating";
 	import { getLocalDateSlug } from "$lib/utils/dateUtils";
 
@@ -93,7 +94,7 @@
 				{/each}
 			</div>
 			{#if currentDateSlug !== todaySlug}
-				<button type="button" class="to-today" onclick={() => pick(new Date())}>Today</button>
+				<div class="to-today"><TextAction onclick={() => pick(new Date())}>Today</TextAction></div>
 			{/if}
 		</div>
 	{/snippet}
@@ -167,15 +168,9 @@
 	}
 
 	.to-today {
-		display: block;
-		width: 100%;
 		margin-top: 0.5rem;
-		padding: 0.375rem 0;
-		border: none;
+		padding-top: 0.375rem;
 		border-top: 1px solid var(--color-border-subtle);
-		background: none;
-		font-size: 0.75rem;
-		color: var(--color-primary);
-		cursor: pointer;
+		text-align: center;
 	}
 </style>

@@ -1,194 +1,192 @@
-# Helping someone give a project a goal
+# Setting up Virtues Tracking for a project
 
-Status: **proposed 2026-12-02 and revised the same day, after the owner's
-second round of decisions reversed several from the first. Nothing on this
-page is built, and the dialog has to be redrawn.** It covers when a goal can
-be tracked, examples, what is settled about the New project dialog, and the
-prompt for the help. The model this rests on is in
-[threads-plan.md](threads-plan.md#the-model-from-2026-12-01) and the words
-are in the [ontology](../build/ontology.md). The boards are on the Claude
-Design canvas "Project page with tracking" (private to the owner). They
-were drawn before the second round and still show one switch, an end date
-that is required and an "Add to Backlog" button. Every example here is
-invented.
+Status: **proposed 2026-12-02, revised 2026-12-04. Nothing on this page is
+built.** It covers the short setup that opens when Virtues Tracking is
+turned on: what your server works out from the goal, what it asks, what it
+hands back to the app, how the count is made, and the prompt. The words
+are in the [ontology](../build/ontology.md). The project page it sits on
+is in [project-page-plan.md](project-page-plan.md), and what a project's
+records are for is in [project-story-plan.md](project-story-plan.md).
 
-Delete this plan when the help ships. What survives is the prompt in its
+The design is the board "Virtues Tracking: the setup when you turn it on"
+on the Claude Design canvas "Project page with tracking" (private to the
+owner): <https://claude.ai/artifact/L12JYbCM2YWuwNzUkvwXPq>. Every name on
+it and on this page is invented.
+
+Delete this plan when the setup ships. What survives is the prompt in its
 skill folder and a manual page.
 
-## What the owner decided on 2026-12-02
+## Why the setup exists
 
-The second round, which replaces what disagrees with it:
+Virtues Tracking counts a project's tasks today and reads nothing else. A
+project with a goal and one task shows that one task as its whole
+progress, and a project whose goal names nothing to count shows nothing.
+Turning the switch on asks nothing and drafts nothing.
 
-- **A project is a folder and needs only a name.** A goal is optional, and
-  so is its end date. A goal is needed for one thing, Virtues Tracking.
-- **Virtues Tracking and Smart folder are two switches.** Smart folder is
-  the new word for Magnet. It is on or off: on, your server adds the
-  records and conversations that fit; off, it adds nothing and suggests
-  nothing. Virtues Tracking shows progress toward the goal and needs one.
-- **A project has no state and no status.** There is no Backlog, so the
-  dialog has no "Add to Backlog" button and no project "starts Active".
-- **A general interest is a project with no goal.** The folder in Pinned
-  from the first round is not needed.
-- **Smart folder works from the project's description, which is written
-  once and then belongs to the person.** Your server drafts a few lines
-  from the name, the main link and the goal when the project is made or
-  Smart folder is turned on. After that it never rewrites them. When the
-  goal or the main link changes, it suggests an update in the Inbox. The
-  description shows on the page under the word Description, where the
-  person can edit it, and a chat in the project is given it with the goal.
-  An earlier answer had your server rewrite it each night; the owner was
-  not sure of that and chose this instead.
-- **Smart folder's first sync asks how far back and how close.** How far
-  back: from today, the last 3 months, the last year, or all time. How
-  close: only close matches, or anything related. Your server proposes
-  both from the goal and from when matching records start, the sample
-  changes as either does, and one line says roughly how many records would
-  come in, such as "About 140 records, from October on".
-  On 2026-12-03 he replaced how close with examples: your server shows
-  the records it would add and the ones it is not sure of, and the person
-  moves one or types a correction
-  ([project-page-plan.md](project-page-plan.md#open)).
-- **A goal is enough direction for Smart folder to start.** For a project
-  with only a name, your server shows the description it drafted and a
-  sample of what fits, and adds nothing until the person accepts the
-  description or fixes it.
-- **Both switches are off for a new project and turn on by themselves when
-  it is given a goal.** Turning tracking on turns Smart folder on, because
-  tracking cannot run while Smart folder is off.
-- **A project the person is done with is archived,** and nothing shows a
-  state.
-- **A project is created in a full dialog that builds it.** The owner
-  ruled out a short dialog and chose the full one over making "Untitled
-  project" at once for the person to name. Only the name is required. The
-  goal, the description, the two switches and the links are in the same
-  dialog, with what your server will do shown beside them.
+The owner, 2026-12-04: "it should have prompted me to really define and
+explore the project state and what needs to be done", and "Shouldn't it
+help act like a project manager for me". He asked that it know who or what
+the goal covers and treat that list as the definition of done.
 
-Decided on 2026-12-03:
+## What the owner decided
 
-- **Virtues Tracking counts by a rule.** The owner: "virtues tracking needs
-  a more specific and refined set of records that largely even could be
-  deterministic through SQL queries". Your server proposes what counts once,
-  from the goal, and after that the count is a query, with no model call
-  for each record. The rule's form is not designed.
+On 2026-12-04:
+
+- **Turning tracking on opens a short setup.** He answered "yes" to
+  "Turning tracking on opens a short setup", and of the board, "I like
+  this".
+- **Your server works out what the project needs and guides the person.**
+  He named what to keep: "the ease of use thats great about the ai
+  'understanding' innately what needs to be done to 'guide the user' to a
+  'good proejct' experience".
+- **The kinds of project are examples for the model.**
+  He asked: "can we just generally have a few good examples for AI to use
+  and take and understand how to guide the user?" No code names a kind of
+  project.
+
+On 2026-12-03:
+
+- **Virtues Tracking counts by a rule.** "Virtues tracking needs a more
+  specific and refined set of records that largely even could be
+  deterministic through SQL queries". Your server proposes what counts
+  once, and after that the count is a query, with no model call for each
+  record.
 - **Counts first.** The first version counts things the person does:
   sessions, events and tasks. A reading such as a weight or a bedtime, and
-  a sum of money, come later. The shape's `kind: "reading"` waits with
-  them.
-- **Smart folder stops being a switch the person sees.** The gathered
-  records become the sources of the project's story
-  ([project-story-plan.md](project-story-plan.md)), so the lines above
-  about two switches describe what is built today and will change.
+  a sum of money, come later.
+- **Virtues Tracking keeps notes of its own and shows only a headline.**
 
-The web already draws from a shape (`apps/web/src/lib/projects/shape.ts`,
-`ShapeChart.svelte`). The only shape that exists is a project's tasks.
+On 2026-12-02, still standing:
 
-From the first round, still standing:
+- **A project needs only a name.** A goal is optional, and so is its end
+  date. A goal is needed for one thing, Virtues Tracking.
+- **The help never advises against tracking.** "dont suggest against
+  trakcing ever".
+- **Your server reads the shape from the goal** and the person can change
+  any part.
+- **The help may be given the person's records.** "everything and anything
+  can go to the model if needed". A search in code finds the records that
+  match the project, and the model is given what it needs of them.
 
-- **The help never advises against tracking.** The owner: "dont suggest
-  against trakcing ever".
-- **Your server reads the shape from the goal** and shows an example chart
-  so the person can see what they are setting up.
-- **The help runs when the person pauses typing,** about a second after
-  they stop, on the Lite slot.
-- **The help may be given the person's records.** The owner: "everything
-  and anything can go to the model if needed". A search in code finds the
-  records that match the project, and the model is given what it needs of
-  them.
-- **Your server looks back once** over earlier records. In the first round
-  this happened when tracking turned on. It now belongs to Smart folder,
-  which is the switch that adds records.
-
-No longer true: an Active project needs a goal with an end date, tracking
-is the one switch, tracking starts on for every project, a project leaves
-Backlog when the person presses Start, and a project has no description.
+No longer part of this plan: the help running while someone types in the
+New project dialog, the Smart folder switch and its first sync, and the
+description. The owner removed the last two on 2026-12-03 (see the
+ontology).
 
 ## What the person sees
 
-Settled:
+The designer's choices, drawn on the board. The owner has seen the board
+and has not confirmed each one.
 
-1. Only the name is required, and one button makes the project.
-2. The goal is one optional field. When it has what tracking needs, the
-   shape appears under it, and the person can change any part.
-3. An example of the chart this shape draws is shown in gray, with its
-   label.
-4. One line says what your server will count for this goal.
-5. There are two switches, Smart folder and Virtues Tracking. Both are off
-   until the project has a goal, and then both are on. Virtues Tracking
-   with no goal says what it needs.
-6. The description is on the project's page under the word Description.
-   Your server writes it and the person can edit it. Before Smart folder
-   adds anything to a project with only a name, the person sees the
-   drafted description beside a sample of what fits.
-7. Links are last. The main link comes first, in darker text with a small
-   dot, and the others are gray. No link takes the accent color.
-8. When the name matches a subject the person has a page for, a line
-   offers to link the project to it.
+1. **The goal read back.** One sentence in the serif face says what your
+   server will look for, such as "Your server will look for a note sent to
+   each guest by Jun 30." Each part can be pressed to change it.
+2. **One question, with an answer proposed.** Your server asks only for
+   what records cannot tell it. For a list, that is when one member counts
+   as done, such as "When does a guest count as done?" with "The note is
+   written" and "The note is sent".
+3. **The list, when the goal has one.** The people, steps or options your
+   server found, each with the record that suggests it, in two groups: "On
+   the list" and "Not sure". The person takes one off, adds one, or types
+   a correction such as "also the caterer". This is the setup by example
+   the owner chose for records on 2026-12-03, used for members.
+4. **Start tracking.** Every question arrives with an answer selected, so
+   Next and Start tracking finish the setup in two presses.
+5. **After the setup,** each member is a task in the project, and the rail
+   counts members: "2 of 7 guests have a note. 5 left before Jun 30." A
+   task your server checks off from a record says so and offers Undo.
+6. **"Change what is counted"** at the foot of the rail opens the setup
+   again. Nothing else runs the model a second time.
+7. **A goal that names nothing to count** gets one question, "What would
+   you do each week?", with answers drawn from records: a calendar event
+   that repeats, sessions from a source, the project's tasks, or the time
+   spent in the project.
 
-The dialog's layout is drawn and described in
-[project-page-plan.md](project-page-plan.md#the-new-project-dialog). The
-shape is shown as the goal read back in a sentence with parts you can tap,
-with no pills. That is the designer's choice and not yet confirmed.
+The setup is a panel under the project's properties. Whether it should be
+a dialog is open.
 
-## The wording
+## What the model hands back
 
-| Where | Words | Status |
+The model returns data, and the app draws the sentence, the list and the
+chart from it. This structure is fixed, because the app and the count
+depend on it.
+
+| Part | What it is | Example |
 |---|---|---|
-| Empty Goal field | "What do you want done, and by when?" | approved in the first round; the date is now optional |
-| Label above the example chart | "Example of your chart" | approved |
-| Line about what is counted | "Counted from calendar events named Morning reading, or when you check off the task." The names change with the goal. | form approved |
-| Line when the name matches a subject | "You have a page for Lakeside Design Conference." with "Link to it" and "Not now" | approved |
-| The button | "Create project" | draft |
-| Heading over the description | "Description" | the owner's choice |
-| Smart folder, on | "Your server adds the records, chats, messages and transcripts that fit this project." | draft, split from the one-switch line the owner approved |
-| Virtues Tracking, on | "Your server shows your progress toward the goal." | draft, split from the same line |
-| Virtues Tracking, with no goal | "Needs a goal" | draft |
+| What is counted | The word for one unit, as it reads after a number. | guests with a note, reading sessions, tasks done |
+| Members, optional | The list that "done" is made of, when the goal has one. Each member is a person, a step or an option, with the record that suggests it and whether your server is sure. | seven guests |
+| The line | At least, at most, or between. For a list it is all of the members. | at least 3 |
+| The end, optional | A date, a day, week or month the goal is judged in, both, or neither. | by Jun 30; each week |
+| How it is counted | One of the ways your server can count by query, with what it matches. | a task checked off; a calendar event with a given title |
 
-Removed with Backlog and the required date: "Give it a goal and an end
-date, or add it to Backlog.", the "Add to Backlog" button, and "A project
-needs something to get done and a date."
+The web already draws from a shape with the first, third and fourth parts
+(`apps/web/src/lib/projects/shape.ts`, `ShapeChart.svelte`), in two chart
+forms: a total rising toward a line, and a mark for each period. Members
+and how it is counted are new. The only shape that exists today is a
+project's tasks (`tasksShape`).
 
-## When a goal can be tracked
+## How it is counted
 
-A project never has to be ready. A goal can be tracked when it has the
-first two parts of a shape. The third is optional.
+The model writes the rule once, at setup. After that the count is a query.
+It chooses from what your server can count without a model:
 
-| Part | The question it answers | Example |
-|---|---|---|
-| What is counted | What gets done, or what is measured? | reading sessions, dollars spent, tasks done, the time you fall asleep |
-| The line | At least, at most, or between? | at least 3, under $300, by 11 PM, between 7 and 9 hours |
-| The end, optional | By when, each period, or both? | by March 3; each week; each week until May 15 |
+- a task in the project checked off,
+- a calendar event that matches a title or a series,
+- a transaction with an organization,
+- a session from a source, such as a workout or a lesson,
+- time spent in the project (`app_project_time`).
 
-A goal missing the first or second part gets one question about that part.
-A goal with no end is tracked by its current period and its recent ones,
-and nothing adds up across them.
+A member is done when its task is checked off. Your server checks a task
+off only when a record plainly shows it was done, and the row offers Undo
+(ontology, Task). That is not built.
 
-## Examples
+A project's story takes its records without words from the same rule
+([project-story-plan.md](project-story-plan.md#records-without-words-the-designers-proposal-not-confirmed)).
 
-All invented.
+## What code checks
 
-| What was typed | What it is | What your server does |
-|---|---|---|
-| "Conference talk". Goal: "Give the talk on March 3 with every step done." | Can be tracked. Tasks done, all of them, by a date. | Shows the shape and a chart that rises toward March 3. |
-| "Morning reading". Goal: "Read for 30 minutes on Mon, Wed and Fri until May 15." | Can be tracked. Sessions, at least 3, each week, until a date. | Shows each week of the term. Says it counts calendar events with that name or the task being checked off. |
-| "Eating out". Goal: "Spend under $300 a month eating out." | Can be tracked. Dollars, at most 300, each month, with no end. | Shows this month and the recent ones against the line. Never shows a pass or a fail for a single day. |
-| "Sleep". Goal: "Be asleep by 11 on weeknights until March 7." | Can be tracked. A time of day, at most 11 PM, each day, until a date. | Shows a dot for each night against the line. Offers to count lights out as well, since that is the part the person does. |
-| "Weight". Goal: "Reach 180 lb by June 1." | Can be tracked. A reading, at most 180, by a date. | Shows readings as a trend toward the date. Offers to count an action beside it. |
-| "Guitar". Goal: "Play most evenings." | Can be tracked once "most" is a number. Evenings played, each week, with no end. | Asks which number "most" means, then shows this week and the recent ones. |
-| "No drinks on weeknights until April 30." | Can be tracked. A total, at most 0, each week, until a date. | Shows a count for each week. Never shows days since. |
-| "Learn Spanish". Goal: "Be fluent." | A project whose goal cannot be tracked yet. Nothing is counted. | Asks one question: "What would you do each week?" The project is made either way. |
-| "Get healthier". No goal. | A project with no goal. | Asks nothing. Virtues Tracking is off and says it needs a goal. |
-| "Model trains". No goal. | A project with no goal, for an interest. | Asks nothing. Smart folder can gather what fits. |
-| "Lakeside conference work". No goal. | A project whose name matches an organization the person has a page for. | Offers to link the project to that page. |
-| "Renew passport". | One step. | Says this looks like a single task and offers to add it as a task. |
+- A person on a list is one code offered. Search finds the candidates and
+  the model chooses among them, as an about link is made today. The model
+  cannot create a person.
+- The date, the line and the period are valid before anything is shown.
+- The way of counting is one from the list above.
+- No line the model wrote uses streak, missed, failed or overdue, or
+  counts days in a row or days since.
+- The result is saved with the project, so the page reads the same on
+  every visit.
+
+## Examples for the prompt
+
+These teach the model. They are not a list it must choose from, and a goal
+that fits none of them still gets a setup. All invented.
+
+| What was typed | What "done" is made of | What your server drafts | What it asks |
+|---|---|---|---|
+| "Thank-you notes". Goal: "A note to everyone who came, by June 30." | A list of people. | The guests, from the invitation email and the event's attendees. | When does a guest count as done? |
+| "Conference talk". Goal: "Give the talk on March 3 with every step done." | Steps toward a date. | The steps it can see in bookings and emails, and the date from the calendar. | Which steps are missing? |
+| "Morning reading". Goal: "Read for 30 minutes on Mon, Wed and Fri until May 15." | A rhythm. | The calendar event it would count, and the weeks of the term. | Nothing. It says what it counts. |
+| "Guitar". Goal: "Play most evenings." | A rhythm with no number. | Evenings played, each week. | Which number "most" means. |
+| "Greenhouse". Goal: "Build the greenhouse." | Open-ended work. | Time spent in the project each week, until the person names steps. | What is the next thing you would call done? |
+| "Which car". Goal: "Decide on a car by April." | A decision. | The options and the open questions it found in chats and saved links. | What would settle it? |
+| "Learn Spanish". Goal: "Be fluent." | Nothing yet. | Answers from records: lessons on the calendar, practice sessions, tasks. | What would you do each week? |
+| "Model trains". No goal. | An interest. | Nothing. Tracking is off and says it needs a goal. | Nothing. |
+| "Renew passport". | One step. | An offer to add it as a task. | Nothing. |
+
+Goals the first version does not count, which get the question from the
+"Learn Spanish" row until readings and money are built: a limit such as
+"Spend under $300 a month eating out", and a level such as "Reach 180 lb
+by June 1".
 
 ## Rules for the help
 
 - It proposes and the person decides. It never writes or rewrites the
   goal. The sentence stays the person's.
-- It never asks for a goal. It speaks only once the person has typed one.
-- It asks one question at a time, and only for the missing part.
-- It says what it will count. When it can count nothing, it says so before
-  tracking is turned on.
+- It never asks for a goal. The setup opens only for a project that has
+  one.
+- It asks one question at a time, and only for what records cannot answer.
+  Every question arrives with a proposed answer.
+- It says what it will count. When it can count nothing, it says so and
+  asks what the person would do each week.
 - It never advises against tracking.
 - It may offer a different way to count the same goal: an action beside a
   result the person does not control, or a range where falling short and
@@ -197,120 +195,126 @@ All invented.
   and never predicts whether they will keep it.
 - It never mentions streaks, days in a row or days since, and it never
   uses "missed", "failed" or "overdue".
-- A name that matches a subject is found by code (`GET /api/subjects/match`),
-  from names and aliases. The model is told about the match. It does not
-  guess that a name is a subject.
 - Every line follows the copy rules in CLAUDE.md: second person, sentence
   case, under about 25 words, no em dashes.
 
 ## The prompt, as a draft
 
-The model returns data, and the app draws the shape, the chart and the
-lines from it. The server checks the date, the line and the period before
-anything is shown.
-
 ```text
-You help someone set up a project in Virtues. A project is a folder for
-something in their life. It may have a goal, and it does not need one. You
-read what they have typed and, when there is a goal, say what shape it has.
-You do not write the goal for them and you do not ask for one.
+You set up Virtues Tracking for a project in Virtues. A project is a
+folder for something in the person's life, and this one has a goal. You
+read the goal and the records you are given, and say what "done" is made
+of and how your server can count it. You do not write the goal for them.
 
-You are given: the project's name, its goal (possibly empty), today's date,
-the names of subjects the name matched (possibly none), and the person's
-records that a search found for this project (possibly none), each with its
-kind, title and day.
+You are given: the project's name, its goal, its end date (possibly
+none), today's date, what the project already holds (tasks, pages, chats
+and linked people), the records a search found for it, each with a mark,
+its kind, title and day, and the people those records name, each with a
+mark.
 
-A goal has a shape with three parts.
-- counted: what gets done or measured. It is a total when it adds up
-  (times, minutes, dollars, tasks). It is a reading when it is a level or a
-  time of day (a weight, a balance, a bedtime).
-- line: at least, at most, or between two values.
-- end: optional. A date, a day, week or month the goal is judged in, both,
-  or neither.
+Work out what "done" is made of. The examples below show kinds you will
+meet. A goal may fit none of them, and then you still answer in the same
+form.
 
-Decide what the entry is.
-- project: a folder for something in their life, with or without a goal.
-- subject: the name is a person, place, organization or object they have a
-  page for, and no goal says what to do.
-- task: it is one step.
+[the examples above, each with its answer in the JSON below]
 
 Then fill in what you can.
-- If there is no goal, return no shape and no question.
-- If the goal says what is counted and where the line is, return the
-  shape, with the end if the goal gives one.
-- If one of those two parts is missing, return the part you found and one
-  question about the missing part. Ask about one part only. Never ask for
-  an end date.
+- counted: what gets done, as it reads after a number.
+- members: when the goal covers a list of people, steps or options, the
+  list. Take a person only from the people you were given, by mark. Give
+  each member the mark of the record that suggests it, and say whether
+  you are sure.
+- line: at least, at most, or between two values. For a list, all of it.
+- end: a date, a period, both, or neither. Propose a date when the goal
+  names an occasion and gives none.
+- counted_by: one of "task", "calendar_event", "transaction", "session",
+  "time", with the words it matches.
+- question: one question about the single thing the records cannot tell
+  you, with two or three answers and the one you propose. If nothing is
+  missing, return no question.
 
-Say what will be counted. From the records given, list the ones that would
-show this goal being met, by kind and title. If none would, return an
-empty list.
+If the goal names nothing you can count, return no shape, and ask what
+the person would do each week, with answers taken from the records.
 
-You may offer one other way to count the same goal, in one line, when one
-of these is true.
-- The goal is a result the person does not control directly, such as a
-  weight or the time they fall asleep. Offer to count the action as well.
-- The goal is a single number where falling short and going over both
-  matter. Offer a range.
 Never suggest turning tracking off, and never say a goal should not be
 tracked.
 
 Rules for every line you write.
 - Speak to the person as "you". Use plain sentences under 25 words.
 - Do not praise, judge or predict. Do not name a value they hold.
-- Do not use the words streak, missed, failed or overdue, and do not count
-  days in a row or days since.
+- Do not use the words streak, missed, failed or overdue, and do not
+  count days in a row or days since.
 - Do not restate their goal in your own words as a replacement.
 
 Return only this JSON.
 {
-  "is": "project" | "subject" | "task",
-  "shape": {
-    "counted": string,
-    "kind": "total" | "reading",
-    "line": { "at": "least" | "most" | "between", "value": number | string, "upper": number | string | null },
-    "each": "day" | "week" | "month" | null,
-    "until": "YYYY-MM-DD" | null
-  } | null,
-  "missing": "counted" | "line" | null,
-  "question": string | null,
-  "counts_from": string[],
+  "counted": string | null,
+  "members": [{ "name": string, "person": string | null,
+                "from": string | null, "sure": boolean }] | null,
+  "line": { "at": "least" | "most" | "between", "value": number,
+            "upper": number | null } | null,
+  "each": "day" | "week" | "month" | null,
+  "until": "YYYY-MM-DD" | null,
+  "counted_by": { "way": string, "matches": string | null } | null,
+  "question": { "text": string, "answers": string[],
+                "proposed": number } | null,
   "offer": string | null
 }
 ```
 
+## The acceptance test
+
+Invented runs, kept with the prompt as the project story's are
+(`virtues-core/tests/fixtures/project_story_eval.json`): a list of people,
+steps toward a date, a rhythm, a goal with nothing to count, a goal that
+is a limit, and a project that is one step. Each run states what the
+answer must hold and what it must not say.
+
+## Build order
+
+1. **The structure and its checks,** on the server: the saved result, the
+   members as tasks, and the count by query for a task checked off.
+2. **The prompt and the acceptance test,** on the Standard slot first, then
+   the cheapest slot that passes.
+3. **The setup on the project page,** and "Change what is counted".
+4. **The other ways of counting,** one at a time: calendar events,
+   sessions, time in the project, transactions.
+5. **Checking a task off from a record,** with Undo.
+
 ## Open
 
-1. Settled 2026-12-02: the person's words win, because your server never
-   rewrites a description after drafting it.
-2. Settled 2026-12-02 and changed 2026-12-03: the first sync asks how far
-   back and says roughly how many records would come in. Examples the
-   person corrects took the place of how close. There is no threshold to
-   set.
-3. Whether the dialog and the project's page share one component for
-   their fields, so the two do not drift apart. The layout of both is in
-   [project-page-plan.md](project-page-plan.md).
-4. What one use of the help costs. It runs several times while someone
-   types, so it has to be measured before it ships.
-5. The lines marked draft in the wording table.
-6. What happens to a record Smart folder adds wrongly: the person removes
-   it and it stays removed, and whether a chart that counted it then says
-   anything.
+1. Whether each member is a task. The board draws it so. The other choice
+   is a list of members kept apart from the tasks.
+2. Whether the setup is a panel on the page or a dialog.
+3. What happens when a goal turns tracking on by itself. The pick: the
+   rail counts tasks as it does today and shows one line offering the
+   setup. Nothing opens unasked.
+4. What an existing tracked project gets. The same line as in 3.
+5. Whether the New project dialog offers the setup, or the page does after
+   the project is made. The setup needs the project's records, which a
+   project has only once it exists.
+6. How a member found later is offered, such as a person who joins the
+   conversation the list came from. The pick: a suggestion in the Inbox.
+7. Whether tracking's own notes are a file the model reads at each
+   revision, and what the headline is.
+8. Which slot runs it, and what one setup costs.
+9. All the wording on the board.
+10. A list of people is drafted from conversations and past records, since
+    most people have no relationship stored. Someone the person rarely
+    writes to will be missing until they add them.
 
 ## What each persona gets
 
-- **Narrative seeker:** a project is made with a name and nothing else. A
-  goal stays a sentence in their own words, and the help is one question
-  or one line.
-- **Quantified self:** they see the shape and an example chart before
-  tracking is on, learn what will be counted, and with Smart folder on get
-  a project that is not empty on the first day.
-- **Tech prosumer:** a field that understands a typed goal is worth showing
-  someone. Its polish is not judged yet.
-- **Recovery:** nothing asks for a goal or a date, and both switches are
-  off until the person types a goal. No line counts days or names a lapse.
-  Someone who writes a goal and wants no chart has to turn tracking off.
-- **Data sovereign:** the help is one more model call. It reads the name,
-  the goal and the records a search matched to the project. Its row belongs
-  in `agents/build/privacy-boundary.md` when it is built, and that row has
-  to list the records.
+- **Narrative seeker:** the goal is read back as one sentence in their own
+  terms, and progress is a sentence about people or steps.
+- **Quantified self:** a total that means something, a chart from the
+  first day, and one line saying exactly what is counted.
+- **Tech prosumer:** a setup that arrives filled in from their own records
+  and finishes in two presses.
+- **Recovery:** nothing asks for a goal, one question is asked at a time,
+  and no line counts days or names a lapse. The switch still turns
+  tracking off.
+- **Data sovereign:** the setup is one model call. It reads the name, the
+  goal, what the project holds and the records a search matched. Its row
+  belongs in `agents/build/privacy-boundary.md` when it is built, and that
+  row has to list the records.

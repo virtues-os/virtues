@@ -17,7 +17,7 @@
 	 * renewal row records the change in balance, so a list drawn from it would
 	 * miss payments and show the wrong amounts.
 	 */
-	import { Button } from '$lib';
+	import { Button, TextAction } from '$lib';
 	import Switch from './Switch.svelte';
 	import LoadError from './LoadError.svelte';
 	import SettingRow from '$lib/components/settings/SettingRow.svelte';
@@ -334,7 +334,7 @@
 	const planHelp = $derived(
 		[
 			subscriptionStore.renewsAt ? `Renews ${day(subscriptionStore.renewsAt)}.` : '',
-			'Includes AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI.',
+			'Includes AI and web search each month, plus bank data, places and maps. Need more? Top up anytime, with no markup on AI.',
 		]
 			.filter(Boolean)
 			.join(' '),
@@ -370,7 +370,7 @@
 			{#if isSubscribed}
 				Your plan credit resets to $20 when your plan renews. Top-up credit stays.
 			{/if}
-			<button type="button" class="link" onclick={openCost}>What AI has cost</button>
+			<TextAction inline onclick={openCost}>What AI has cost</TextAction>
 		</p>
 		{#if firstMonth}
 			<p class="note note-info">
@@ -390,7 +390,7 @@
 	{#if isSubscribed}
 		<SettingRow id="subscription" label="Plan" help={planHelp}>
 			<div class="plan">
-				<span class="plan-name">Virtues, $29 a month</span>
+				<span class="plan-name">Virtues, $30 a month</span>
 				<Button variant="secondary" onclick={openBillingPortal} loading={portalLoading}>Manage in Stripe</Button>
 			</div>
 		</SettingRow>
@@ -409,12 +409,12 @@
 		<SettingRow
 			id="subscription"
 			label="Plan"
-			help="None yet. $29 a month. Includes AI and web search each month, plus bank data, places, maps and remote access. Need more? Top up anytime, with no markup on AI."
+			help="None yet. $30 a month. Includes AI and web search each month, plus bank data, places and maps. Need more? Top up anytime, with no markup on AI."
 		>
 			{#if subscribeWaiting}
 				<span class="waiting">Waiting for checkout…</span>
 			{:else}
-				<Button variant="secondary" onclick={openSubscribe} loading={subscribeLoading}>Subscribe, $29 a month</Button>
+				<Button variant="secondary" onclick={openSubscribe} loading={subscribeLoading}>Subscribe, $30 a month</Button>
 			{/if}
 		</SettingRow>
 		{#if subscribeError}
@@ -591,18 +591,6 @@
 		line-height: 1.5;
 		color: var(--color-foreground-muted);
 	}
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.link:hover {
-		text-decoration: underline;
-	}
-
 	.group {
 		padding: 24px 0 8px;
 	}
@@ -698,7 +686,7 @@
 	}
 	.code-figure {
 		font-size: 20px;
-		font-weight: 500;
+		font-weight: 400;
 		letter-spacing: 0.12em;
 		color: var(--color-foreground);
 		margin: 4px 0;

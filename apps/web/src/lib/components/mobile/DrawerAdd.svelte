@@ -13,6 +13,7 @@
 -->
 <script lang="ts">
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import AtlasIcon from "$lib/components/sidebar/AtlasIcon.svelte";
 	import BottomSheet from "$lib/components/mobile/BottomSheet.svelte";
 	import { ATTACH_ACCEPT } from "$lib/components/chat/state/attachments.svelte";
@@ -138,7 +139,7 @@
 			<label class="note-label" for="inbox-note">Note to your Inbox</label>
 			<!-- svelte-ignore a11y_autofocus -->
 			<textarea id="inbox-note" bind:value={noteText} rows="4" placeholder="Type or dictate with the keyboard's mic" autofocus></textarea>
-			<button class="save" onclick={saveNote} disabled={!noteText.trim() || saving}>Add to Inbox</button>
+			<Button onclick={saveNote} disabled={!noteText.trim()} loading={saving}>Add to Inbox</Button>
 		</div>
 	</BottomSheet>
 {/if}
@@ -213,12 +214,10 @@
 		text-align: left;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
-		transition:
-			transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
-			background-color 0.2s ease-out;
+		/* A wide row takes the wash only when pressed: shrinking it would wobble. */
+		transition: background-color 0.2s ease-out;
 	}
 	.row:active {
-		transform: scale(0.98);
 		background: color-mix(in srgb, var(--wash-ink) 7%, transparent);
 		transition-duration: 0.08s;
 	}
@@ -261,7 +260,7 @@
 		color: var(--color-surface);
 	}
 	.plus:active {
-		transform: scale(0.92);
+		transform: scale(var(--press-scale));
 		transition-duration: 0.08s;
 	}
 
@@ -285,19 +284,6 @@
 		font: inherit;
 		font-size: 1rem;
 		resize: none;
-	}
-	.save {
-		height: 48px;
-		border: 0;
-		border-radius: var(--radius-xl);
-		background: var(--color-foreground);
-		color: var(--color-surface);
-		font: inherit;
-		font-size: 1rem;
-		cursor: pointer;
-	}
-	.save:disabled {
-		opacity: 0.4;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

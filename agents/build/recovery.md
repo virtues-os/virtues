@@ -210,9 +210,15 @@ The commands and the owner's steps are in
 [`docs/operate/backup-and-restore.md`](../../docs/operate/backup-and-restore.md).
 The rules a builder must keep:
 
-- **Only `--init-key` mints the key.** A first backup and a scheduled run
-  never do, because a key minted where nobody is reading produces archives
-  nobody can open. `virtues backup` with no recipient fails.
+- **Only `--init-key` and `--rotate-key` mint a key.** A first backup and a
+  scheduled run never do, because a key minted where nobody is reading
+  produces archives nobody can open. `virtues backup` with no recipient fails.
+- **New keys are post-quantum** (`age::pq`, ML-KEM-768 with X25519,
+  `AGE-SECRET-KEY-PQ-1…`). X25519 keys from earlier releases are still read
+  and written to (`backup::Recipient`); `--rotate-key` moves a server off one
+  and keeps the old public half as `backup-recipient.retired-<time>`. Restore
+  takes a key file with several keys, one per line (`restore::Keys`), because
+  a drive restore after a rotation reads archives under both.
 - **The server keeps only the public half** of the age keypair
   (`backup-recipient`), so it cannot decrypt its own backups. The secret half
   is shown once and cannot be recovered from the server.
@@ -220,7 +226,8 @@ The rules a builder must keep:
   `/var/lib/virtues/backups/virtues-<utc-iso>.tar.gz.age`, and carries the
   Postgres dump, the lake, the skill state, the env file with the encryption
   key, and a `manifest.json` with a sha256 of every member. It opens with the
-  standard [age](https://age-encryption.org) CLI anywhere.
+  standard [age](https://age-encryption.org) CLI anywhere: version 1.3 or
+  newer for a post-quantum key.
 - **The key is shown on the alternate screen** (`show_recovery_key` in
   `cli/backup.rs`), which leaves on Enter, on Ctrl-C or after ten minutes.
   The app's Terminal is one tmux session that every paired device attaches

@@ -16,6 +16,7 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import LoadError from './LoadError.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import ChangesChart from './ChangesChart.svelte';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { openSetting } from '$lib/settings/focus';
@@ -104,7 +105,7 @@
 	<div class="head">
 		<h2 id="changed-lately">Changed lately</h2>
 		{#if changes.length > FIRST}
-			<button type="button" class="link" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : 'See all'}</button>
+			<TextAction onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : 'See all'}</TextAction>
 		{/if}
 	</div>
 
@@ -131,11 +132,9 @@
 							<span class="when">· {whenAt(change.occurred_at)}</span>
 						</span>
 						{#if change.can_undo}
-							<button type="button" class="link" disabled={undoing === change.id} onclick={() => undo(change)}>
-								{undoing === change.id ? 'Undoing…' : 'Undo'}
-							</button>
+							<TextAction loading={undoing === change.id} loadingLabel="Undoing…" onclick={() => undo(change)}>Undo</TextAction>
 						{:else}
-							<button type="button" class="link" onclick={() => open(change)}>Open</button>
+							<TextAction onclick={() => open(change)}>Open</TextAction>
 						{/if}
 					</li>
 				{/each}
@@ -217,29 +216,10 @@
 		color: var(--color-foreground-muted);
 	}
 
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		font-size: 13px;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-
-	.link:hover:not(:disabled) {
-		text-decoration: underline;
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		li {
 			transition: none;
 		}
-	}
-
-	.link:disabled {
-		color: var(--color-foreground-muted);
-		cursor: default;
 	}
 
 	.empty {

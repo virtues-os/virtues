@@ -367,7 +367,11 @@ async fn consume_over_relay(
     let endpoint = virtues_iroh::build_endpoint(virtues_iroh::SecretKey::from_bytes(seed), route.relay_url.clone(), None)
         .await
         .context("start this device's iroh endpoint")?;
-    let result = tokio::time::timeout(RELAY_TIMEOUT, exchange_over_relay(&endpoint, addr, &json)).await;
+    let refused = probe_pair_protocol(addr.clone(), route.relay_url.clone());
+    let result = tokio::select! {
+        r = tokio::time::timeout(RELAY_TIMEOUT, exchange_over_relay(&endpoint, addr, &json)) => r,
+        Ok(why) = refused => Ok(Err(anyhow!("{RELAY_UNSUPPORTED} ({why})"))),
+    };
     // Closing waits for the endpoint's connections to wind down, about 3 s
     // after a dial that found nobody. The answer is already in hand, so the
     // close runs on its own instead of holding the person's screen.
@@ -380,6 +384,37 @@ async fn consume_over_relay(
         bail!("pair failed: {status} — {text}");
     }
     serde_json::from_str(&text).context("decode /api/pair/consume response")
+}
+
+/// Ask, over a classical handshake, whether the server serves
+/// `virtues/pair/1` at all. Resolves with the refusal if it does not; if it
+/// does, or the probe learns nothing, the sender is dropped and the real
+/// dial decides alone.
+///
+/// The real dial is hybrid post-quantum, and its two-packet ClientHello meets
+/// a noq-proto 1.6.0 bug: a server that lacks the protocol never says so, and
+/// the dial only times out (`virtues-iroh/tests/pq_handshake.rs`). An X25519
+/// ClientHello fits one packet and is refused at once. The probe dials under
+/// a fresh random key and sends nothing, so it carries neither the pair code
+/// nor the key this device pairs as.
+fn probe_pair_protocol(
+    addr: virtues_iroh::EndpointAddr,
+    relay_url: Option<virtues_iroh::RelayUrl>,
+) -> tokio::sync::oneshot::Receiver<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let Ok(probe) = virtues_iroh::build_classical_probe(relay_url).await else { return };
+        let dial = tokio::time::timeout(RELAY_TIMEOUT, probe.connect(addr, virtues_iroh::PAIR_ALPN)).await;
+        match dial {
+            Ok(Ok(conn)) => conn.close(0u32.into(), b"probe"),
+            Ok(Err(e)) if is_refusal(&e.to_string()) => {
+                let _ = tx.send(e.to_string());
+            }
+            _ => {}
+        }
+        probe.close().await;
+    });
+    rx
 }
 
 /// One request and its reply on a `virtues/pair/1` connection.
@@ -415,8 +450,13 @@ async fn exchange_over_relay(
 
 /// A relay failure in the words the app matches on. A server without
 /// `virtues/pair/1` fails the handshake for want of a shared protocol.
+/// Whether a handshake error is the server saying it lacks the protocol.
+fn is_refusal(e: &str) -> bool {
+    e.contains("no application protocol") || e.contains("peer doesn't support any known protocol")
+}
+
 fn refused_or_unreachable(e: &str) -> anyhow::Error {
-    if e.contains("no application protocol") || e.contains("peer doesn't support any known protocol") {
+    if is_refusal(e) {
         anyhow!("{RELAY_UNSUPPORTED} ({e})")
     } else {
         anyhow!("{RELAY_UNREACHABLE}: {e}")

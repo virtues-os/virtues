@@ -19,9 +19,9 @@ const DEFAULT_PROXY_URL: &str = "https://auth.virtues.com";
 /// Client for proxy calls, self-sufficient about the rustls CryptoProvider:
 /// reqwest here is `rustls-tls-no-provider`, and this crate is linked into
 /// standalone skill binaries whose `main` installs no provider — a bare
-/// `Client::new()` panics "No provider set" there. Install ring ourselves
-/// (idempotent; a second install errors harmlessly) instead of relying on
-/// the host process having done it.
+/// `Client::new()` panics "No provider set" there. Install virtues-pqkx's
+/// provider ourselves (idempotent; a second install errors harmlessly)
+/// instead of relying on the host process having done it.
 ///
 /// The timeout matters beyond the cron: `ensure_fresh` is also the
 /// just-in-time path the action runner takes before every dispatch, so a
@@ -29,7 +29,7 @@ const DEFAULT_PROXY_URL: &str = "https://auth.virtues.com";
 pub(crate) fn client() -> reqwest::Client {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = virtues_pqkx::provider().install_default();
     });
     reqwest::Client::builder()
         .timeout(PROXY_TIMEOUT)

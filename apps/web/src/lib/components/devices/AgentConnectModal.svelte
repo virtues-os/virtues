@@ -119,7 +119,7 @@
 	.label {
 		margin: 1rem 0 0.5rem;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	.error {

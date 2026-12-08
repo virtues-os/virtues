@@ -356,7 +356,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.site-name {
-		font-weight: 500;
+		font-weight: 400;
 	}
 	.site-host {
 		margin-left: 0.5rem;

@@ -65,12 +65,12 @@
 		font-size: 12px;
 		color: var(--color-foreground-muted);
 		box-shadow: var(--shadow-float);
-		animation: note-in 0.16s ease-out;
+		animation: note-in var(--motion-state) ease-out;
 	}
 
 	button.page-status-note {
 		cursor: pointer;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.ai {

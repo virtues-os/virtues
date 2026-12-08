@@ -32,6 +32,11 @@ ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths=/var/lib/iroh-relay
+# The relay logs a peer IP address with every connection warning and error.
+# Nothing reads these lines, so they go nowhere and no address is kept. To
+# debug, set both to journal with `systemctl edit` for a while, then remove it.
+StandardOutput=null
+StandardError=null
 
 [Install]
 WantedBy=multi-user.target

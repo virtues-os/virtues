@@ -3,6 +3,7 @@ members = [
     "virtues-core",
     "crates/virtues-helpers",
     "crates/virtues-iroh",
+    "crates/virtues-pqkx",
     "crates/virtues-door",
     "crates/virtues-iroh-ffi",
     "crates/virtues-reach-client",

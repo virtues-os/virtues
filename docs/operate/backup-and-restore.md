@@ -1,7 +1,7 @@
 ---
 title: Backup & restore
 description: How to protect a Virtues server - creating the recovery key the server never stores, backing up to a drive, verifying archives, and restoring.
-updated: 2026-10-28
+updated: 2026-12-07
 ---
 
 Your server stores data that exists nowhere else. This page explains how to
@@ -45,6 +45,37 @@ the key. Without it, your backups can't be decrypted.
 `virtues backup` refuses to run until you have created the key. It used to
 create one automatically, and people ended up with archives whose key had
 scrolled off a terminal months earlier.
+
+### A key from an earlier release
+
+A server that created its key with an earlier release has an X25519 key,
+which starts `AGE-SECRET-KEY-1` without the `PQ`. It keeps working, and
+nothing changes it for you. You can tell which kind your server has from the
+public half in `/var/lib/virtues/backup-recipient`: a post-quantum key's
+starts `age1pq1`.
+
+To move to a post-quantum key:
+
+```bash
+sudo virtues backup --rotate-key
+```
+
+This shows a new recovery key in the same banner as `--init-key`. Archives
+written from then on use the new key. Archives that already exist still open
+only with your **previous** recovery key: the server never had that key, so
+it can't re-encrypt them. Keep both. A key file can hold both, one per line,
+and opens archives made with either. Lines starting with `#` are ignored.
+
+```
+AGE-SECRET-KEY-PQ-1…
+AGE-SECRET-KEY-1…
+```
+
+On a drive, the lake increments written before you rotated stay under the
+previous key, and restoring from the drive reads them too, so a drive restore
+needs the key file with both keys. The server keeps the previous public key
+beside the new one, as `backup-recipient.retired-<time>`. It is the public
+half, and can't open anything.
 
 ## Making a backup
 
@@ -138,7 +169,9 @@ This decrypts the archive and re-hashes every file in it against the
 manifest as it reads them. It writes nothing, on the drive or on the machine
 you run it on, so it needs no free space. It doesn't need a working database,
 so you can run it against an old archive on a different machine. It is also
-how you confirm that your saved recovery key works before you need it. It
+how you confirm that your saved recovery key works before you need it. After
+`--rotate-key`, verify one archive made before and one made after, with the
+key file you will keep. It
 doesn't check the encryption key inside the archive; a restore does that.
 
 Run this by hand from time to time. Nothing verifies archives on a schedule
@@ -223,6 +256,9 @@ important restore.
   a fire can destroy all of them.
 - **Nothing escrows your recovery key.** It is printed once in a banner, and
   keeping copies is up to you.
+- **Opening an archive without Virtues needs age 1.3 or newer** for a
+  post-quantum key (`age -d -i <key file> <archive>`), since earlier versions
+  don't know the key type. An X25519 key opens with any version.
 - **Nothing verifies archives on a schedule.** `--verify` is manual.
 - **Settings → Backup is read-only.** It shows whether backups are current,
   stale or failing, and each drive, but has no buttons. Backup and restore

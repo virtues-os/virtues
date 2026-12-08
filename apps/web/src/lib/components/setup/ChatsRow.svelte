@@ -92,15 +92,15 @@
 		gap: 12px;
 		min-height: 44px;
 		padding: 12px 12px 12px 16px;
-		transition: background-color 0.2s var(--ease-premium);
+		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
 	.row-head:has(.row-toggle:hover) {
 		background: var(--hover-bg);
-		transition-duration: 0.08s;
+		transition-duration: var(--motion-hover-in);
 	}
 	.row-head:has(.row-toggle:active) {
 		background: var(--press-bg);
-		transition-duration: 0.06s;
+		transition-duration: var(--motion-press);
 	}
 	/* At the top of a row whose line wraps. */
 	.row-head :global(.row-mark) {

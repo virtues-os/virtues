@@ -987,6 +987,18 @@ pub async fn add_note(pool: &PgPool, id: &str, text: &str, writer: &Writer) -> R
     Ok(event)
 }
 
+/// Delete a task for good, with its history, reminders and links (all
+/// `ON DELETE CASCADE`). Putting a task away (`Status::Dismissed`) keeps it;
+/// this does not, so it leaves no event behind. A task that repeated from
+/// this one keeps its own row and loses only the `recurred_from_id` pointer.
+pub async fn delete_task(pool: &PgPool, id: &str) -> Result<()> {
+    let removed = sqlx::query("DELETE FROM app_tasks WHERE id = $1").bind(id).execute(pool).await?;
+    if removed.rows_affected() == 0 {
+        return Err(Error::NotFound(format!("task not found: {id}")));
+    }
+    Ok(())
+}
+
 pub async fn list_events(pool: &PgPool, id: &str) -> Result<Vec<TaskEvent>> {
     Ok(sqlx::query_as::<_, TaskEvent>(
         "SELECT id, task_id, author, kind, body, chat_id, created_at
@@ -1236,6 +1248,31 @@ mod tests {
             [("created", "owner"), ("edited", "assistant"), ("status", "assistant"), ("status", "owner"), ("note", "assistant")]
         );
         assert_eq!(events[1].chat_id.as_deref(), Some("chat_x"));
+    }
+
+    /// Deleting a task takes its history and reminders with it, and a second
+    /// delete of the same id says it is not found.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_deleted_task_leaves_nothing_behind(pool: PgPool) {
+        let made = create_tasks(&pool, vec![new("Renew passport"), new("Book the dentist")], Origin::Owner, &Writer::owner())
+            .await
+            .unwrap();
+        let id = &made[0].id;
+        add_note(&pool, id, "Form is in the drawer.", &Writer::owner()).await.unwrap();
+        add_reminder(&pool, id, Timestamp::from(chrono::Utc::now() + chrono::Duration::days(1))).await.unwrap();
+
+        delete_task(&pool, id).await.unwrap();
+
+        assert!(matches!(get_task(&pool, id).await, Err(Error::NotFound(_))));
+        assert!(list_events(&pool, id).await.unwrap().is_empty());
+        let reminders: i64 = sqlx::query_scalar("SELECT count(*) FROM app_task_reminders WHERE task_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(reminders, 0);
+        assert_eq!(list_tasks(&pool, &ListFilter::default()).await.unwrap().len(), 1);
+        assert!(matches!(delete_task(&pool, id).await, Err(Error::NotFound(_))));
     }
 
     /// A task's time is the owner's to set and to clear. A number the server

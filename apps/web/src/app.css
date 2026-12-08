@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import './themes.css';
 @import './lib/styles/sidebar.css';
+@import './lib/styles/glide.css';
 @import './lib/styles/ref-badge.css';
 @import './lib/styles/prose.css';
 
@@ -16,6 +17,12 @@
 ::-moz-selection {
 	background-color: var(--color-highlight);
 	color: var(--color-highlight-foreground);
+}
+
+/* How far a pressed control sinks, the same for every control that sinks
+ * (design.md, "Motion"), as the website's buttons do. */
+:root {
+	--press-scale: 0.97;
 }
 
 /* Renaming in place: a sidebar row, a tab, the page bar's title. The thing's
@@ -719,39 +726,6 @@ h6 {
 	scroll-behavior: auto !important;
 }
 
-/* Button Variants - Using semantic colors */
-.btn-primary {
-	background-color: var(--color-primary);
-	color: var(--color-surface);
-}
-
-.btn-primary:hover:not(:disabled) {
-	background-color: var(--color-primary-hover);
-}
-
-.btn-primary:active:not(:disabled) {
-	background-color: var(--color-primary-active);
-}
-
-.btn-secondary {
-	background-color: var(--color-background);
-	color: var(--color-primary);
-	border: 1px solid var(--color-primary);
-}
-
-.btn-secondary:hover:not(:disabled) {
-	background-color: var(--color-surface-elevated);
-}
-
-.btn-ghost {
-	background-color: transparent;
-	color: var(--color-foreground-muted);
-}
-
-.btn-ghost:hover:not(:disabled) {
-	background-color: var(--color-background);
-}
-
 /* ===================================
    BADGE STYLES (semantic, theme-aware)
    =================================== */
@@ -761,7 +735,7 @@ h6 {
 	align-items: center;
 	padding: 0.125rem 0.5rem;
 	font-size: 0.75rem;
-	font-weight: 500;
+	font-weight: 400;
 	border-radius: var(--radius-full);
 	white-space: nowrap;
 	text-transform: capitalize;

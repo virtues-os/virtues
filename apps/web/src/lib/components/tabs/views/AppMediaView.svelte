@@ -58,7 +58,7 @@
 	{:else}
 		<div class="mb-4 flex items-baseline justify-between">
 			<div class="flex items-baseline gap-2">
-				<h2 class="text-xs font-medium text-foreground">
+				<h2 class="text-xs font-normal text-foreground">
 					{files.length.toLocaleString()} asset{files.length === 1 ? "" : "s"}
 				</h2>
 				<span class="text-xs text-foreground-muted">{formatBytes(totalBytes)}</span>

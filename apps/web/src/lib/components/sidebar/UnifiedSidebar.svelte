@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
-	import { hoverGlide } from "./hoverGlide";
+	import { glide } from "$lib/actions/glide";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import Icon from "$lib/components/Icon.svelte";
 	import {
@@ -21,6 +21,17 @@
 	import { newPage, newTask } from "$lib/utils/newActions";
 	import { newProject } from "$lib/utils/projectActions";
 	import { onSummon, setSummonShortcut, storedSummonChord } from "$lib/tauri/bridge";
+
+	// The rows take one fill that glides to the row under the pointer
+	// (lib/actions/glide). The row you are on keeps its own tint, and so does
+	// a row a drag left under a stale hover. In the closed rail a row is its
+	// glyph alone, and a rounded square behind a lone icon looked boxy, so
+	// the fill there is a circle.
+	const SIDEBAR_GLIDE = {
+		rows: ".panel-row:not(.panel-empty), .group-head",
+		skip: (row: HTMLElement) => row.classList.contains("active") || row.classList.contains("stale-hover"),
+		round: (list: HTMLElement) => !!list.closest(".railed"),
+	};
 
 	// Collapsed state from shared store (also consumed by WindowTabBar)
 	const isCollapsed = $derived(sidebarState.collapsed);
@@ -561,7 +572,7 @@
 				     a page, and a page that has sections carries their list
 				     itself (the Wiki's index, Sources' tabs, Setup's
 				     step strip). -->
-				<div class="panel-body" use:hoverGlide>
+				<div class="panel-body" use:glide={SIDEBAR_GLIDE}>
 					<HomePanel />
 				</div>
 			{/if}
@@ -659,9 +670,9 @@
 		pointer-events: none;
 		z-index: 1;
 		transition:
-			opacity 160ms var(--ease-premium),
-			height 160ms var(--ease-premium),
-			transform 160ms var(--ease-premium);
+			opacity var(--motion-state) var(--ease-premium),
+			height var(--motion-state) var(--ease-premium),
+			transform var(--motion-state) var(--ease-premium);
 	}
 
 	.sidebar-resizer-grip::before,
@@ -674,8 +685,8 @@
 		border-radius: var(--radius-full);
 		background: var(--color-foreground-subtle);
 		transition:
-			transform 160ms var(--ease-premium),
-			background-color 160ms var(--ease-premium);
+			transform var(--motion-state) var(--ease-premium),
+			background-color var(--motion-state) var(--ease-premium);
 	}
 
 	/* Each half turns about the centre of its round end at the middle. */
@@ -704,7 +715,7 @@
 	.sidebar-resizer.dragging .sidebar-resizer-grip::before,
 	.sidebar-resizer.dragging .sidebar-resizer-grip::after {
 		background: var(--color-primary);
-		transition: transform 160ms var(--ease-premium);
+		transition: transform var(--motion-state) var(--ease-premium);
 	}
 
 	/* Armed: releasing now closes the sidebar. The grip shortens and bends
@@ -741,7 +752,7 @@
 		line-height: 1.3;
 		white-space: nowrap;
 		pointer-events: none;
-		animation: seam-tip-in 120ms var(--ease-premium);
+		animation: seam-tip-in var(--motion-exit) var(--ease-premium);
 	}
 
 	.seam-tip-action {
@@ -789,8 +800,8 @@
 	.sidebar-column :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
 		--word-delay: calc(var(--i, 0) * 8ms);
 		transition:
-			opacity 160ms var(--ease-premium) var(--word-delay),
-			transform 160ms var(--ease-premium) var(--word-delay);
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay);
 	}
 
 	.railed :global(:is(.panel-row-text, .sidebar-label, .door-meta, .group-head, .recent-zone)) {
@@ -816,8 +827,8 @@
 	   space opens at once, ready for the label. */
 	.sidebar-column :global(.group-head) {
 		transition:
-			opacity 160ms var(--ease-premium) var(--word-delay),
-			transform 160ms var(--ease-premium) var(--word-delay),
+			opacity var(--motion-state) var(--ease-premium) var(--word-delay),
+			transform var(--motion-state) var(--ease-premium) var(--word-delay),
 			height var(--motion-sidebar) var(--ease-sidebar);
 	}
 
@@ -923,7 +934,7 @@
 	   column starts below the header, which clips it, so where the header
 	   row is taller than that the gap grows instead. */
 	.panel-body {
-		/* The hover fill (hoverGlide) is placed in this box and drawn
+		/* The hover fill (glide) is placed in this box and drawn
 		   behind its rows. */
 		position: relative;
 		isolation: isolate;

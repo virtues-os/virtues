@@ -206,6 +206,23 @@
 	margin-top: var(--prose-item-gap);
 }
 
+/* A dotted line between the items of a list, one pixel in five, as the site
+   draws its rows (Adam, 2026-12-07). Only between siblings of one list, so a
+   nested list hangs under its item without a line of its own; the gap is split
+   above and below the line so it sits between the two items. Not in the
+   composer, whose items have no gap to put it in. */
+.prose:not(.prose--compact) li + li {
+	margin-top: var(--prose-item-gap);
+	padding-top: var(--prose-item-gap);
+	border-top: 1px solid;
+	border-image: repeating-linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--color-foreground) 35%, transparent) 0 1px,
+			transparent 1px 5px
+		)
+		1;
+}
+
 .prose li > ul,
 .prose li > ol {
 	margin-top: var(--prose-item-gap);
@@ -499,6 +516,9 @@
 	--prose-gap: 0.375rem;
 	--prose-after-heading: 0.375rem;
 	--prose-item-gap: 0;
+	/* The composer keeps the tight line the body text left for 1.75, so the
+	   field does not grow as you type. */
+	--prose-lh: 1.5;
 }
 
 /* The composer's code block is a bare `pre`, with no header to hold a
@@ -517,14 +537,16 @@
 /* ── An essay reply: chat's essay layout puts `prose--essay` on the reply's
    wrapper (ChatView). The serif ships one regular cut, so a bold lead-in
    would read as plain text: bold names the semibold the Abstract's lead
-   word uses (agents/build/design.md, Type), with synthesis off as there. A
+   word uses (agents/build/design.md, Type), with synthesis off as there.
+   When the body font is the sans or the mono, pageDisplay sets the two
+   `--md-article-strong-*` tokens and bold is that font's own. A
    bolded link is set apart by its color and line already, so it stays
    regular. A table takes the card-in-card frame the reply's figures have:
    a hairline and a second hairline 6px out. */
 
 .prose--essay .prose strong:not(:has(.ref-link)) {
-	font-family: var(--font-serif-lead);
-	font-weight: 600;
+	font-family: var(--md-article-strong-family, var(--font-serif-lead));
+	font-weight: var(--md-article-strong-weight, 600);
 	font-synthesis-weight: none;
 }
 

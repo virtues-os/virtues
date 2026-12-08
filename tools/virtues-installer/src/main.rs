@@ -76,14 +76,13 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Install the ring CryptoProvider as the process-wide default. Without
-    // this, `reqwest::Client::new()` panics on first use because rustls
-    // 0.23 (transitively via reqwest's rustls-tls-no-provider feature)
-    // requires the provider to be installed before any TLS work. Mirrors
-    // the fix in virtues-core and atlas main.rs.
-    rustls::crypto::ring::default_provider()
+    // Install the process-wide rustls provider: ring, with the post-quantum
+    // hybrid (X25519MLKEM768) offered first. Without one, `reqwest::Client`
+    // panics on first use, because reqwest is built rustls-tls-no-provider.
+    // virtues-core, virtues-api and atlas install the same provider.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     let cli = Cli::parse();
 

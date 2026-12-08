@@ -2,96 +2,146 @@
 """Generate the README architecture diagram (light + dark).
 
 GitHub's markdown sanitizer strips inline <svg>, so the diagram ships as two
-committed files referenced through the same <picture> switch the headings use.
-Edit here and re-run; never hand-edit the .svg files.
+committed files that the README switches between with a <picture>. Edit here
+and re-run; never hand-edit the .svg files.
 
     python3 .github/images/architecture/gen.py
+
+The diagram answers one question: what runs where, and what travels between
+the parts. Four bands run top to bottom: your devices, your server, our
+services, other companies. An arrow points from the part that starts a
+request. Every label names its actor, so a reader can check each one against
+agents/build/privacy-boundary.md.
 """
+import html
 import os
 
 OUT = os.path.dirname(os.path.abspath(__file__))
-SERIF = "'Times New Roman', Times, serif"
-MONO = "ui-monospace, SFMono-Regular, Menlo, monospace"
 SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 
+# Each theme is a full palette: ink for text and lines, mute for labels, and a
+# fill and an edge for each of the three kinds of band.
 THEMES = {
-    "light": dict(ink="#1f2328", dim="#57606a", rule="#d0d7de", wash="#f6f8fa", accent="#0969da"),
-    "dark":  dict(ink="#e6edf3", dim="#9198a1", rule="#3d444d", wash="#161b22", accent="#4493f8"),
+    "light": dict(ink="#1f2328", mute="#4d555e", edge="#b9bec5", yours="#f4f5f6",
+                  boxfill="#ffffff", ours="#e3effc", ours_edge="#6da4dd",
+                  theirs="#fbf0dc", theirs_edge="#d3a44f"),
+    "dark": dict(ink="#e6e8eb", mute="#aab1ba", edge="#474d55", yours="#1c2026",
+                 boxfill="#0f1318", ours="#14304f", ours_edge="#4f8fd1",
+                 theirs="#3a2c10", theirs_edge="#b3893d"),
 }
 
-W, H = 900, 545
-
-
-def box(x, y, w, h, *, dashed=False, t=None):
-    d = ' stroke-dasharray="5 4"' if dashed else ""
-    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="7" fill="{t["wash"]}" '
-            f'stroke="{t["rule"]}" stroke-width="1"{d}/>')
-
-
-def text(x, y, s, *, size=13, font=SANS, fill=None, weight=400, anchor="start", t=None):
-    return (f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" '
-            f'font-weight="{weight}" fill="{fill or t["ink"]}" text-anchor="{anchor}">{s}</text>')
-
-
-def arrow(x1, y1, x2, y2, t):
-    return (f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{t["dim"]}" '
-            f'stroke-width="1.4" marker-end="url(#a)"/>')
+W, H = 900, 785
+# Labels stay at 12px or more: GitHub shows the diagram about 830px wide.
+LABEL_SIZE = 12
 
 
 def render(t):
-    p = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
-        f'viewBox="0 0 {W} {H}" role="img" aria-label="Virtues architecture: sources flow '
-        f'into Virtues Core on port 8000, which uses your own embedding endpoint on port '
-        f'18181 and reaches external providers only through the virtues-api proxy '
-        f'on port 9002.">',
-        f'<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" '
-        f'markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="{t["dim"]}"/>'
-        f'</marker></defs>',
-    ]
-    # ── Sources ──────────────────────────────────────────────────────────
-    p += [box(24, 16, 560, 84, t=t),
-          text(44, 42, "Sources", size=17, font=SERIF, t=t),
-          text(44, 66, "OAuth", size=11.5, fill=t["dim"], t=t),
-          text(92, 66, "Google · Notion · Plaid · Strava · GitHub", size=12.5, t=t),
-          text(44, 86, "Device", size=11.5, fill=t["dim"], t=t),
-          text(92, 86, "HealthKit · Location · Microphone · Contacts · FinanceKit", size=12.5, t=t),
-          arrow(304, 100, 304, 134, t)]
-    # ── Core ─────────────────────────────────────────────────────────────
-    p += [box(24, 136, 560, 196, t=t),
-          text(44, 164, "Virtues Core", size=17, font=SERIF, t=t),
-          text(154, 164, "one Rust binary · :8000", size=12, font=MONO, fill=t["dim"], t=t)]
-    for i, label in enumerate(["Ingest", "Transform", "Wiki &amp;\nEntities", "AI agent\n+ tools"]):
-        x = 44 + i * 133
-        p.append(box(x, 182, 120, 60, t=t))
-        for j, line in enumerate(label.split("\n")):
-            p.append(text(x + 60, 209 + j * 15 - (7 if "\n" in label else 0),
-                          line, size=12.5, anchor="middle", t=t))
-    p += [text(44, 274, "Postgres — the ontology, the wiki, the narrative", size=12.5, t=t),
-          text(44, 296, "File store — recordings, documents, attachments", size=12.5, t=t),
-          text(44, 318, "Never holds an external API key.", size=12, fill=t["dim"], t=t)]
-    # ── Inference (theirs) ───────────────────────────────────────────────
-    p += [arrow(584, 214, 626, 214, t),
-          box(628, 150, 248, 128, dashed=True, t=t),
-          text(648, 178, "Inference — yours", size=16, font=SERIF, t=t),
-          text(648, 210, "/v1/embeddings", size=12, font=MONO, t=t),
-          text(856, 210, ":18181", size=12, font=MONO, fill=t["dim"], anchor="end", t=t),
-          text(648, 252, "loopback, LAN or VPN only —", size=11.5, fill=t["dim"], t=t),
-          text(648, 268, "a public address is refused.", size=11.5, fill=t["dim"], t=t)]
-    # ── virtues-api ──────────────────────────────────────────────────────
-    p += [arrow(304, 332, 304, 372, t),
-          box(24, 374, 560, 96, t=t),
-          text(44, 402, "virtues-api", size=17, font=SERIF, t=t),
-          text(148, 402, "the metered edge · :9002", size=12, font=MONO, fill=t["dim"], t=t),
-          text(44, 428, "Holds the external keys — AI gateway, web search, Plaid, OAuth", size=12.5, t=t),
-          text(44, 450, "and enforces a per-account budget.", size=12.5, t=t)]
-    # ── Footnote ─────────────────────────────────────────────────────────
-    p += [text(24, 502, "Sources, Core and inference all run on hardware you own.",
-               size=12.5, fill=t["dim"], t=t),
-          text(24, 522, "The model that writes is the one thing that leaves, and it "
-                        "leaves only through virtues-api.", size=12.5, fill=t["dim"], t=t)]
-    p.append("</svg>")
-    return "\n".join(p) + "\n"
+    bands, lines, shapes = [], [], []
+    fills = {"yours": (t["yours"], t["edge"]), "ours": (t["ours"], t["ours_edge"]),
+             "theirs": (t["theirs"], t["theirs_edge"])}
+
+    def band(x, y, w, h, label, kind):
+        fill, edge = fills[kind]
+        bands.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" '
+                     f'fill="{fill}" stroke="{edge}" stroke-width="1.2"/>')
+        bands.append(f'<text x="{x + 16}" y="{y + 22}" font-size="13" font-weight="700" '
+                     f'fill="{t["ink"]}">{label}</text>')
+
+    def box(x, y, w, h, title, sub, kind=None):
+        fill, edge = fills[kind] if kind else (t["boxfill"], t["ink"])
+        cx = x + w / 2
+        shapes.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" '
+                      f'fill="{fill}" stroke="{edge}" stroke-width="1.2"/>')
+        shapes.append(f'<text x="{cx}" y="{y + h / 2 - 4}" text-anchor="middle" font-size="14" '
+                      f'font-weight="600" fill="{t["ink"]}">{html.escape(title)}</text>')
+        shapes.append(f'<text x="{cx}" y="{y + h / 2 + 14}" text-anchor="middle" '
+                      f'font-size="{LABEL_SIZE}" fill="{t["mute"]}">{html.escape(sub)}</text>')
+
+    def label(x, y, rows, anchor="start"):
+        for i, row in enumerate(rows):
+            shapes.append(f'<text x="{x}" y="{y + 16 * i}" text-anchor="{anchor}" '
+                          f'font-size="{LABEL_SIZE}" fill="{t["mute"]}">{html.escape(row)}</text>')
+
+    def line(d, *, arrow=True, two_way=False, dashed=False):
+        end = ' marker-end="url(#end)"' if arrow else ""
+        start = ' marker-start="url(#start)"' if two_way else ""
+        dash = ' stroke-dasharray="5 4"' if dashed else ""
+        lines.append(f'<path d="{d}" fill="none" stroke="{t["ink"]}" stroke-width="1.4"'
+                     f'{end}{start}{dash}/>')
+
+    # Your devices
+    band(10, 10, 880, 100, "Your devices", "yours")
+    box(250, 40, 410, 58, "Virtues app for Mac and iPhone",
+        "Shows your pages and collects data from your device")
+
+    # The app and your server: one encrypted connection, direct or through the relay.
+    line("M340 100 L340 242", two_way=True)
+    label(328, 136, ["The app connects to your server directly,",
+                     "and the connection is encrypted end to end.",
+                     "It sends device data, and your server",
+                     "sends your pages back."], "end")
+    line("M520 128 L520 100", dashed=True)
+    line("M520 188 L520 242", dashed=True)
+    box(440, 130, 160, 56, "Virtues Relay", "Forwards encrypted traffic", "ours")
+    label(612, 136, ["The app and your server use Virtues Relay",
+                     "when they can't connect directly.",
+                     "The connection is still encrypted,",
+                     "and Virtues Relay can't decrypt it."])
+
+    # Your server
+    band(10, 210, 880, 112, "Your server", "yours")
+    box(24, 244, 206, 64, "Postgres and a file store", "Core stores your data here")
+    box(250, 244, 410, 64, "Core", "One Rust program")
+    box(680, 244, 196, 64, "Search", "Core searches with this model")
+    line("M230 276 L250 276", arrow=False)
+    line("M660 276 L680 276", arrow=False)
+
+    # What Core starts
+    line("M330 308 L330 470")
+    label(318, 366, ["Core sends AI requests, web searches,",
+                     "bank data requests, and on a subscription,",
+                     "Gmail and Google Calendar requests."], "end")
+    line("M560 308 L560 470")
+    label(548, 404, ["Core checks your account", "and subscription."], "end")
+    line("M640 308 L640 412 L863 412 L863 690")
+    # Without a subscription, Core reaches Google itself: a branch into the Google box.
+    line("M863 640 L560 640 L560 690")
+    label(652, 352, ["Core connects to these companies",
+                     "directly, and to Google when you",
+                     "have no subscription."])
+
+    # Our services
+    band(10, 440, 825, 112, "Our services", "ours")
+    box(150, 472, 360, 64, "virtues-api", "Passes each request on to another company")
+    box(540, 472, 280, 64, "virtues-atlas", "Stores your account and takes payments")
+    line("M180 536 L180 690")
+    label(192, 592, ["virtues-api sends AI requests and web",
+                     "searches through the Vercel AI Gateway."])
+    line("M440 536 L440 690")
+    label(452, 592, ["virtues-api sends Google requests through Truto,",
+                     "and bank requests through Plaid."])
+
+    # Other companies
+    band(10, 660, 880, 112, "Other companies", "theirs")
+    box(40, 692, 280, 64, "Model and search providers", "Answer AI requests and web searches")
+    box(340, 692, 245, 64, "Google and your bank", "Return your mail, calendar, and bank data")
+    box(600, 692, 276, 64, "Your AI provider, other accounts",
+        "Notion, Strava, X, GitHub, meeting tools")
+
+    head = f'fill="{t["ink"]}"'
+    defs = (
+        '<defs>'
+        '<marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
+        f'markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" {head}/></marker>'
+        '<marker id="start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" '
+        f'markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" {head}/></marker>'
+        '</defs>'
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" '
+        f'height="{H}" font-family="{SANS}" role="img" aria-label="Virtues architecture">'
+        + defs + "".join(bands) + "".join(lines) + "".join(shapes) + "</svg>\n"
+    )
 
 
 for name, t in THEMES.items():

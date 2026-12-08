@@ -42,6 +42,7 @@
 	} from "$lib/api/client";
 	import type { StartWith } from "$lib/settings/startWith";
 	import { parseDateSlug } from "$lib/utils/dateUtils";
+	import Button from "$lib/components/Button.svelte";
 
 	interface Props {
 		meet: SetupMeet;
@@ -531,7 +532,7 @@
 			<p class="lead">Your server read your last week. This is what it found, and it keeps reading.</p>
 		{/if}
 		{#if alwaysLine}<p class="always">{alwaysLine}</p>{/if}
-		<button type="button" class="start" onclick={onstart} disabled={entering}>{startLabel}</button>
+		<Button variant="primary" class="start" onclick={onstart} disabled={entering}>{startLabel}</Button>
 		{#if note}
 			<p class="lead quiet">{note}</p>
 		{:else if empty}
@@ -695,21 +696,9 @@
 	.quiet {
 		font-size: var(--text-small);
 	}
-	.start {
+	:global(.v-btn.start) {
 		min-width: 180px;
-		min-height: 46px;
 		margin-top: 6px;
-		padding: 0 22px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--color-foreground);
-		color: var(--color-surface);
-		font: inherit;
-		font-size: 15px;
-		cursor: pointer;
-	}
-	.start:disabled {
-		opacity: 0.6;
 	}
 	.g-read {
 		width: 100%;

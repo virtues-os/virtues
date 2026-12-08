@@ -1,6 +1,7 @@
 //! Binary tarball download + SHA256 verify + extract → atomic release slot.
 //!
-//! Resolves "latest" via the GitHub Releases API when no version is pinned.
+//! Resolves "latest" from the website's release index when no version is
+//! pinned, and from the GitHub Releases API when the index can't be read.
 //! SHA-verifies the tarball against the sidecar `.sha256` (CI uploads both).
 //! With `--artifacts <dir>` both come from that folder instead, under the
 //! same names, and the tag comes from the tarball's name when none is pinned.
@@ -380,25 +381,120 @@ pub(crate) async fn resolve_version(cfg: &InstallConfig, arch: &str, os: &str) -
             .filter_map(|e| e.file_name().into_string().ok());
         return tag_in_folder(names, arch, os).map_err(|why| anyhow!("{why} in {}. {}", dir.display(), PIN_HINT));
     }
-    let api = format!(
-        "https://api.github.com/repos/{}/{}/releases/latest",
-        cfg.github_owner, cfg.github_repo
-    );
-    let resp = reqwest::Client::builder()
+    let repo = format!("{}/{}", cfg.github_owner, cfg.github_repo);
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .user_agent("virtues-installer")
-        .build()?
-        .get(&api)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await?
-        .error_for_status()?;
-    let json: serde_json::Value = resp.json().await?;
-    let tag = json
-        .get("tag_name")
-        .and_then(|t| t.as_str())
-        .ok_or_else(|| anyhow!("releases/latest had no tag_name"))?;
-    Ok(tag.to_string())
+        .build()?;
+    let releases = match index_releases(&client, &repo).await {
+        Ok(releases) => releases,
+        Err(why) => {
+            ui::skip(&format!("The release index at {RELEASE_INDEX_URL} can't be used ({why}). Asking GitHub instead"));
+            let api = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+            let json: serde_json::Value = client
+                .get(&api)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            json.as_array().cloned().ok_or_else(|| anyhow!("{api} did not answer with a list"))?
+        }
+    };
+    newest_stable_server_tag(&releases, arch, os).ok_or_else(|| {
+        anyhow!("No stable release has a server for this machine yet ({arch} {os}). {PIN_HINT}")
+    })
+}
+
+/// The website's copy of the release list. It reads GitHub with its own token
+/// and serves the answer from a cache, so an install does not spend the
+/// network's 60 unauthenticated GitHub API requests an hour. It lists
+/// releases only: the files still download from GitHub, and each is checked
+/// against the `.sha256` file published beside it there.
+const RELEASE_INDEX_URL: &str = "https://virtues.com/releases.json";
+
+/// The only index format this installer reads.
+const RELEASE_INDEX_SCHEMA: u64 = 1;
+
+/// The releases from [`RELEASE_INDEX_URL`] for `repo` (`owner/name`), or why
+/// they can't be used. An installer pointed at another repo skips the index,
+/// because the index only lists this one.
+async fn index_releases(client: &reqwest::Client, repo: &str) -> Result<Vec<serde_json::Value>, String> {
+    let resp = client.get(RELEASE_INDEX_URL).send().await.map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let body = resp.bytes().await.map_err(|e| format!("read body: {e}"))?;
+    releases_from_index(status, &body, repo)
+}
+
+/// Check one answer from [`RELEASE_INDEX_URL`]. Any `Err` sends the caller to
+/// GitHub's API: a non-200 status, a body that isn't JSON, a schema other than
+/// [`RELEASE_INDEX_SCHEMA`], an index for another repo, or an asset URL
+/// outside `https://github.com/<repo>/releases/download/`.
+fn releases_from_index(status: u16, body: &[u8], repo: &str) -> Result<Vec<serde_json::Value>, String> {
+    if status != 200 {
+        return Err(format!("status {status}"));
+    }
+    let index: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+    match index.get("schema").and_then(|v| v.as_u64()) {
+        Some(RELEASE_INDEX_SCHEMA) => {}
+        other => return Err(format!("schema {other:?}, expected {RELEASE_INDEX_SCHEMA}")),
+    }
+    if index.get("repo").and_then(|v| v.as_str()) != Some(repo) {
+        return Err(format!("the index lists {:?}, not {repo}", index.get("repo")));
+    }
+    let releases = index
+        .get("releases")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "no releases array".to_string())?;
+    let prefix = format!("https://github.com/{repo}/releases/download/");
+    for r in releases {
+        let tag = r.get("tag_name").and_then(|v| v.as_str()).ok_or("a release has no tag_name")?;
+        for asset in r.get("assets").and_then(|a| a.as_array()).into_iter().flatten() {
+            let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.starts_with(&prefix) {
+                return Err(format!("{tag} has an asset at {url:?}, outside {prefix}"));
+            }
+        }
+    }
+    Ok(releases.clone())
+}
+
+/// The newest stable box release that carries a server for `arch` and `os`.
+///
+/// GitHub's `releases/latest` is whichever release GitHub flagged, and one
+/// repo publishes the box, the desktop apps and the model bucket, so that
+/// answer is often not a box release at all. This takes only a box tag (`v`
+/// and a digit), the rule `bootstrap.sh`'s `resolve_tag` and the upgrader's
+/// `is_box_tag` use, and only one whose release carries this machine's
+/// tarball: a release ships without its macOS assets when the macOS build
+/// fails. Newest means the latest `published_at`, because GitHub's own list is
+/// not reliably newest-first.
+fn newest_stable_server_tag(releases: &[serde_json::Value], arch: &str, os: &str) -> Option<String> {
+    let mut best: Option<(&str, &str)> = None;
+    for r in releases {
+        let flag = |k: &str| r.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        if flag("draft") || flag("prerelease") {
+            continue;
+        }
+        let Some(tag) = r.get("tag_name").and_then(|v| v.as_str()) else { continue };
+        if !tag.strip_prefix('v').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())) {
+            continue;
+        }
+        let server = tarball_name(tag, arch, os);
+        let carries = r
+            .get("assets")
+            .and_then(|a| a.as_array())
+            .is_some_and(|a| a.iter().any(|x| x.get("name").and_then(|n| n.as_str()) == Some(server.as_str())));
+        if !carries {
+            continue;
+        }
+        let published = r.get("published_at").and_then(|v| v.as_str()).unwrap_or("");
+        if best.is_none_or(|(_, at)| published > at) {
+            best = Some((tag, published));
+        }
+    }
+    best.map(|(tag, _)| tag.to_string())
 }
 
 /// The darwin release's PDF library, at the top of its tarball.
@@ -615,6 +711,76 @@ mod tests {
 
         fs::write(tmp.path().join(format!("{name}.sha256")), format!("{}  {name}\n", sha256_hex(b"other"))).unwrap();
         assert!(fetch_release_asset(&cfg, "v0.1.9", name).await.unwrap_err().to_string().contains("mismatch"));
+    }
+
+    fn release(tag: &str, prerelease: bool, published: &str, assets: &[&str]) -> serde_json::Value {
+        let assets: Vec<_> = assets
+            .iter()
+            .map(|n| serde_json::json!({
+                "name": n,
+                "size": 1,
+                "digest": "sha256:00",
+                "browser_download_url": format!("https://github.com/virtues-os/virtues/releases/download/{tag}/{n}"),
+            }))
+            .collect();
+        serde_json::json!({
+            "tag_name": tag, "draft": false, "prerelease": prerelease, "published_at": published,
+            "commit_sha": "abcdef0123456789abcdef0123456789abcdef01", "assets": assets,
+        })
+    }
+
+    fn index(releases: Vec<serde_json::Value>) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1, "repo": "virtues-os/virtues", "fetched_at": "2030-01-05T00:00:00Z", "releases": releases,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn latest_is_the_newest_stable_box_release_with_this_machines_server() {
+        let rels = releases_from_index(
+            200,
+            &index(vec![
+                release("v0.4.0-staging.1", true, "2030-01-05T00:00:00Z", &["virtues-v0.4.0-staging.1-x86_64-linux.tar.gz"]),
+                release("mac-v0.4.0", false, "2030-01-04T00:00:00Z", &["virtues-mac-v0.4.0-x86_64-linux.tar.gz"]),
+                release("v0.3.0", false, "2030-01-03T00:00:00Z", &["virtues-v0.3.0-x86_64-linux.tar.gz"]),
+                release("v0.2.0", false, "2030-01-02T00:00:00Z", &[
+                    "virtues-v0.2.0-x86_64-linux.tar.gz",
+                    "virtues-v0.2.0-aarch64-darwin.tar.gz",
+                ]),
+                release("models-1", true, "2029-06-01T00:00:00Z", &["model.gguf"]),
+            ]),
+            "virtues-os/virtues",
+        )
+        .unwrap();
+        assert_eq!(newest_stable_server_tag(&rels, "x86_64", "linux").as_deref(), Some("v0.3.0"));
+        // v0.3.0 shipped without its macOS server, so a Mac gets v0.2.0.
+        assert_eq!(newest_stable_server_tag(&rels, "aarch64", "darwin").as_deref(), Some("v0.2.0"));
+        assert_eq!(newest_stable_server_tag(&rels, "aarch64", "linux"), None);
+        // GitHub's own list out of order: published_at decides.
+        let mut swapped = rels.clone();
+        swapped.swap(2, 3);
+        assert_eq!(newest_stable_server_tag(&swapped, "x86_64", "linux").as_deref(), Some("v0.3.0"));
+    }
+
+    #[test]
+    fn an_unusable_index_sends_the_installer_to_github() {
+        let good = index(vec![release("v0.3.0", false, "2030-01-03T00:00:00Z", &["a.tar.gz"])]);
+        assert!(releases_from_index(200, &good, "virtues-os/virtues").is_ok());
+        assert!(releases_from_index(503, br#"{"error":"x"}"#, "virtues-os/virtues").is_err());
+        assert!(releases_from_index(200, b"<html></html>", "virtues-os/virtues").is_err());
+        // An installer pointed at a fork does not read this repo's index.
+        assert!(releases_from_index(200, &good, "someone/virtues").is_err());
+        let mut v: serde_json::Value = serde_json::from_slice(&good).unwrap();
+        v["schema"] = serde_json::json!(2);
+        assert!(releases_from_index(200, &serde_json::to_vec(&v).unwrap(), "virtues-os/virtues").is_err());
+    }
+
+    #[test]
+    fn an_index_with_an_asset_from_elsewhere_is_refused() {
+        let mut r = release("v0.3.0", false, "2030-01-03T00:00:00Z", &["virtues-v0.3.0-x86_64-linux.tar.gz"]);
+        r["assets"][0]["browser_download_url"] = serde_json::json!("https://example.com/virtues-v0.3.0-x86_64-linux.tar.gz");
+        assert!(releases_from_index(200, &index(vec![r]), "virtues-os/virtues").is_err());
     }
 
     /// The name release-server.yml uploads, which `download_binary` fetches.

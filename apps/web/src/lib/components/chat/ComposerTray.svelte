@@ -148,7 +148,7 @@
 		padding: 0.125rem;
 		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.queued-remove:hover {
@@ -227,7 +227,7 @@
 		padding: 0.125rem;
 		border-radius: var(--radius-md);
 		color: var(--color-foreground-muted);
-		transition: background-color 0.15s ease;
+		transition: background-color var(--motion-state) ease;
 	}
 
 	.attachment-remove:hover {
@@ -252,7 +252,7 @@
 
 	.capability-switch {
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.capability-switch:hover {
@@ -279,7 +279,7 @@
 		background: var(--color-primary);
 		color: var(--color-surface);
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 		box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-primary) 60%, transparent);
 		pointer-events: none;

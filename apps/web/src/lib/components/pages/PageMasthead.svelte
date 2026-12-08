@@ -209,7 +209,7 @@
 		margin: 0 0 8px;
 		font-family: var(--font-sans);
 		font-size: var(--text-small);
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 20px;
 		text-align: center;
 		color: var(--color-foreground);

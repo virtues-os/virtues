@@ -3,12 +3,14 @@
  * the view; closed ones load only when Done is unfolded, because the list
  * only ever grows there.
  *
- * Checking and dismissing are optimistic: the row moves at once and moves
- * back, with a toast, if the server refuses.
+ * Checking, dismissing and deleting are optimistic: the row moves at once
+ * and moves back, with a toast, if the server refuses.
  */
+import { SvelteMap } from 'svelte/reactivity';
 import {
 	addTaskReminder,
 	createTask,
+	deleteTask,
 	listTasks,
 	removeTaskReminder,
 	updateTask,
@@ -29,9 +31,9 @@ class TasksStore {
 		this.loading = true;
 		this.error = null;
 		try {
-			this.open = await listTasks('open');
+			this.open = this.shown(await listTasks('open'));
 			this.loaded = true;
-			if (this.closedLoaded) this.closed = await listTasks('closed');
+			if (this.closedLoaded) this.closed = this.shown(await listTasks('closed'));
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : 'Could not load tasks';
 		} finally {
@@ -46,9 +48,9 @@ class TasksStore {
 	 */
 	async refresh() {
 		try {
-			this.open = await listTasks('open');
+			this.open = this.shown(await listTasks('open'));
 			this.loaded = true;
-			if (this.closedLoaded) this.closed = await listTasks('closed');
+			if (this.closedLoaded) this.closed = this.shown(await listTasks('closed'));
 			this.error = null;
 		} catch {
 			// The next refresh tries again; the list keeps what it showed.
@@ -56,7 +58,7 @@ class TasksStore {
 	}
 
 	async loadClosed() {
-		this.closed = await listTasks('closed');
+		this.closed = this.shown(await listTasks('closed'));
 		this.closedLoaded = true;
 	}
 
@@ -123,6 +125,51 @@ class TasksStore {
 			return saved;
 		} catch (e) {
 			if (before) this.place(before);
+			throw e;
+		}
+	}
+
+	/**
+	 * Tasks taken off the lists ahead of a delete, kept so Undo can put them
+	 * back. A reload leaves them out until the delete is sent or undone.
+	 */
+	#deleting = new SvelteMap<string, Task>();
+
+	/** The task is off the lists and waiting to be deleted or put back. */
+	isDeleting(id: string): boolean {
+		return this.#deleting.has(id);
+	}
+
+	private shown(tasks: Task[]): Task[] {
+		return this.#deleting.size ? tasks.filter((t) => !this.#deleting.has(t.id)) : tasks;
+	}
+
+	/**
+	 * Take a task off the lists now; `remove` deletes it, `unhide` puts it
+	 * back. It takes the task itself because a task page may show one the
+	 * lists never loaded.
+	 */
+	hide(task: Task) {
+		this.#deleting.set(task.id, task);
+		this.open = this.open.filter((t) => t.id !== task.id);
+		this.closed = this.closed.filter((t) => t.id !== task.id);
+	}
+
+	unhide(id: string) {
+		const task = this.#deleting.get(id);
+		this.#deleting.delete(id);
+		if (task) this.place(task);
+	}
+
+	/** Delete a task for good. It comes back if the server refuses. */
+	async remove(id: string): Promise<void> {
+		const task = this.find(id);
+		if (task) this.hide(task);
+		try {
+			await deleteTask(id);
+			this.#deleting.delete(id);
+		} catch (e) {
+			this.unhide(id);
 			throw e;
 		}
 	}

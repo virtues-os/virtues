@@ -98,11 +98,11 @@ inside `themes.css` only.
 |---|---|---|
 | Desk | `--desk` | The window's ground, behind the cards. |
 | Page | `--page` | A card: the pane you work in. |
-| Ink | `--color-foreground` | Text. |
+| Ink | `--color-foreground` | Text, and the fill of the page's one primary `Button`, with the surface as its words. |
 | Muted, subtle | `--color-foreground-muted`, `--color-foreground-subtle` | Secondary text, captions. Three inks, no others. |
 | Hairline | `--color-border` | A framed block's edge. Decoration, held to no contrast minimum. |
 | Field edge | `--color-border-field` | A text field's edge at rest (Input, Textarea, SearchField). It shows where a field is, so it holds 3:1 against the page in both themes. |
-| Accent | `--color-primary` | Means *now* or *pressable*, and fills the page's one primary Button. The person picks it (see [Accent](#accent)). |
+| Accent | `--color-primary` | Means *now* or *pressable*. The person picks it (see [Accent](#accent)). |
 | Status | `--color-success`, `--color-warning`, `--color-error`, `--color-info` | A state a person can act on. |
 
 ```specimen Colors
@@ -110,9 +110,11 @@ inside `themes.css` only.
 
 **One accent, with two meanings.** `--color-primary` is the only color a page
 carries, and it means *now* (a live marker, today's bar, the open clip) or
-*pressable* (a link, a save, the one filled `Button variant="primary"` a page
-is allowed). It is never a rule, a fill for decoration, a border for emphasis
-or a second filled button, and it never marks where work ran.
+*pressable* (a link, a text action). It is never a rule, a fill for
+decoration, a border for emphasis or a button's fill, and it never marks
+where work ran. The page's one filled `Button variant="primary"` is ink, as
+the website draws it: dark on Light and light on Dark, whatever accent the
+person picked.
 
 ### Accent
 
@@ -249,6 +251,11 @@ most often 13, 12, 14 and 15px. Moving them onto the scale is open work, and
 
 **Weight never signals state.** A selected row changes fill and ink, never
 weight: a bolder label is a wider one, and everything beside it moves.
+
+**Sans text is regular weight.** Labels, titles, buttons and rows in the sans
+stay at 400, and hierarchy comes from size, ink and the serif. The heavier
+sans faces are for bold inside written content (`--prose-strong-weight`), not
+for interface text.
 
 **Two text styles per surface at most**, a title aside. A surface that needs
 a third usually has too much on it.
@@ -398,14 +405,20 @@ them, so a row lands every 34px.
 |---|---|
 | `--radius-xs` | a drop line's end |
 | `--radius-sm` | a box inside a box, such as a tab's × |
-| `--radius-md` | controls, menus, popovers, rows (`--card-radius`) |
+| `--radius-md` | a labeled button, a menu, a popover, a menu's rows, a sidebar row and its hover fill (`--card-radius`, `--sidebar-interactive-radius`) |
 | `--radius-lg` | a tab, the header's glass controls, a text field, the search field |
 | `--radius-xl` | a pane, the sidebar's glass, a card in the pane, a home tile |
-| `--radius-full` | a pill: a badge, a chip, a toggle's track |
+| `--radius-full` | a pill: a badge, a chip, a toggle's track, the page bar's actions, home's row of places; and a circle for an `IconButton` |
 
 The composer is the one exception today: `ChatInput.svelte` gives it its own
 16px radius, which is off this scale. On a computer, while it is one row,
 its ends are round (a 26px radius, half its height).
+
+Since 2026-12-07 icon buttons, the page bar's actions and the row of
+places under home's composer are pills, after the website's header. Home's
+row has no edge at rest, like the website's header links: a wash and full
+ink under the pointer. A labeled `Button`, a menu's rows and the sidebar's rows keep
+`--radius-md`.
 
 ```specimen Radius
 ```
@@ -480,10 +493,10 @@ the root). Leaving is quicker than arriving. Its glass moves on the same clock w
 labels fade in as the panel opens, 8ms apart. A panel that lands empty and
 fills in later reads as slow.
 
-A pressed control sinks a little: an IconButton to 94%, the ∴, the
-header's corner buttons and the sidebar's Search and Hide to 92%, a tab to
-97%. A row takes the press fill and keeps its size, because a wide row that
-shrinks reads as a wobble; its glyph sinks to 92% instead and springs back.
+A pressed control sinks a little, always to `--press-scale` (97%, as on
+the website): an IconButton, the ∴, the header's corner buttons, a tab, a
+pill. A row takes the press fill and keeps its size, because a wide row that
+shrinks reads as a wobble; its glyph sinks instead and springs back.
 
 **A page arrives rather than cutting** (`lib/tabs/arrive.ts`): when a tab's
 page changes it rises a few pixels as it fades up, quickly enough that
@@ -795,18 +808,16 @@ Decide which grammar applies before styling anything.
   one reading measure, sections that hide when empty, and margins either
   side for contents and notes. For reading, with no conversation on the
   page.
-- **The room**: chat, and the getting-started chat. The thread is the whole
-  page. A picture sits inside the column at the measure of the words
-  (`chat/getting-started/RoomCover.svelte`).
+- **The room**: chat and the interview. The thread is the whole page. A
+  picture sits inside the column at the measure of the words.
 - **The tools**: Settings and the list pages. `Card` for surfaces,
   `UniversalDataGrid` for rows, and no furniture of their own.
 
 ### Sequence and progress
 
 A sequence with state is numbered on the reading axis, as headings in the
-thread (`chat/getting-started/StepEyebrow.svelte`: `1 of 4 · Connect AI`).
-Controls sit on their own line under the words they belong to
-(`chat/getting-started/ui/Choices.svelte`).
+thread (`1 of 4 · Connect AI`). Controls sit on their own line under the
+words they belong to.
 
 **Show progress as text.** `1 of 4` cannot be misread. A row of per-step marks
 rendered as `— ——` and looked like a typo.
@@ -830,15 +841,16 @@ gap is open work.
 
 | Primitive | Job | Today | Decided |
 |---|---|---|---|
-| `Button` | A labeled action. `primary` is the one action a page is for, at most one; `primary` fills with the accent; `danger` destroys something and is never also primary; it is red ink and an edge at rest and fills only under the pointer, so it never looks like the primary. | `--radius-md`; 34px, 44px on touch. 73 files, beside about 485 hand-styled `<button>`s. | Kept. |
-| `IconButton` | A button with no words. `label` is required and feeds `aria-label` and `title`. | `nested` 20px, `control` 34px (the default), `touch` 44px; ghost, secondary, danger. 35 files. | Kept. |
-| `TextAction` | A button with no box: a quiet link in `--color-primary`. `inline` keeps `font: inherit` mid-sentence. | 33 files. | Kept. |
+| `Button` | A labeled action. `primary` is the one action a page is for, at most one; `primary` fills with ink; `danger` destroys something and is never also primary; it is red ink and an edge at rest and fills only under the pointer, so it never looks like the primary. Its words are sans at 400, like every other label. `expanded`, `haspopup` and `controls` make it a menu or fold trigger. | `--radius-md`; 34px, 44px on touch. About 125 files, beside about 370 hand-styled `<button>`s, most of them rows, cells and swatches. | Kept. |
+| `IconButton` | A button with no words. `label` is required and feeds `aria-label` and `title`. | `nested` 20px, `control` 34px (the default), `touch` 44px; ghost, secondary, danger. About 55 files. | Kept. |
+| `TextAction` | A button with no box: a quiet link in `--color-primary`. `inline` keeps `font: inherit` mid-sentence. `expanded` and `controls` make it a fold's trigger. | About 80 files. | Kept. |
 | `Input`, `Textarea` | Text fields with label, help and validation. | 34px, 44px on touch; 14px text, 16px on touch. 12 and 3 files, beside about 100 raw fields. | Kept; the raw fields move onto them. |
 | `Switch`, `Select` | A toggle and a choice among named options. | `Select` (`lib/components`) is 34px on the field edge and opens a menu of `MenuItem` rows on `lib/floating`, with keyboard, typeahead and groups; `variant="bare"` sits in a sentence or an underlined form. No native `<select>` is left: it draws the operating system's menu, which ignores the theme. `Switch` lives under `settings/`. | Promote `Switch` to `lib/components`. |
 | Checkbox | A box you tick. | None: `TaskCheck` and `TaskCard` each build `role=checkbox`, beside about 10 native ones. | Add one. |
-| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Five older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker, ProjectsView). | Move the five onto it. |
+| `Segmented` | Two to five exclusive choices in a row. | `lib/components/Segmented.svelte`, a radio group, used by Appearance, Data, You, the site switch and Bookmarks. Four older builds remain (ContextViewPanel, DayPage, DisplaySettingsPopover, IconPicker). | Move the four onto it. |
+| `PillTabs` | Tabs that choose what a list shows. | `lib/components/PillTabs.svelte`: fully rounded pills, the chosen one on `--fill-bg`, a tablist moved with Left and Right. Used by a project's kinds (All, Tasks, Records, Story) and the Projects page's Active and Archived. | Kept; a list's other tab rows move onto it. |
 | `Chip` | A small label or filter. | `lib/components/Chip.svelte`: a filter button (`selected` is the selected wash), a link in the accent, or a label on the fill. Used by Bookmarks. Beside it still: `Badge`, `LinkChip`, `ProjectChip`, `DataGridFilterChip`, `ref-badge.css`, and `.chip` in 13 files. | Move those onto `Chip`. |
-| `MenuItem`, context menu | A row in a menu. | `MenuItem` in 11 files; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
+| `MenuItem`, context menu | A row in a menu. A row with a `description` is two lines, label over a muted 13px line, with more padding than a one-line row (8px above, 9px below). | `MenuItem` in 22 files, the context menu and its submenus among them; the context menu positions itself (`contextMenu/fit.ts`). | One menu on `lib/floating`. |
 | `Popover` | Anything anchored to a control. | `lib/floating` in about 24 files; about 15 overlays hand-build their own. | Everything anchored uses it. |
 | `Modal` | A dialog. `DialogHost` draws confirm and prompt on it. | 16 files; SearchModal, MediaLightbox and MobileDrawer build their own. Its close is a hand-made 28px button, and it draws its own shadow and uses raw `--surface` and `--border`. | Close on `IconButton`, `--shadow-float`, `--color-` tokens. |
 | Tooltip | A name for something whose words are hidden or cut off. | `data-tip` through `TooltipLayer` (29), and the browser's `title=` (185). | `data-tip` only, and only where words are hidden. |
@@ -907,8 +919,12 @@ lines above and below.
   macOS sidebar. The text cursor stays on rename fields and the resize
   cursor on the sidebar's edge. Since the fill is then the only sign of the
   target, the sidebar's rows share one fill that glides to the row under
-  the pointer (`hoverGlide.ts`); coming from outside the list it fades up
-  in place. The top row takes the same fill, drawn at the height of Search
+  the pointer (`lib/actions/glide.ts`); coming from outside the list it
+  fades up in place. The context menu, its submenus and `Select`'s list
+  use the same fill, which follows the menu's focus from the pointer or
+  the keyboard; their rows draw no hover fill of their own there.
+  `Segmented` does the same for its choice: the picked option sits on one
+  thumb that slides to the new one. The top row takes the same fill, drawn at the height of Search
   and Hide so it clears the glass's top edge. In the closed rail the fill
   is a circle behind the glyph, on the rows and on the sidebar glyph at the
   top.

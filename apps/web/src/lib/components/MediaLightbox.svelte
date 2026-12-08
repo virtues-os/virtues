@@ -162,7 +162,7 @@
 		background: color-mix(in srgb, var(--color-surface) 70%, transparent);
 		color: var(--color-foreground);
 		cursor: pointer;
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.lightbox-close:hover {

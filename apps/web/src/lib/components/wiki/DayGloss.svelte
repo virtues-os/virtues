@@ -26,6 +26,7 @@
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
 	import { veil } from "$lib/stores/veil.svelte";
 	import PersonPicture from "./PersonPicture.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	interface Props {
 		name: string;
@@ -203,7 +204,7 @@
 									<dt>Last before this day</dt>
 									<dd>
 										{#if onday}
-											<button type="button" class="link" onclick={() => onday?.(gloss!.last_message_before_on!)}>{day(gloss.last_message_before_on)} →</button>
+											<TextAction inline onclick={() => onday?.(gloss!.last_message_before_on!)}>{day(gloss.last_message_before_on)} →</TextAction>
 										{:else}
 											{day(gloss.last_message_before_on)}
 										{/if}
@@ -212,7 +213,7 @@
 							{/if}
 						</dl>
 					{/if}
-					{#if !missing}<div class="acts"><button type="button" class="link" onclick={openPerson}>Open {firstName}</button></div>{/if}
+					{#if !missing}<div class="acts"><TextAction inline onclick={openPerson}>Open {firstName}</TextAction></div>{/if}
 				{/if}
 			</div>
 		</FloatingContent>
@@ -245,7 +246,7 @@
 	}
 
 	.kick .kind {
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 	}
 
@@ -325,19 +326,5 @@
 		padding-top: 0.55rem;
 		border-top: 1px solid var(--color-border-subtle);
 		font-size: 0.75rem;
-	}
-
-	.link {
-		font: inherit;
-		color: var(--color-primary);
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-	}
-
-	.link:hover {
-		text-decoration: underline;
-		text-underline-offset: 2px;
 	}
 </style>

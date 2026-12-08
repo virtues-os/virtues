@@ -62,9 +62,11 @@ async fn main() -> Result<()> {
     // Install the ring CryptoProvider as the process-wide default. Without this,
     // `reqwest::Client` panics at first use ("No provider set") because rustls 0.23
     // requires the provider installed before any TLS work. Mirrors atlas + virtues-core.
-    rustls::crypto::ring::default_provider()
+    // ring plus the hybrid post-quantum group (X25519MLKEM768), offered first
+    // on every outbound connection; a host without it answers with X25519.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     // Initialize tracing
     tracing_subscriber::registry()

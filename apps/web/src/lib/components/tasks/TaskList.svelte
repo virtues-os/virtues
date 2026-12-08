@@ -12,6 +12,7 @@
 	 * a row tells the page (`onHover`), a click picks it (`onPick`: the
 	 * Projects door's Tasks view shows it in its preview) or, where nothing
 	 * picks, opens the task's page; Enter and a double-click open the page.
+	 * A right-click finishes or reopens it, puts it away, or deletes it.
 	 * Notes and history are on the task's page.
 	 *
 	 * One list, three places. The Projects door shows every task; a project's
@@ -35,7 +36,8 @@
 	import TaskCheck from "$lib/components/tasks/TaskCheck.svelte";
 	import VirtuesMark from "$lib/components/projects/VirtuesMark.svelte";
 	import { TextAction } from "$lib";
-	import { isClosed, toggleTaskDone } from "$lib/tasks/actions";
+	import { deleteTaskWithUndo, isClosed, putAwayTask, toggleTaskDone } from "$lib/tasks/actions";
+	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { dueGroup, isoDay, taskDay, taskWhen, type DueGroup } from "$lib/tasks/due";
 	import { homeOf, subjectIcon, subjectName, subjectUrl } from "$lib/tasks/homes";
 	import { toast } from "svelte-sonner";
@@ -279,6 +281,25 @@
 		if (!onPick || onPick(t) === false) openPage(t);
 	}
 
+	/** A row's right-click: finish or reopen it, put it away, open its page, or delete it. */
+	function rowMenu(e: MouseEvent, t: Task) {
+		e.preventDefault();
+		focused = t.id;
+		const menu: ContextMenuItem[] = [
+			isClosed(t)
+				? { id: "reopen", label: "Reopen", icon: "mynaui:undo", action: () => void toggleTaskDone(t) }
+				: { id: "done", label: "Mark done", icon: "mynaui:check", action: () => void toggleTaskDone(t) },
+		];
+		if (!isClosed(t)) {
+			menu.push({ id: "away", label: "Put away", description: "You won't do it. It leaves your lists.", icon: "mynaui:archive", action: () => void putAwayTask(t) });
+		}
+		menu.push(
+			{ id: "open", label: "Open on its own", icon: "mynaui:arrow-up-right", shortcut: "↵", dividerBefore: true, action: () => openPage(t) },
+			{ id: "delete", label: "Delete", icon: "mynaui:trash", variant: "destructive", dividerBefore: true, action: () => deleteTaskWithUndo(t) },
+		);
+		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);
+	}
+
 	function newTask() {
 		newTaskDialog.open({
 			home: projectId ? { kind: "project", id: projectId } : thingId ? { kind: "object", id: thingId } : null,
@@ -453,6 +474,7 @@
 		onfocus={() => (focused = t.id)}
 		onclick={(e) => pick(t, e)}
 		ondblclick={() => openPage(t)}
+		oncontextmenu={(e) => rowMenu(e, t)}
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<span class="check" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>

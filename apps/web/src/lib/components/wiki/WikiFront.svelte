@@ -210,9 +210,12 @@
 			: new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
 	}
 
+	/** The date beside `dayName`. The long form adds the weekday only when the
+	 *  name is Today or Yesterday, so a weekday is never said twice. */
 	function dayDate(date: string, long = false): string {
+		const named = whenLabel(date, today);
 		return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', {
-			weekday: long ? 'long' : undefined,
+			weekday: long && (named === 'Today' || named === 'Yesterday') ? 'long' : undefined,
 			month: long ? 'long' : 'short',
 			day: 'numeric',
 		});

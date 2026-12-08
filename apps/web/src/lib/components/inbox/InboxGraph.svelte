@@ -23,6 +23,8 @@
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { Button, TextAction } from '$lib';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import Segmented from '$lib/components/Segmented.svelte';
 	import { getSkyWeek, type ProjectSummary, type SkyWeek } from '$lib/api/client';
 	import { weekMonday } from '$lib/components/chat/sky';
 	import { calendarState as saved } from '$lib/inbox/calendar-state.svelte';
@@ -73,6 +75,7 @@
 
 	let ownLens = $state<Lens>('threads');
 	const lens = $derived(lensProp ?? ownLens);
+	const LENS_OPTIONS = LENSES.map((l) => ({ value: l, label: LENS_LABEL[l] }));
 	const lensIndex = $derived(Math.max(0, LENSES.indexOf(lens)));
 	function setLens(l: Lens) {
 		ownLens = l;
@@ -397,16 +400,14 @@
 			<aside class="glass card" class:over={!wide} aria-label="The chosen point">
 				<div class="kicker">
 					<span>{card.kicker}</span>
-					<button type="button" class="ibtn close" aria-label="Close" title="Close" onclick={closeCard}>
-						<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
-					</button>
+					<IconButton class="close" icon="mynaui:x" label="Close" size="nested" onclick={closeCard} />
 				</div>
 				<h3 class="ctitle" tabindex="-1" bind:this={cardHead}>{card.title}</h3>
 				<div class="cproject">
 					<span class="sq" style:background={card.color}></span>
 					{#if card.project && onProject}
 						{@const id = card.project.id}
-						<button type="button" class="tname link-like" onclick={() => onProject?.(id)}>{card.project.name}</button>
+						<TextAction inline quiet onclick={() => onProject?.(id)}>{card.project.name}</TextAction>
 					{:else}
 						<span class="tname">{card.project?.name ?? NO_PROJECT}</span>
 					{/if}
@@ -427,31 +428,22 @@
 				{/if}
 				{#if card.open}
 					{@const open = card.open}
-					<div class="card-acts"><button type="button" class="obtn" onclick={open}>Open</button></div>
+					<div class="card-acts"><Button variant="secondary" onclick={open}>Open</Button></div>
 				{/if}
 			</aside>
 		{:else}
 			{#if onNew && newOnField}
 				<!-- The Graph has no bar of its own, so New sits on the field where the mockup's header has it. -->
-				<button type="button" class="glass ibtn new" aria-label="New task" title="New task" onclick={onNew}
-					><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg
-					></button
-				>
+				<IconButton class="new" icon="mynaui:plus" label="New task" variant="secondary" onclick={onNew} />
 			{/if}
 		{/if}
 
-		<div class="glass lens" role="group" aria-label="Arrange by">
-			<span class="thumb" style:transform="translateX({lensIndex * 88}px)"></span>
-			{#each LENSES as l (l)}
-				<button type="button" class:on={lens === l} aria-pressed={lens === l} onclick={() => setLens(l)}>{LENS_LABEL[l]}</button>
-			{/each}
+		<div class="lens">
+			<Segmented label="Arrange by" value={lens} options={LENS_OPTIONS} onchange={setLens} />
 		</div>
 
 		{#if wide}
-			<button type="button" class="glass pill" onclick={() => renderer?.replay()}>
-				<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2l7 4-7 4z" fill="currentColor" /></svg>
-				Replay
-			</button>
+			<Button class="replay" variant="secondary" icon="mynaui:play" onclick={() => renderer?.replay()}>Replay</Button>
 		{/if}
 
 		{#if roomy}
@@ -499,8 +491,6 @@
 		--gf-panel: color-mix(in srgb, var(--surface) 74%, transparent);
 		--gf-bd: color-mix(in srgb, var(--foreground) 10%, transparent);
 		--gf-wash: var(--active-bg);
-		--gf-thumb: color-mix(in srgb, var(--foreground) 14%, transparent);
-		--gf-thumb-bd: transparent;
 	}
 	.graph.light {
 		--gf-bg: var(--surface);
@@ -510,8 +500,6 @@
 		--gf-panel: color-mix(in srgb, var(--surface) 80%, transparent);
 		--gf-bd: var(--border);
 		--gf-wash: var(--fill-bg);
-		--gf-thumb: var(--surface);
-		--gf-thumb-bd: var(--border);
 	}
 
 	canvas {
@@ -532,29 +520,10 @@
 		-webkit-backdrop-filter: blur(18px) saturate(1.2);
 		backdrop-filter: blur(18px) saturate(1.2);
 	}
-	.ibtn {
-		display: grid;
-		place-items: center;
-		width: 32px;
-		height: 32px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--gf-mut);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.ibtn:hover {
-		background: var(--gf-wash);
-		transition-duration: var(--motion-hover-in);
-	}
-	.new {
+	.graph :global(.v-iconbtn.new) {
 		position: absolute;
 		top: 20px;
 		right: 20px;
-		border: 1px solid var(--gf-bd);
-		background: var(--gf-panel);
 	}
 
 	.legend {
@@ -645,10 +614,8 @@
 	.kicker span {
 		flex: 1 1 auto;
 	}
-	.close {
-		width: 24px;
-		height: 24px;
-		margin: -4px -6px -4px 0;
+	.kicker :global(.v-iconbtn.close) {
+		margin-right: -4px;
 	}
 	.ctitle {
 		margin: 8px 0 0;
@@ -662,22 +629,11 @@
 		align-items: center;
 		gap: 8px;
 		margin-top: 12px;
-	}
-	.tname {
 		font-family: var(--font-serif);
 		font-size: var(--text-label);
+	}
+	.tname {
 		color: var(--gf-mut);
-	}
-	.link-like {
-		padding: 0;
-		border: 0;
-		background: none;
-		cursor: pointer;
-		transition: color var(--motion-hover-out) var(--ease-premium);
-	}
-	.link-like:hover {
-		color: var(--gf-fg);
-		transition-duration: var(--motion-hover-in);
 	}
 	.near-h {
 		margin: 16px 0 4px;
@@ -733,78 +689,19 @@
 	.card-acts {
 		margin-top: 16px;
 	}
-	.obtn {
-		height: 32px;
-		padding: 0 16px;
-		border: 1px solid var(--gf-bd);
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--gf-fg);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.obtn:hover {
-		background: var(--gf-wash);
-		transition-duration: var(--motion-hover-in);
-	}
 
 	/* One field, four ways to lay it out. */
 	.lens {
 		position: absolute;
 		left: 50%;
 		bottom: 22px;
-		display: flex;
-		padding: 4px;
-		border-radius: var(--radius-xl);
 		transform: translateX(-50%);
 	}
-	.lens button {
-		position: relative;
-		z-index: 1;
-		width: 88px;
-		height: 30px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--gf-mut);
-		cursor: pointer;
-		transition: color var(--motion-hover-out) var(--ease-premium);
-	}
-	.lens button.on {
-		color: var(--gf-fg);
-	}
-	.lens .thumb {
-		position: absolute;
-		top: 4px;
-		left: 4px;
-		box-sizing: border-box;
-		width: 88px;
-		height: 30px;
-		border: 1px solid var(--gf-thumb-bd);
-		border-radius: var(--radius-md);
-		background: var(--gf-thumb);
-		transition: transform 320ms var(--ease-premium);
-	}
 
-	.pill {
+	.graph :global(.v-btn.replay) {
 		position: absolute;
 		left: 20px;
 		bottom: 22px;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		height: 34px;
-		padding: 0 16px 0 12px;
-		border-radius: var(--radius-lg);
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--gf-fg);
-		cursor: pointer;
 	}
 
 	.key {
@@ -861,13 +758,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.graph,
-		.ibtn,
 		.lgd,
-		.nb,
-		.obtn,
-		.link-like,
-		.lens button,
-		.lens .thumb {
+		.nb {
 			transition: none;
 		}
 		.card {

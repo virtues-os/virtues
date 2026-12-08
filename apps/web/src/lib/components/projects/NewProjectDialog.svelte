@@ -1,13 +1,13 @@
 <script lang="ts">
 	/**
-	 * New project: a full dialog in two panes. The left builds the project:
-	 * its glyph and name, then Goal and Links, the same two fields as the
-	 * page's property table. The right says what Virtues Tracking will do,
-	 * under the title the page uses, with its switch.
+	 * New project: a full dialog. It builds the project: its glyph and name,
+	 * then Goal and Links, the same two fields as the page's property table.
 	 *
-	 * A project needs only a name. A goal turns Virtues Tracking on, and it
-	 * can be turned off here before the project is made. With no goal
-	 * tracking is off, since it needs one.
+	 * A project needs only a name. While the app shows Virtues Tracking
+	 * (`TRACKING_SHOWN`), a second pane on the right says what it will do,
+	 * with its switch: a goal turns it on, and it can be turned off before
+	 * the project is made. While tracking is hidden there is one pane, and
+	 * the project is made with tracking off.
 	 *
 	 * When the name is one a person, place, organization or object already
 	 * has, a line under the name offers to link the project to it. The first
@@ -24,8 +24,10 @@
 	import RefPicker from '$lib/components/RefPicker.svelte';
 	import ShapeChart from '$lib/components/projects/ShapeChart.svelte';
 	import { looksForText, tasksShape } from '$lib/projects/shape';
+	import { TRACKING_SHOWN } from '$lib/projects/tracking';
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { Button, IconButton } from '$lib';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -71,7 +73,7 @@
 	const hasGoal = $derived(!!draft.goal.trim());
 
 	// A goal turns tracking on, and you can turn it off before the project is made.
-	const tracking = $derived(hasGoal && (draft.tracking ?? true));
+	const tracking = $derived(TRACKING_SHOWN && hasGoal && (draft.tracking ?? true));
 
 	// The hint: a subject you already have under the name typed. It is asked
 	// a moment after typing stops, and an answer for an older name is dropped.
@@ -140,14 +142,15 @@
 				goal: draft.goal.trim() || null,
 			});
 			// The rest is the project's to keep once it exists: its other links,
-			// and tracking if you turned it off. One that fails says so; the
-			// project is made either way.
+			// and tracking off when you turned it off or the app hides it (an
+			// older server turns it on with a goal). One that fails says so;
+			// the project is made either way.
 			try {
-				if (hasGoal && !tracking && made.is_tracking) await projectStore.update(made.id, { is_tracking: false });
+				if (!tracking && made.is_tracking) await projectStore.update(made.id, { is_tracking: false });
 				for (const link of rest) await addProjectItem(made.id, link.url);
 			} catch (e) {
 				console.error('[NewProjectDialog] finishing the new project failed:', e);
-				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: 'Check its links and tracking on its page' });
+				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: TRACKING_SHOWN ? 'Check its links and tracking on its page' : 'Check its links on its page' });
 			}
 			await newProjectDialog.onMade?.(made);
 			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
@@ -183,10 +186,10 @@
 	const shape = tasksShape(0, null);
 </script>
 
-<Modal open={newProjectDialog.isOpen} onClose={() => newProjectDialog.close()} label="New project" width="2xl" bare veil>
+<Modal open={newProjectDialog.isOpen} onClose={() => newProjectDialog.close()} label="New project" width={TRACKING_SHOWN ? '2xl' : 'lg'} bare veil>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="frame" onkeydown={onKeydown}>
-		<div class="build">
+		<div class="build" class:alone={!TRACKING_SHOWN}>
 			<div class="top">
 				<span class="label">New project</span>
 				<IconButton icon="mynaui:x" label="Close" onclick={discard} />
@@ -225,8 +228,8 @@
 			{#if hint}
 				<div class="hint">
 					<span class="hint-words"><Icon icon={memberIcon(hint.url)} width="14" />You have {KIND_WORD[hint.kind]} called {hint.name}.</span>
-					<button type="button" class="pill" onclick={() => addLink({ url: hint.url, name: hint.name })}>Link to it</button>
-					<button type="button" class="pill quiet" onclick={() => (passed = hint.url)}>Not now</button>
+					<TextAction onclick={() => addLink({ url: hint.url, name: hint.name })}>Link to it</TextAction>
+					<TextAction quiet onclick={() => (passed = hint.url)}>Not now</TextAction>
 				</div>
 			{/if}
 
@@ -245,9 +248,7 @@
 							</button>
 						</span>
 					{/each}
-					<button type="button" class="add-link" aria-label="Add a link: a person, place, organization or object" onclick={openPicker}>
-						<Icon icon="mynaui:plus" width="12" />
-					</button>
+					<IconButton icon="mynaui:plus" size="nested" variant="secondary" label="Add a link: a person, place, organization or object" onclick={openPicker} />
 				</div>
 			</div>
 
@@ -257,6 +258,7 @@
 			</div>
 		</div>
 
+		{#if TRACKING_SHOWN}
 		<div class="does">
 			<section aria-label="Virtues Tracking">
 				<div class="head">
@@ -273,8 +275,8 @@
 					<div class="eg"><ShapeChart {shape} example /></div>
 				{/if}
 			</section>
-
 		</div>
+		{/if}
 
 		<!-- Inside the dialog, so it opens over the veil and its presses are the dialog's. -->
 		{#if pickerPos}
@@ -298,12 +300,19 @@
 		/* Tall enough for the tracking example, so adding a goal does not resize the dialog. */
 		min-height: 400px;
 	}
+	.frame:has(.build.alone) {
+		min-height: 0;
+	}
 	.build {
 		display: flex;
 		flex-direction: column;
 		flex: 0 0 520px;
 		min-width: 0;
 		padding: 20px 32px 24px;
+	}
+	/* The only pane, while tracking is hidden. */
+	.build.alone {
+		flex: 1 1 auto;
 	}
 	.top {
 		display: flex;
@@ -384,21 +393,6 @@
 		min-width: 0;
 		margin-right: 4px;
 	}
-	.pill {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-		font: inherit;
-		font-size: var(--text-caption);
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.pill.quiet {
-		background: var(--fill-bg);
-		color: var(--color-foreground-muted);
-	}
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -463,22 +457,6 @@
 		cursor: pointer;
 	}
 	.unlink:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-	.add-link {
-		display: inline-grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.add-link:hover {
 		background: var(--hover-bg);
 		color: var(--color-foreground);
 	}

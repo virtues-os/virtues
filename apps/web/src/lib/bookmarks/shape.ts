@@ -24,6 +24,7 @@ export const DOOR_FILTERS: readonly { door: BookmarkDoor | null; label: string }
 	{ door: 'x', label: 'X' },
 	{ door: 'browser', label: 'Browser' },
 	{ door: 'github', label: 'GitHub' },
+	{ door: 'youtube', label: 'YouTube' },
 	{ door: 'hand', label: 'Saved by hand' },
 	{ door: 'iphone', label: 'iPhone' },
 ];
@@ -37,6 +38,7 @@ const PLATFORM_NAMES: Record<string, string> = {
 	x: 'X',
 	instagram: 'Instagram',
 	github: 'GitHub',
+	youtube: 'YouTube',
 	safari: 'Safari',
 	chrome: 'Chrome',
 	'chrome-beta': 'Chrome Beta',
@@ -272,7 +274,7 @@ export function shapeOf(b: BookmarkApi): BookmarkShape {
 /** The row above a page's title: the name the site gives itself, or its address. */
 function siteOf(b: BookmarkApi): string | null {
 	if (isInternal(b)) return null;
-	if (b.door === 'github') return 'GitHub';
+	if (b.door === 'github' || b.door === 'youtube') return platformName(b.door);
 	if (isLocal(b.url)) return 'Local network';
 	return clean(b.details?.site_name) ?? hostOf(b.url);
 }
@@ -332,9 +334,8 @@ export function crumbOf(b: BookmarkApi): string {
  */
 export function openLabel(b: BookmarkApi): string | null {
 	if (!isHttp(b.url)) return null;
-	if (POST_PLATFORMS.has(b.source_platform ?? '') || b.door === 'github') {
-		return `Open in ${platformName(b.door === 'github' ? 'github' : b.source_platform)}`;
-	}
+	if (b.door === 'github' || b.door === 'youtube') return `Open in ${platformName(b.door)}`;
+	if (POST_PLATFORMS.has(b.source_platform ?? '')) return `Open in ${platformName(b.source_platform)}`;
 	const site = clean(b.details?.site_name);
 	return site ? `Open in ${site}` : `Open ${addressOf(b.url).split('/')[0]}`;
 }

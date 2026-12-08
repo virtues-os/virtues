@@ -22,8 +22,9 @@ Before you finish the change, answer these in your report to the owner:
    whether answers are still written in careful prose. For the quantified
    self, check whether their own numbers and charts are still in the reply
    or on the page. The change must not make either default worse.
-3. **Does it add a streak, count, badge, overdue alarm or game mechanic?**
-   If yes, take it out. Someone in recovery uses the same pages.
+3. **Does it add pressure that lands as guilt?** A streak you can break, a
+   nag about a lapse or an overdue alarm comes out, since someone in
+   recovery uses the same pages. Counts and social features are fine.
 4. **Does it mark work as on or off your server?** If yes, take the mark
    out: no cloud marks, "off your server" labels or lanes. Where data goes
    is written down in the manual and in

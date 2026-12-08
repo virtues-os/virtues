@@ -7,7 +7,6 @@
 import { openMenuItems } from '$lib/utils/openMenuItems';
 import { ApiError, type Project, type ProjectSummary } from '$lib/api/client';
 import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
-import { GETTING_STARTED_CHAT_ID } from '$lib/components/chat/getting-started/getting-started';
 import { INTERVIEW_CHAT_ID } from '$lib/components/chat/interview/interview';
 import { PROJECT_ICON } from '$lib/utils/iconHelpers';
 import { projectIcon } from '$lib/projects/icon.svelte';
@@ -45,11 +44,11 @@ export function isProjectUrl(url: string): boolean {
 }
 
 /**
- * Chats that are never filed. Setup and the interview are rooms of their own,
- * and the interview is the most private text on the box; a project's brief
- * and items have no business in either.
+ * Chats that are never filed: the interview, the most private text on the
+ * box, and `chat_getting_started`, where older servers ran it. The server
+ * refuses both too (projects.rs `refuse_reserved_chat`).
  */
-const RESERVED_CHATS = new Set([GETTING_STARTED_CHAT_ID, INTERVIEW_CHAT_ID]);
+const RESERVED_CHATS = new Set(['chat_getting_started', INTERVIEW_CHAT_ID]);
 
 /**
  * The member url for a route, or null when the route is not one thing that

@@ -254,7 +254,7 @@
 		justify-content: space-between;
 		padding: 10px 12px;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		border-bottom: 1px solid var(--color-border);
 	}
@@ -337,7 +337,7 @@
 	}
 
 	.version-num {
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 
@@ -348,7 +348,7 @@
 	.badge-ai {
 		padding: 1px 4px;
 		font-size: 9px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-primary);
 		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
 		border-radius: var(--radius-sm);
@@ -357,7 +357,7 @@
 	.badge-auto {
 		padding: 1px 4px;
 		font-size: 9px;
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground-muted);
 		background: color-mix(in srgb, var(--color-foreground-muted) 12%, transparent);
 		border-radius: var(--radius-sm);

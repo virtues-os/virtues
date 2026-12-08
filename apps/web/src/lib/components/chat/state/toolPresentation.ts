@@ -309,12 +309,6 @@ const TOOLS: Record<string, Presentation> = {
 		depth: 4,
 		say: ["Opening something you're working on", "Opened something you're working on"],
 	},
-	record_introductions: {
-		noun: "the introductions",
-		depth: 4,
-		say: ["Writing the introductions", "Wrote the introductions"],
-	},
-	skip_step: { noun: "setup", depth: 4, say: ["Skipping a setup step", "Skipped a setup step"] },
 	skill: {
 		noun: "what's set up",
 		depth: 4,

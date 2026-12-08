@@ -227,7 +227,11 @@ similar = "2.7.0"
 pulldown-cmark = { version = "0.10", default-features = false, features = ["simd", "html"] }
 
 bytes = "1.7"
-age = { version = "0.12.1", features = ["armor"] }
+# 0.13 for ml-kem 0.3 (shared with crates/virtues-iroh's post-quantum TLS
+# group; age 0.12 pinned a pre-release `kem` that cannot coexist with it).
+# Backups still use X25519 recipients, which 0.13 gates behind its default-on
+# `legacy` feature; `age::pq` recipients are the post-quantum replacement.
+age = { version = "0.13", features = ["armor"] }
 yaml-rust2 = "0.13.0"
 httparse = "1.10.1"
 

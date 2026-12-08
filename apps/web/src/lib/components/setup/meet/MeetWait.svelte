@@ -15,6 +15,7 @@
 	import type { SetupMeet } from "$lib/api/client";
 	import { parseDateSlug } from "$lib/utils/dateUtils";
 	import MeetRings from "./MeetRings.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 
 	let { meet, onleave, leaving = false }: { meet: SetupMeet | null; onleave: () => void; leaving?: boolean } = $props();
 
@@ -139,7 +140,7 @@
 	{/if}
 
 	<p class="wait-leave">
-		<button type="button" class="wait-link" onclick={onleave} disabled={leaving}>Open Virtues now</button>. Meet yourself waits for
+		<TextAction inline onclick={onleave} disabled={leaving}>Open Virtues now</TextAction>. Meet yourself waits for
 		you.
 	</p>
 </div>
@@ -269,20 +270,6 @@
 		margin: 0;
 		font-size: var(--text-label);
 		color: var(--color-foreground-subtle);
-	}
-	.wait-link {
-		padding: 0;
-		border: 0;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		text-decoration: underline;
-		text-underline-offset: 3px;
-		cursor: pointer;
-	}
-	.wait-link:disabled {
-		opacity: 0.6;
-		cursor: default;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.wait-mark,

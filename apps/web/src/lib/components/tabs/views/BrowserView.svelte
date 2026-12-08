@@ -22,6 +22,9 @@
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Button from '$lib/components/Button.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { browserLabel } from '$lib/tabs/registry';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -256,16 +259,10 @@
 <div class="browser">
 	<div class="toolbar">
 		<div class="nav">
-			<button class="tool" title="Back" aria-label="Back" onclick={() => void browserPaneGo('back')} disabled={!available}>
-				<Icon icon="mynaui:arrow-left" width="16" />
-			</button>
-			<button class="tool" title="Forward" aria-label="Forward" onclick={() => void browserPaneGo('forward')} disabled={!available}>
-				<Icon icon="mynaui:arrow-right" width="16" />
-			</button>
+			<IconButton icon="mynaui:arrow-left" label="Back" onclick={() => void browserPaneGo('back')} disabled={!available} />
+			<IconButton icon="mynaui:arrow-right" label="Forward" onclick={() => void browserPaneGo('forward')} disabled={!available} />
 			<span class="divider" aria-hidden="true"></span>
-			<button class="tool" title="Reload" aria-label="Reload" onclick={() => void browserPaneGo('reload')} disabled={!available}>
-				<Icon icon="mynaui:refresh" width="16" />
-			</button>
+			<IconButton icon="mynaui:refresh" label="Reload" onclick={() => void browserPaneGo('reload')} disabled={!available} />
 		</div>
 		<input
 			class="address"
@@ -291,26 +288,14 @@
 			}}
 			disabled={!available}
 		/>
-		<button
-			class="round"
-			title="Open in default browser"
-			aria-label="Open in default browser"
+		<IconButton
+			icon="mynaui:external-link"
+			label="Open in default browser"
 			onclick={() => void openExternal(pageUrl)}
 			disabled={!available || !pageUrl}
-		>
-			<Icon icon="mynaui:external-link" width="16" />
-		</button>
+		/>
 		{#if browserAgent.steps.length > 0}
-			<button
-				class="round"
-				class:on={showSteps}
-				title={showSteps ? 'Hide activity' : 'Show what your assistant did'}
-				aria-label="Activity"
-				aria-pressed={showSteps}
-				onclick={toggleSteps}
-			>
-				<Icon icon="mynaui:clock-circle" width="16" />
-			</button>
+			<IconButton icon="mynaui:clock-circle" label="Activity" pressed={showSteps} onclick={toggleSteps} />
 		{/if}
 	</div>
 
@@ -318,21 +303,21 @@
 		<div class="agent-bar handoff" role="status">
 			<Icon icon="mynaui:hand" width="16" />
 			<span class="say"><strong>Your turn.</strong> {browserAgent.handoff}</span>
-			<button class="bar-btn" onclick={() => void browserPaneAgent('decline')}>I can't</button>
-			<button class="bar-btn primary" onclick={() => void browserPaneAgent('done')}>Done</button>
+			<Button variant="secondary" onclick={() => void browserPaneAgent('decline')}>I can't</Button>
+			<Button onclick={() => void browserPaneAgent('done')}>Done</Button>
 		</div>
 	{:else if browserAgent.paused}
 		<div class="agent-bar paused" role="status">
 			<Icon icon="mynaui:user" width="16" />
 			<span class="say">You have control, so your assistant stopped.</span>
-			<button class="bar-btn primary" onclick={() => void browserPaneAgent('resume')}>Hand back</button>
+			<Button onclick={() => void browserPaneAgent('resume')}>Hand back</Button>
 		</div>
 	{:else if browserAgent.driving}
 		<div class="agent-bar driving" role="status">
 			<span class="pulse" aria-hidden="true"></span>
 			<span class="say">Your assistant is using the browser</span>
-			<button class="bar-btn" onclick={() => void browserPaneAgent('take')}>Take control</button>
-			<button class="bar-btn" onclick={() => void stopAssistant()}>Stop</button>
+			<Button variant="secondary" onclick={() => void browserPaneAgent('take')}>Take control</Button>
+			<Button variant="secondary" onclick={() => void stopAssistant()}>Stop</Button>
 		</div>
 	{/if}
 
@@ -373,7 +358,7 @@
 					</li>
 				{/each}
 			</ol>
-			<button class="link" onclick={() => browserAgent.clearSteps()}>Clear</button>
+			<TextAction quiet class="clear" onclick={() => browserAgent.clearSteps()}>Clear</TextAction>
 		</div>
 	{/if}
 </div>
@@ -406,22 +391,6 @@
 		height: 16px;
 		background: var(--border);
 	}
-	.tool {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border-radius: 50%;
-		color: var(--color-foreground-muted);
-	}
-	.tool:hover:not(:disabled) {
-		background: var(--surface);
-		color: var(--color-foreground);
-	}
-	.tool:disabled {
-		opacity: 0.4;
-	}
 	.address {
 		flex: 1;
 		min-width: 0;
@@ -441,31 +410,12 @@
 		background: var(--surface);
 		outline: none;
 	}
-	.round {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		background: var(--surface-elevated, var(--surface));
-		color: var(--color-foreground-muted);
-		flex-shrink: 0;
-	}
-	.round:hover:not(:disabled),
-	.round.on {
-		color: var(--color-foreground);
-	}
-	.round:disabled {
-		opacity: 0.4;
-	}
-
 	.agent-bar {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		margin: 0 12px 8px;
-		padding: 8px 8px 8px 16px;
+		padding: 4px 4px 4px 16px;
 		border-radius: var(--radius-full);
 		font-size: 13px;
 		color: var(--color-foreground);
@@ -500,25 +450,6 @@
 			animation: none;
 		}
 	}
-	.bar-btn {
-		height: 26px;
-		padding: 0 12px;
-		border-radius: var(--radius-full);
-		border: 1px solid var(--border);
-		background: var(--surface);
-		color: var(--color-foreground);
-		font-size: 12px;
-		white-space: nowrap;
-	}
-	.bar-btn:hover {
-		background: var(--color-background-hover);
-	}
-	.bar-btn.primary {
-		background: var(--color-primary);
-		border-color: var(--color-primary);
-		color: var(--color-surface);
-	}
-
 	/* The page is native and draws over .slot; the frame shows around it. */
 	/* The page is a rounded card; the shell rounds the native view to match
 	   (browser_host.rs, PAGE_RADIUS). */
@@ -621,13 +552,8 @@
 		color: var(--color-foreground-muted);
 		font-variant-numeric: tabular-nums;
 	}
-	.link {
+	.activity :global(.clear) {
 		flex-shrink: 0;
-		font-size: 12px;
-		color: var(--color-foreground-muted);
-	}
-	.link:hover {
-		color: var(--color-foreground);
 	}
 	.note {
 		color: var(--color-foreground-muted);

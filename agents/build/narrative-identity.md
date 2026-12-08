@@ -94,8 +94,8 @@ never to suggest, and the assistant almost never mentions it.
 
 ## How it comes to exist, and how it grows
 
-- **Created in the interview.** Setup's Interview step asks one question per
-  screen in the interviewer chat (`chat_getting_started`), with the prompt in
+- **Created in the interview.** The interviewer chat
+  (`chat_narrative_interview`) asks one question at a time, with the prompt in
   `agent/prompt.rs` ("The territory"). Six territories, in order: the
   chapters, what makes them unlike others, who they admire, the strongest
   pull, what they believe, the shape of a day.

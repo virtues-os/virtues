@@ -5,9 +5,10 @@
 	import { Spring } from "svelte/motion";
 	import { fly } from "$lib/utils/transitions";
 	import { quintOut } from "svelte/easing";
-	import ContextPanel from "$lib/components/chat/ContextPanel.svelte";
 	import SkillsPanel from "$lib/components/chat/SkillsPanel.svelte";
-	import { getAssistantProfile, type RefSearchResult, type SkillSummary } from "$lib/api/client";
+	import { getAssistantProfile, type SkillSummary } from "$lib/api/client";
+	import type { MentionRow } from "$lib/mentions/menu";
+	import { todaySky } from "$lib/components/chat/sky";
 	import { DEFAULT_ASSISTANT_NAME } from "$lib/settings";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { reachability } from "$lib/stores/reachability.svelte";
@@ -78,6 +79,11 @@
 		plusItems?: () => ContextMenuItem[];
 	} = $props();
 
+	// The `@` list is drawn only once you type `@`, so it is not part of the
+	// first paint: it loads when the field first takes the focus.
+	let mentionsModule: Promise<typeof import("$lib/components/chat/ComposerMentions.svelte")> | undefined;
+	const loadMentions = () => (mentionsModule ??= import("$lib/components/chat/ComposerMentions.svelte"));
+
 	let fileInputEl: HTMLInputElement | null = $state(null);
 	let photoInputEl: HTMLInputElement | null = $state(null);
 
@@ -85,16 +91,12 @@
 		fileInputEl?.click();
 	}
 
-	// Whether focus is anywhere in the composer, the tray included.
-	let focusWithin = $state(false);
-
 	// Focus leaving the composer closes its menus too, as a click outside a
-	// menu does. The date menu opens outside the composer and belongs to it.
+	// menu does.
 	function onShellFocusOut(e: FocusEvent) {
 		const shell = e.currentTarget as HTMLElement;
 		if (shell.contains(e.relatedTarget as Node | null)) return;
-		focusWithin = false;
-		if (mention !== null && !contextMenu.visible) closeContext({ refocus: false });
+		if (mention !== null) closeContext({ refocus: false });
 		if (slash !== null) closeSkills({ refocus: false });
 	}
 
@@ -103,12 +105,6 @@
 	let attachWasOpen = false;
 	$effect(() => {
 		if (!contextMenu.visible) attachOpen = false;
-	});
-
-	// The date menu closed without handing the focus back (Escape, a click
-	// elsewhere): the @ menu closes with it.
-	$effect(() => {
-		if (!contextMenu.visible && mention !== null && !focusWithin) closeContext({ refocus: false });
 	});
 
 	function openAttach(anchorEl: HTMLElement) {
@@ -174,8 +170,8 @@
 	let lastQuery = "";
 	const shownView = $derived.by(() => (lastView = trayView ?? lastView));
 	const shownQuery = $derived.by(() => (lastQuery = mention ?? slash ?? lastQuery));
-	// Each opening starts the view fresh, so the @ panel comes back on All
-	// with any date, and its entrance plays again.
+	// Each opening starts the view fresh, so the @ menu comes back with its
+	// highlight on the top row, and its entrance plays again.
 	let wasOpen = false;
 	let opens = 0;
 	const viewKey = $derived.by(() => {
@@ -337,10 +333,10 @@
 		return Number.isFinite(line) ? line + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
 	}
 
-	function pickContext(result: RefSearchResult) {
+	function pickContext(row: MentionRow) {
 		// Always inline: a message attaches files through the attach path, so
 		// a picked file is a ref here like any other.
-		editor?.insertRef(result.name, result.url);
+		editor?.insertRef(row.label, row.url);
 		mention = null;
 	}
 
@@ -537,6 +533,11 @@
 				// throws `state_unsafe_mutation`. The write waits a microtask, for
 				// focus and blur alike so the two keep their order.
 				queueMicrotask(() => (isFocused = f));
+				// The first `@` opens with rows: its answers are asked for as the field takes the focus.
+				if (f) {
+					void loadMentions().then(() => import("$lib/mentions/search")).then((m) => m.warmRefs());
+					todaySky().catch(() => {});
+				}
 			},
 			onHeight: setHeight,
 			onAttach,
@@ -586,7 +587,6 @@
 		}}
 		ondropcapture={onDropCapture}
 		onclick={handleWrapperClick}
-		onfocusin={() => (focusWithin = true)}
 		onfocusout={onShellFocusOut}
 		onkeydown={onShellKeydown}
 		role="textbox"
@@ -603,13 +603,14 @@
 				{#key viewKey}
 					<div class="tray-view panel" in:fly={viewIn}>
 						{#if shownView === "context"}
-							<ContextPanel
-								query={shownQuery}
-								active={mention !== null}
-								onSelect={pickContext}
-								onClose={() => closeContext()}
-								onRangePicked={() => editor?.focus()}
-							/>
+							{#await loadMentions() then { default: ComposerMentions }}
+								<ComposerMentions
+									query={shownQuery}
+									active={mention !== null}
+									onSelect={pickContext}
+									onClose={() => closeContext()}
+								/>
+							{/await}
 						{:else if shownView === "skills"}
 							<SkillsPanel
 								query={shownQuery}

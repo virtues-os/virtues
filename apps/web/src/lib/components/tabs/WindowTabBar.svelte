@@ -954,7 +954,7 @@
 	}
 
 	.tab.active:active {
-		transform: scale(0.97);
+		transform: scale(var(--press-scale));
 		transition-duration: 0s, 0s, var(--motion-press);
 	}
 
@@ -1313,7 +1313,7 @@
 
 	.new-tab-btn:active {
 		background: var(--press-bg);
-		transform: scale(0.94);
+		transform: scale(var(--press-scale));
 		transition-duration: var(--motion-press);
 	}
 

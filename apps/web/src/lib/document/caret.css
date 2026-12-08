@@ -44,7 +44,7 @@
 	   before the next one usually comes. Only the position
 	   glides: the bar's size snaps, since a height that grows while the
 	   caret crosses into a larger heading reads as the caret lagging. */
-	transition: transform 80ms cubic-bezier(0.22, 0.61, 0.36, 1);
+	transition: transform var(--motion-hover-in) cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .doc-caret[hidden] {
@@ -54,7 +54,7 @@
 /* Typing gets a shorter glide: keys land faster than 80ms, and a caret
    still travelling when the next letter appears sits behind the text. */
 .doc-caret[data-input='typing'] {
-	transition-duration: 60ms;
+	transition-duration: var(--motion-press);
 }
 
 /* A click is a jump, and so is arriving from nowhere (focus, a selection

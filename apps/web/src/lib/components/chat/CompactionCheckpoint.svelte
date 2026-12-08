@@ -103,7 +103,7 @@
 		cursor: pointer;
 		font-size: 0.8125rem;
 		color: var(--color-foreground);
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.checkpoint-header:hover {
@@ -117,12 +117,12 @@
 	}
 
 	.checkpoint-title {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.checkpoint-meta {
 		font-size: 0.6875rem;
-		font-weight: 600;
+		font-weight: 400;
 		padding: 0.125rem 0.375rem;
 		background: var(--color-primary-subtle);
 		color: var(--color-primary);
@@ -165,7 +165,7 @@
 	.show-more {
 		display: inline;
 		color: var(--color-primary);
-		font-weight: 500;
+		font-weight: 400;
 		margin-left: 0.25rem;
 	}
 

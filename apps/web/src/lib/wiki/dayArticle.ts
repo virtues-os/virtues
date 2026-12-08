@@ -72,7 +72,7 @@ export interface DayArticle {
 	/** The first paragraph, markers removed. Empty when the page has none. */
 	abstract: string;
 	/** The page's cover: the fields of a picture figure that comes before the
-	 *  first section. Null when the page has none. */
+	 *  first section and is a band. Null when the page has none. */
 	cover: Record<string, string> | null;
 	/** The story's blocks, without the Abstract and the cover. */
 	blocks: ArticleBlock[];
@@ -272,11 +272,14 @@ export function parseDayArticle(markdown: string): DayArticle {
 	const abstract = first === 0 ? blocks[0].markdown : "";
 	const story = first === 0 ? blocks.slice(1) : blocks;
 	// The cover: a picture before the first section (your server sets it after
-	// the Abstract). A picture inside a section is an older page's and stays
-	// where it is.
+	// the Abstract). Your server marks a cover as a band in its style. A
+	// picture there without the mark is a card from before covers were bands:
+	// it leaves the story and is not drawn. A picture inside a section is an
+	// older page's and stays where it is.
 	const heading = story.findIndex((b) => b.kind === "heading");
 	const at = story.findIndex((b, i) => (heading < 0 || i < heading) && b.kind === "figure" && b.fields?.kind === "picture" && !!b.fields.src);
-	const cover = at >= 0 ? (story[at].fields ?? null) : null;
+	const fields = at >= 0 ? (story[at].fields ?? null) : null;
+	const cover = fields?.style?.toLowerCase().startsWith("band") ? fields : null;
 	return { abstract, cover, blocks: at >= 0 ? story.filter((_, i) => i !== at) : story };
 }
 

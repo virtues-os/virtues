@@ -441,6 +441,15 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["verify", "volume", "output"])]
         init_key: bool,
 
+        /// Replace this box's backup key with a new, post-quantum one and
+        /// print its recovery secret.
+        ///
+        /// For a box whose key predates post-quantum keys, or whose recovery
+        /// key may have leaked. Archives already written still open only with
+        /// the previous recovery key, so keep both.
+        #[arg(long, conflicts_with_all = ["verify", "volume", "output", "init_key"])]
+        rotate_key: bool,
+
         /// Verify an existing archive instead of writing one: decrypt it,
         /// re-hash every member, and compare against its manifest.
         ///

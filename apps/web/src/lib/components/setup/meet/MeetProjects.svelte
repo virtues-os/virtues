@@ -13,6 +13,8 @@
 -->
 <script lang="ts">
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
+	import Button from "$lib/components/Button.svelte";
+	import TextAction from "$lib/components/TextAction.svelte";
 	import { ApiError, acceptProjectSuggestion, type SetupTaskProposal, type ProjectSuggestion } from "$lib/api/client";
 
 	interface Props {
@@ -121,8 +123,8 @@
 		</ul>
 
 		<div class="ways">
-			<button type="button" class="later" onclick={() => onenter("/chat")} disabled={entering || starting}>Not now</button>
-			<button type="button" class="go" onclick={start} disabled={entering || starting}>{anyPicked ? "Start and open Virtues" : "Open Virtues"}</button>
+			<TextAction onclick={() => onenter("/chat")} disabled={entering || starting}>Not now</TextAction>
+			<Button variant="primary" class="go" onclick={start} loading={starting} disabled={entering}>{anyPicked ? "Start and open Virtues" : "Open Virtues"}</Button>
 		</div>
 	</section>
 </div>
@@ -245,30 +247,8 @@
 		padding-top: 16px;
 		border-top: 1px solid color-mix(in srgb, var(--color-foreground) 9%, transparent);
 	}
-	.later {
-		padding: 0;
-		border: 0;
-		background: none;
-		font: inherit;
-		font-size: var(--text-label);
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.go {
+	.ways :global(.v-btn.go) {
 		min-width: 200px;
-		min-height: 46px;
-		padding: 0 22px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: var(--color-foreground);
-		color: var(--color-surface);
-		font: inherit;
-		font-size: 15px;
-		cursor: pointer;
-	}
-	.go:disabled,
-	.later:disabled {
-		opacity: 0.6;
 	}
 	@media (max-width: 720px) {
 		.sheet {

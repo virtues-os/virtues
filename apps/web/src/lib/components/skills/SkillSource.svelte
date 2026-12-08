@@ -215,7 +215,7 @@
 	}
 	.files button.active {
 		background: color-mix(in srgb, var(--wash-ink) 8%, transparent);
-		font-weight: 500;
+		font-weight: 400;
 	}
 	.files button:disabled {
 		color: var(--color-foreground-subtle, #9ca3af);

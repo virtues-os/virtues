@@ -86,7 +86,7 @@ export interface BookmarkDetails {
 }
 
 /** The door a save came through, as the room's filters name it. */
-export type BookmarkDoor = "instagram" | "x" | "github" | "iphone" | "hand" | "browser";
+export type BookmarkDoor = "instagram" | "x" | "github" | "youtube" | "iphone" | "hand" | "browser";
 
 export interface BookmarkPageApi {
 	items: BookmarkApi[];

@@ -155,13 +155,13 @@
 	color: var(--color-foreground-muted);
 	cursor: pointer;
 	transition:
-		background-color 0.2s var(--ease-premium),
-		color 0.2s var(--ease-premium);
+		background-color var(--motion-hover-out) var(--ease-premium),
+		color var(--motion-hover-out) var(--ease-premium);
 }
 .setup-bar-act:hover:not(:disabled) {
 	background: var(--hover-bg);
 	color: var(--color-foreground);
-	transition-duration: 0.08s;
+	transition-duration: var(--motion-hover-in);
 }
 .setup-bar-act:disabled {
 	opacity: 0.4;
@@ -193,14 +193,14 @@
 	font: inherit;
 	cursor: pointer;
 	transition:
-		background-color 0.2s var(--ease-premium),
-		color 0.2s var(--ease-premium);
+		background-color var(--motion-hover-out) var(--ease-premium),
+		color var(--motion-hover-out) var(--ease-premium);
 }
 .setup-bar-menu:hover,
 .setup-bar-menu[aria-expanded="true"] {
 	background: var(--hover-bg);
 	color: var(--color-foreground);
-	transition-duration: 0.08s;
+	transition-duration: var(--motion-hover-in);
 }
 .setup-bar-sep {
 	color: var(--color-foreground-subtle);
@@ -233,14 +233,14 @@
 	font-size: var(--text-label);
 	line-height: 20px;
 	text-align: left;
-	transition: background-color 0.2s var(--ease-premium);
+	transition: background-color var(--motion-hover-out) var(--ease-premium);
 }
 button.setup-step {
 	cursor: pointer;
 }
 button.setup-step:hover {
 	background: var(--hover-bg);
-	transition-duration: 0.08s;
+	transition-duration: var(--motion-hover-in);
 }
 .setup-step.is-now {
 	background: var(--active-bg);
@@ -344,7 +344,7 @@ button.setup-step:hover {
 	color: var(--color-foreground);
 	font: inherit;
 	font-size: var(--text-label);
-	transition: border-color 0.18s var(--ease-premium);
+	transition: border-color var(--motion-enter) var(--ease-premium);
 }
 .setup :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select):focus {
 	border-color: var(--color-border-focus);
@@ -380,14 +380,14 @@ button.setup-step:hover {
 	padding: 16px 16px 16px 44px;
 	text-indent: -28px;
 	cursor: pointer;
-	transition: background-color 0.2s var(--ease-premium);
+	transition: background-color var(--motion-hover-out) var(--ease-premium);
 }
 .setup fieldset > label > * {
 	text-indent: 0;
 }
 .setup fieldset > label:hover {
 	background: var(--hover-bg);
-	transition-duration: 0.08s;
+	transition-duration: var(--motion-hover-in);
 }
 .setup fieldset > label + *,
 .setup fieldset > * + label {

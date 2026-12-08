@@ -295,7 +295,8 @@
 	   everything inside inherits them. */
 	--md-body-family: var(--font-sans);
 	--md-body-size: 1rem;
-	--md-body-lh: 1.5;
+	/* 16 on 28, the site's body line (Adam, 2026-12-07): 24 read dense. */
+	--md-body-lh: 1.75;
 
 	/* Serif at the same nominal size reads smaller than sans, so the article is
 	   set a step up rather than at parity. 1.0625rem and 1.65 are the values the
@@ -854,10 +855,10 @@
 }
 
 /* The reading column, shared by a chat's messages and a page's text: the
-   measure is the text's width (about 80 characters of 16px body), and the
+   measure is the text's width (about 85 characters of 16px body), and the
    gutter is the room either side of it inside the pane. */
 :root {
-	--reading-measure: 38rem;
+	--reading-measure: 42rem;
 	--reading-gutter: 1.5rem;
 }
 

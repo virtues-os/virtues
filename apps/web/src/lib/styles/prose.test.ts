@@ -55,11 +55,6 @@ const ALLOWED: { file: string; selector: string; why: string }[] = [
 		selector: '.markdown li',
 		why: 'Each list item is its own layout root while a reply streams in.',
 	},
-	{
-		file: 'lib/components/tabs/views/ChatView.svelte',
-		selector: '.messages-container.room .message-wrapper[data-subject="gs:welcome"] .markdown p:first-of-type',
-		why: "The welcome message's first line is set as a standfirst.",
-	},
 ];
 
 interface Rule {

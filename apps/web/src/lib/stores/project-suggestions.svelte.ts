@@ -4,7 +4,8 @@
  * openly. The ones Setup keeps closed are left to Setup.
  */
 import { toast } from 'svelte-sonner';
-import { acceptProjectSuggestion, dismissProjectSuggestion, listProjectSuggestions, type ProjectSuggestion } from '$lib/api/client';
+import { acceptProjectSuggestion, deleteProjectSuggestion, dismissProjectSuggestion, listProjectSuggestions, type ProjectSuggestion } from '$lib/api/client';
+import { deleteWithUndo } from '$lib/utils/toasts';
 import { projectStore } from '$lib/stores/project.svelte';
 import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
@@ -14,7 +15,7 @@ class ProjectSuggestionsStore {
 
 	async load(): Promise<void> {
 		try {
-			this.items = await listProjectSuggestions();
+			this.items = (await listProjectSuggestions()).filter((s) => !this.#deleting.has(s.id));
 		} catch (e) {
 			// A failed read keeps the last list. The Inbox still shows everything else.
 			console.warn('[project-suggestions] could not read the list:', e);
@@ -39,6 +40,34 @@ class ProjectSuggestionsStore {
 			this.putBack(s, before);
 			toast.error("Your server couldn't start that project", { description: 'The suggestion is still here. Try again' });
 		}
+	}
+
+	/**
+	 * Suggestions taken out of the list ahead of a delete. A reload leaves
+	 * them out until the delete is sent or undone.
+	 */
+	#deleting = new Set<string>();
+
+	/**
+	 * Delete it. It leaves at once, and the delete goes to your server when
+	 * the toast's Undo has passed. Your server keeps only what stops it
+	 * suggesting the same thing again.
+	 */
+	remove(s: ProjectSuggestion): void {
+		let before = this.items;
+		deleteWithUndo({
+			description: s.name,
+			hide: () => {
+				before = this.items;
+				this.#deleting.add(s.id);
+				this.items = this.items.filter((x) => x.id !== s.id);
+			},
+			unhide: () => {
+				this.#deleting.delete(s.id);
+				this.putBack(s, before);
+			},
+			send: () => deleteProjectSuggestion(s.id).then(() => this.#deleting.delete(s.id)),
+		});
 	}
 
 	/**

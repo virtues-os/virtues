@@ -13,6 +13,7 @@
 	 * focus. The create dialogs open the same way.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import IconButton from "$lib/components/IconButton.svelte";
 	import FocusVeil, { cardIn, cardOut } from "$lib/components/FocusVeil.svelte";
 	import SearchList from "$lib/components/search/SearchList.svelte";
 	import { search } from "$lib/stores/search.svelte";
@@ -73,9 +74,7 @@
 					spellcheck="false"
 					use:focus
 				/>
-				<button class="close" onclick={onClose} aria-label="Close search">
-					<Icon icon="atlas:close" width="16" />
-				</button>
+				<IconButton icon="atlas:close" label="Close search" class="close" onclick={onClose} />
 			</div>
 			<div class="body">
 				<div class="results">
@@ -146,18 +145,9 @@
 	}
 
 	/* The phone has no Escape key, so it gets a button. */
-	.close {
+	.field :global(.close) {
 		display: none;
-		flex: none;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
 		margin-right: -8px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-foreground-muted);
 	}
 
 	.body {
@@ -263,8 +253,8 @@
 		input {
 			font-size: 16px;
 		}
-		.close {
-			display: flex;
+		.field :global(.close) {
+			display: inline-flex;
 		}
 	}
 </style>

@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use semver::Version;
+use serde::{Deserialize, Serialize};
 
 use sha2::{Digest, Sha256};
 
@@ -239,6 +240,7 @@ pub async fn run(
         &layout,
         &slot,
         &asset_path,
+        &extracted,
         &new_binary,
         &new_llama,
         &web_src,
@@ -299,6 +301,7 @@ fn stage_and_preflight(
     layout: &slots::SlotLayout,
     slot: &Path,
     asset_path: &Path,
+    extracted: &Path,
     binary: &Path,
     llama: &Option<PathBuf>,
     web: &Option<PathBuf>,
@@ -320,6 +323,7 @@ fn stage_and_preflight(
 
     ui::step(&format!("staging release into {}…", slot.display()));
     stage_slot(slot, binary, llama, web, actions, skills_bin, build_json, pdfium)?;
+    stage_rest(extracted, slot)?;
     preflight(slot, force)
 }
 
@@ -470,8 +474,11 @@ async fn activate(
     }
 
     // This orchestrator's own repair pass — see the comment above the migrate
-    // invocation. Never fails the upgrade.
-    crate::cli::system_repairs::run();
+    // invocation. Never fails the upgrade: the new binary's own pass, which
+    // runs first, is the one that can refuse its release.
+    if let Err(why) = crate::cli::system_repairs::run() {
+        ui::warn(&why);
+    }
 
     // The box keeps its default `virtues.local` name; remove the dead
     // hostname-rename sudoers grant from older installs. Best-effort.
@@ -767,6 +774,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
         &layout,
         &slot,
         &asset_path,
+        &extracted,
         &new_binary,
         &new_llama,
         &web_src,
@@ -1047,6 +1055,33 @@ fn stage_slot(
     if let Some(src) = pdfium {
         fs::copy(src, slot.join(PDFIUM_DYLIB))
             .map_err(|e| crate::Error::Other(format!("stage {PDFIUM_DYLIB}: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Copy everything else at the top of the archive into the slot, under the
+/// name the archive gives it. [`stage_slot`] copies what it knows by name, and
+/// an upgrader that copied only that is how a release renamed `applets/` to
+/// `skills/` and arrived without its skill programs (VIR-444): the upgrader
+/// that stages a release is always the one before it, so it has to carry
+/// what it doesn't know yet. A name `stage_slot` already took is left alone.
+fn stage_rest(extracted: &Path, slot: &Path) -> Result<(), crate::Error> {
+    let entries =
+        fs::read_dir(extracted).map_err(|e| crate::Error::Other(format!("read {}: {e}", extracted.display())))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let dst = slot.join(&name);
+        if fs::symlink_metadata(&dst).is_ok() {
+            continue;
+        }
+        let src = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => copy_dir_all(&src, &dst)?,
+            Ok(t) if t.is_file() => {
+                fs::copy(&src, &dst).map_err(|e| crate::Error::Other(format!("stage {}: {e}", src.display())))?;
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -1635,7 +1670,10 @@ async fn send_get_unchecked(url: &str) -> Result<reqwest::Response, crate::Error
 /// apart.
 ///
 /// The cache lives in the process. `virtues upgrade` and the nightly pass run
-/// in their own processes and start empty, so they always ask GitHub.
+/// in their own processes and start empty, so they ask again every time. They
+/// ask the website's release index first ([`RELEASE_INDEX_URL`]), which has no
+/// per-address limit, and reach GitHub's API only when the index can't be read.
+/// The index's answer is kept in this cache too, under its own URL.
 const GITHUB_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// Bounds on the pause after GitHub refuses for the rate limit. The floor
@@ -1759,7 +1797,103 @@ fn is_box_tag(tag: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// The website's copy of this repo's release list.
+///
+/// The website reads GitHub with its own token and serves the answer from a
+/// cache, so a box asking here does not spend its network's 60 unauthenticated
+/// GitHub API requests an hour. The index lists releases only: files are still
+/// downloaded from GitHub's `/releases/download/`, and each one is still checked
+/// against the `.sha256` file published beside it there. The digests in the
+/// index are not used.
+const RELEASE_INDEX_URL: &str = "https://virtues.com/releases.json";
+
+/// The only index format this code reads. Any other value means the website
+/// changed the shape, and the server asks GitHub instead of guessing.
+const RELEASE_INDEX_SCHEMA: u64 = 1;
+
+/// How long the whole index request may take. The release client sets only a
+/// connect timeout, so a site that accepts the connection and then stalls
+/// would hold the lookup forever and never reach the GitHub fallback.
+const RELEASE_INDEX_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Where every asset in the index must download from. An index that points an
+/// asset anywhere else is refused whole.
+fn release_download_prefix() -> String {
+    format!("https://github.com/{RELEASE_REPO}/releases/download/")
+}
+
+/// The releases in an answer from [`RELEASE_INDEX_URL`], or why the answer
+/// can't be used. Every `Err` sends the caller to GitHub's API: a non-200
+/// status, a body that isn't JSON, a schema other than
+/// [`RELEASE_INDEX_SCHEMA`], an index for another repo, or an asset URL
+/// outside [`release_download_prefix`].
+///
+/// Each entry keeps GitHub's field names (`tag_name`, `draft`, `prerelease`,
+/// `published_at`, `assets[].name`), so [`newest_box_tag`] reads it the same
+/// way it reads GitHub's own list.
+fn release_index_from_response(status: u16, body: &[u8]) -> Result<Vec<serde_json::Value>, String> {
+    if status != 200 {
+        return Err(format!("status {status}"));
+    }
+    let index: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+    match index.get("schema").and_then(|v| v.as_u64()) {
+        Some(RELEASE_INDEX_SCHEMA) => {}
+        other => return Err(format!("schema {other:?}, expected {RELEASE_INDEX_SCHEMA}")),
+    }
+    if index.get("repo").and_then(|v| v.as_str()) != Some(RELEASE_REPO) {
+        return Err(format!("index is for {:?}, expected {RELEASE_REPO}", index.get("repo")));
+    }
+    let releases = index
+        .get("releases")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "no releases array".to_string())?;
+    let prefix = release_download_prefix();
+    for r in releases {
+        let tag = release_tag(r).ok_or_else(|| "a release has no tag_name".to_string())?;
+        for asset in r.get("assets").and_then(|a| a.as_array()).into_iter().flatten() {
+            let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.starts_with(&prefix) {
+                return Err(format!("{tag} has an asset at {url:?}, outside {prefix}"));
+            }
+        }
+    }
+    Ok(releases.clone())
+}
+
+/// The release list from [`RELEASE_INDEX_URL`], through [`GITHUB_CACHE`].
+/// Never paused: GitHub's rate limit does not apply to the website.
+async fn release_index() -> Result<Vec<serde_json::Value>, String> {
+    {
+        let cache = github_cache();
+        if let Some((at, body)) = cache.bodies.get(RELEASE_INDEX_URL) {
+            if at.elapsed() < GITHUB_CACHE_TTL {
+                return body.as_array().cloned().ok_or_else(|| "cached index is not a list".to_string());
+            }
+        }
+    }
+    let fetch = async {
+        let resp = send_get_unchecked(RELEASE_INDEX_URL).await.map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let body = resp.bytes().await.map_err(|e| format!("read body: {e}"))?;
+        Ok::<_, String>((status, body))
+    };
+    let (status, body) = tokio::time::timeout(RELEASE_INDEX_TIMEOUT, fetch)
+        .await
+        .map_err(|_| format!("no answer within {}s", RELEASE_INDEX_TIMEOUT.as_secs()))??;
+    let releases = release_index_from_response(status, &body)?;
+    github_cache()
+        .bodies
+        .insert(RELEASE_INDEX_URL.to_string(), (std::time::Instant::now(), serde_json::Value::Array(releases.clone())));
+    Ok(releases)
+}
+
+/// Every release, newest first: from the website's index, or from GitHub's
+/// API when the index can't be read.
 async fn list_releases() -> Result<Vec<serde_json::Value>, crate::Error> {
+    match release_index().await {
+        Ok(releases) => return Ok(releases),
+        Err(why) => tracing::warn!("release index {RELEASE_INDEX_URL} unusable ({why}); asking GitHub's API"),
+    }
     let url = format!("https://api.github.com/repos/{RELEASE_REPO}/releases?per_page=30");
     let body = github_json(&url)
         .await
@@ -1821,7 +1955,7 @@ pub(crate) async fn fetch_latest_tag() -> Result<String, crate::Error> {
 /// Newest *prerelease* box tag (the staging/edge channel).
 pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
     newest_box_tag(&list_releases().await?, true, host_asset_name).ok_or_else(|| {
-        crate::Error::Other("no prerelease for this machine found in the latest 30 releases".to_string())
+        crate::Error::Other("no prerelease for this machine found in the recent releases".to_string())
     })
 }
 
@@ -1844,7 +1978,14 @@ pub(crate) async fn fetch_latest_prerelease() -> Result<String, crate::Error> {
 /// lightweight tags (object type `commit`, one call), but a hand-cut annotated
 /// tag would otherwise resolve to a SHA that matches no commit and read as
 /// "always something newer" — the exact bug this replaces.
+///
+/// The website's index carries each tag's commit as `commit_sha`, already
+/// dereferenced, so it is asked first. GitHub's git refs are the fallback.
 pub(crate) async fn fetch_tag_sha(tag: &str) -> Result<String, crate::Error> {
+    if let Some(sha) = release_index().await.ok().and_then(|rels| index_commit_sha(&rels, tag)) {
+        return Ok(sha);
+    }
+
     let deref = |v: &serde_json::Value| -> Option<(String, String)> {
         let obj = v.get("object")?;
         Some((
@@ -1866,6 +2007,17 @@ pub(crate) async fn fetch_tag_sha(tag: &str) -> Result<String, crate::Error> {
     deref(&body)
         .map(|(sha, _)| sha)
         .ok_or_else(|| crate::Error::Other(format!("annotated tag {tag}: no target sha")))
+}
+
+/// The commit `tag` points at, as the release index records it. Only a full
+/// 40-character hex id counts; anything else is treated as absent.
+fn index_commit_sha(rels: &[serde_json::Value], tag: &str) -> Option<String> {
+    let sha = rels
+        .iter()
+        .find(|r| release_tag(r) == Some(tag))?
+        .get("commit_sha")?
+        .as_str()?;
+    (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sha.to_string())
 }
 
 /// The commit this binary was built from, if the build stamped one.
@@ -2256,13 +2408,137 @@ pub(super) fn ensure_space(path: &Path, need: u64, what: &str) -> Result<(), cra
     if free >= need {
         return Ok(());
     }
+    Err(crate::Error::Other(no_space_message(path, need, free, what)))
+}
+
+/// The sentence [`ensure_space`] refuses with. [`NoSpace::find`] reads it
+/// back, so the two change together.
+fn no_space_message(path: &Path, need: u64, free: u64, what: &str) -> String {
     let mb = |b: u64| b / 1_048_576;
-    Err(crate::Error::Other(format!(
+    format!(
         "not enough space to {what}: {} needs about {}MB free, has {}MB",
         path.display(),
         mb(need),
         mb(free),
-    )))
+    )
+}
+
+/// A refusal from [`ensure_space`], read back out of an error's text so
+/// Settings can say the storage is full and where. The error reaches the
+/// record as text, often wrapped ("couldn't download the update: ..."), so
+/// this looks for the sentence anywhere in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoSpace {
+    /// The folder that is out of space.
+    pub path: String,
+    pub need_mb: u64,
+    pub free_mb: u64,
+    /// The largest of the usual space users on the same disk, largest first,
+    /// so the owner knows what to clear. Empty where none could be measured.
+    #[serde(default)]
+    pub using: Vec<SpaceUser>,
+}
+
+/// A folder taking space on the disk that is full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceUser {
+    pub path: String,
+    pub mb: u64,
+    /// What it is, in the owner's words: "Postgres logs".
+    pub what: String,
+}
+
+impl NoSpace {
+    /// The shortfall named in `error`, without measuring anything.
+    pub fn find(error: &str) -> Option<NoSpace> {
+        let (_, rest) = error.split_once("not enough space to ")?;
+        let (_, rest) = rest.split_once(": ")?;
+        let (path, rest) = rest.split_once(" needs about ")?;
+        let (need, rest) = rest.split_once("MB free, has ")?;
+        let free: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        Some(NoSpace {
+            path: path.to_string(),
+            need_mb: need.parse().ok()?,
+            free_mb: free.parse().ok()?,
+            using: Vec::new(),
+        })
+    }
+
+    /// [`NoSpace::find`], then what is using the disk. For the records an
+    /// upgrade writes as root, which can read every folder it measures.
+    pub fn find_and_measure(error: &str) -> Option<NoSpace> {
+        let mut found = Self::find(error)?;
+        found.using = space_users(Path::new(&found.path), &slots::SlotLayout::system());
+        Some(found)
+    }
+}
+
+/// Folders smaller than this are left out of [`space_users`]: clearing them
+/// would not make room for a release.
+const SPACE_USER_MIN_MB: u64 = 50;
+
+/// The usual space users on the disk that holds `full`, largest first, at
+/// most three: release folders other than the running one, Postgres logs,
+/// the system journal, the package cache and leftover downloads.
+///
+/// Only these, because they are what fills a server's system disk, and
+/// measuring the whole disk would take minutes on the path that reports the
+/// failure. A folder on another disk is skipped, since clearing it frees
+/// nothing here.
+fn space_users(full: &Path, layout: &slots::SlotLayout) -> Vec<SpaceUser> {
+    let Some(disk) = device_of(full) else { return Vec::new() };
+    let current = layout.current_slot().and_then(|p| fs::canonicalize(p).ok());
+    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(layout.releases_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if fs::canonicalize(&path).ok() != current {
+                candidates.push((path, "an older release".into()));
+            }
+        }
+    }
+    candidates.push((PathBuf::from("/var/log/postgresql"), "Postgres logs".into()));
+    candidates.push((PathBuf::from("/var/log/journal"), "the system journal".into()));
+    candidates.push((PathBuf::from("/var/cache/apt"), "the package cache".into()));
+    candidates.push((layout.staging_dir(), "unfinished update downloads".into()));
+
+    let mut users: Vec<SpaceUser> = candidates
+        .into_iter()
+        .filter(|(path, _)| device_of(path) == Some(disk))
+        .map(|(path, what)| SpaceUser { mb: used_bytes(&path, disk) / 1_048_576, path: path.display().to_string(), what })
+        .filter(|u| u.mb >= SPACE_USER_MIN_MB)
+        .collect();
+    users.sort_by(|a, b| b.mb.cmp(&a.mb));
+    users.truncate(3);
+    users
+}
+
+/// The disk `path` is on, from its nearest existing ancestor, since a
+/// refused download names a folder that may not exist yet.
+fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    path.ancestors().find_map(|p| fs::metadata(p).ok()).map(|m| m.dev())
+}
+
+/// The space a folder takes on `disk`, counted in allocated blocks. Links are
+/// not followed and other disks mounted inside are not counted.
+fn used_bytes(root: &Path, disk: u64) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&dir) else { continue };
+        if meta.dev() != disk {
+            continue;
+        }
+        total = total.saturating_add(meta.blocks().saturating_mul(512));
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                stack.extend(entries.flatten().map(|e| e.path()));
+            }
+        }
+    }
+    total
 }
 
 /// How far a release tarball inflates when unpacked, as a multiple of the
@@ -2345,6 +2621,127 @@ mod tests {
             github_pause(429, None, None, Some("120"), 0),
             Some(Duration::from_secs(120))
         );
+    }
+
+    /// An invented index in the website's shape: a box prerelease, a stable
+    /// box release, a Mac app release and the model bucket, newest first.
+    fn index_fixture() -> serde_json::Value {
+        let dl = |tag: &str, name: &str| {
+            serde_json::json!({
+                "name": name,
+                "size": 1,
+                "digest": "sha256:00",
+                "browser_download_url": format!("https://github.com/virtues-os/virtues/releases/download/{tag}/{name}"),
+            })
+        };
+        serde_json::json!({
+            "schema": 1,
+            "repo": "virtues-os/virtues",
+            "fetched_at": "2030-01-05T00:00:00Z",
+            "releases": [
+                { "tag_name": "v0.3.0-staging.2", "draft": false, "prerelease": true,
+                  "published_at": "2030-01-04T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/v0.3.0-staging.2",
+                  "commit_sha": "1111111111111111111111111111111111111111",
+                  "assets": [dl("v0.3.0-staging.2", "virtues-v0.3.0-staging.2-x86_64-linux.tar.gz")] },
+                { "tag_name": "mac-v0.3.0", "draft": false, "prerelease": false,
+                  "published_at": "2030-01-03T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/mac-v0.3.0",
+                  "commit_sha": "2222222222222222222222222222222222222222",
+                  "assets": [dl("mac-v0.3.0", "virtues-mac-v0.3.0-x86_64-linux.tar.gz")] },
+                { "tag_name": "v0.2.0", "draft": false, "prerelease": false,
+                  "published_at": "2030-01-02T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/v0.2.0",
+                  "commit_sha": "abcdef0123456789abcdef0123456789abcdef01",
+                  "assets": [dl("v0.2.0", "virtues-v0.2.0-x86_64-linux.tar.gz"), dl("v0.2.0", "virtues-v0.2.0-x86_64-linux.tar.gz.sha256")] },
+                { "tag_name": "models-1", "draft": false, "prerelease": true,
+                  "published_at": "2029-06-01T00:00:00Z", "html_url": "https://github.com/virtues-os/virtues/releases/tag/models-1",
+                  "commit_sha": "3333333333333333333333333333333333333333",
+                  "assets": [dl("models-1", "model.gguf")] },
+            ],
+        })
+    }
+
+    fn index_bytes(v: &serde_json::Value) -> Vec<u8> {
+        serde_json::to_vec(v).unwrap()
+    }
+
+    #[test]
+    fn the_release_index_is_read_like_githubs_list() {
+        let rels = release_index_from_response(200, &index_bytes(&index_fixture())).expect("index parses");
+        assert_eq!(rels.len(), 4);
+        let linux = |t: &str| format!("virtues-{t}-x86_64-linux.tar.gz");
+        assert_eq!(newest_box_tag(&rels, false, linux).as_deref(), Some("v0.2.0"));
+        assert_eq!(newest_box_tag(&rels, true, linux).as_deref(), Some("v0.3.0-staging.2"));
+        let mac = |t: &str| format!("virtues-{t}-aarch64-darwin.tar.gz");
+        assert_eq!(newest_box_tag(&rels, false, mac), None);
+    }
+
+    #[test]
+    fn a_tags_commit_comes_from_the_index() {
+        let rels = release_index_from_response(200, &index_bytes(&index_fixture())).unwrap();
+        assert_eq!(
+            index_commit_sha(&rels, "v0.2.0").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef01")
+        );
+        // A tag the index doesn't list goes to GitHub's git refs.
+        assert_eq!(index_commit_sha(&rels, "v9.9.9"), None);
+
+        // A missing or malformed commit_sha is treated as absent, not trusted.
+        let mut idx = index_fixture();
+        idx["releases"][2]["commit_sha"] = serde_json::json!("abcdef0");
+        idx["releases"][0]["commit_sha"] = serde_json::Value::Null;
+        let rels = release_index_from_response(200, &index_bytes(&idx)).unwrap();
+        assert_eq!(index_commit_sha(&rels, "v0.2.0"), None);
+        assert_eq!(index_commit_sha(&rels, "v0.3.0-staging.2"), None);
+        idx["releases"][2]["commit_sha"] = serde_json::json!("zzzzzz0123456789abcdef0123456789abcdef01");
+        let rels = release_index_from_response(200, &index_bytes(&idx)).unwrap();
+        assert_eq!(index_commit_sha(&rels, "v0.2.0"), None);
+    }
+
+    #[test]
+    fn an_unusable_index_sends_the_lookup_to_github() {
+        let good = index_bytes(&index_fixture());
+        // The site's 503 and any other non-200 status.
+        assert!(release_index_from_response(503, br#"{"error":"github unreachable"}"#).is_err());
+        assert!(release_index_from_response(404, &good).is_err());
+        // A body that isn't JSON, such as a proxy's HTML error page.
+        assert!(release_index_from_response(200, b"<html>bad gateway</html>").is_err());
+        assert!(release_index_from_response(200, b"").is_err());
+
+        let with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = index_fixture();
+            f(&mut v);
+            release_index_from_response(200, &index_bytes(&v))
+        };
+        // Another schema, or none.
+        assert!(with(&|v| v["schema"] = serde_json::json!(2)).is_err());
+        assert!(with(&|v| v["schema"] = serde_json::json!("1")).is_err());
+        assert!(with(&|v| { v.as_object_mut().unwrap().remove("schema"); }).is_err());
+        // An index for another repo.
+        assert!(with(&|v| v["repo"] = serde_json::json!("someone/else")).is_err());
+        // No release list, or a release without a tag.
+        assert!(with(&|v| v["releases"] = serde_json::json!({})).is_err());
+        assert!(with(&|v| { v["releases"][1].as_object_mut().unwrap().remove("tag_name"); }).is_err());
+        // An empty list is a usable answer: no releases yet.
+        assert_eq!(with(&|v| v["releases"] = serde_json::json!([])).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn an_index_with_an_asset_from_elsewhere_is_refused() {
+        for url in [
+            "https://example.com/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "https://github.com/someone/virtues/releases/download/v0.2.0/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "http://github.com/virtues-os/virtues/releases/download/v0.2.0/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "https://github.com.example.com/virtues-os/virtues/releases/download/v0.2.0/x.tar.gz",
+            "https://objects.githubusercontent.com/virtues-v0.2.0-x86_64-linux.tar.gz",
+            "",
+        ] {
+            let mut v = index_fixture();
+            v["releases"][2]["assets"][0]["browser_download_url"] = serde_json::json!(url);
+            assert!(release_index_from_response(200, &index_bytes(&v)).is_err(), "{url:?} must be refused");
+        }
+        // An asset with no URL at all is refused too.
+        let mut v = index_fixture();
+        v["releases"][2]["assets"][0].as_object_mut().unwrap().remove("browser_download_url");
+        assert!(release_index_from_response(200, &index_bytes(&v)).is_err());
     }
 
     #[test]
@@ -2537,6 +2934,61 @@ mod tests {
         assert!(ensure_space(&dir, 0, "do nothing").is_ok());
     }
 
+    /// Settings reads the shortfall back out of the refusal, even after the
+    /// nightly pass has wrapped it in its own words.
+    #[test]
+    fn a_space_refusal_reads_back_its_folder_and_sizes() {
+        let msg = no_space_message(
+            Path::new("/usr/local/share/virtues/staging/upgrade-1"),
+            952 * 1_048_576,
+            31 * 1_048_576,
+            "download and unpack this release",
+        );
+        let want = NoSpace {
+            path: "/usr/local/share/virtues/staging/upgrade-1".into(),
+            need_mb: 952,
+            free_mb: 31,
+            using: Vec::new(),
+        };
+        assert_eq!(NoSpace::find(&msg), Some(want.clone()));
+        assert_eq!(NoSpace::find(&format!("couldn't download the update: {msg}")), Some(want));
+        assert_eq!(NoSpace::find("the download failed: connection reset"), None);
+    }
+
+    /// The folders named are the large ones on the full disk, largest first,
+    /// and the running release is never among them.
+    #[test]
+    fn space_users_name_the_large_folders_but_not_the_running_release() {
+        let base = std::env::temp_dir().join(format!("virtues-space-users-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let layout = slots::SlotLayout::new(&base);
+        let write = |dir: &Path, mb: usize| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("blob"), vec![1u8; mb * 1_048_576]).unwrap();
+        };
+        let running = layout.slot_dir("v0.2.0-staging.30-0000000");
+        write(&running, 120);
+        write(&layout.slot_dir("v0.2.0-staging.19-0000000"), 90);
+        write(&layout.slot_dir("v0.2.0-staging.12-0000000"), 60);
+        write(&layout.staging_dir().join("upgrade-1"), 10);
+        std::os::unix::fs::symlink(&running, layout.current_link()).unwrap();
+
+        let users = space_users(&layout.staging_dir().join("upgrade-2"), &layout);
+        let _ = fs::remove_dir_all(&base);
+
+        let named: Vec<(&str, u64)> = users
+            .iter()
+            .map(|u| (u.path.rsplit('/').next().unwrap(), u.mb))
+            .filter(|(name, _)| name.starts_with("v0.2.0"))
+            .collect();
+        assert_eq!(named.len(), 2, "{users:?}");
+        assert!(named[0].0.contains("staging.19") && named[0].1 >= 90, "{users:?}");
+        assert!(named[1].0.contains("staging.12"), "{users:?}");
+        assert!(users.iter().all(|u| !u.path.contains("staging.30")), "{users:?}");
+        assert!(users.iter().all(|u| !u.path.ends_with("staging")), "small folders are left out: {users:?}");
+        assert!(users.windows(2).all(|w| w[0].mb >= w[1].mb));
+    }
+
     /// `sha_eq` gates every download decision: it decides whether a box is
     /// already on a release, and whether a staged one still matches. A false
     /// negative costs ~120MB on every scheduled pass, silently and forever.
@@ -2574,6 +3026,27 @@ mod tests {
         if running_commit().is_none() {
             assert!(!is_running_commit("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"));
         }
+    }
+
+    /// A folder or file this upgrader has no name for still goes into the
+    /// slot, so a release can rename or add one (VIR-444).
+    #[test]
+    fn a_slot_carries_what_the_upgrader_has_no_name_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("extracted");
+        fs::create_dir_all(src.join("tools-next/sub")).unwrap();
+        fs::create_dir_all(src.join("skills")).unwrap();
+        fs::write(src.join("virtues"), b"bin").unwrap();
+        fs::write(src.join("tools-next/sub/prog"), b"prog").unwrap();
+        fs::write(src.join("NOTICE"), b"n").unwrap();
+        let slot = dir.path().join("slot");
+        let none = None;
+        stage_slot(&slot, &src.join("virtues"), &none, &none, &Some(src.join("skills")), &none, &none, &none).unwrap();
+        stage_rest(&src, &slot).unwrap();
+        assert_eq!(fs::read(slot.join("tools-next/sub/prog")).unwrap(), b"prog");
+        assert_eq!(fs::read(slot.join("NOTICE")).unwrap(), b"n");
+        assert_eq!(fs::read(slot.join("virtues")).unwrap(), b"bin");
+        assert!(slot.join("skills").is_dir());
     }
 
     /// A Mac release's libpdfium goes into the slot, where the routing link

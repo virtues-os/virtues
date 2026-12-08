@@ -1021,20 +1021,18 @@
 					<div class="filter-add">
 						<Popover bind:open={addOpen} placement="bottom-end" offset={4}>
 							{#snippet trigger({ toggle: triggerToggle })}
-								<button
-									class="ctrl-btn"
-									class:has-active={activeFilterCount > 0}
+								<IconButton
+									icon="mynaui:filter"
+									label="Add filter"
+									variant="secondary"
+									class={activeFilterCount > 0 ? 'has-active' : ''}
+									haspopup="menu"
+									expanded={addOpen}
 									onclick={triggerToggle}
-									aria-haspopup="menu"
-									aria-expanded={addOpen}
-									aria-label="Add filter"
-									title="Add filter"
-								>
-									<Icon icon="mynaui:filter" width="16" />
-									{#if activeFilterCount > 0}
-										<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
-									{/if}
-								</button>
+								/>
+								{#if activeFilterCount > 0}
+									<span class="filter-badge" aria-hidden="true">{activeFilterCount}</span>
+								{/if}
 							{/snippet}
 							{#snippet children()}
 								<div class="add-popover" role="menu">
@@ -1053,16 +1051,11 @@
 					     stated a *value* was the one place that didn't look like the app. -->
 					<Popover bind:open={groupOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
-							<button
-								class="menu-btn"
-								onclick={triggerToggle}
-								aria-haspopup="menu"
-								aria-expanded={groupOpen}
-							>
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={groupOpen}>
 								<span class="menu-btn-name">Group:</span>
 								<span class="menu-btn-value">{activeGroupCol?.label ?? 'None'}</span>
 								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							</Button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
 							<div class="menu-popover" role="menu">
@@ -1093,11 +1086,11 @@
 				{#if sortChoices && sortChoices.length > 1 && activeSortChoice}
 					<Popover bind:open={sortOpen} placement="bottom-end" offset={4}>
 						{#snippet trigger({ toggle: triggerToggle })}
-							<button class="menu-btn" onclick={triggerToggle} aria-haspopup="menu" aria-expanded={sortOpen}>
+							<Button variant="secondary" class="menu-btn" onclick={triggerToggle} haspopup="menu" expanded={sortOpen}>
 								<span class="menu-btn-name">Sort:</span>
 								<span class="menu-btn-value">{activeSortChoice.label}</span>
 								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							</Button>
 						{/snippet}
 						{#snippet children({ close }: { close: () => void })}
 							<div class="menu-popover" role="menu">
@@ -1117,14 +1110,12 @@
 					</Popover>
 				{/if}
 				{#if !pinnedMobileTable && availableModes.length > 1}
-					<button
-						class="ctrl-btn"
+					<IconButton
+						icon={VIEW_META[effectiveViewMode].icon}
+						label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
+						variant="secondary"
 						onclick={toggleViewMode}
-						aria-label={`Switch view — showing ${VIEW_META[effectiveViewMode].label}`}
-						title={VIEW_META[effectiveViewMode].label}
-					>
-						<Icon icon={VIEW_META[effectiveViewMode].icon} width="16" />
-					</button>
+					/>
 				{/if}
 				{#if toolbarActions && !pageToolbar.inToolbar}
 					{@render toolbarActions()}
@@ -1204,16 +1195,15 @@
 				<section class="list-group" class:ungrouped={!isGrouped || groupedItems.length < 2}>
 					{#if isGrouped && groupedItems.length > 1}
 						<header class="list-group-head">
-							<button
-								type="button"
-								class="list-group-chev"
-								class:closed
-								onclick={() => toggleGroup(group.key)}
-								aria-expanded={!closed}
-								aria-label={closed ? `Show ${group.key}` : `Hide ${group.key}`}
-							>
-								<Icon icon="mynaui:chevron-down" width="14" />
-							</button>
+							<span class="list-group-chev" class:closed>
+								<IconButton
+									icon="mynaui:chevron-down"
+									label={closed ? `Show ${group.key}` : `Hide ${group.key}`}
+									size="nested"
+									expanded={!closed}
+									onclick={() => toggleGroup(group.key)}
+								/>
+							</span>
 							{#if groupHeader}
 								{@render groupHeader(group)}
 							{:else}
@@ -1671,53 +1661,20 @@
 
 	/* Recovery actions, not calls to action — an outline in the primary colour
 	   gave "Clear search" the same weight as a submit button. */
-	/* Toolbar control buttons (density, view, filter) — share visual weight */
-	.ctrl-btn {
-		position: relative;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: all 0.15s ease;
-	}
-
-	.ctrl-btn:hover {
-		color: var(--color-foreground);
-		background: var(--color-background-hover);
-	}
-
-	.ctrl-btn.has-active {
+	/* A filter is on: the badge counts them, and the funnel takes the accent. */
+	.filter-add :global(.has-active) {
 		color: var(--color-primary);
 	}
 
 	/* Group and Sort: a menu button that names what it sets and states its
 	   value, "Group: Project". An icon alone read as a link to the thing it
 	   pictured. */
-	.menu-btn {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		height: 32px;
-		padding: 0 12px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		font: inherit;
-		font-size: 0.8125rem;
-		color: var(--color-foreground-subtle);
-		white-space: nowrap;
-		cursor: pointer;
-		transition: background-color 0.15s ease;
+	/* A Group or Sort menu stays lit while it is open. */
+	:global(.v-btn.menu-btn[aria-expanded='true']) {
+		background: var(--hover-bg);
 	}
-	.menu-btn:hover,
-	.menu-btn[aria-expanded='true'] {
-		background: var(--color-background-hover);
+	.menu-btn-name {
+		color: var(--color-foreground-subtle);
 	}
 	.menu-btn-value {
 		color: var(--color-foreground);
@@ -1751,7 +1708,7 @@
 		align-items: center;
 		justify-content: center;
 		font-size: 10px;
-		font-weight: 600;
+		font-weight: 400;
 		line-height: 1;
 		color: var(--color-surface);
 		background: var(--color-primary);
@@ -2023,14 +1980,14 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-surface);
 		cursor: pointer;
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 	.sel-box::before {
 		content: '';
 		width: 9px;
 		height: 9px;
 		transform: scale(0);
-		transition: transform 0.12s cubic-bezier(0.2, 0.7, 0.3, 1);
+		transition: transform var(--motion-exit) cubic-bezier(0.2, 0.7, 0.3, 1);
 		background: var(--color-background);
 		clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
 	}
@@ -2065,7 +2022,7 @@
 		align-items: center;
 		gap: 2px;
 		opacity: 0;
-		transition: opacity 0.12s ease;
+		transition: opacity var(--motion-exit) ease;
 	}
 	.data-row:hover .row-actions,
 	.data-row:focus-within .row-actions { opacity: 1; }
@@ -2126,14 +2083,14 @@
 		color: var(--color-foreground-muted);
 		font: inherit;
 		font-size: 0.78125rem;
-		font-weight: 600;
+		font-weight: 400;
 		text-align: left;
 		cursor: pointer;
 	}
 	.group-toggle:hover { color: var(--color-foreground); }
 	.group-toggle :global(.group-chev) {
 		color: var(--color-foreground-subtle);
-		transition: transform 0.16s ease;
+		transition: transform var(--motion-state) ease;
 		flex-shrink: 0;
 	}
 	.group-toggle.closed :global(.group-chev) { transform: rotate(-90deg); }
@@ -2167,21 +2124,18 @@
 		justify-content: center;
 		width: 1.5rem;
 		height: 1.5rem;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-foreground-subtle);
 		opacity: 0;
-		cursor: pointer;
-		transition: opacity 120ms ease, transform 160ms ease;
+		transition: opacity var(--motion-exit) ease;
 	}
 	.list-group-head:hover .list-group-chev,
-	.list-group-chev:focus-visible,
+	.list-group-chev:focus-within,
 	.list-group-chev.closed {
 		opacity: 1;
 	}
-	.list-group-chev.closed {
+	.list-group-chev :global(svg) {
+		transition: transform var(--motion-state) ease;
+	}
+	.list-group-chev.closed :global(svg) {
 		transform: rotate(-90deg);
 	}
 	.list-group-name {
@@ -2405,7 +2359,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-xl);
 		background: var(--color-surface);
-		transition: background-color 0.12s ease, border-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease, border-color var(--motion-exit) ease;
 	}
 
 	.card:hover .card-content {

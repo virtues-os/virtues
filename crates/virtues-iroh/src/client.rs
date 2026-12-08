@@ -370,10 +370,30 @@ impl VirtuesIrohClient {
 
     /// Snapshot which path the connection to the box is using *right now*, from
     /// live iroh state. `Offline` if nothing is connected — call after a request
-    /// (which dials) for a fresh reading. Prefers `Direct` when both are live
-    /// (iroh upgrades relay→direct after hole-punching).
+    /// (which dials) for a fresh reading.
+    ///
+    /// With a cached connection this is the path iroh selected for its data. A
+    /// connection keeps its relay path open beside a hole-punched one, and a
+    /// direct path can be open before iroh switches to it, so "some IP
+    /// address is in use" overstates Direct. Without one, it falls back to the
+    /// endpoint's per-address usage, preferring `Direct` when both are live.
+    /// That fallback also answers while a dial holds the connection lock, so
+    /// a status readout never waits out a dial.
     pub async fn path_kind(&self) -> PathKind {
         use iroh::endpoint::TransportAddrUsage;
+        let cached = self.conn.try_lock().ok().and_then(|guard| guard.clone());
+        if let Some(conn) = cached.filter(|c| c.close_reason().is_none()) {
+            let paths = conn.paths();
+            if let Some(path) = paths.iter().find(|p| p.is_selected()) {
+                return if path.is_ip() {
+                    PathKind::Direct
+                } else if path.is_relay() {
+                    PathKind::Relay
+                } else {
+                    PathKind::Offline
+                };
+            }
+        }
         let Some(info) = self.endpoint.remote_info(self.addr.id).await else {
             return PathKind::Offline;
         };
@@ -754,6 +774,25 @@ mod tests {
         assert!(!watch.box_gone_at(7, start + resumed), "called gone right after a suspension");
         assert!(!look_until(&mut watch, start, resumed + WATCH_TICK, resumed + QUIET - WATCH_TICK, 7));
         assert!(look_until(&mut watch, start, resumed + QUIET, resumed + QUIET, 7));
+    }
+
+    /// A dial holds the connection lock for up to [`DIAL_TIMEOUT`]; the status
+    /// readout must not wait for it.
+    #[tokio::test]
+    async fn path_kind_answers_while_a_dial_holds_the_lock() {
+        let endpoint = crate::build_endpoint(iroh::SecretKey::from_bytes(&[41; 32]), None, None)
+            .await
+            .expect("bind");
+        let client = VirtuesIrohClient::from_direct(
+            endpoint,
+            iroh::SecretKey::from_bytes(&[42; 32]).public(),
+            [std::net::SocketAddr::from(([127, 0, 0, 1], 9))],
+        );
+        let held = client.conn.lock().await;
+        let kind = tokio::time::timeout(Duration::from_secs(1), client.path_kind()).await;
+        drop(held);
+        assert_eq!(kind.expect("path_kind waited on the dial lock"), PathKind::Offline);
+        client.shutdown().await;
     }
 
     #[test]

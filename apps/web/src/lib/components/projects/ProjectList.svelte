@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * What a project holds, as one list with no headers. Kind pills sit on
+	 * What a project holds, as one list with no headers. Kind pills (`PillTabs`) sit on
 	 * top (All, Tasks, Pages, Chats, Files, Links, Records; a pill hides when
-	 * the project has nothing of its kind) with search at their end.
+	 * the project has nothing of its kind) with search at their end, then
+	 * the options button and New (`add`: a task, page, chat, files or a link).
 	 *
 	 * All lists, in order: the tasks your server suggests for the project,
 	 * its open tasks, everything you made or added (pages, chats, files,
@@ -57,10 +58,11 @@
 	import { backendUrl } from '$lib/config/backend';
 	import Icon from '$lib/components/Icon.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
 	import { Popover } from '$lib/floating';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
-	import { IconButton, TextAction } from '$lib';
+	import { Button, IconButton, TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { contextMenu } from '$lib/stores/contextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
@@ -85,6 +87,7 @@
 		onAcceptChange,
 		onSetAsideChange,
 		tasks,
+		add,
 		onOpen,
 		onReorderDrag,
 	}: {
@@ -102,6 +105,8 @@
 		onSetAsideChange?: (change: Suggestion) => void;
 		/** The project's task list, given the text being looked for. */
 		tasks?: Snippet<[string]>;
+		/** New, at the end of the bar over the list: what you can add to the project. */
+		add?: Snippet;
 		onOpen: (url: string) => void;
 		/** Says when a row is being dragged to reorder, so the page does not offer to add it. */
 		onReorderDrag?: (active: boolean) => void;
@@ -675,11 +680,9 @@
 <div class="list" bind:this={listEl}>
 	<div class="bar">
 		<!-- All alone chooses nothing, so the pills wait for a second kind. Their place is kept, so search stays at the end. -->
-		<div class="pills" role="tablist" aria-label="Kind">
+		<div class="pills">
 			{#if pills.length > 1}
-				{#each pills as p (p.id)}
-					<button type="button" role="tab" class="kind" aria-selected={show === p.id} onclick={() => (show = p.id)}>{p.label}</button>
-				{/each}
+				<PillTabs value={show} options={pills.map((p) => ({ value: p.id, label: p.label }))} label="Kind" onchange={(k) => (show = k)} />
 			{/if}
 		</div>
 		<div class="search">
@@ -722,6 +725,9 @@
 			{/snippet}
 		</Popover>
 		</span>
+		{#if add && !readonly}
+			<span class="add">{@render add()}</span>
+		{/if}
 	</div>
 
 	{#if showTasks}
@@ -848,8 +854,8 @@
 		<button type="button" class="by" aria-expanded={whyOpen === c.id} onclick={() => (whyOpen = whyOpen === c.id ? null : c.id)}>
 			<VirtuesMark /><span class="by-words">Suggested by Virtues</span>
 		</button>
-		<button type="button" class="pill" onclick={() => onAcceptChange?.(c)}>Add</button>
-		<button type="button" class="pill q" onclick={() => onSetAsideChange?.(c)}>Not now</button>
+		<TextAction class="pill" onclick={() => onAcceptChange?.(c)}>Add</TextAction>
+		<TextAction quiet class="pill" onclick={() => onSetAsideChange?.(c)}>Not now</TextAction>
 		{#if c.payload.due_on}<span class="m">{dueLabel(c.payload.due_on, null)}</span>{/if}
 	</div>
 	{#if whyOpen === c.id}
@@ -858,7 +864,7 @@
 			{#if c.evidence.length > 0}
 				<ul aria-label="What it rests on">
 					{#each c.evidence as e, i (i)}
-						<li><button type="button" class="src" onclick={() => onOpen(e.route)}>{e.text}</button></li>
+						<li><TextAction inline onclick={() => onOpen(e.route)}>{e.text}</TextAction></li>
 					{/each}
 				</ul>
 			{/if}
@@ -992,14 +998,14 @@
 				<Icon icon={peekRow.icon} width="16" />
 				<span class="sheet-kind">{peekRow.kind} · {aside(peekRow) ?? day(peekRow.at)}</span>
 				<span class="sheet-keys">Space closes · ↑ ↓ moves</span>
-				<button
-					type="button"
-					class="open"
+				<Button
+					variant="secondary"
+					class="sheet-open"
 					onclick={() => {
 						const url = peekRow.open;
 						peeking = null;
 						onOpen(url);
-					}}>Open</button
+					}}>Open</Button
 				>
 			</div>
 			<div class="sheet-body">
@@ -1047,27 +1053,6 @@
 		flex: 1 1 auto;
 		min-width: 0;
 	}
-	.kind {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.kind:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.kind[aria-selected='true'] {
-		background: var(--fill-bg);
-		color: var(--color-foreground);
-	}
 	/* Search is the app's search field, at a fixed width beside the pills.
 	   In a narrow column it takes the row under them. */
 	.search {
@@ -1082,6 +1067,11 @@
 	}
 	.options.gone {
 		visibility: hidden;
+	}
+	.add {
+		display: inline-flex;
+		flex: none;
+		margin-left: -8px;
 	}
 	.menu {
 		display: flex;
@@ -1504,45 +1494,8 @@
 		padding: 0;
 		list-style: none;
 	}
-	.src {
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font: inherit;
-		text-align: left;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.src:hover,
-	.src:focus-visible {
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-	.pill {
-		display: inline-flex;
-		align-items: center;
+	.srv :global(.v-textaction.pill) {
 		flex: none;
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-		font: inherit;
-		font-size: var(--text-caption);
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-	.pill:hover,
-	.pill:focus-visible {
-		background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-	}
-	.pill.q {
-		background: var(--fill-bg);
-		color: var(--color-foreground-muted);
-	}
-	.pill.q:hover,
-	.pill.q:focus-visible {
-		color: var(--color-foreground);
 	}
 	/* In a narrow column the mark says it alone. */
 	@container (max-width: 560px) {
@@ -1689,20 +1642,8 @@
 	.sheet-keys {
 		font-size: var(--text-caption);
 	}
-	.open {
-		height: 28px;
+	.sheet-head :global(.v-btn.sheet-open) {
 		margin-left: 8px;
-		padding: 0 12px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground);
-		cursor: pointer;
-	}
-	.open:hover {
-		background: var(--hover-bg);
 	}
 	.sheet-body {
 		padding: 24px 40px 32px;

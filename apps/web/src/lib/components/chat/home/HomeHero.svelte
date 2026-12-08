@@ -19,7 +19,7 @@
 
 <style>
 	.home-hero {
-		width: min(var(--reading-measure, 38rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
+		width: min(var(--reading-measure, 42rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
 		display: flex;
 		flex-direction: column;
 		gap: 12px;

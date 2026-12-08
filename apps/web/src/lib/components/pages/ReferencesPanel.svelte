@@ -101,7 +101,7 @@
 		align-items: center;
 		gap: 0.4375rem;
 		font-size: 0.8125rem;
-		font-weight: 600;
+		font-weight: 400;
 		letter-spacing: 0.02em;
 		color: var(--color-foreground);
 	}
@@ -117,7 +117,7 @@
 		background: var(--color-surface-elevated);
 		color: var(--color-foreground-muted);
 		font-size: 0.6875rem;
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.references-body {
@@ -180,7 +180,7 @@
 		text-align: left;
 		border-radius: var(--radius-lg);
 		cursor: pointer;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.reference-item:hover {
@@ -202,7 +202,7 @@
 	.reference-item-title {
 		min-width: 0;
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;

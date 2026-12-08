@@ -29,7 +29,7 @@ let target: HTMLElement;
 let before: HTMLButtonElement;
 let mounted: ReturnType<typeof mount> | null = null;
 const field = () => target.querySelector<HTMLInputElement>('input')!;
-const labels = () => [...target.querySelectorAll('.menu-item .item-label')].map((el) => el.textContent);
+const labels = () => [...target.querySelectorAll('.v-menuitem .mi-label')].map((el) => el.textContent);
 function type(text: string) {
 	field().value = text;
 	field().dispatchEvent(new Event('input', { bubbles: true }));
@@ -83,9 +83,9 @@ describe('a searchable submenu', () => {
 	it('picks the best match on Enter, or the row the arrows reached', async () => {
 		type('ap');
 		press('ArrowDown');
-		expect(target.querySelector('.menu-item.reached .item-label')?.textContent).toBe('Apricot');
+		expect(target.querySelector('.v-menuitem.is-focused .mi-label')?.textContent).toBe('Apricot');
 		press('ArrowDown');
-		expect(target.querySelector('.menu-item.reached .item-label')?.textContent).toBe('Apple');
+		expect(target.querySelector('.v-menuitem.is-focused .mi-label')?.textContent).toBe('Apple');
 		press('ArrowUp');
 		press('Enter');
 		await vi.waitFor(() => expect(contextMenu.visible).toBe(false));

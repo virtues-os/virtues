@@ -2,9 +2,10 @@
 //!
 //! systemd invokes this after the daemon exits. It runs even on success,
 //! so the first check is whether the exit was actually a crash; we only
-//! act on non-zero or signal-terminated exits. We tail the last 50 lines
-//! of the unit's journal so a reader has enough context to triage without
-//! having to ask the user for logs.
+//! act on non-zero or signal-terminated exits. The report says where the
+//! server failed: the time, level, module, file and line of its last error
+//! records, and a panic's location and backtrace ([`crash_log`]). No message
+//! or field goes, because those can quote the owner's record.
 //!
 //! **The local record comes first.** This used to do exactly one thing with
 //! a crash — POST it to atlas — so a box whose owner had set
@@ -94,9 +95,9 @@ async fn report(service_result: &str, exit_code: &str, exit_status: &str, versio
         "service_result": service_result,
         "exit_code": exit_code,
         "exit_status": exit_status,
-        // Filtered, not raw — see `error_log_excerpt`. Named for what it is so the
-        // receiving end does not read absence as silence.
-        "journal_tail_filtered": tail,
+        // Filtered, then cut to where things failed (`crash_log`). Named for
+        // what it is so the receiving end does not read absence as silence.
+        "journal_tail_filtered": crash_log(&tail),
         "ts": chrono::Utc::now().to_rfc3339(),
     });
 
@@ -182,11 +183,21 @@ pub fn note_clean_exit() {
     }
 }
 
-/// The journal lines worth sending off the box after a crash.
+/// What a crash report sends of the server's error lines: where things
+/// failed, never what the server was working on. A record keeps its time,
+/// level, module, file and line; a panic keeps its location and backtrace;
+/// every message, field and other line stays on the server
+/// (`observe::crash_cut`). Atlas makes the same cut on receipt.
+fn crash_log(excerpt: &str) -> String {
+    crate::observe::crash_cut(excerpt)
+}
+
+/// The server's recent error lines. The Feedback dialog shows them to the
+/// owner whole, before sending; a crash report sends only [`crash_log`]'s cut.
 ///
 /// # Why this is filtered
 ///
-/// This is the one thing a running box sends anywhere, and it used to be the
+/// These lines leave the server, and they used to be the
 /// last 50 lines of the unit's journal, unread and unfiltered. A crashing
 /// box's last 50 lines are also the likeliest place in the whole system for a
 /// file path, a search term, a person's name or an error quoting user text to
@@ -217,7 +228,11 @@ pub fn error_log_excerpt(lines: usize) -> String {
     let Some(raw) = crate::service::recent_log("virtues", scan) else {
         return String::new();
     };
+    excerpt_of(&raw, lines)
+}
 
+/// The last `lines` lines of `raw` that [`keep_line`] keeps.
+fn excerpt_of(raw: &str, lines: usize) -> String {
     let kept: Vec<&str> = raw.lines().filter(|l| keep_line(l)).collect();
     // Send NOTHING rather than falling back to the unfiltered tail when the
     // filter finds nothing. A fallback would undo the whole point on exactly
@@ -322,6 +337,33 @@ mod tests {
         ] {
             assert!(!keep_line(line), "should not leave the box: {line}");
         }
+    }
+
+    #[test]
+    fn a_crash_report_sends_where_it_failed_and_nothing_from_the_record() {
+        // A journal tail with every shape that has carried the owner's
+        // record into an ERROR line or a panic.
+        let raw = concat!(
+            r#"{"timestamp":"t0","level":"INFO","message":"search: divorce lawyer"}"#, "\n",
+            r#"{"timestamp":"t1","level":"ERROR","message":"could not parse any events","response":"Lunch with David Okafor","target":"virtues::api::day_summary","filename":"src/api/day_summary.rs","line_number":565}"#, "\n",
+            r#"{"timestamp":"t2","level":"ERROR","message":"could not store an event","label":"Therapy session","target":"virtues::api::day_summary"}"#, "\n",
+            r#"{"timestamp":"t3","level":"ERROR","message":"upload failed","device":"Nick's iPhone","source":"device:dev_1"}"#, "\n",
+            "thread 'main' panicked at src/api/events.rs:88:9:\n",
+            "no row for Nick\n",
+        );
+        let excerpt = excerpt_of(raw, 50);
+        // Feedback, which the owner reads before sending, keeps the lines.
+        assert!(excerpt.contains("Therapy session"));
+        let sent = crash_log(&excerpt);
+        assert_eq!(
+            sent,
+            concat!(
+                r#"{"filename":"src/api/day_summary.rs","level":"ERROR","line_number":565,"target":"virtues::api::day_summary","timestamp":"t1"}"#, "\n",
+                r#"{"level":"ERROR","target":"virtues::api::day_summary","timestamp":"t2"}"#, "\n",
+                r#"{"level":"ERROR","timestamp":"t3"}"#, "\n",
+                "thread 'main' panicked at src/api/events.rs:88:9",
+            )
+        );
     }
 
     #[test]

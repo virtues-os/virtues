@@ -43,9 +43,10 @@ libc = "0.2"
 # Minimal HTTP for fetching SHA256 sidecars. rustls so we don't drag in
 # openssl on cross-compile (matches the rest of the workspace).
 reqwest = { version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls-no-provider", "rustls-tls-webpki-roots-no-provider"] }
-# Pinned direct dep so we can install the ring CryptoProvider at startup
-# (avoid the rustls panic on first reqwest call).
+# Pinned direct dep for its features; main installs virtues-pqkx's provider
+# at startup (avoids the rustls panic on the first reqwest call).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+virtues-pqkx = { path = "../../crates/virtues-pqkx" }
 
 # Reading `releases/latest` JSON for version resolution.
 serde_json = "1.0"

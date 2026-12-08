@@ -149,11 +149,13 @@ leaves it out. Your own search finds it.
 ## Where Google mail travels
 
 Google asks an app that reads mail to pass its own review, and Virtues has
-not finished it yet. Until it has, a Google account on a server linked to a
-Virtues account is signed in through a sign-in service that has passed it.
-Each request and answer for that account goes from your server through
-`api.virtues.com` and that service to Google, and back. Neither stores your
-mail or events, and the service keeps the sign-in.
+not finished it yet. Until it has, a Google account connected while you
+have a Virtues subscription is signed in through a sign-in service that has
+passed it. Each request and answer for that account goes from your server
+through `api.virtues.com` and that service to Google, and back. Neither
+stores your mail or events, and the service keeps the sign-in. Without a
+subscription, Google signs in with Virtues' own registration, and your
+server keeps the sign-in and reads from Google itself.
 
 ## Tools your assistant can use
 
@@ -185,6 +187,11 @@ picks up from there.
 If your subscription ends, your server lets your banks go after 30 days,
 because Plaid charges for each linked bank. Sources says so when it
 happens, and you can connect them again at any time.
+
+A Google account connected while you had a subscription stops syncing when
+it ends. If you renew, it syncs again on its own. After three days without
+one, Sources asks you to sign in to it again. The new sign-in uses Virtues'
+own registration, and syncing picks up where it stopped.
 
 ## Devices
 

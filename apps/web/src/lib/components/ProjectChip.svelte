@@ -57,8 +57,8 @@
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 		transition:
-			color 0.15s ease,
-			background-color 0.15s ease;
+			color var(--motion-state) ease,
+			background-color var(--motion-state) ease;
 	}
 
 	.project-chip:hover {

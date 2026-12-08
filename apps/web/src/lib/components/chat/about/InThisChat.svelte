@@ -27,6 +27,8 @@
 	import { slide } from "$lib/utils/transitions";
 	import { flip } from "$lib/utils/transitions";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
+	import IconButton from "$lib/components/IconButton.svelte";
 	import PersonPicture from "$lib/components/wiki/PersonPicture.svelte";
 	import { inThisChat, keyForHref, type AsideItem } from "./inThisChat";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
@@ -268,9 +270,9 @@
 			{#if item.detail}<span class="meta" class:yields={canShowWhere(item)}>{item.detail}</span>{/if}
 		</button>
 		{#if canShowWhere(item)}
-			<button type="button" class="where" onclick={() => showWhere(item)} aria-label="Show where {item.label} appears in the chat" data-tip="Show in the chat">
-				<Icon icon="mynaui:target" width="14" />
-			</button>
+			<span class="where">
+				<IconButton icon="mynaui:target" size="nested" label="Show where {item.label} appears in the chat" onclick={() => showWhere(item)} />
+			</span>
 		{/if}
 	</div>
 {/snippet}
@@ -313,7 +315,7 @@
 				<div class="sidebar-expandable-inner">
 					{#if rows.length}{@render list(shown(id, rows))}{/if}
 					{#if rows.length > PREVIEW && !expanded[id]}
-						<button type="button" class="more" onclick={() => (expanded[id] = true)}>Show all</button>
+						<Button variant="ghost" onclick={() => (expanded[id] = true)}>Show all</Button>
 					{/if}
 					{@render extra?.()}
 				</div>
@@ -324,17 +326,17 @@
 
 <!-- What a reply's tools read but nothing in the chat names, folded under Sources. -->
 {#snippet alsoRead()}
-	<button type="button" class="more also" class:open={!folded("also")} aria-expanded={!folded("also")} onclick={() => toggleFold("also")}>
+	<Button variant="ghost" class="also" expanded={!folded("also")} onclick={() => toggleFold("also")}>
 		<svg class="chev" width="9" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
 			<path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 		Also read, not cited
-	</button>
+	</Button>
 	<div class="sidebar-expandable fold" class:expanded={!folded("also")} style={foldStyle(Math.min(panel.alsoRead.length, PREVIEW))}>
 		<div class="sidebar-expandable-inner quiet">
 			{@render list(shown("also", panel.alsoRead))}
 			{#if panel.alsoRead.length > PREVIEW && !expanded.also}
-				<button type="button" class="more" onclick={() => (expanded.also = true)}>Show all</button>
+				<Button variant="ghost" onclick={() => (expanded.also = true)}>Show all</Button>
 			{/if}
 		</div>
 	</div>
@@ -346,7 +348,7 @@
 	{#if writers.length}{@render list(writers)}{/if}
 	{#if panel.leftTheBox.length}{@render list(shown("left", panel.leftTheBox))}{/if}
 	{#if panel.leftTheBox.length > PREVIEW && !expanded.left}
-		<button type="button" class="more" onclick={() => (expanded.left = true)}>Show all</button>
+		<Button variant="ghost" onclick={() => (expanded.left = true)}>Show all</Button>
 	{/if}
 	<p class="note">
 		{#if providers.length}
@@ -423,7 +425,7 @@
 
 	.group-head,
 	.fold,
-	.also {
+	:global(.v-btn.also) {
 		--fold-open: var(--fold-ms, 200ms);
 		--fold-close: calc(var(--fold-ms, 200ms) * 0.85);
 		--fold-ease: cubic-bezier(0.3, 0.1, 0.2, 1);
@@ -616,41 +618,20 @@
 		transition-duration: var(--motion-hover-in);
 	}
 
+	/* The target shows only under the pointer or the keyboard, over the
+	   row's meta. */
 	.where {
 		position: absolute;
-		right: 2px;
+		right: 6px;
 		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: none;
-		color: var(--color-foreground-subtle);
 		opacity: 0;
-		cursor: pointer;
-		transition:
-			opacity var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium),
-			background-color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-premium);
+		transition: opacity var(--motion-hover-out) var(--ease-premium);
 	}
 
 	.row:hover .where,
-	.where:focus-visible {
+	.where:focus-within {
 		opacity: 1;
 		transition-duration: var(--motion-hover-in);
-	}
-
-	.where:hover {
-		color: var(--color-foreground);
-		background: var(--hover-bg);
-	}
-
-	.where:active {
-		transform: scale(0.94);
-		transition-duration: var(--motion-press);
 	}
 
 	/* What was only read sits a step quieter than what was cited. */
@@ -660,36 +641,16 @@
 
 	/* ── Show all, Also read, notes ─────────────────────────────────────── */
 
-	.more {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		padding: 0 12px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: none;
-		font-size: 12px;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		transition: color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.more:hover {
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	.also {
+	:global(.v-btn.also) {
 		margin-top: 4px;
 	}
 
-	.also .chev {
+	:global(.v-btn.also) .chev {
 		transform: rotate(-90deg);
 		transition: transform var(--fold-close) var(--fold-ease);
 	}
 
-	.also.open .chev {
+	:global(.v-btn.also[aria-expanded="true"]) .chev {
 		transform: rotate(0deg);
 		transition-duration: var(--fold-open);
 	}

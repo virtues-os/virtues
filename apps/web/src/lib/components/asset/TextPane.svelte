@@ -6,6 +6,7 @@
 	// download route yet, so the stream is cancelled at the cap.
 	import Icon from "$lib/components/Icon.svelte";
 	import Markdown from "$lib/components/Markdown.svelte";
+	import Segmented from "$lib/components/Segmented.svelte";
 	import { fetchTextCapped } from "./text";
 
 	let {
@@ -48,6 +49,11 @@
 			});
 	});
 
+	const MARKDOWN_VIEWS = [
+		{ value: "rendered", label: "Rendered" },
+		{ value: "raw", label: "Raw" },
+	] as const;
+
 	const ext = $derived(filename.slice(filename.lastIndexOf(".") + 1).toLowerCase());
 
 	// Minified JSON reads as one line — pretty-print when it parses.
@@ -87,12 +93,12 @@
 
 	{#if flavor === "markdown" && !loading && !error}
 		<div class="text-toolbar">
-			<button class="text-toggle" class:active={!showRaw} onclick={() => (showRaw = false)}>
-				Rendered
-			</button>
-			<button class="text-toggle" class:active={showRaw} onclick={() => (showRaw = true)}>
-				Raw
-			</button>
+			<Segmented
+				label="Markdown view"
+				value={showRaw ? "raw" : "rendered"}
+				options={MARKDOWN_VIEWS}
+				onchange={(v) => (showRaw = v === "raw")}
+			/>
 		</div>
 	{/if}
 
@@ -134,22 +140,8 @@
 
 	.text-toolbar {
 		display: flex;
-		gap: 2px;
 		padding: 8px 14px 0;
 		flex-shrink: 0;
-	}
-	.text-toggle {
-		padding: 3px 10px;
-		font-size: 0.75rem;
-		border-radius: var(--radius-md);
-		border: 1px solid transparent;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-	}
-	.text-toggle.active {
-		border-color: var(--color-border);
-		color: var(--color-foreground);
 	}
 
 	.text-prose {

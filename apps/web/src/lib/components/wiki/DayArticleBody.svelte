@@ -5,9 +5,8 @@
 
 	Every sentence the writer tagged with evidence opens that evidence when
 	clicked: the record's own words in a card beside it (RecordCard), with a
-	way on to the record among the day's records, and a way to write in the
-	margin. A table or
-	a photo opens its evidence the same way, as a whole.
+	way on to the record among the day's records. A table or a photo opens
+	its evidence the same way, as a whole.
 
 	The card opens in the margin beside its sentence when the page has a
 	margin, as a popover when it doesn't, and as a sheet on a phone. While it
@@ -50,10 +49,9 @@
 		type FirstMark,
 		type MarginNote,
 	} from "$lib/wiki/dayArticle";
-	import { placeNotes, plainSentence, type NoteAnchor } from "$lib/wiki/dayNotes";
+	import { placeNotes } from "$lib/wiki/dayNotes";
 	import { getDayFirsts, type DayFirstsApi, type WikiNote } from "$lib/wiki/api";
 	import { stepDay } from "$lib/timeline/day";
-	import { inComposition } from "$lib/utils/ime";
 	import { scrollerOf } from "$lib/document/outline";
 	import { veiled } from "$lib/actions/veil";
 	import { veil } from "$lib/stores/veil.svelte";
@@ -81,8 +79,6 @@
 		oncite?: (ref: string, at: { block: number; sentence: number } | null) => void;
 		/** Draws a person link inside a sentence (the day's gloss card). */
 		person?: Snippet<[{ name: string; url: string }]>;
-		/** Keep a note you wrote; resolves to the saved note. */
-		onwrite?: (body: string, anchor: NoteAnchor | null) => Promise<WikiNote>;
 		onremove?: (id: number) => void;
 		onundo?: (id: number) => void;
 		/** Notes removed and waiting out their Undo. */
@@ -101,7 +97,6 @@
 		notes = [],
 		oncite,
 		person,
-		onwrite,
 		onremove,
 		onundo,
 		removing = [],
@@ -311,83 +306,7 @@
 		placed.filter((p) => p.at?.block === block).sort((a, b) => (a.at?.sentence ?? 0) - (b.at?.sentence ?? 0));
 	const leadNotes = $derived(placed.filter((p) => !p.at));
 
-	/** Where you're writing: a sentence, or the lead (null) for the whole day,
-	 *  and where focus goes back to when you're done. */
-	let writing = $state<{
-		at: { block: number; sentence: number } | null;
-		quote: string | null;
-		returnTo: HTMLElement | null;
-	} | null>(null);
-	let draft = $state("");
-	let saving = $state(false);
-	let failed = $state(false);
-	/** The note you just wrote, which draws itself once. */
-	let drawn = $state<number | null>(null);
-
-	/** Open the margin editor for the whole day, beside the lead. */
-	export function writeAboutDay() {
-		close();
-		writing = { at: null, quote: null, returnTo: document.activeElement as HTMLElement | null };
-		draft = "";
-		failed = false;
-		void focusEditor();
-	}
-
-	function writeBeside(o: Open) {
-		const quote = o.at ? plainSentence(blocks[o.at.block]?.sentences[o.at.sentence]?.markdown ?? o.sentence) : null;
-		// From the keyboard, focus comes back to the sentence's source control.
-		const fromKeyboard = (document.activeElement as HTMLElement | null)?.matches(":focus-visible") ?? false;
-		close();
-		writing = { at: o.at, quote, returnTo: fromKeyboard ? o.trigger : null };
-		draft = "";
-		failed = false;
-		void focusEditor();
-	}
-
-	function stopWriting() {
-		const back = writing?.returnTo;
-		writing = null;
-		draft = "";
-		back?.focus({ preventScroll: true });
-	}
-
-	async function focusEditor() {
-		await tick();
-		root?.querySelector<HTMLTextAreaElement>(".hand-editor textarea")?.focus({ preventScroll: true });
-		layout();
-	}
-
-	async function keep() {
-		const body = draft.trim();
-		if (!body || !writing || !onwrite || saving) return;
-		saving = true;
-		failed = false;
-		const anchor = writing.quote ? { quote: writing.quote, sentence: writing.at?.sentence } : null;
-		try {
-			const n = await onwrite(body, anchor);
-			drawn = n.id;
-			stopWriting();
-		} catch {
-			failed = true;
-		} finally {
-			saving = false;
-		}
-	}
-
-	function onEditorKey(e: KeyboardEvent) {
-		if (inComposition(e)) return;
-		if (e.key === "Escape") {
-			e.stopPropagation();
-			stopWriting();
-		} else if (e.key === "Enter" && !e.shiftKey) {
-			e.preventDefault();
-			void keep();
-		}
-	}
-
 	const written = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-	const uid = $props.id();
-	const hintId = `margin-hint-${uid}`;
 
 	// ── Margin layout ───────────────────────────────────────────────────────
 	// Top to bottom: a note sits level with its sentence, or below whatever in
@@ -436,7 +355,6 @@
 	$effect(() => {
 		// Re-place whenever what's in the margin changes.
 		void placed;
-		void writing;
 		void blocks;
 		void marks;
 		tick().then(() => requestAnimationFrame(layout));
@@ -461,28 +379,6 @@
 	});
 </script>
 
-{#snippet editor()}
-	<div class="hand-editor" class:placed={!!writing?.at} data-at={writing?.at?.sentence ?? null}>
-		<textarea
-			aria-label={writing?.quote ? `Your note beside: ${writing.quote}` : "Your note about the day"}
-			aria-describedby={hintId}
-			placeholder="Write in the margin…"
-			bind:value={draft}
-			onkeydown={onEditorKey}
-			onblur={() => {
-				// Only the editor that lost focus, and only if it's still empty.
-				const w = writing;
-				setTimeout(() => {
-					if (writing === w && !draft.trim() && !saving) writing = null;
-				}, 150);
-			}}
-		></textarea>
-		<span class="hint" id={hintId}>
-			{#if failed}<span role="status">Your server couldn't keep that note. Press Enter to try again.</span>{:else}Enter keeps it.{/if}
-			<button type="button" class="discard" onmousedown={(e) => e.preventDefault()} onclick={stopWriting}>Discard note</button>
-		</span>
-	</div>
-{/snippet}
 
 {#snippet abstractWords(a: { word: string; markdown: string })}{#each abstractSentences(a.markdown) as m, k (k)}{#if k > 0}{" "}{/if}<span data-sensitive={sensitiveSentence(m) ? "" : undefined}>{#if k === 0 && a.word}<strong class="lead-word">{a.word}</strong>{/if}<DayInline markdown={m} {person} /></span>{/each}{/snippet}
 
@@ -512,14 +408,12 @@
 					text={p.note.body}
 					written={written(p.note.created_at)}
 					lost={p.lost}
-					drawing={drawn === p.note.id}
-					removing={removing.includes(p.note.id)}
+										removing={removing.includes(p.note.id)}
 					failed={removeFailed.includes(p.note.id)}
 					onremove={onremove ? () => onremove(p.note.id) : undefined}
 					onundo={onundo ? () => onundo(p.note.id) : undefined}
 				/>
 			{/each}
-			{#if writing && !writing.at}{@render editor()}{/if}
 		</aside>
 	</div>
 	{#each blocks as block, i (i)}
@@ -559,7 +453,7 @@
 									><button type="button" class="ev-trigger" data-for="evidence" aria-haspopup="dialog" aria-expanded="false" onclick={(e) => onTrigger(e, `${i}.${j}`)}>Source</button>{:else}<span data-s={j} data-sensitive={sensitiveSentence(s.markdown) ? "" : undefined}><DayInline markdown={veilMarks(s.markdown).markdown} {person} /></span>{/if}{/each}
 							</p>
 						</div>
-						{#each here as p (p.note.id)}<span class="bracket" data-at={p.at?.sentence} class:drawing={drawn === p.note.id} aria-hidden="true"></span>{/each}
+						{#each here as p (p.note.id)}<span class="bracket" data-at={p.at?.sentence} aria-hidden="true"></span>{/each}
 					{:else if ev.length}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<div class="s s-block" data-stop={i} data-refs={refsOf(ev)} onclick={(e) => onClick(e, `${i}`)}>
@@ -570,8 +464,8 @@
 					{/if}
 				</div>
 			{/if}
-			{#if (cx.length && block.kind !== "heading") || computed.length || here.length || writing?.at?.block === i}
-				<aside class="margin" aria-label={here.length || writing?.at?.block === i ? "Your notes beside this passage" : "Beside this passage"}>
+			{#if (cx.length && block.kind !== "heading") || computed.length || here.length}
+				<aside class="margin" aria-label={here.length ? "Your notes beside this passage" : "Beside this passage"}>
 					{#if block.kind !== "heading"}{#each cx as n (n.label)}<span class="note">{n.label}</span>{/each}{/if}
 					{#each computed as mark, k (k)}
 						<span class="note mark first" use:veiled={{ hiding: veil.hiding, phrases: mark.veil }}
@@ -584,15 +478,13 @@
 								text={p.note.body}
 								written={written(p.note.created_at)}
 								about={p.note.anchor?.quote ?? null}
-								drawing={drawn === p.note.id}
-								removing={removing.includes(p.note.id)}
+																removing={removing.includes(p.note.id)}
 								failed={removeFailed.includes(p.note.id)}
 								onremove={onremove ? () => onremove(p.note.id) : undefined}
 								onundo={onundo ? () => onundo(p.note.id) : undefined}
 							/>
 						</div>
 					{/each}
-					{#if writing?.at?.block === i}{@render editor()}{/if}
 				</aside>
 			{/if}
 		</div>
@@ -614,7 +506,6 @@
 			focus={open.focus}
 			openLabel="Open the record"
 			onopen={cite}
-			onnote={onwrite && open.at ? () => open && writeBeside(open) : undefined}
 			onstep={step}
 			onclose={close}
 		/>
@@ -742,7 +633,7 @@
 		border-radius: var(--radius-md);
 		box-decoration-break: clone;
 		-webkit-box-decoration-break: clone;
-		transition: background-color 0.12s ease;
+		transition: background-color var(--motion-exit) ease;
 	}
 
 	.s:hover {
@@ -890,66 +781,6 @@
 		pointer-events: none;
 	}
 
-	.bracket.drawing {
-		animation: bracket-draw 0.45s ease-out both;
-	}
-
-	@keyframes bracket-draw {
-		from {
-			clip-path: inset(0 0 100% 0);
-		}
-		to {
-			clip-path: inset(0 0 0 0);
-		}
-	}
-
-	.hand-editor {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
-	}
-
-	.hand-editor textarea {
-		width: 100%;
-		min-height: 4.5rem;
-		resize: none;
-		border: 0;
-		border-bottom: 1px dashed var(--color-border-strong);
-		outline: 0;
-		background: transparent;
-		padding: 0 0 0.25rem;
-		font-family: var(--font-hand);
-		font-size: 1.125rem;
-		line-height: 1.3;
-		color: var(--color-foreground-muted);
-	}
-
-	.hand-editor textarea::placeholder {
-		font-family: var(--font-sans);
-		font-size: 0.8125rem;
-		color: var(--color-foreground-subtle);
-	}
-
-	.hint {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem 0.75rem;
-		font-size: 0.75rem;
-		line-height: 1.35;
-		color: var(--color-foreground-subtle);
-	}
-
-	.discard {
-		font: inherit;
-		color: inherit;
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		text-decoration: underline;
-		text-underline-offset: 2px;
-	}
-
 	/* With the veil on, your handwriting is as private as the names. */
 	.veiled-notes .margin :global(.hand .words),
 	.veiled-notes .margin :global(.hand .about) {
@@ -959,10 +790,10 @@
 
 	/* The story stays centered in the page (DayPage's `day` container). Its
 	   margin hangs to the right of the column only where the room either side
-	   of the column holds it (2.25rem gap and 11rem margin): a 38.75rem
-	   column needs 65.25rem, a 46rem one 72.5rem. Narrower, the margin drops
+	   of the column holds it (2.25rem gap and 11rem margin): a 42.75rem
+	   column needs 69.25rem, a 46rem one 72.5rem. Narrower, the margin drops
 	   under its block, as on a phone, and the card opens as a popover. */
-	@container day (max-width: 65.25rem) {
+	@container day (max-width: 69.25rem) {
 		.row {
 			/* The column alone, still no wider than it reads. */
 			grid-template-columns: minmax(0, var(--day-col, 40rem));
@@ -1011,10 +842,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.s {
 			transition: none;
-		}
-
-		.bracket.drawing {
-			animation: none;
 		}
 	}
 </style>

@@ -202,7 +202,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		width: min(var(--reading-measure, 38rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
+		width: min(var(--reading-measure, 42rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
 		height: 48px;
 		box-sizing: border-box;
 		padding: 0 8px 0 20px;

@@ -312,6 +312,23 @@ async fn flush(db: &PgPool, records: &[EmailRow]) -> Result<usize> {
     Ok(result.rows_affected() as usize)
 }
 
+/// Which of these Gmail ids already have a row. The backfill lists ids a page
+/// at a time and fetches only the rest, so walking back over mail the sync
+/// already holds costs one list call per hundred messages, not a fetch each.
+pub async fn stored(db: &PgPool, gmail_ids: &[String]) -> Result<std::collections::HashSet<String>> {
+    if gmail_ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT source_stream_id FROM data_communication_email \
+         WHERE source_stream_id = ANY($1) AND source_table = 'google_gmail'",
+    )
+    .bind(gmail_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Bring a stored message's labels up to date after Gmail reports a change.
 /// `labels` is the message's full label set after the change. Returns 0 when
 /// the message was never stored here (older than the first sync, or a draft).

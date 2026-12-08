@@ -318,15 +318,14 @@ fn print_welcome(_atlas_url: &str) {
     println!("─────────────────────────────────────────────────────────");
     println!("  Welcome to Virtues.");
     println!();
-    println!("  $29 a month. Includes $20 of AI each month, plus bank data,");
-    println!("  places, maps and remote access. Extra AI is sold at cost.");
+    println!("  $30 a month. Includes $20 of AI each month, plus bank data,");
+    println!("  places and maps. Extra AI is sold at cost.");
     println!();
     println!("  What you get:");
     println!("    • AI in your apps (proxied through Virtues; we never");
     println!("      store your prompts or responses — pure in-memory");
     println!("      passthrough, open source, ZDR upstream)");
-    println!("    • Integrations: Google, Notion, Strava, Plaid");
-    println!("    • Remote access from your phone");
+    println!("    • Bank data, through Plaid");
     println!("    • Your data lives on this box, not on our servers");
     if is_staging {
         println!();

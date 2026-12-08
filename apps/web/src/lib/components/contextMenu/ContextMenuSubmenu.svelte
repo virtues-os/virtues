@@ -1,9 +1,13 @@
 <script lang="ts">
-	import Icon from '$lib/components/Icon.svelte';
+	import MenuItem from '$lib/components/MenuItem.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
 	import { contextMenu, searchRows, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import { inComposition } from '$lib/utils/ime';
 	import { onMount, onDestroy } from 'svelte';
+	// One gliding fill for the rows (lib/actions/glide): the row under the
+	// pointer, or the one a search reached from the keyboard. The rows are
+	// MenuItem's, so the context menu's own settings fit.
+	import { glide, MENU_GLIDE } from '$lib/actions/glide';
 
 	interface Props {
 		item: ContextMenuItem;
@@ -159,6 +163,7 @@
 
 <div
 	bind:this={submenuRef}
+	use:glide={MENU_GLIDE}
 	class="submenu menu-glass"
 	data-context-submenu
 	class:open-left={openDirection === 'left'}
@@ -191,48 +196,23 @@
 			<div class="divider"></div>
 		{/if}
 
-		<button
-			class="menu-item"
+		<MenuItem
 			id={rowId(index)}
 			tabindex={item.search ? -1 : undefined}
-			class:reached={index === active}
+			focused={index === active}
+			icon={subItem.icon}
+			label={subItem.label}
+			description={subItem.description}
+			shortcut={subItem.shortcut}
+			checked={subItem.checked}
+			role={subItem.role}
+			destructive={subItem.variant === 'destructive'}
+			disabled={subItem.disabled}
+			onclick={() => handleItemClick(subItem)}
 			onmouseenter={() => {
 				if (item.search) active = index;
 			}}
-			class:checked={subItem.checked}
-			class:disabled={subItem.disabled}
-			class:destructive={subItem.variant === 'destructive'}
-			onclick={() => handleItemClick(subItem)}
-			disabled={subItem.disabled}
-			role={subItem.role ?? 'menuitem'}
-			aria-checked={subItem.role ? !!subItem.checked : undefined}
-			aria-disabled={subItem.disabled}
-		>
-			{#if subItem.icon}
-				<!-- Submenus render their own rows rather than reusing
-				     ContextMenuItem, so anything added to the item contract has
-				     to be honoured twice. `iconColor` is the swatch. -->
-				<span
-					class="item-icon"
-					style={subItem.iconColor ? `color: ${subItem.iconColor}` : undefined}
-				>
-					<Icon icon={subItem.icon} width="16" />
-				</span>
-			{/if}
-
-			<span class="item-words">
-				<span class="item-label">{subItem.label}</span>
-				{#if subItem.description}
-					<span class="item-description">{subItem.description}</span>
-				{/if}
-			</span>
-
-			{#if subItem.shortcut}
-				<span class="item-shortcut">{subItem.shortcut}</span>
-			{:else if subItem.checked}
-				<span class="item-check"><Icon icon="mynaui:check" width="14" /></span>
-			{/if}
-		</button>
+		/>
 
 		{#if subItem.dividerAfter}
 			<div class="divider"></div>
@@ -312,105 +292,6 @@
 			opacity: 1;
 			transform: translateX(0);
 		}
-	}
-
-	.menu-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 6px 10px;
-		border: none;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--color-foreground);
-		font-size: var(--chrome-label-font-size);
-		text-align: left;
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.menu-item:hover:not(.disabled),
-	.menu-item.reached:not(.disabled) {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	/* Rows take the press fill and never shrink (design.md, Motion). */
-	.menu-item:active:not(.disabled) {
-		background: var(--press-bg);
-		transition-duration: var(--motion-press);
-	}
-
-	.menu-item.disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-
-	.item-words {
-		display: flex;
-		flex-direction: column;
-		flex: 1;
-		min-width: 0;
-	}
-
-	.item-description {
-		font-size: 12px;
-		line-height: 1.3;
-		color: var(--color-foreground-muted);
-	}
-
-	.item-check {
-		display: flex;
-		margin-left: auto;
-		color: var(--color-foreground-muted);
-	}
-
-	.menu-item.destructive {
-		color: var(--color-error, #ef4444);
-	}
-
-	.menu-item.destructive:hover:not(.disabled) {
-		background: color-mix(in srgb, var(--color-error, #ef4444) 12%, transparent);
-	}
-
-	.menu-item.destructive:active:not(.disabled) {
-		background: color-mix(in srgb, var(--color-error, #ef4444) 20%, transparent);
-	}
-
-	.item-icon {
-		flex-shrink: 0;
-		width: 16px;
-		height: 16px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: var(--color-foreground-muted);
-	}
-
-	.menu-item.destructive .item-icon {
-		color: var(--color-error, #ef4444);
-	}
-
-	/* A single choice (a color, a swatch) shades the row it is on. A set of
-	   checkboxes shows only its ticks: five checked rows shaded read as five
-	   highlights. Those rows shade on hover and focus like any other. */
-	.menu-item.checked:not([role='menuitemcheckbox']) {
-		background: color-mix(in srgb, var(--wash-ink) 6%, transparent);
-	}
-
-	.item-label {
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.item-shortcut {
-		flex-shrink: 0;
-		font-size: 11px;
-		color: var(--color-foreground-muted);
-		opacity: 0.7;
 	}
 
 	.divider {

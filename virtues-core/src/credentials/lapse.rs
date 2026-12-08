@@ -10,7 +10,11 @@
 //! check clears the date.
 //!
 //! The same daily run asks again for grants the proxy has not released yet
-//! (`credentials::pending_release`).
+//! (`credentials::pending_release`). When the subscription is live it also
+//! undoes the mark a lapse put on sign-ins made through virtues-api, and
+//! removes the connections there that credentials left behind
+//! (`api::vendor_api::after_renewal`). The date it notes is how
+//! `vendor_api::mark_if_ended` tells a short payment gap from a lapse.
 //!
 //! The date is kept on the box because virtues-api deletes a lapsed wallet
 //! after a short grace, so it cannot say how long ago a subscription ended.
@@ -101,11 +105,23 @@ pub async fn check_once(pool: &PgPool) -> Result<()> {
         .is_some_and(|t| t.with_timezone(&Utc) > now);
 
     match step(live, read_marker(pool).await?, now) {
-        Step::Clear => set_marker(pool, None).await,
+        Step::Clear => {
+            set_marker(pool, None).await?;
+            if let Err(e) = crate::api::vendor_api::after_renewal(pool).await {
+                tracing::warn!("lapse check: could not resume sign-ins through virtues-api: {e:#}");
+            }
+            Ok(())
+        }
         Step::Mark => set_marker(pool, Some(now)).await,
         Step::Wait => Ok(()),
         Step::Release => release(pool).await,
     }
+}
+
+/// When the daily check first found no live subscription, or `None` while
+/// the subscription is live or no check has seen it lapse yet.
+pub async fn lapsed_since(pool: &PgPool) -> Result<Option<DateTime<Utc>>> {
+    read_marker(pool).await
 }
 
 async fn read_marker(pool: &PgPool) -> Result<Option<DateTime<Utc>>> {
@@ -193,5 +209,32 @@ mod tests {
     fn connections_are_released_only_after_thirty_days() {
         assert_eq!(step(false, Some(at(29)), Utc::now()), Step::Wait);
         assert_eq!(step(false, Some(at(30)), Utc::now()), Step::Release);
+    }
+
+    /// The date the check notes is the one `vendor_api::mark_if_ended` reads
+    /// back, and clearing it leaves the rest of the key's metadata alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_noted_date_reads_back_and_clears(pool: PgPool) {
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None, "no box key, no date");
+        sqlx::query(
+            "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext, metadata) \
+             VALUES ('cred_key', 'source', 'virtues_api', 'Virtues API', 'active', 'x', '{\"plan\": \"standard\"}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None);
+
+        let since = at(4);
+        set_marker(&pool, Some(since)).await.unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), Some(since));
+
+        set_marker(&pool, None).await.unwrap();
+        assert_eq!(lapsed_since(&pool).await.unwrap(), None);
+        let plan: Option<String> = sqlx::query_scalar("SELECT metadata->>'plan' FROM credentials WHERE id = 'cred_key'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(plan.as_deref(), Some("standard"));
     }
 }

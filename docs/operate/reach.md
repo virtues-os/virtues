@@ -105,7 +105,7 @@ When a direct path isn't possible, traffic passes through a relay we run.
   The relay forwards each packet without decrypting it.
 - **It can see** which two device keys are talking to each other, the IP
   addresses they connect from, and how much traffic passes and when. Any relay
-  has to see volume and timing to forward packets.
+  has to see volume and timing to forward packets. It keeps no log of them.
 - **It doesn't require an account.** The relay accepts connections from
   anyone: no account, subscription or sign-in. It protects itself with rate
   limits. You don't pay anything extra to reach your own server.

@@ -404,7 +404,7 @@
 	.group-label {
 		padding: 10px 8px 4px;
 		font-size: 11px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground-subtle);
 		user-select: none;
 	}

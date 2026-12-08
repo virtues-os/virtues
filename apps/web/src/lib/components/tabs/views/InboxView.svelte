@@ -38,6 +38,7 @@
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import { usePageActions, usePageCrumbs } from '$lib/stores/paneActions.svelte';
 	import { crumbsForRoute } from '$lib/tabs/crumbs';
 	import Background from '$lib/components/Background.svelte';
@@ -107,7 +108,7 @@
 	import { insightRoute } from '$lib/components/projects/NoteBox.svelte';
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { subjectName, subjectUrl } from '$lib/tasks/homes';
-	import { isClosed, toggleTaskDone } from '$lib/tasks/actions';
+	import { deleteTaskWithUndo, isClosed, putAwayTask, toggleTaskDone } from '$lib/tasks/actions';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { newProject, openProject } from '$lib/utils/projectActions';
@@ -384,6 +385,7 @@
 	const waitingRows = $derived(inboxItems({ items, questions: asks, suggestions: [...suggests, ...changes], waiting: waits }));
 	/** The pills Waiting shows: All, and each kind it holds. The one chosen stays. */
 	const pills = $derived(PILLS.filter((p) => p === 'all' || p === pill || waitingRows.some((it) => pillOf(it) === p)));
+	const pillOptions = $derived(pills.map((p) => ({ value: p, label: PILL_LABEL[p] })));
 	/** The rows of the List's filter, one list with no headings. */
 	function filterRows(f: InboxFilter): InboxItem[] {
 		if (f === 'later') return items.filter((it) => it.task && it.reminded);
@@ -594,18 +596,30 @@
 		}
 		if (it.kind === 'task' && it.task) menu.push({ id: 'done', label: 'Mark done', icon: 'mynaui:check', shortcut: 'X', action: () => finish(it) });
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
+		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
+			const t = it.task;
+			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAwayTask(t) });
+		}
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
 				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void projectSuggestionsStore.start(s) },
 				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void projectSuggestionsStore.setAside(s) },
+				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => projectSuggestionsStore.remove(s) },
 			);
 		} else if (it.change) {
 			const c = it.change;
 			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
-			menu.push({ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) });
+			menu.push(
+				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
+				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => suggestionsStore.remove(c) },
+			);
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
 		menu.push(...dontBring);
+		if (it.kind === 'task' && it.task) {
+			const t = it.task;
+			menu.push({ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => deleteTaskWithUndo(t) });
+		}
 		if (menu.length === 0) return;
 		e.preventDefault();
 		contextMenu.show({ x: e.clientX, y: e.clientY }, menu);
@@ -1188,15 +1202,13 @@
 {#snippet listHead()}
 	{#if filtered}
 		<div class="filter-row">
-			<button type="button" class="filter" class:lq={atEmpty} aria-haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
+			<Button variant="ghost" class="filter" haspopup="menu" onclick={(e) => menuUnder(e, filterItems())}>
 				{FILTER_LABEL[filter]}<Icon icon="mynaui:chevron-down" width="12" />
-			</button>
+			</Button>
 		</div>
 		{#if filter === 'waiting' && (pills.length > 2 || pill !== 'all')}
-			<div class="pills" role="tablist" aria-label="Kind">
-				{#each pills as p (p)}
-					<button type="button" role="tab" class="pill" aria-selected={pill === p} onclick={() => (pill = p)}>{PILL_LABEL[p]}</button>
-				{/each}
+			<div class="pills">
+				<PillTabs value={pill} options={pillOptions} label="Kind" onchange={(p) => (pill = p)} />
 			</div>
 		{/if}
 	{/if}
@@ -1276,10 +1288,10 @@
 
 {#snippet phoneControls()}
 	{#if pickView}
-		<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+		<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 			{VIEWS.find((v) => v.id === view)?.label}
 			<Icon icon="mynaui:chevron-down" width="14" />
-		</button>
+		</Button>
 	{/if}
 	{@render listControls()}
 {/snippet}
@@ -1331,10 +1343,10 @@
 			{#if !crumbs.inToolbar && !phone}
 				<div class="bar">
 					{#if pickView}
-						<button type="button" class="viewpick" aria-haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
+						<Button variant="ghost" class="viewpick" haspopup="menu" onclick={(e) => menuUnder(e, viewItems())}>
 							{VIEWS.find((v) => v.id === view)?.label}
 							<Icon icon="mynaui:chevron-down" width="14" />
-						</button>
+						</Button>
 					{/if}
 					<span class="acts">{@render listControls()}</span>
 				</div>
@@ -1645,24 +1657,10 @@
 		border-top: 1px solid var(--color-border-subtle);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
-	.viewpick {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: var(--control-h);
+	/* The view picker's words line up with the page's edge. */
+	:global(.v-btn.viewpick) {
 		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-label);
 		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.viewpick:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
 	}
 	.acts {
 		display: inline-flex;
@@ -1710,56 +1708,18 @@
 		align-items: center;
 		margin: -4px 0 8px;
 	}
-	.filter {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 28px;
-		margin-left: -8px;
+	/* The filter's words line up with the kind pills under it: the margin
+	   takes back the padding and Button's 1px border. */
+	.filter-row :global(.v-btn.filter) {
+		margin-left: -9px;
 		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-md);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-label);
 		color: var(--color-foreground);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.filter :global(svg) {
+	.filter-row :global(.v-btn.filter svg) {
 		color: var(--color-foreground-muted);
-	}
-	.filter:hover {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
 	}
 	.pills {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px;
 		margin: 0 0 12px;
-	}
-	.pill {
-		height: 24px;
-		padding: 0 12px;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		font: inherit;
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.pill:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-		transition-duration: var(--motion-hover-in);
-	}
-	.pill[aria-selected='true'] {
-		background: var(--fill-bg);
-		color: var(--color-foreground);
 	}
 	/* The capture line: a row like the others, with a field for a title. */
 	.capture {
@@ -2031,11 +1991,5 @@
 		font-size: var(--text-label);
 		line-height: 24px;
 		color: var(--color-foreground-muted);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.viewpick {
-			transition: none;
-		}
 	}
 </style>

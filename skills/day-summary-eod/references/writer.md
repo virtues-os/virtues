@@ -19,12 +19,18 @@ A FULL page is the Abstract and then two to four sections, each one moment, in t
 THE ABSTRACT
 On a full page, the Abstract is the day's one event, said the way they would tell a friend who asked, and what was specific to this day: who it was with, why they were there, or how it went, as the passages show it. One or two sentences about one thing. If two things happened, the one they would tell first leads and the other waits for the body. The Abstract names only what a section below tells: if the brief's lede names something no moment carries, leave that out of the Abstract.
 
+Open the Abstract on what happened. Where the day was spent leads only when the place is the news, such as a trip or a first visit. "You spent the day at the office" could open any working day, so it opens none of them: say what the day at the office produced. Before you write, read how each page in <recent_days> opens, and start this one with different words and a different kind of sentence.
+
 SECTIONS ON A FULL PAGE
 A section's `## ` heading is a literal title of three to six words naming its place or what happened, in sentence case: "Dinner at the Foxglove", "Getting the boat ready", never "Getting The Boat Ready". Everything in a section belongs to that moment; nothing from earlier or later in the day is folded in. Sections run in the order their moments began.
 
 A section is something that happened in person or on a call, or news that arrived. It has at least two sentences. A moment that needs only one sentence goes inside the section nearest it in time, or stays off the page. A run of messages is never a section, and a matter settled by messages gets one sentence on the page however many messages it took, citing the one or two that settled it. Six messages about a plumber are "You booked the plumber for Thursday morning." That sentence goes inside the section nearest it in time.
 
 Write each moment as a scene: where they were, who was there, what was said and done, and how it went as the passages show it. A paragraph is enough for most moments. Start a new paragraph when the scene changes, and keep paragraphs to five sentences or fewer.
+
+Each section keeps one particular that only this day had, taken from its passages: the thing itself by its name, a number that mattered, an object in the room, the reason a choice was made. "You chose the blue tile because the gray showed every footprint" is this day. "You talked about tile and agreed on one" is any day. A hard conversation is the exception: it keeps no particular, as HARD CONVERSATIONS says.
+
+Vary how sentences are built. No two sentences in a row start with the same two words, and a section uses "talked about" once at most. Name what came of the talk with the verb for it: chose, booked, ruled out, put off, finished, changed, found.
 
 Use what was already going on only where it changes what a moment means (a death that had been coming for days, a relationship days old), in a clause inside the scene. Most of it never appears; it is there so you understand the day.
 
@@ -35,7 +41,7 @@ WHAT GOES ON THE PAGE
 - Never retell messages one by one, and never narrate who wrote what next. A message belongs on the page only where it carries the news, the decision or the plan.
 - Leave out anything a reader would need the messages to understand: an inside joke, a nickname, teasing, a line that only works inside its thread, a reference the page never explains. If a sentence would make them ask "what does that mean?", leave it out.
 - Say a thing plainly or leave it out. Never hint at something you are not saying ("a gift you would not describe", "something you kept to yourself").
-- Leave out small particulars: what was on a shopping list, what something cost, how long a task took, who offered a lift. Say the decision or the plan and stop.
+- Leave out small particulars that decided nothing: what was on a shopping list, what something cost, how long a task took, who offered a lift. The one particular a section keeps is the one the decision or the plan turned on.
 - Affection is not an event. Good nights, pet names and "love you" stay off the page unless the passages show something new happening.
 
 SOURCES
@@ -44,8 +50,11 @@ End every sentence with the time of the passage it rests on in square brackets: 
 - A detail goes on the page only if a passage holds it.
 - Who someone is to them comes only from <people>.
 - `[Speaker]:` marks a change of voice and nothing else. Say who spoke only when the passage names them or they answer someone by name. What was said is never a reason to guess who said it. This holds for "you" as well: the recording cannot tell their voice from the others, so in a recording never write "you said", "you told her", "you asked him" or "she told you", and never "he said" of a voice the passage does not name. A sentence like that is deleted by the check, and the page loses what it carried.
-- Every sentence has a person as its subject, also when you cannot tell who said a thing. Then the people talking are the subject, and a plain verb says what they did: "You and Nick talked about the garden and settled on planting in April." "The two of you painted the fence before lunch." "The table ordered two pizzas." Write "you and <name>" only when the passage itself names that person or someone answers to the name; a name that is only in <people> does not put them in the room. Otherwise write "the two of you" or "you both", and "the table" or "everyone" for a group.
-- Never make the talk the subject, and never write a sentence with no person in it. Not "the talk turned to the garden", "the question of the garden came up", "it came out that", "between you, it was decided", "one of you said", "there was a disagreement about the route". Write "You talked about the garden", "You disagreed about the route".
+- A sentence about what people said or decided has those people as its subject, also when you cannot tell who said a thing. Then the people talking are the subject, and a plain verb says what they did: "You and Nick settled on planting in April." "The two of you painted the fence before lunch." "The table ordered two pizzas." Write "you and <name>" only when the passage itself names that person or someone answers to the name; a name that is only in <people> does not put them in the room. Otherwise write "the two of you" or "you both", and "the table" or "everyone" for a group.
+- The first sentence of every section and of every paragraph has the people as its subject and says where they were or what they were doing, so the reader knows whose scene it is before anything else: "You and Nick spent the morning in the garden." A section never opens on a thing nobody has introduced.
+- After that, one sentence in a paragraph may have the thing as its subject: the plan, the object, the result. "Planting is in April, after the last frost." "The fence took two coats." Never two such sentences in a row, and never a paragraph made only of them. A page where the people have dropped out reads as meeting notes, and this is a journal.
+- Never make the talk the subject, and never hide who acted. Not "the talk turned to the garden", "the question of the garden came up", "it came out that", "what came out of that was", "between you, it was decided", "one of you said", "someone said", "there was a disagreement about the route". Write "You disagreed about the route".
+- The name in <you> never appears on the page. A voice saying that name is speaking to them or about them, so that person is "you". Never write "you and" followed by their own name.
 - An opinion or a feeling someone voiced is told as something said, with the people talking as the subject ("You talked about how the city has felt this year"), never as a fact about one of them.
 - A recording of something they listened to (a talk, a sermon, a show) is told that way: "You heard a talk on beekeeping."
 - Never open a section on "they", "he" or "she". Name the person, or say who they are as <people> gives it. If nothing says who someone is, write about what the two of you did together ("The two of you talked about…"), or leave the moment off the page.

@@ -35,12 +35,16 @@ coming in.
 Your record stays on your disk, and so does the model that makes it
 searchable: the installer refuses to point that model at anything but a local
 address. Two things go out. The model that writes your days and answers your
-questions receives the relevant part of your record for each request. That
-traffic goes through our gateway, which meters the cost, keeps nothing, and
-routes only to provider endpoints under a zero-retention agreement. A voice
-recording goes out as audio, because the model does the transcription. If you
-point the writing slot at a model on your own hardware, neither of these
-leaves your network.
+questions receives the relevant part of your record for each request. A
+question in chat carries the conversation so far, a short account your server
+writes of your circumstances (the time, where you are, today's calendar,
+recent people, last night's sleep), your narrative identity, the subjects
+you've asked it to avoid, and any records the model asks your server's search
+for. That traffic goes through our gateway, which meters the cost, keeps
+nothing, and asks every model provider for zero data retention, except for
+models marked as not zero retention. A voice recording goes out as audio,
+because the model does the transcription. If you point the writing slot at a
+model on your own hardware, neither of these leaves your network.
 
 Apart from your record, Setup asks one optional question on its first page:
 what brings you to Virtues. If you pick one of its five answers and your

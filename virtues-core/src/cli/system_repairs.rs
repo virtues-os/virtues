@@ -45,39 +45,48 @@
 //! un-sudo'd, so everything here is gated on euid 0 and skips quietly without
 //! it — a repair that can only half-run without privilege must not half-run.
 //!
-//! Repairs never fail the migrate that carries them. The upgrade flow rolls
-//! the whole release back on a non-zero `migrate` exit, and a box that could
-//! not be repaired is still a box that upgraded — no worse than it was, and
-//! now running a binary whose boot probe will say loudly what is wrong.
+//! Repairs never fail the migrate that carries them, with one exception. The
+//! upgrade flow rolls the whole release back on a non-zero `migrate` exit, and
+//! a box that could not be repaired is still a box that upgraded — no worse
+//! than it was, and now running a binary whose boot probe will say loudly what
+//! is wrong. The exception is a release that cannot run as it was staged
+//! (`Outcome::Refused`, from `release-skills`): a box on it is worse than it
+//! was, so `run` returns the reason and hook 1 exits non-zero with it, which
+//! the upgrader of the release being replaced already turns into a refusal
+//! (under `migrate --check`) or a rollback (under `migrate`).
 //! Firstboot carries the same sweep for boxes cut from new images; this is the
 //! vehicle for the fleet that already exists and only ever upgrades in place.
 
+/// `Err` only when a repair refuses the release this binary is part of
+/// (`Outcome::Refused`); the repairs after it don't run. Every other outcome
+/// is printed and `Ok`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn run() {
+pub fn run() -> Result<(), String> {
     // Root and a state root, or nothing to do. Keying "on a box" off the data
     // dir existing (not the install manifest) so a half-provisioned box still
     // gets repaired — the manifest is written late in install.
     if unsafe { libc::geteuid() } != 0 {
-        return;
+        return Ok(());
     }
     // A location the env file moved and install.json doesn't confirm: the
     // repairs would act on paths the service user chose.
     if !crate::paths::unconfirmed_locations().is_empty() {
         super::ui::warn(&format!("system repairs skipped. {}", crate::paths::unconfirmed_refusal()));
-        return;
+        return Ok(());
     }
     // A Mac's repairs are for a Mac install. A developer's Mac has no
     // manifest, reads as Linux, and has nothing to repair.
     #[cfg(target_os = "macos")]
     if crate::install_manifest::platform() != crate::install_manifest::Platform::Macos {
-        return;
+        return Ok(());
     }
     let data_dir = crate::paths::data_dir();
     if !data_dir.is_dir() {
-        return;
+        return Ok(());
     }
     for (name, repair) in REPAIRS {
         match repair(&data_dir) {
+            Outcome::Refused(why) => return Err(format!("system repair `{name}` refused this release: {why}")),
             Outcome::Converged => {}
             Outcome::Repaired(what) => {
                 super::ui::ok(&format!("system repair `{name}`: {what}"));
@@ -94,12 +103,15 @@ pub fn run() {
             }
         }
     }
+    Ok(())
 }
 
 /// Other systems compile repairs out entirely; every invariant here is about
 /// an installed server's layout.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn run() {}
+pub fn run() -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 enum Outcome {
@@ -109,6 +121,10 @@ enum Outcome {
     Repaired(String),
     /// The invariant does not hold and the repair could not make it hold.
     Failed(String),
+    /// This binary's own release is missing something it cannot run without,
+    /// and the repair could not supply it. The only outcome that fails the
+    /// command carrying the repairs (see the module doc).
+    Refused(String),
 }
 
 /// A Mac's invariants. The installer makes the layout, the console group and
@@ -117,7 +133,148 @@ enum Outcome {
 /// names, which an upgrade does without the installer, and the logins, which
 /// follow the key.
 #[cfg(target_os = "macos")]
-const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[("skill-folders", skill_folders), ("db-logins", db_logins)];
+const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] =
+    &[("release-skills", release_skills), ("skill-folders", skill_folders), ("db-logins", db_logins)];
+
+/// The release this binary came in carries its `skills/` and `skills-bin/`.
+///
+/// The slot is staged by the upgrader of the release being replaced, which
+/// copies only the folders it knows by name. One from before the rename to
+/// skills (v0.1.1, v0.2.0-staging.21 and earlier) looks for `applets/` and
+/// `applets-bin/`, finds neither in a newer archive, and stages a slot without
+/// any skill program, so every skill that runs one fails while the upgrade
+/// says it worked (VIR-444). That upgrader can't be changed; this binary is
+/// the only new code it runs, as `migrate --check` in its preflight and as
+/// `migrate` after the flip, and both run while its unpacked archive is still
+/// on disk. So the missing folders are copied in from that archive, matched to
+/// this slot by the commit in `BUILD.json`.
+///
+/// Without the archive (a prepared release activated later, whose scratch dir
+/// is gone), the release is refused: under `migrate --check` the preflight
+/// deletes the slot and leaves the box as it was, and under `migrate` the
+/// upgrader flips back to the release it came from, whose skills still work.
+/// The preflight of the same prepared release ran with the archive present,
+/// so in practice this is reached only by a slot staged under `--force`.
+///
+/// Only this binary's own slot: a slot the binary isn't in is either the one
+/// running, which is complete or would not have run, or one rollback could
+/// flip to, which `skill-folders` renames.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn release_skills(data_dir: &std::path::Path) -> Outcome {
+    let share = crate::paths::install_prefix().join("share/virtues");
+    let Some(slot) = own_slot(&share.join("releases")) else {
+        return Outcome::Converged;
+    };
+    let roots = [share.join("staging"), data_dir.join("upgrade-staging"), std::path::PathBuf::from("/var/lib/virtues/upgrade-staging")];
+    match complete_slot(&slot, &roots, true) {
+        Ok(None) => Outcome::Converged,
+        Ok(Some(what)) => Outcome::Repaired(what),
+        Err(why) => Outcome::Refused(why),
+    }
+}
+
+/// The release slot the running binary is in, if it is in one under `releases`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn own_slot(releases: &std::path::Path) -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let slot = exe.parent()?;
+    (slot.parent()? == releases.canonicalize().ok()?).then(|| slot.to_path_buf())
+}
+
+/// The folders a release's skills need, each with the name an upgrader from
+/// before the rename gives it (`skill-folders` moves those).
+const SKILL_FOLDERS: [(&str, &str); 2] = [("skills", "applets"), ("skills-bin", "applets-bin")];
+
+/// Copy each folder of [`SKILL_FOLDERS`] that `slot` lacks from an unpacked
+/// archive under one of `roots` whose `BUILD.json` names the slot's commit.
+/// `Ok(None)` when nothing was missing; `Err` when something still is.
+///
+/// One of the roots, `/var/lib/virtues/upgrade-staging`, is under the state
+/// root, where the service user can write. A stage counts only if it and its
+/// `extracted` folder are root's and nobody else can write in them, which the
+/// upgrader that made them gives them and the service user can't fake; and
+/// the copy takes regular files and folders only, never a link.
+/// `require_root` is off in tests, which can't make root's folders.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn complete_slot(slot: &std::path::Path, roots: &[std::path::PathBuf], require_root: bool) -> Result<Option<String>, String> {
+    let missing: Vec<&str> =
+        SKILL_FOLDERS.iter().filter(|(new, old)| !slot.join(new).is_dir() && !slot.join(old).is_dir()).map(|(new, _)| *new).collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let what = missing.join("/ and ") + "/";
+    let Some(sha) = build_sha(&slot.join("BUILD.json")) else {
+        return Err(format!("{} has no {what} and no BUILD.json to find its archive by", slot.display()));
+    };
+    // Root's, and writable by nobody else: not by others, and by its group
+    // only when that is root's group too. A folder the archive packed 0775
+    // (the build machine's umask decides) unpacks owned by root:root, which
+    // is still out of the service user's reach.
+    let trusted = |p: &std::path::Path| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(p).is_ok_and(|m| {
+            m.is_dir() && (!require_root || (m.uid() == 0 && m.mode() & 0o002 == 0 && (m.mode() & 0o020 == 0 || m.gid() == 0)))
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    let archive = roots
+        .iter()
+        .filter(|r| r.canonicalize().is_ok_and(|c| seen.insert(c)))
+        .filter_map(|r| std::fs::read_dir(r).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(|stage| trusted(stage))
+        .map(|stage| stage.join("extracted"))
+        .find(|extracted| trusted(extracted) && build_sha(&extracted.join("BUILD.json")).as_deref() == Some(sha.as_str()));
+    let Some(archive) = archive else {
+        return Err(format!(
+            "{} has no {what}, which the upgrader that staged it left out, and its unpacked archive is gone. \
+             Upgrade again with `sudo virtues upgrade`, which unpacks the archive again",
+            slot.display()
+        ));
+    };
+    let mut done = Vec::new();
+    for name in missing {
+        let src = archive.join(name);
+        if !trusted(&src) {
+            return Err(format!("{} has no {name}/, and neither has its archive at {}", slot.display(), archive.display()));
+        }
+        // Copied beside its place and renamed in, so a copy cut short leaves
+        // no half folder for the next run to take as whole.
+        let part = slot.join(format!(".{name}.part"));
+        let _ = std::fs::remove_dir_all(&part);
+        copy_plain(&src, &part).map_err(|e| format!("could not copy {} into {}: {e}", src.display(), slot.display()))?;
+        std::fs::rename(&part, slot.join(name)).map_err(|e| format!("could not move {} into place: {e}", part.display()))?;
+        done.push(format!("copied {name}/ into {} from {}", slot.display(), archive.display()));
+    }
+    Ok(Some(done.join("; ")))
+}
+
+/// The commit a `BUILD.json` names, if it names one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn build_sha(path: &std::path::Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    v.get("sha")?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Copy a folder of regular files and folders, keeping each file's mode.
+/// Anything else (a link, a socket) stops the copy.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_plain(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_plain(&from, &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(&from, &to)?;
+        } else {
+            return Err(std::io::Error::other(format!("{} is neither a file nor a folder", from.display())));
+        }
+    }
+    Ok(())
+}
 
 /// The skills folders under their names since the rename to skills, on a
 /// server that still has the old ones. The state root's `applets` becomes
@@ -206,6 +363,7 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     }
 
     // The shipped skill files and programs, through the release slot.
+    let mut unlinked: Vec<String> = Vec::new();
     let prefix = crate::paths::install_prefix();
     let share = prefix.join("share/virtues");
     let current = share.join("current");
@@ -232,6 +390,13 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
             (share.join("skills"), current.join("skills")),
             (prefix.join("libexec/virtues"), current.join("skills-bin")),
         ] {
+            // A link to a folder the release lacks would be reported as a
+            // repair while every skill program failed (VIR-444). The rest of
+            // the repair still runs; the miss is reported at the end.
+            if !target.is_dir() {
+                unlinked.push(format!("{} does not exist, so {} was not linked to it", target.display(), link.display()));
+                continue;
+            }
             match point_link(&link, &target) {
                 Ok(true) => done.push(format!("linked {} to {}", link.display(), target.display())),
                 Ok(false) => {}
@@ -259,7 +424,7 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     // key, and no old key.
     let env_path = data_dir.join("virtues.env");
     let Some(env) = crate::box_env::read(&env_path) else {
-        return finish(done);
+        return finish_unlinked(done, unlinked);
     };
     let old_value = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
     let mut set: Vec<(&str, String)> = Vec::new();
@@ -289,7 +454,16 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
         }
         done.push("rewrote the skills settings in virtues.env".to_string());
     }
-    finish(done)
+    finish_unlinked(done, unlinked)
+}
+
+/// [`finish`], unless a link was left unmade, which fails the repair.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn finish_unlinked(done: Vec<String>, unlinked: Vec<String>) -> Outcome {
+    if unlinked.is_empty() {
+        return finish(done);
+    }
+    Outcome::Failed(done.into_iter().chain(unlinked).collect::<Vec<_>>().join("; "))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -499,7 +673,7 @@ pub(crate) fn set_bundled_logins(key: &str, cluster: &crate::database::cluster::
     match bundled_db_logins(key, cluster) {
         Outcome::Converged => Ok(None),
         Outcome::Repaired(what) => Ok(Some(what)),
-        Outcome::Failed(why) => Err(why),
+        Outcome::Failed(why) | Outcome::Refused(why) => Err(why),
     }
 }
 
@@ -570,12 +744,14 @@ fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> 
 /// a consequence of it having "already run".
 #[cfg(target_os = "linux")]
 const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
+    ("release-skills", release_skills),
     ("skill-folders", skill_folders),
     ("state-ownership", state_ownership),
     ("db-logins", db_logins),
     ("retired-hardware", retired_hardware),
     ("retired-npu", retired_npu),
     ("console-socket", console_socket),
+    ("sidecar-limits", sidecar_limits),
 ];
 
 /// The tmpfiles rule that makes the console socket's folder at every boot.
@@ -769,6 +945,45 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
     } else {
         Outcome::Repaired(done.join(", "))
     }
+}
+
+/// Every llama-server sidecar unit carries the resource limits
+/// (`model_set::SIDECAR_LIMITS`): low CPU and I/O weight so a backfill yields
+/// to the server, and a memory ceiling so a runaway kills the sidecar instead
+/// of hanging the box. New installs write them; this adds them to the units
+/// existing boxes already have, and moves a unit with older values onto the
+/// current ones.
+///
+/// A changed unit that is running is restarted, because `Nice=` takes effect
+/// only when the process starts. During an upgrade that replaces the sidecars
+/// they are already stopped here, and the restart is skipped. A unit without a
+/// `RestartSec=` line is not one Virtues wrote and is left alone. Converged on
+/// a box whose search runs on its owner's own server.
+#[cfg(target_os = "linux")]
+fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
+    use std::process::Command;
+    let mut changed: Vec<&str> = Vec::new();
+    for unit in ["virtues-embed", "virtues-embed-next", "virtues-rerank"] {
+        let path = std::path::PathBuf::from(format!("/etc/systemd/system/{unit}.service"));
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Some(limited) = super::model_set::with_sidecar_limits(&text) else { continue };
+        if limited == text {
+            continue;
+        }
+        if let Err(e) = replace_keeping_owner(&path, &limited) {
+            return Outcome::Failed(format!("writing {}: {e}", path.display()));
+        }
+        changed.push(unit);
+    }
+    if changed.is_empty() {
+        return Outcome::Converged;
+    }
+    crate::service::reload_definitions();
+    for unit in &changed {
+        // `try-restart` leaves a stopped unit stopped.
+        let _ = Command::new("systemctl").args(["try-restart", &format!("{unit}.service")]).status();
+    }
+    Outcome::Repaired(format!("set CPU, I/O and memory limits on {}", changed.join(", ")))
 }
 
 /// The two low-privilege Postgres roles can log in, with the passwords the
@@ -1042,6 +1257,59 @@ fn state_ownership(data_dir: &std::path::Path) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slot staged by an upgrader from before the rename has neither skills
+    /// folder (VIR-444). They come from the unpacked archive whose BUILD.json
+    /// names the slot's commit, and with no such archive the release is
+    /// refused.
+    #[test]
+    fn a_slot_without_its_skills_takes_them_from_its_own_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = dir.path().join("releases/v0.2.0-abc1234");
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join("BUILD.json"), r#"{"version":"v0.2.0","sha":"abc1234def"}"#).unwrap();
+        let roots = [dir.path().join("staging"), dir.path().join("upgrade-staging")];
+
+        let refused = complete_slot(&slot, &roots, false).unwrap_err();
+        assert!(refused.contains("skills/ and skills-bin/"), "{refused}");
+
+        let other = dir.path().join("staging/upgrade-1/extracted");
+        std::fs::create_dir_all(other.join("skills-bin")).unwrap();
+        std::fs::create_dir_all(other.join("skills")).unwrap();
+        std::fs::write(other.join("BUILD.json"), r#"{"sha":"0000000"}"#).unwrap();
+        assert!(complete_slot(&slot, &roots, false).is_err(), "another build's archive doesn't count");
+
+        let own = dir.path().join("upgrade-staging/upgrade-2/extracted");
+        std::fs::create_dir_all(own.join("skills/gmail")).unwrap();
+        std::fs::create_dir_all(own.join("skills-bin")).unwrap();
+        std::fs::write(own.join("skills/gmail/SKILL.md"), b"run: google_gmail_sync").unwrap();
+        std::fs::write(own.join("skills-bin/google_gmail_sync"), b"prog").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(own.join("skills-bin/google_gmail_sync"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(own.join("BUILD.json"), r#"{"sha":"abc1234def"}"#).unwrap();
+
+        let done = complete_slot(&slot, &roots, false).unwrap().unwrap();
+        assert!(done.contains("copied skills/") && done.contains("copied skills-bin/"), "{done}");
+        assert_eq!(std::fs::read(slot.join("skills/gmail/SKILL.md")).unwrap(), b"run: google_gmail_sync");
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(slot.join("skills-bin/google_gmail_sync")).unwrap().permissions().mode()
+        };
+        assert_eq!(mode & 0o111, 0o111, "programs stay runnable");
+        assert!(complete_slot(&slot, &roots, false).unwrap().is_none(), "a whole slot is left alone");
+    }
+
+    /// A link in the archive stops the copy instead of being followed.
+    #[test]
+    fn a_link_in_the_archive_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", src.join("prog")).unwrap();
+        assert!(copy_plain(&src, &dir.path().join("dst")).is_err());
+    }
 
     #[test]
     fn the_writer_socket_line_goes_ahead_of_the_first_rule_once() {

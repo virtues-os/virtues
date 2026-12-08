@@ -9,6 +9,16 @@
  * week does (`spanStart`).
  */
 import type { Task } from '$lib/api/client';
+
+/**
+ * Whether the app shows Virtues Tracking: the rail on a project's page and
+ * the pane in the New project dialog. It is hidden until the setup that
+ * reads a goal is built, because a count of tasks says little about most
+ * goals. While it is hidden a new project is made with tracking off.
+ * TODO(2026-12-04): show it again with the setup in
+ * agents/plan/project-shaping-plan.md, then delete this flag.
+ */
+export const TRACKING_SHOWN = false;
 import { spanStart } from '$lib/projects/target';
 import type { Period } from '$lib/projects/shape';
 

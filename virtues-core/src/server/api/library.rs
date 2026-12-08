@@ -124,6 +124,7 @@ pub fn routes() -> Router<AppState> {
         // Saying yes makes the project; the open ones come back in GET /api/setup/meet.
         .route("/api/project-suggestions", get(list_project_suggestions_handler))
         .route("/api/project-suggestions/:id/accept", post(crate::api::project_suggestions::accept_handler))
+        .route("/api/project-suggestions/:id", delete(crate::api::project_suggestions::delete_handler))
         .route("/api/project-suggestions/:id/dismiss", post(crate::api::project_suggestions::dismiss_handler))
 }
 

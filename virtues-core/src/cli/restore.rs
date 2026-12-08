@@ -96,7 +96,7 @@ pub async fn run(
     from_volume: Option<PathBuf>,
     key_file: Option<PathBuf>,
 ) -> Result<(), crate::Error> {
-    let identity = key_file.as_deref().map(read_identity).transpose()?;
+    let identity = key_file.as_deref().map(read_keys).transpose()?;
 
     if let Some(volume_path) = from_volume {
         if !force {
@@ -196,7 +196,9 @@ pub async fn run(
 /// holds even when that check fails. Root only, and a no-op off Linux: the
 /// repairs check both themselves.
 fn repair_after_restore() {
-    super::system_repairs::run();
+    if let Err(why) = super::system_repairs::run() {
+        super::ui::warn(&why);
+    }
 }
 
 /// A stage for decrypting an archive, on this box's own disk.
@@ -888,7 +890,7 @@ const AGE_MAGIC: &[u8] = b"age-encryption.org/v1";
 /// renames a file should not thereby change how it is read.
 fn open_archive(
     archive: &Path,
-    identity: Option<&age::x25519::Identity>,
+    identity: Option<&Keys>,
 ) -> Result<Box<dyn Read>, crate::Error> {
     let mut file = File::open(archive)
         .map_err(|e| crate::Error::Other(format!("open {}: {e}", archive.display())))?;
@@ -913,7 +915,7 @@ fn open_archive(
     let decryptor = age::Decryptor::new(file)
         .map_err(|e| crate::Error::Other(format!("reading age header: {e}")))?;
     let reader = decryptor
-        .decrypt(std::iter::once(identity as &dyn age::Identity))
+        .decrypt(identity.iter())
         .map_err(|e| {
             crate::Error::Other(format!(
                 "could not decrypt {} ({e}). This key does not match the archive — \
@@ -940,26 +942,73 @@ fn read_up_to(f: &mut File, buf: &mut [u8]) -> Result<usize, crate::Error> {
     Ok(filled)
 }
 
-/// Read the recovery key from a file. Whitespace-tolerant, because it will have
-/// been copied out of a password manager or typed off paper.
-fn read_identity(path: &Path) -> Result<age::x25519::Identity, crate::Error> {
-    use std::str::FromStr;
+/// The recovery keys a `--key-file` holds: one or more, of either kind.
+///
+/// More than one because a box that ran `virtues backup --rotate-key` has
+/// archives under its old key and its new one, and a volume restore may need
+/// both in one run (a full archive from before the rotation, increments after
+/// it). age tries each key on each archive.
+pub(crate) struct Keys(Vec<Box<dyn age::Identity + Send + Sync>>);
+
+impl Keys {
+    fn iter(&self) -> impl Iterator<Item = &dyn age::Identity> {
+        self.0.iter().map(|k| k.as_ref() as &dyn age::Identity)
+    }
+
+    /// One key line: `AGE-SECRET-KEY-PQ-1…` (post-quantum, what `--init-key`
+    /// mints) or `AGE-SECRET-KEY-1…` (X25519, minted before 2026-12-07).
+    fn parse_line(line: &str) -> Result<Box<dyn age::Identity + Send + Sync>, &'static str> {
+        // A key typed off paper may come back in lower case. bech32 means the
+        // same thing in either case as long as it is uniform, but age's parsers
+        // take only the canonical upper case, so read it as that.
+        let line = line.to_ascii_uppercase();
+        if line.starts_with("AGE-SECRET-KEY-PQ-1") {
+            line.parse::<age::pq::Identity>().map(|k| Box::new(k) as _)
+        } else {
+            line.parse::<age::x25519::Identity>().map(|k| Box::new(k) as _)
+        }
+    }
+}
+
+impl From<age::x25519::Identity> for Keys {
+    fn from(k: age::x25519::Identity) -> Self {
+        Self(vec![Box::new(k)])
+    }
+}
+
+impl From<age::pq::Identity> for Keys {
+    fn from(k: age::pq::Identity) -> Self {
+        Self(vec![Box::new(k)])
+    }
+}
+
+/// Read the recovery keys from a file. Whitespace-tolerant, because they will
+/// have been copied out of a password manager or typed off paper. Every line
+/// that is not blank or a `#` comment must be a key: a line that is not one is
+/// refused, rather than skipped, so a typo cannot leave a key silently unread.
+/// Errors name the line number, never its text, which is a secret.
+fn read_keys(path: &Path) -> Result<Keys, crate::Error> {
     let text = fs::read_to_string(path)
         .map_err(|e| crate::Error::Other(format!("read key file {}: {e}", path.display())))?;
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#'))
-        .ok_or_else(|| {
-            crate::Error::Other(format!("{} contains no key", path.display()))
-        })?;
-    age::x25519::Identity::from_str(line).map_err(|e| {
-        crate::Error::Other(format!(
-            "{} is not a valid age recovery key ({e}) — expected one starting \
-             AGE-SECRET-KEY-1",
-            path.display()
-        ))
-    })
+    let mut keys = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        keys.push(Keys::parse_line(line).map_err(|e| {
+            crate::Error::Other(format!(
+                "line {} of {} is not a valid age recovery key ({e}) — expected one \
+                 starting AGE-SECRET-KEY-PQ-1 or AGE-SECRET-KEY-1",
+                n + 1,
+                path.display()
+            ))
+        })?);
+    }
+    if keys.is_empty() {
+        return Err(crate::Error::Other(format!("{} contains no key", path.display())));
+    }
+    Ok(Keys(keys))
 }
 
 /// Unpack an archive into a stage: its regular files, each at the path the
@@ -1248,7 +1297,7 @@ mod drill {
         };
         // A throwaway keypair standing in for the box's. The test holds the
         // secret half; production never does.
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let archive = scratch_dir("out").join("backup.tar.gz.age");
         // A stage an earlier release left beside its output, with a dump in it.
         let legacy = archive.with_file_name(".virtues-backup-stage-20260101T000000");
@@ -1258,7 +1307,7 @@ mod drill {
             Some(archive.clone()),
             false,
             &sources,
-            &identity.to_public(),
+            &identity.to_public().into(),
             true,
         )
         .await
@@ -1305,7 +1354,7 @@ mod drill {
         let staging = stage.within();
         let staging = staging.as_path();
         extract_into(
-            open_archive(&archive, Some(&identity)).expect("decrypt"),
+            open_archive(&archive, Some(&identity.clone().into())).expect("decrypt"),
             staging,
         )
         .expect("extract");
@@ -1393,7 +1442,7 @@ mod drill {
         write(&env_file, "VIRTUES_ENCRYPTION_KEY=k\n");
         write(&lake.join("streams/x.jsonl"), "payload");
 
-        let identity = age::x25519::Identity::generate();
+        let identity = age::pq::Identity::generate();
         let key_path = root.join("key.txt");
         {
             use age::secrecy::ExposeSecret;
@@ -1410,7 +1459,7 @@ mod drill {
                 skills: root.join("skills"),
                 env_file: Some(env_file),
             },
-            &identity.to_public(),
+            &identity.to_public().into(),
             true,
         )
         .await
@@ -1723,6 +1772,124 @@ mod drill {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    // ── Recovery keys: post-quantum, X25519, and both at once ──────────────
+
+    /// One member, sealed to `recipient` by the real archive writer. Needs no
+    /// database, so these run anywhere.
+    fn sealed_archive(dir: &Path, name: &str, recipient: &crate::cli::backup::Recipient) -> PathBuf {
+        let src = dir.join(format!("{name}.txt"));
+        fs::write(&src, name).unwrap();
+        let out = dir.join(format!("{name}.tar.gz.age"));
+        crate::cli::backup::write_members(&[(src, format!("{name}.txt"))], &out, recipient, name)
+            .expect("write archive");
+        out
+    }
+
+    /// The member names inside an archive, read through `open_archive`.
+    fn members(archive: &Path, keys: &Keys) -> Result<Vec<String>, crate::Error> {
+        let gz = flate2::read::GzDecoder::new(open_archive(archive, Some(keys))?);
+        let mut tar = tar::Archive::new(gz);
+        Ok(tar
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+            .collect())
+    }
+
+    fn key_file(dir: &Path, text: &str) -> PathBuf {
+        let path = dir.join("recovery.txt");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn secret(k: &impl SecretText) -> String {
+        k.secret()
+    }
+
+    trait SecretText {
+        fn secret(&self) -> String;
+    }
+
+    impl SecretText for age::pq::Identity {
+        fn secret(&self) -> String {
+            use age::secrecy::ExposeSecret;
+            self.to_string().expose_secret().to_string()
+        }
+    }
+
+    impl SecretText for age::x25519::Identity {
+        fn secret(&self) -> String {
+            use age::secrecy::ExposeSecret;
+            self.to_string().expose_secret().to_string()
+        }
+    }
+
+    #[test]
+    fn an_archive_sealed_to_an_x25519_key_still_opens() {
+        // Every box minted before post-quantum keys wrote these.
+        let dir = tempfile::tempdir().unwrap();
+        let old = age::x25519::Identity::generate();
+        let archive = sealed_archive(dir.path(), "before", &old.to_public().into());
+        let keys = read_keys(&key_file(dir.path(), &secret(&old))).unwrap();
+        assert!(members(&archive, &keys).unwrap().iter().any(|m| m == "before.txt"));
+    }
+
+    #[test]
+    fn one_key_file_with_both_keys_opens_archives_from_before_and_after_a_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = age::x25519::Identity::generate();
+        let new = age::pq::Identity::generate();
+        let before = sealed_archive(dir.path(), "before", &old.to_public().into());
+        let after = sealed_archive(dir.path(), "after", &new.to_public().into());
+
+        // As an owner would keep it: a comment, a blank line, mixed order.
+        let text = format!("# virtues backup keys\n\n{}\n  {}  \n", secret(&new), secret(&old));
+        let keys = read_keys(&key_file(dir.path(), &text)).unwrap();
+        assert_eq!(keys.0.len(), 2);
+        assert!(members(&before, &keys).unwrap().iter().any(|m| m == "before.txt"));
+        assert!(members(&after, &keys).unwrap().iter().any(|m| m == "after.txt"));
+    }
+
+    #[test]
+    fn a_post_quantum_key_typed_in_lower_case_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = age::pq::Identity::generate();
+        let archive = sealed_archive(dir.path(), "a", &key.to_public().into());
+        let keys = read_keys(&key_file(dir.path(), &secret(&key).to_ascii_lowercase())).unwrap();
+        assert!(members(&archive, &keys).is_ok());
+    }
+
+    #[test]
+    fn the_wrong_key_is_refused_of_either_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = age::pq::Identity::generate();
+        let archive = sealed_archive(dir.path(), "a", &key.to_public().into());
+        let other_pq = Keys::from(age::pq::Identity::generate());
+        let other_x = Keys::from(age::x25519::Identity::generate());
+        assert!(members(&archive, &other_pq).is_err());
+        assert!(members(&archive, &other_x).is_err());
+    }
+
+    #[test]
+    fn a_bad_line_is_refused_by_number_without_echoing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = secret(&age::pq::Identity::generate());
+        // A real key with one character dropped: the shape of a typo.
+        let typo = secret(&age::pq::Identity::generate());
+        let typo = &typo[..typo.len() - 1];
+        let path = key_file(dir.path(), &format!("{good}\n{typo}\n"));
+        let Err(e) = read_keys(&path) else { panic!("a damaged key was accepted") };
+        let e = e.to_string();
+        assert!(e.contains("line 2"), "{e}");
+        assert!(!e.contains(typo) && !e.contains(&good), "the error printed a secret: {e}");
+    }
+
+    #[test]
+    fn an_empty_key_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_keys(&key_file(dir.path(), "# nothing here\n\n")).is_err());
+    }
 }
 
 /// `virtues restore --from-volume <path>`.
@@ -1739,7 +1906,7 @@ mod drill {
 /// query from here authenticates as `root` and is refused outright.
 async fn run_from_volume(
     path: &Path,
-    identity: Option<&age::x25519::Identity>,
+    identity: Option<&Keys>,
 ) -> Result<(), crate::Error> {
     let root = resolve_volume_root(path)?;
     let targets = Targets::from_env()?;
@@ -1831,7 +1998,7 @@ fn read_dirs(path: &Path) -> Vec<PathBuf> {
 pub(crate) fn apply_from_volume(
     root: &Path,
     targets: &Targets,
-    identity: Option<&age::x25519::Identity>,
+    identity: Option<&Keys>,
 ) -> Result<(), crate::Error> {
     let archives = root.join("archives");
     let (full, increments) = survey_volume(&archives)?;
@@ -1967,7 +2134,7 @@ pub async fn verify(
     if !archive.exists() {
         return Err(crate::Error::Other(format!("{} not found", archive.display())));
     }
-    let identity = key_file.as_deref().map(read_identity).transpose()?;
+    let identity = key_file.as_deref().map(read_keys).transpose()?;
     println!("→ verifying {}…", archive.display());
     sweep_stages_near(&archive);
 

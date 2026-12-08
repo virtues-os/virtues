@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { portal } from "$lib/actions/portal";
 	import { fade, floatOut } from "$lib/utils/transitions";
-	import Icon from "$lib/components/Icon.svelte";
+	import IconButton from "$lib/components/IconButton.svelte";
 	import FocusVeil, { cardIn, cardOut } from "$lib/components/FocusVeil.svelte";
 	import type { Snippet } from "svelte";
 
@@ -84,9 +84,7 @@
 	{#if title && !bare}
 		<div class="modal-header">
 			<h2 class="modal-title">{title}</h2>
-			<button class="close-btn" onclick={onClose} aria-label="Close">
-				<Icon icon="mynaui:x" width="18" />
-			</button>
+			<IconButton icon="mynaui:x" label="Close" onclick={onClose} />
 		</div>
 	{/if}
 
@@ -203,29 +201,9 @@
 
 	.modal-title {
 		font-size: 16px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground);
 		margin: 0;
-	}
-
-	.close-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border-radius: var(--radius-md);
-		background: transparent;
-		color: var(--foreground-muted);
-		border: none;
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium), color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.close-btn:hover {
-		transition-duration: var(--motion-hover-in);
-		background: var(--surface-overlay);
-		color: var(--foreground);
 	}
 
 	.modal-body {
@@ -254,7 +232,7 @@
 		background: var(--surface);
 		color: var(--foreground);
 		outline: none;
-		transition: border-color 150ms ease;
+		transition: border-color var(--motion-state) ease;
 	}
 
 	:global(.modal-input:focus) {
@@ -268,7 +246,7 @@
 	:global(.modal-label) {
 		display: block;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--foreground-muted);
 		margin-bottom: 6px;
 	}

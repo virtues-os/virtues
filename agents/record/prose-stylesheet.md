@@ -61,6 +61,8 @@ it moved onto prose.css.
 | Image corners | 6px (`--radius-md`) | Chat's 10px was off the radius set |
 | Code block header | the page's sans label | No mono outside code |
 | Links | primary, 1px underline at 0.15em, chat's hover color | Refs stay in `ref-badge.css` |
+| Body line (2026-12-07) | 1.75: 16 on 28, small 15 on 26, large 18 on 32; the composer keeps 1.5 | The site's body line; 24 read dense beside it (Adam) |
+| List items (2026-12-07) | a dotted line between siblings, one pixel in five, the item gap split round it; not in the composer | The site's rows (Adam) |
 
 Two display behaviors changed with it: a page in Serif mode is
 `prose--article` at 17px on a 1.65 line, because EB Garamond's x-height makes

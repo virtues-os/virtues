@@ -377,9 +377,8 @@ class ChatInstanceStore {
         // proxy's own target behind its cached length, and the sync below
         // then finds the slot already occupied (`'1' in target`) and never
         // bumps the length either. Result: a tool part that streamed in was
-        // invisible until a reload, in every room (found 2026-09-13 on the
-        // getting-started introductions card; create_page and the permission
-        // cards were equally blind). Push a decoupled clone, as replace does.
+        // invisible until a reload (create_page and the permission cards
+        // among them). Push a decoupled clone, as replace does.
         const originalPush = internalState.pushMessage.bind(internalState);
         internalState.pushMessage = (message: any) => {
             originalPush(snapshotMessage(message));

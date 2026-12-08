@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Icon from "$lib/components/Icon.svelte";
+	import Button from "$lib/components/Button.svelte";
 	import { listPlaces, getUnnamedPlaces, type UnnamedPlace, type WikiPlaceListItem } from "$lib/wiki/api";
 	import {
 		createMutedPlace,
@@ -152,7 +153,7 @@
 
 <div class="picker" role="dialog" aria-label="Never record at">
 	<div class="head">
-		<button class="head-btn" type="button" onclick={onClose}>Cancel</button>
+		<Button variant="ghost" class="head-btn" onclick={onClose}>Cancel</Button>
 		<div class="head-title">Never record at</div>
 		<span class="head-spacer"></span>
 	</div>
@@ -196,9 +197,9 @@
 						autocapitalize="words"
 						onkeydown={(e) => e.key === "Enter" && saveNamed()}
 					/>
-					<button class="act" type="button" onclick={saveNamed} disabled={busy || !newName.trim()}>
+					<Button variant="secondary" class="act" onclick={saveNamed} disabled={busy || !newName.trim()}>
 						{busy ? "…" : "Mute"}
-					</button>
+					</Button>
 				</div>
 			</div>
 		{/if}
@@ -292,30 +293,22 @@
 			opacity: 0;
 		}
 	}
+	/* Cancel, the title, and an empty column as wide as Cancel's, so the
+	   title sits in the middle. */
 	.head {
-		display: flex;
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
 		padding: max(10px, env(safe-area-inset-top)) 12px 6px;
 		flex: none;
 	}
-	.head-btn {
-		border: 0;
-		background: transparent;
-		color: var(--color-foreground-muted);
-		font-size: 15px;
-		padding: 6px 4px;
-		cursor: pointer;
-		min-width: 60px;
-		text-align: left;
+	.head :global(.head-btn) {
+		justify-self: start;
 	}
 	.head-title {
-		flex: 1;
 		text-align: center;
 		font-size: 15px;
 		font-weight: 550;
-	}
-	.head-spacer {
-		min-width: 60px;
 	}
 	.search {
 		display: flex;
@@ -422,19 +415,8 @@
 		border-radius: var(--radius-lg);
 		padding: 7px 10px;
 	}
-	.act {
+	.name-row :global(.act) {
 		flex: none;
-		border: 1px solid var(--color-primary);
-		color: var(--color-primary);
-		background: transparent;
-		border-radius: var(--radius-lg);
-		padding: 7px 14px;
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.act:disabled {
-		opacity: 0.5;
 	}
 	.note {
 		font-size: 13px;

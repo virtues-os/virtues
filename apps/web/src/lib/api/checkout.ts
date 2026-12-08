@@ -7,8 +7,7 @@
  * (an emailed link, which also creates the account for a new address), and
  * only then can it pay. The email typed at Stripe never chooses an account.
  *
- * Shared by Setup's Connect your AI step and the getting-started room, which
- * offer the same Subscribe button.
+ * Used by Setup's Connect your AI step for its Subscribe button.
  */
 import { subscribeBilling } from "./client";
 

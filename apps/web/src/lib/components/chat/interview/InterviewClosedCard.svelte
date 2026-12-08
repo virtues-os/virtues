@@ -157,7 +157,7 @@
 		text-align: left;
 		cursor: pointer;
 		color: var(--color-foreground);
-		transition: border-color 120ms ease;
+		transition: border-color var(--motion-exit) ease;
 	}
 
 	.door-inert {

@@ -10,6 +10,12 @@
 	 * When `value` is none of the options (a saved theme Setup doesn't offer,
 	 * say), the first option is the tab stop, and the arrows start from the
 	 * first or last.
+	 *
+	 * The picked option sits on one thumb that slides to the new choice, as
+	 * a menu's one fill glides between its rows (lib/actions/glide), instead
+	 * of one segment going out and another coming up. It is measured from
+	 * the picked button, so a caller that stretches the segments moves it
+	 * too. The first placement lands without sliding.
 	 */
 	import Icon from '$lib/components/Icon.svelte';
 
@@ -42,9 +48,53 @@
 	}
 
 	const matched = $derived(options.some((o) => o.value === value));
+
+	let group: HTMLDivElement | undefined = $state();
+	let thumb = $state<{ x: number; w: number } | null>(null);
+	let sliding = $state(false);
+
+	function measure() {
+		const picked = group?.querySelector<HTMLElement>('button[aria-checked="true"]');
+		thumb = picked ? { x: picked.offsetLeft, w: picked.offsetWidth } : null;
+	}
+
+	// Moves with the choice and with the options. A width change (fonts
+	// loading, a stretched parent) re-measures in place.
+	$effect(() => {
+		void value;
+		void options;
+		measure();
+	});
+
+	$effect(() => {
+		const el = group;
+		if (!el) return;
+		const sized = new ResizeObserver(() => {
+			if (!sliding) return measure();
+			sliding = false;
+			measure();
+			requestAnimationFrame(() => (sliding = true));
+		});
+		sized.observe(el);
+		// Only placements after the first one slide.
+		const frame = requestAnimationFrame(() => (sliding = true));
+		return () => {
+			cancelAnimationFrame(frame);
+			sized.disconnect();
+		};
+	});
 </script>
 
-<div class="segmented" role="radiogroup" tabindex="-1" aria-label={label} {id} {onkeydown}>
+<div bind:this={group} class="segmented" role="radiogroup" tabindex="-1" aria-label={label} {id} {onkeydown}>
+	{#if thumb}
+		<span
+			class="thumb"
+			class:sliding
+			aria-hidden="true"
+			style:width="{thumb.w}px"
+			style:transform="translateX({thumb.x}px)"
+		></span>
+	{/if}
 	{#each options as option, i (option.value)}
 		{@const picked = option.value === value}
 		<button
@@ -67,10 +117,32 @@
 
 <style>
 	.segmented {
+		position: relative;
+		isolation: isolate;
 		display: inline-flex;
 		padding: 2px; /* design-ok: 30px segments make a 34px control */
 		border-radius: calc(var(--radius-md) + 2px);
 		background: var(--color-surface-elevated);
+	}
+
+	/* The picked option's white on a hairline, under the segments. */
+	.thumb {
+		position: absolute;
+		top: 2px;
+		bottom: 2px;
+		left: 0;
+		z-index: -1;
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		pointer-events: none;
+	}
+
+	.thumb.sliding {
+		transition:
+			transform var(--motion-state) var(--ease-premium),
+			width var(--motion-state) var(--ease-premium);
 	}
 
 	button {
@@ -83,7 +155,7 @@
 		font-size: 13px;
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background var(--motion-hover-out) var(--ease-premium);
+		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 
 	button.icon {
@@ -98,8 +170,6 @@
 	}
 
 	button.picked {
-		border-color: var(--color-border);
-		background: var(--color-surface);
 		color: var(--color-foreground);
 		cursor: default;
 	}
@@ -117,7 +187,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		button {
+		button,
+		.thumb.sliding {
 			transition: none;
 		}
 	}

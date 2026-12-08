@@ -7,8 +7,9 @@
 	 * as one segmented row. Settings › Appearance has the full
 	 * picker (agents/plan/backgrounds-plan.md, "The home control").
 	 */
-	import Icon from '$lib/components/Icon.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import { Popover } from '$lib/floating';
 	import { background } from '$lib/stores/background.svelte';
 	import { parseSetting } from '$lib/backgrounds/resolve';
@@ -94,17 +95,13 @@
 						<span class="collection-name">{caption.note}</span>
 						{#if isRotating() && now}
 							<span class="sep" aria-hidden="true">·</span>
-							<button type="button" class="keep" onclick={() => keep()}>Keep this picture</button>
+							<TextAction inline class="keep" onclick={() => keep()}>Keep this picture</TextAction>
 						{/if}
 					</span>
 				</div>
 				<div class="arrows">
-					<button type="button" class="arrow" aria-label="Previous picture" disabled={!canStep} onclick={() => step(-1)}>
-						<Icon icon="mynaui:chevron-left" width="16" />
-					</button>
-					<button type="button" class="arrow" aria-label="Next picture" disabled={!canStep} onclick={() => step(1)}>
-						<Icon icon="mynaui:chevron-right" width="16" />
-					</button>
+					<IconButton icon="mynaui:chevron-left" label="Previous picture" disabled={!canStep} onclick={() => step(-1)} />
+					<IconButton icon="mynaui:chevron-right" label="Next picture" disabled={!canStep} onclick={() => step(1)} />
 				</div>
 			</div>
 
@@ -224,7 +221,7 @@
 	}
 
 	.corner-button:active {
-		transform: scale(0.97);
+		transform: scale(var(--press-scale));
 	}
 
 	@media (prefers-reduced-motion: reduce) {
@@ -269,7 +266,7 @@
 	.title {
 		overflow: hidden;
 		font-size: var(--text-body);
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -294,51 +291,13 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.keep {
+	.note :global(.keep) {
 		flex-shrink: 0;
-		padding: 0;
-		font: inherit;
-		color: var(--color-primary);
-		background: none;
-		border: none;
-		cursor: pointer;
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.keep:hover {
-		opacity: 0.75;
 	}
 
 	.arrows {
 		display: flex;
 		gap: 2px;
-	}
-
-	.arrow {
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		border-radius: var(--radius-full);
-		color: var(--color-foreground);
-		background: none;
-		border: none;
-		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
-	}
-
-	.arrow:hover:not(:disabled) {
-		background: var(--hover-bg);
-		transition-duration: var(--motion-hover-in);
-	}
-
-	.arrow:active:not(:disabled) {
-		background: var(--active-bg);
-	}
-
-	.arrow:disabled {
-		color: var(--color-foreground-subtle);
-		cursor: default;
 	}
 
 	/* The collections of the current style, three to a row, all in view;
@@ -446,8 +405,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.arrow,
-		.keep,
 		.thumb,
 		.all {
 			transition: none;

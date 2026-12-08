@@ -6,7 +6,8 @@
 	 * a button for every page, one line each for your assistant, your account
 	 * and your server (`LANDING` in lib/settings), plus this device where it
 	 * has a page of its own (`deviceLanding`), and what changed lately. It
-	 * fits on one screen. Each line's name is a title; its pages are its
+	 * fits on one screen. On a phone, a full-width button under the search
+	 * field opens this device's page. Each line's name is a title; its pages are its
 	 * links.
 	 *
 	 * Typing lists the matching settings from every page in place of the
@@ -31,7 +32,8 @@
 		type LandingLink,
 		type Setting,
 	} from '$lib/settings';
-	import { isIOS, isMacOS, isTauri } from '$lib/utils/platform';
+	import { isIOS, isIPad, isMacOS, isTauri } from '$lib/utils/platform';
+	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { openSetting, openSettingsPage } from '$lib/settings/focus';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 
@@ -65,6 +67,10 @@
 	});
 
 	const siteMap: readonly LandingGroup[] = $derived(here ? [...LANDING, deviceLanding(here)] : LANDING);
+	/** What the phone's button calls this device. */
+	const hereName = $derived(
+		here === 'ios-app' ? (isIPad ? 'This iPad' : 'This iPhone') : here ? deviceLanding(here).title : '',
+	);
 	const searchPlatform = $derived(here === 'ios-app' ? 'ios' : here === 'mac-app' || here === 'browser' ? 'mac' : null);
 
 	function openLink(link: LandingLink) {
@@ -217,6 +223,12 @@
 	{/if}
 
 	{#if !typing && !draftText}
+		{#if mobileLayout.isMobile && here}
+			<button type="button" class="here" onclick={() => openSettingsPage('/virtues/devices/this', spoken)}>
+				<span>{hereName}</span>
+				<svg viewBox="0 0 24 24" aria-hidden="true" width="15" height="15"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m9 18l6-6l-6-6" /></svg>
+			</button>
+		{/if}
 		<div class="map">
 			{#each siteMap as group (group.title)}
 				<nav aria-label={group.title}>
@@ -321,6 +333,32 @@
 		margin: 0;
 		font-size: 14px;
 		color: var(--color-foreground-muted);
+	}
+
+	.here {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+		min-height: 48px;
+		margin-top: 16px;
+		padding: 0 14px;
+		border: none;
+		border-radius: var(--radius-md);
+		background: var(--color-surface-elevated);
+		font: inherit;
+		font-size: 15px;
+		text-align: left;
+		color: var(--color-foreground);
+		cursor: pointer;
+	}
+
+	.here svg {
+		color: var(--color-foreground-muted);
+	}
+
+	.here + .map {
+		margin-top: 24px;
 	}
 
 	.map {

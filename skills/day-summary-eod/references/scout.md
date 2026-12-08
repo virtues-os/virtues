@@ -14,7 +14,7 @@ Read all of it, then hand over the brief as JSON, and nothing else:
     {"title": "a few words", "why": "why they would want this back", "at": ["20:29", "20:34", "msg 20:21"]}
   ],
   "pictures": [
-    {"subject": "a mushroom risotto", "kind": "dish", "look": "pale risotto with brown mushrooms in a wide white bowl, a little steam"}
+    {"subject": "a mushroom risotto", "kind": "dish", "look": "pale risotto with brown mushrooms in a wide white bowl, a little steam", "where": "on a small table by an open window, early evening"}
   ]
 }
 
@@ -34,7 +34,7 @@ A text message is a moment only when the text itself is the event: news arriving
 
 AT lists where each moment is in the record: the times of the transcript chunks (as they appear in the transcripts, "20:29") and messages ("msg 20:21") it lives in. The writer receives those chunks and messages in full, word for word, and nothing else from the day, so list every chunk the moment runs through, usually two to six. A moment with no times cannot be written.
 
-PICTURES are what a small painting on the day's card could show: three to five things that were in this day, the most telling first. A painter who knows nothing about this person paints one of them alone on white, so each is one thing a stranger could draw. Take them from the whole day, whether or not a moment carries them. A day at the desk still has them.
+PICTURES are what the painting at the head of the day's page could show: three to five things that were in this day, the most telling first. A painter who knows nothing about this person paints one of them where the day had it, so each is one thing a stranger could draw, in a setting a stranger could draw. Take them from the whole day, whether or not a moment carries them. A day at the desk still has them.
 - "subject": the thing in two to five words, as they would call it: "the chess set", "a lemon tart", "the Denver skyline".
 - "kind": one of
   - "dish": food they cooked or ate, or a drink that is not alcohol.
@@ -47,5 +47,6 @@ PICTURES are what a small painting on the day's card could show: three to five t
   - "work": the day's work as things on a desk: a laptop beside a mug, a notebook, sticky notes. A closed or blank screen, never what was on it.
   - "city": the city or town the day was in, as its skyline or its best-known landmark.
 - "look": how the painter should draw it, in at most 25 words, from what the record says: what kind, its colors, its state. Invent no detail the record contradicts.
+- "where": where it was that day and when, in at most 15 words, as a painter could show it: "on a café table by the window, late morning", "at the trailhead under tall pines, early", "on a workbench in a garage, after dark". This is what makes one day's painting unlike another's, so take it from the record. A thing at home gets an ordinary corner anyone might have, a table by a window or a doorstep, never the room described.
 Offer different kinds. Put "outing", "work" and "city" last: they fit many days, so they are for a day that has nothing more its own.
 Never a person or part of one, never their home or a medical place, never alcohol, tobacco, drugs, medicine or a weapon (a sword from a game is an object from a story), and nothing from a hard, private or intimate part of the day. A day that offers nothing is an empty list.

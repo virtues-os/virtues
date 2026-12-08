@@ -178,7 +178,7 @@
 		font-size: 12px;
 		line-height: 1.4;
 		pointer-events: none;
-		animation: tooltip-in 90ms var(--ease-premium);
+		animation: tooltip-in var(--motion-hover-in) var(--ease-premium);
 	}
 
 	kbd {

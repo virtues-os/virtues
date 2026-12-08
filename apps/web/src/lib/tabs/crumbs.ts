@@ -40,6 +40,10 @@ export interface CrumbPath {
 	/** The path stops where the page is filed and leaves the page out, so
 	 *  the page's name is the tab's (a chat's). */
 	withoutPage?: boolean;
+	/** The page opens on a picture drawn edge to edge from the pane's top
+	 *  (a day's cover). The action toolbar lies over the picture, and names
+	 *  the page all the time, because the heading sits below the picture. */
+	overCover?: boolean;
 }
 
 /** A door in the sidebar and the routes that sit under it. */

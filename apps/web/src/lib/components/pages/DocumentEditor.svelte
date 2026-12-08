@@ -69,6 +69,7 @@
 	import { veil } from "$lib/stores/veil.svelte";
 	import MentionMenu from "$lib/components/pages/MentionMenu.svelte";
 	import type { MentionRow } from "$lib/mentions/menu";
+	import { warmRefs } from "$lib/mentions/search";
 	import RefPreview from "$lib/components/RefPreview.svelte";
 	import RecordCard from "$lib/components/RecordCard.svelte";
 	import { RECORD_CITE, recordCards, type RecordCiteDetail } from "$lib/utils/recordCards.svelte";
@@ -645,6 +646,8 @@
 	let cleanup: (() => void) | null = null;
 
 	onMount(() => {
+		// The first `@` opens with rows: the empty query's answer is asked for now.
+		if (editable) warmRefs();
 		const e = createPageEditor({
 			element: host,
 			doc,

@@ -15,12 +15,12 @@
 	 * was speaking the same language as everything around it.
 	 *
 	 * Shape is design.md, "Primitives": a box at `--radius-md`, and one filled
-	 * action per page, in the accent. One height, `--control-h`, and 44px on
+	 * action per page, in ink. One height, `--control-h`, and 44px on
 	 * a touch screen.
 	 *
 	 * `variant` is a claim about the button's job, not its color:
 	 *
-	 *   primary    the one action the page is for, filled with the accent. At most one per page.
+	 *   primary    the one action the page is for, filled with ink. At most one per page.
 	 *   secondary  a real action that is not the point of the page.
 	 *   ghost      a control in chrome; nothing on the desk may out-shout the page.
 	 *   danger     destroys something. Never also the primary. Red ink and an
@@ -55,6 +55,9 @@
 		form,
 		label,
 		describedby,
+		expanded,
+		haspopup,
+		controls,
 		onclick,
 		tip,
 		tipKey,
@@ -77,6 +80,12 @@
 		/** The id of the words that say why the button is as it is, such as
 		 *  what a disabled Continue waits for. */
 		describedby?: string;
+		/** For a disclosure or popover trigger: renders `aria-expanded`. */
+		expanded?: boolean;
+		/** For a popover trigger: renders `aria-haspopup`. */
+		haspopup?: "menu" | "listbox" | "tree" | "grid" | "dialog" | true;
+		/** The id of what the trigger opens: renders `aria-controls`. */
+		controls?: string;
 		onclick?: (e: MouseEvent) => void;
 		/** Shown on hover (TooltipLayer), for what the label leaves out, such as its shortcut. */
 		tip?: string;
@@ -98,6 +107,9 @@
 	disabled={disabled || loading}
 	aria-busy={loading || undefined}
 	data-tip={tip}
+	aria-expanded={expanded}
+	aria-haspopup={haspopup}
+	aria-controls={controls}
 	data-tip-key={tipKey}
 	{onclick}
 >
@@ -130,7 +142,9 @@
 		   composer's alone. */
 		border-radius: var(--radius-md);
 		font-family: var(--font-sans);
-		font-weight: 500;
+		/* Sans text is 400 everywhere in the app, and a button's words are no
+		   exception: its box and its press say it can be pressed. */
+		font-weight: 400;
 		white-space: nowrap;
 		cursor: pointer;
 		/* The shell's press (design.md, Motion): a hover comes on fast and goes
@@ -214,19 +228,21 @@
 		}
 	}
 
-	/* The page's single filled action, in the accent (design.md, "Accent").
-	   One per page: never a second filled button. */
+	/* The page's single filled action, in ink: the foreground as a fill with
+	   the surface as its words, so dark on Light and light on Dark, as the
+	   website draws it (design.md, "Primitives"). The accent stays free for
+	   what is current or picked. One per page: never a second filled button. */
 	.v-btn[data-variant="primary"] {
-		background: var(--color-primary);
+		background: var(--color-foreground);
 		color: var(--color-surface);
 	}
 
 	.v-btn[data-variant="primary"]:hover:not(:disabled) {
-		background: var(--color-primary-hover);
+		background: color-mix(in srgb, var(--color-foreground) 86%, var(--color-surface));
 	}
 
 	.v-btn[data-variant="primary"]:active:not(:disabled) {
-		background: var(--color-primary-active);
+		background: color-mix(in srgb, var(--color-foreground) 78%, var(--color-surface));
 	}
 
 	.v-btn[data-variant="secondary"] {

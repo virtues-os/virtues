@@ -92,6 +92,12 @@ impl Scheduler {
         // exclude from cron scheduling so they don't tick into a no-op skip
         // every minute. Derived from field presence, not the legacy
         // `runtime` taxonomy.
+        //
+        // A skill whose account needs a new sign-in keeps its row (reconcile
+        // keeps it for its sync cursors) but has nothing to run with: the
+        // runner loads only an active credential, so every firing would
+        // record a failed run. It is left unscheduled until the account is
+        // active again, and the next refresh picks it up.
         let rows: Vec<(String, String, String, Option<chrono::DateTime<chrono::Utc>>)> =
             sqlx::query_as(
                 r#"SELECT id, name, schedule, next_due_at
@@ -101,7 +107,10 @@ impl Scheduler {
                  AND schedule IS NOT NULL
                  AND triggers @> '["cron"]'::jsonb
                  AND (command IS NOT NULL OR run_sql IS NOT NULL
-                      OR (agent IS NOT NULL AND btrim(agent) <> ''))"#,
+                      OR (agent IS NOT NULL AND btrim(agent) <> ''))
+                 AND (credential_id IS NULL OR EXISTS (
+                      SELECT 1 FROM credentials c
+                       WHERE c.id = app_skills.credential_id AND c.status = 'active'))"#,
             )
             .fetch_all(&self.db)
             .await?;
@@ -514,6 +523,49 @@ mod tests {
 
         assert_eq!(sched.sync_jobs().await.unwrap(), 1, "new row scheduled");
         assert_eq!(sched.sync_jobs().await.unwrap(), 0, "already registered");
+    }
+
+    /// A skill whose account needs a new sign-in has nothing to run with, so
+    /// it is not scheduled, and it is picked up once the account is active.
+    #[sqlx::test]
+    async fn leaves_a_skill_unscheduled_while_its_account_needs_a_sign_in(pool: PgPool) {
+        let set_status = |status: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE credentials SET status = $1 WHERE id = 'cred_s'")
+                    .bind(status)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        sqlx::query(
+            "INSERT INTO credentials (id, kind, key, name, status, secrets_ciphertext) \
+             VALUES ('cred_s', 'source', 'strava', 'Strava', 'reauth_required', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_skills (id, name, owner, schedule, command, credential_id) \
+             VALUES ('strava-activities-sync.cred_s', 'Strava', 'system', '0 */30 * * * *', 'echo', 'cred_s')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut sched = scheduler(&pool).await;
+        assert_eq!(sched.sync_jobs().await.unwrap(), 0, "not scheduled while the account needs a sign-in");
+
+        set_status("active").await;
+        assert_eq!(sched.sync_jobs().await.unwrap(), 1, "scheduled once the account is active");
+
+        set_status("reauth_required").await;
+        sched.sync_jobs().await.unwrap();
+        assert!(
+            !sched.registered.contains_key("strava-activities-sync.cred_s"),
+            "unscheduled when the account needs a sign-in again"
+        );
     }
 
     /// Retiming a skill in the UI has to take effect, so a changed cron must

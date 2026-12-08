@@ -1,17 +1,10 @@
-//! Getting started — one room, one derived truth.
+//! Getting started: Setup's steps, derived from rows.
 //!
-//! After the founder's letter, getting started is a single seeded chat
-//! (`chat_getting_started`). Everything about the room that is not the
-//! person's own words is DERIVED here, from rows, on every read: which of the
-//! four steps are done and whether the box can call a model. Nothing stores
-//! progress. The only stored state is the skips, in
-//! `app_user_profile.getting_started_dismissed` (migration 0014), which this
-//! module writes and the old getting-started page used to.
-//!
-//! The model is a guest in this room: it reads the state as a prompt block,
-//! it can open a card or skip a step or play introductions back for
-//! confirmation, and it can never mark a step done. Real rows do that. See
-//! agents/record/getting-started.md.
+//! Which steps are done and whether the box can call a model are DERIVED
+//! here, from rows, on every read. Nothing stores progress. The only stored
+//! state is the skips, in `app_user_profile.getting_started_dismissed`
+//! (migration 0014), which this module writes. Setup reads the state through
+//! `GET /api/getting-started` (`StepAi`, `setup.svelte.ts`).
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
@@ -22,17 +15,14 @@ use crate::error::{Error, Result};
 use crate::middleware::auth::AuthUser;
 use crate::server::webhook::AppState;
 
-/// The room. Seeded at boot (`prod_seed`), undeletable and un-retitled by
-/// id (`chats.rs`), forced into [`AGENT_MODE`] by id (`ChatMode::resolve`).
+/// The getting-started chat that older servers created at boot. A server
+/// whose interview began in it keeps the transcript there, so
+/// [`interview_source`] and `ChatMode::resolve` still know the id; boot
+/// deletes the chat where nobody wrote in it (`prod_seed`).
 pub const GETTING_STARTED_CHAT_ID: &str = "chat_getting_started";
 
-/// The chat mode the room runs in: its own prompt, three tools, no data.
-pub const AGENT_MODE: &str = "getting_started";
-
-/// The steps, in walking order. `timeline` was split out of `interview` on
-/// 2026-09-24 for Setup (agents/build/onboarding.md), where drawing the
-/// chapters and the interview are separate, separately skippable steps. The
-/// retiring chat room's prompt block leaves it out.
+/// The steps, in walking order. Drawing the chapters (`timeline`) and the
+/// interview are separate, separately skippable steps.
 pub const STEP_IDS: [&str; 5] = [
     "connect_ai",
     "introductions",
@@ -40,14 +30,6 @@ pub const STEP_IDS: [&str; 5] = [
     "timeline",
     "interview",
 ];
-
-/// The tools the room's model may call. Registry ids (`virtues_registry::tools`).
-pub const TOOLS: &[&str] = &["skip_step", "record_introductions"];
-// `show_step` was the third and is deleted: it put a step's controls under
-// the model's turn, and the controls have stood in one fixed place under the
-// thread since the room became one surface. The client rendered nothing for
-// it, so the model could call it, be told it succeeded, and say "the options
-// are below" when nothing had happened.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,8 +68,8 @@ pub struct Step {
     pub sources: Option<Vec<String>>,
     /// The person has moved past this step themselves (the dismissed list
     /// carries it). Read for a step that is done by rows before the walk
-    /// reached it — integrations already in place — so the room can still
-    /// stop there once and offer more, rather than skip it silently.
+    /// reached it — integrations already in place — so Setup can still stop
+    /// there once and offer more, rather than skip it silently.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub acknowledged: bool,
 }
@@ -109,9 +91,9 @@ pub struct GettingStartedState {
     pub first_day: Option<chrono::NaiveDate>,
     /// Every step done or skipped: the sidebar card goes, the mast collapses.
     pub graduated: bool,
-    /// The interview has begun, inside this room. Set once by
-    /// `POST /api/getting-started/interview`; the drafter reads the room's
-    /// transcript from this instant on.
+    /// When an interview began in the getting-started chat, on a server old
+    /// enough to have run one there. The drafter reads that chat's transcript
+    /// from this instant on ([`interview_source`]).
     pub interview_started_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -120,42 +102,14 @@ impl GettingStartedState {
         self.steps.iter().find(|s| s.id == id)
     }
 
-    /// The interview is the conversation now: started, and no document yet.
+    /// An interview begun in the getting-started chat, with no document yet.
     pub fn interview_underway(&self) -> bool {
         self.interview_started_at.is_some()
             && self.step("interview").map(|s| s.status != StepStatus::Done).unwrap_or(false)
     }
-
-    /// The state as the model reads it: one short block, regenerated per
-    /// turn, so the prompt never claims a step done that the rows say is
-    /// open. Cache-stable across turns while nothing changes.
-    pub fn render_prompt_block(&self) -> String {
-        let mut out = String::from("<getting_started>\n");
-        // The room's prompt names four steps; the timeline is Setup's, and
-        // the room never asks it.
-        for s in self.steps.iter().filter(|s| s.id != "timeline") {
-            let status = match s.status {
-                StepStatus::Done => "done",
-                StepStatus::Open if s.underway => "underway",
-                StepStatus::Open => "open",
-                StepStatus::Skipped => "skipped",
-            };
-            out.push_str(&format!("- {}: {} ({})", s.id, s.title, status));
-            if let Some(d) = &s.detail {
-                out.push_str(&format!(" — {d}"));
-            }
-            out.push('\n');
-        }
-        match self.first_day {
-            Some(d) => out.push_str(&format!("- first day written up: {d}\n")),
-            None => out.push_str("- first day written up: not yet\n"),
-        }
-        out.push_str("</getting_started>");
-        out
-    }
 }
 
-/// Is this a step id the room knows.
+/// Is this one of the steps.
 pub fn is_step(id: &str) -> bool {
     STEP_IDS.contains(&id)
 }
@@ -319,11 +273,7 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     // a source row, or a device that has landed data. A collector running
     // with a denied permission is said, not hidden behind the check.
     /* Integrations close when the PERSON says so, not when the first row
-     * lands. One credential used to flip the step to done, the room narrated
-     * the settled line, and the walk moved on mid-thought — while the
-     * Continue button beneath the picker wrote a flag that `status` then
-     * ignored, because a row existing outranked it. So there was a completion
-     * signal, a button wired to it, and a rule that read neither.
+     * lands, so the walk never moves on mid-thought.
      *
      *   done     something is flowing AND they pressed Continue
      *   skipped  nothing is flowing and they pressed Not now
@@ -485,21 +435,9 @@ pub async fn compute(pool: &PgPool) -> Result<GettingStartedState> {
     })
 }
 
-/// The interview begins, inside this room: the instant is recorded once, and
-/// from here the room's turns are the interviewer's and the drafter's material.
-pub async fn start_interview(pool: &PgPool) -> Result<()> {
-    sqlx::query(
-        "UPDATE app_user_profile SET interview_started_at = COALESCE(interview_started_at, now())",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| Error::Database(format!("start interview: {e}")))?;
-    Ok(())
-}
-
 /// Where the interview's transcript lives and where it starts: the
-/// getting-started room from `interview_started_at` on, or, on a box that
-/// held its interview in the old standalone room, that room whole.
+/// getting-started chat from `interview_started_at` on, on a server whose
+/// interview began there, or else the interview's own chat whole.
 pub async fn interview_source(
     pool: &PgPool,
 ) -> Result<(&'static str, Option<chrono::DateTime<chrono::Utc>>)> {
@@ -514,33 +452,9 @@ pub async fn interview_source(
     })
 }
 
-/// `POST /api/getting-started/interview` — begin the interview here.
-pub async fn start_interview_handler(
-    State(state): State<AppState>,
-    _user: AuthUser,
-) -> impl IntoResponse {
-    let pool = state.db.pool();
-    if let Err(e) = start_interview(pool).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-            .into_response();
-    }
-    answer(compute(pool).await)
-}
-
 /// Skip (or un-skip) a step: the one stored fact about getting started.
-/// `connect_ai` is the door's business — the model's `skip_step` tool refuses
-/// it (see `tools/executor.rs`), but the door and the slash command land
-/// here with it.
-///
-/// UN-SKIPPING IS A REAL PATH, not a symmetry nobody walks. `skipped = false`
-/// removes the id and the step goes back to being derived from rows, which is
-/// what makes "say the word whenever you would like to return to them" true
-/// rather than a courtesy. The room's prompt tells the model it may call the
-/// tool that way; nothing in the client does, deliberately — a button that
-/// reopens a thing you just set aside is the nagging the room refuses.
+/// `skipped = false` removes the id and the step goes back to being derived
+/// from rows.
 pub async fn set_skipped(pool: &PgPool, step: &str, skipped: bool) -> Result<()> {
     if !is_step(step) {
         return Err(Error::InvalidInput(format!("unknown getting-started step: {step}")));
@@ -622,9 +536,8 @@ pub async fn skip_handler(
 mod tests {
     use super::*;
 
-    /// The four statuses are the chat room's walk (connect_ai,
-    /// introductions, connect_world, interview); `timeline`, which the room
-    /// never asks, takes the interview's status.
+    /// Four statuses (connect_ai, introductions, connect_world, interview);
+    /// `timeline` takes the interview's status.
     fn state(statuses: [StepStatus; 4], ai: bool, _door_used: bool) -> GettingStartedState {
         let [ai_s, intro, world, interview] = statuses;
         let steps = STEP_IDS
@@ -656,17 +569,6 @@ mod tests {
         use StepStatus::*;
         assert!(state([Done, Skipped, Done, Skipped], true, false).graduated);
         assert!(!state([Done, Open, Done, Skipped], true, false).graduated);
-    }
-
-    #[test]
-    fn prompt_block_never_upgrades_an_open_step() {
-        use StepStatus::*;
-        let s = state([Done, Open, Skipped, Open], true, false);
-        let block = s.render_prompt_block();
-        assert!(block.contains("- connect_ai: Connect AI (done)"));
-        assert!(block.contains("- introductions: Introductions (open)"));
-        assert!(block.contains("- connect_world: Integrations (skipped)"));
-        assert!(block.contains("first day written up: not yet"));
     }
 
     /// A name can arrive without anyone being asked — signing in to a
@@ -819,8 +721,7 @@ mod tests {
     }
 
     /// A fresh box: no key, no BYO, no name, nothing flowing, no document.
-    /// Everything open. NOT locked — the app is not closed off any more; the
-    /// room is where you land, not the only place you may be.
+    /// Everything open, and nothing locked.
     #[sqlx::test(migrations = "./migrations")]
     async fn fresh_box_has_everything_open(pool: PgPool) -> sqlx::Result<()> {
         // The dev skip would mark the account done and defeat the test.

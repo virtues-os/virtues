@@ -21,6 +21,8 @@
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import Button from '$lib/components/Button.svelte';
+	import IconButton from '$lib/components/IconButton.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import {
 		applySettingsDraft,
 		draftSettings,
@@ -240,9 +242,7 @@
 						</p>
 					{/if}
 					{#if changes.length > 1}
-						<button type="button" class="out" aria-label="Leave {title(change.setting_id)} out" onclick={() => leaveOut(change)}>
-							<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
-						</button>
+						<IconButton icon="mynaui:x" size="nested" class="out" label="Leave {title(change.setting_id)} out" onclick={() => leaveOut(change)} />
 					{:else}
 						<span></span>
 					{/if}
@@ -300,7 +300,7 @@
 							<span class="when">· {whenAt(change.occurred_at)}</span>
 						</span>
 						{#if change.can_undo}
-							<button type="button" class="link" onclick={() => undo(change)}>Undo</button>
+							<TextAction onclick={() => undo(change)}>Undo</TextAction>
 						{/if}
 					</li>
 				{/each}
@@ -428,24 +428,8 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.out {
+	li :global(.v-iconbtn.out) {
 		align-self: center;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		padding: 0;
-		border: none;
-		border-radius: var(--radius-md);
-		background: none;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-	}
-
-	.out:hover {
-		background: var(--color-surface-elevated);
-		color: var(--color-foreground);
 	}
 
 	.consequence {
@@ -519,16 +503,6 @@
 	.when {
 		font-size: 12px;
 		color: var(--color-foreground-subtle);
-	}
-
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		font-size: 13px;
-		color: var(--color-primary);
-		cursor: pointer;
 	}
 
 	.actions {

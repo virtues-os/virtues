@@ -315,7 +315,7 @@
 		background: color-mix(in srgb, var(--color-foreground) 16%, transparent);
 		transition:
 			width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-			background 0.2s ease;
+			background var(--motion-hover-out) ease;
 	}
 
 	.row.hovered .mark {
@@ -337,7 +337,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.mark {
-			transition: background 0.2s ease;
+			transition: background var(--motion-hover-out) ease;
 		}
 	}
 
@@ -355,7 +355,7 @@
 		box-shadow: var(--shadow-float);
 		pointer-events: none;
 		font-family: var(--font-sans, system-ui, sans-serif);
-		animation: card-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+		animation: card-in var(--motion-state) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.right .card {

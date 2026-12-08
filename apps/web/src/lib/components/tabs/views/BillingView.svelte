@@ -11,6 +11,7 @@
 	 */
 	import SettingsPage from '$lib/components/settings/SettingsPage.svelte';
 	import LoadError from '$lib/components/settings/LoadError.svelte';
+	import TextAction from '$lib/components/TextAction.svelte';
 	import UsageView from '$lib/components/tabs/views/UsageView.svelte';
 	import { formatMicrosPrecise, formatMicrosUSD } from '$lib/utils/currency';
 	import { featureLabel } from '$lib/utils/aiFeatures';
@@ -138,7 +139,7 @@
 				{#if balance !== null}
 					Your balance is {formatMicrosUSD(balance)} on
 					<!-- Billing's tab label has no assistant name in it, so the default stands in. -->
-					<button type="button" class="link" onclick={() => openSettingsPage('/virtues/billing', DEFAULT_ASSISTANT_NAME)}>Billing</button>,
+					<TextAction inline onclick={() => openSettingsPage('/virtues/billing', DEFAULT_ASSISTANT_NAME)}>Billing</TextAction>,
 					which pays for AI and web search. Bank data, places and maps are included.
 				{/if}
 				{#if byoCalls > 0}
@@ -222,19 +223,6 @@
 		font-size: 13px;
 		line-height: 1.5;
 		color: var(--color-foreground-subtle);
-	}
-
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: var(--color-primary);
-		cursor: pointer;
-	}
-
-	.link:hover {
-		text-decoration: underline;
 	}
 
 	.chart {

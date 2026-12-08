@@ -231,7 +231,7 @@
 		flex-shrink: 0;
 	}
 	.asset-name {
-		font-weight: 500;
+		font-weight: 400;
 		font-size: 0.875rem;
 		overflow: hidden;
 		text-overflow: ellipsis;

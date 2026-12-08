@@ -4,8 +4,8 @@
 	 * beside the Inbox's list (`ProjectPreview`, `embedded`). A short cover
 	 * across the top when the project has one, the header (tile, name, and
 	 * the property table: Goal and Links), then what it holds
-	 * (`ProjectList`): kind pills with search, its tasks, and every page,
-	 * file, link, chat and record.
+	 * (`ProjectList`): kind pills with search and New, its tasks, and every
+	 * page, file, link, chat and record.
 	 *
 	 * A project's story, when it has one, gives the header its abstract and
 	 * the list its Story pill (`$lib/api/projectStory`, API 23). Your server
@@ -33,13 +33,16 @@
 	 * paste, which belong to the view around it.
 	 */
 	import type { Note, ProjectDetail, ProjectGraphNode, Suggestion, Task } from '$lib/api/client';
+	import CoverImage from '$lib/components/CoverImage.svelte';
 	import DetailFrame from '$lib/components/DetailFrame.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
 	import TaskList from '$lib/components/tasks/TaskList.svelte';
 	import ProjectHeader from '$lib/components/projects/ProjectHeader.svelte';
+	import ProjectAddMenu from '$lib/components/projects/ProjectAddMenu.svelte';
 	import ProjectList from '$lib/components/projects/ProjectList.svelte';
 	import ProjectTracking from '$lib/components/projects/ProjectTracking.svelte';
+	import { TRACKING_SHOWN } from '$lib/projects/tracking';
 	import { TextAction } from '$lib';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
@@ -124,8 +127,8 @@
 	});
 
 	const archived = $derived(!!detail?.archived_at);
-	/** The Virtues Tracking rail is for a project with a goal. */
-	const hasRail = $derived(!!detail?.goal);
+	/** The Virtues Tracking rail is for a project with a goal, while the app shows tracking. */
+	const hasRail = $derived(TRACKING_SHOWN && !!detail?.goal);
 
 	// ── the story ────────────────────────────────────────────────────────
 	/** A project's story came with API 23. */
@@ -411,7 +414,7 @@
 		<div class="state">{error} <TextAction inline onclick={() => load(true)}>Try again</TextAction></div>
 	{:else if detail}
 		{#if detail.cover_url}
-			<div class="cover" transition:slide style:background-image={`url(${backendUrl(detail.cover_url)})`} aria-hidden="true"></div>
+			<div class="cover" transition:slide aria-hidden="true"><CoverImage src={backendUrl(detail.cover_url)} /></div>
 		{/if}
 		{#if embedded}
 			<div class="embed">{@render body(detail)}</div>
@@ -473,6 +476,16 @@
 			onOpen={openUrl}
 			onReorderDrag={(on) => (reordering = on)}
 		>
+			{#snippet add()}
+				<ProjectAddMenu
+					project={detail}
+					label="New"
+					onNewTask={() => newTaskDialog.open({ home: { kind: 'project', id: detail.id } })}
+					onNewPage={() => newPage()}
+					onUpload={() => fileInput?.click()}
+					onPick={(e) => openPicker(e)}
+				/>
+			{/snippet}
 			{#snippet tasks(find: string)}
 				<TaskList
 					{active}
@@ -522,9 +535,8 @@
 	/* The cover runs edge to edge with no padding, at the height every cover
 	   has; the header's tile overlaps its bottom edge. */
 	.cover {
+		position: relative;
 		height: var(--cover-height);
-		background-size: cover;
-		background-position: center;
 	}
 	/* Inside another view's column: that view scrolls and gives the width.
 	   The column is the container the header and list size themselves by. */

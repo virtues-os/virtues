@@ -18,10 +18,13 @@ mod endpoint;
 mod server;
 
 pub mod owner_proof;
+/// The hybrid post-quantum key exchange; lives in its own crate so the
+/// services can use it without iroh.
+pub use virtues_pqkx as pqkx;
 
 pub use client::{is_not_allowlisted, NotAllowlisted, PathKind, VirtuesIrohClient};
 pub use endpoint::{
-    build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, DEFAULT_RELAY_URL, PAIR_ALPN,
+    build_classical_probe, build_endpoint, install_crypto_provider, iroh_port, DEFAULT_IROH_PORT, DEFAULT_RELAY_URL, PAIR_ALPN,
     VIRTUES_ALPN,
 };
 pub use server::{

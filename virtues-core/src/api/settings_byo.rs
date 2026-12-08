@@ -1043,6 +1043,26 @@ mod tests {
         assert!(msg.contains("Either the key or the model"), "{msg}");
     }
 
+    /// The two 403 shapes the Vercel AI Gateway documents or is reported to
+    /// send. Its model allowlist puts the message in a string `error` and
+    /// runs past the 200-character cut, so the model has to be named early.
+    /// Its free-credit restriction names neither a key nor a model, and must
+    /// not be told as a refused key.
+    #[test]
+    fn vercel_refusals_are_told_apart() {
+        let allowlist = provider_message(
+            r#"{"error":"Your team has restricted access to this model. Team owners can edit AI Gateway Settings (https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fsettings&title=AI+Gateway+Settings) to enable this model in Model Allowlist. Model: example/model-name","type":"no_providers_available","statusCode":403}"#,
+            "vck_test_0000",
+        );
+        assert_eq!(refused_what(allowlist.as_deref(), "example/model-name"), Refused::Model);
+
+        let credits = provider_message(
+            r#"{"error":{"message":"Free credits temporarily have restricted access. Paid credits continue to have unrestricted access.","type":"no_providers_available","param":{"statusCode":403,"name":"RestrictedModelsError"}}}"#,
+            "vck_test_0000",
+        );
+        assert_eq!(refused_what(credits.as_deref(), "example/model-name"), Refused::Unclear);
+    }
+
     /// The provider's message rides into a sentence a person reads, so it is
     /// one short line and never carries the key back.
     #[test]

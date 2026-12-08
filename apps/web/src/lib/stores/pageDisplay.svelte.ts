@@ -9,6 +9,11 @@
  * (app.css, "The fonts fitted to each other's sizes"). Pages, chats, the
  * wiki, the sidebar, menus and Settings all follow. Code stays in the mono.
  *
+ * Reading text that is set as an article (chat replies, wiki and day
+ * articles, a serif page) reads the `--md-article-*` tokens. Those follow
+ * the body font too: the serif at the article's size and line, the sans at
+ * the body's.
+ *
  * The text size is for reading text: pages, chat replies and wiki articles
  * (`--md-body-size`, `--md-article-size`, `--prose-scale` on the root). The
  * chrome's labels keep their size; the browser's own zoom scales those.
@@ -54,13 +59,14 @@ const FONT_SIZE: Record<TextSize, string> = {
 	l: "1.125rem",
 };
 
-// Line-height tracks the text size and lands on a whole pixel: 24px for small
-// and medium, 28px for large. Medium is chat's body line (`--md-body-lh`), so
-// a page and a reply read at one rhythm. Surfaced as `--prose-lh`.
+// Line-height tracks the text size and lands on a whole pixel: 26px for small,
+// 28px for medium, 32px for large, the site's open line (16 on 28). Medium is
+// chat's body line (`--md-body-lh`), so a page and a reply read at one rhythm.
+// Surfaced as `--prose-lh`.
 const LINE_HEIGHT: Record<TextSize, string> = {
-	s: "1.5rem",
+	s: "1.625rem",
 	m: "var(--md-body-lh)",
-	l: "1.75rem",
+	l: "2rem",
 };
 
 // Serif is the wiki's article (`prose--article`): medium is its size on its
@@ -76,6 +82,15 @@ const SERIF_LINE_HEIGHT: Record<TextSize, string> = {
 	s: "1.625rem",
 	m: "var(--md-article-lh)",
 	l: "1.875rem",
+};
+
+// An article in the sans, on the same lines as LINE_HEIGHT. Medium is a
+// number here because chat sets `--md-body-lh` from the article's line, so
+// naming `--md-body-lh` would refer to itself.
+const SANS_ARTICLE_LINE_HEIGHT: Record<TextSize, string> = {
+	s: "1.625rem",
+	m: "1.75",
+	l: "2rem",
 };
 
 // The text size against medium, in each set: what the headings' sizes are
@@ -141,18 +156,23 @@ class PageDisplay {
 		const heading = ROOT_HEADING[this.headingFont];
 		for (const name of ["--font-sans", "--font-body", "--md-body-family"]) set(name, body);
 		for (const name of ["--font-serif", "--font-serif-ui", "--font-heading", "--md-heading-major-family"]) set(name, heading);
-		// An article's text (the wiki, a serif page) is the serif while either
-		// choice is the serif. It reads `--font-serif`, which a sans or mono
-		// heading has just replaced, so it is named outright here.
+		// An article's text (a chat reply, the wiki, a serif page) is in the
+		// body font. The serif one reads `--font-serif`, which a sans or mono
+		// heading has just replaced, so the face is named outright then.
 		const article =
 			this.fontMode === "mono"
 				? "var(--font-mono)"
-				: this.fontMode === "serif" || this.headingFont === "serif"
+				: this.fontMode === "serif"
 					? heading
 						? "var(--face-serif)"
 						: null
 					: "var(--font-sans)";
 		set("--md-article-family", article);
+		// Bold in a chat reply is the serif's semibold cut by default
+		// (prose.css, `.prose--essay`). Another body font keeps its own bold.
+		const serif = this.fontMode === "serif";
+		set("--md-article-strong-family", serif ? null : "inherit");
+		set("--md-article-strong-weight", serif ? null : "var(--prose-strong-weight, 500)");
 	}
 
 	/** Put the text size on the root, for reading text everywhere. */
@@ -163,7 +183,15 @@ class PageDisplay {
 			value ? root.setProperty(name, value) : root.removeProperty(name);
 		const medium = this.textSize === DEFAULTS.textSize;
 		set("--md-body-size", medium ? null : FONT_SIZE[this.textSize]);
-		set("--md-article-size", medium ? null : SERIF_SIZE[this.textSize]);
+		// The article's size and line are the serif's. In the sans an article
+		// is set at the body's size on the body's line.
+		if (this.fontMode === "sans") {
+			set("--md-article-size", FONT_SIZE[this.textSize]);
+			set("--md-article-lh", SANS_ARTICLE_LINE_HEIGHT[this.textSize]);
+		} else {
+			set("--md-article-size", medium ? null : SERIF_SIZE[this.textSize]);
+			set("--md-article-lh", null);
+		}
 		set("--prose-scale", medium ? null : String(SCALE[this.textSize]));
 	}
 
@@ -213,6 +241,7 @@ class PageDisplay {
 	setFontMode(mode: FontMode) {
 		this.fontMode = mode;
 		this.applyFonts();
+		this.applySize();
 		this.persist();
 	}
 

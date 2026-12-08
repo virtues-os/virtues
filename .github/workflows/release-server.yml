@@ -22,6 +22,9 @@ name: Release server
 # Ubuntu, Arch and macOS runners, so a change to the build is tried there
 # before a tag is cut.
 #
+# upgrade-test.yml, run by the last job here for a staging tag, installs the
+# newest stable release and upgrades it to the one just published.
+#
 # Why Ubuntu 22.04 for the Linux rows: its glibc (2.35) is the oldest among
 # the systems the server supports (Jetson JetPack 6.x, Debian 13, Ubuntu
 # 22.04+, Fedora 40+, Arch), so a binary built there runs on all of them.
@@ -428,3 +431,43 @@ jobs:
           if [[ "$V" == "edge" || "$V" == *-* ]]; then PRE=true; LATEST=false; else PRE=false; LATEST=true; fi
           echo "tag=$V → prerelease=$PRE latest=$LATEST"
           gh release edit "$V" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRE" --latest="$LATEST"
+
+      # Rebuild virtues.com, so its manual matches what was just released. The
+      # site's Prerelease manual (/docs/pre) is synced from the newest
+      # `vX.Y.Z-staging.N` release at build time, and its version picker names
+      # that tag; Stable (/docs) reads `main` and the newest release note. The
+      # rolling `edge` tag is neither, so it rebuilds nothing.
+      #
+      # The hook is a Vercel deploy hook on the website project, stored as the
+      # VERCEL_DOCS_DEPLOY_HOOK secret, the one docs.yml calls when the manual
+      # changes on `main`. A stable tag can come before `main` moves, and that
+      # push rebuilds the site again. Without the secret the step only says so. A
+      # failed call is a warning: the release is already published, and the
+      # site catches up on its next deploy.
+      - name: Rebuild the docs site
+        if: ${{ needs.prepare.outputs.version != 'edge' }}
+        env:
+          HOOK: ${{ secrets.VERCEL_DOCS_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::VERCEL_DOCS_DEPLOY_HOOK is not set, so virtues.com/docs still shows the release before $V"
+            exit 0
+          fi
+          if curl -fsS -X POST --retry 3 --retry-delay 5 --max-time 30 "$HOOK" > /dev/null; then
+            echo "### Rebuilding virtues.com/docs for $V" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the docs deploy hook failed, so virtues.com/docs still shows the release before $V"
+          fi
+
+  # Every published staging tag is a candidate for stable, so upgrade the
+  # newest stable release to it on a runner and run a skill program
+  # (upgrade-test.yml, VIR-444). After `publish`, because the old upgrader
+  # downloads from the published release. It blocks nothing: the release is
+  # out, and a failure here says not to promote it.
+  upgrade-test:
+    name: Upgrade from stable
+    needs: [prepare, publish]
+    if: ${{ contains(needs.prepare.outputs.version, '-staging.') }}
+    uses: ./.github/workflows/upgrade-test.yml
+    with:
+      to: ${{ needs.prepare.outputs.version }}

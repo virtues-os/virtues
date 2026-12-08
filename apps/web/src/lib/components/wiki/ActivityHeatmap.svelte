@@ -754,7 +754,7 @@
 	}
 	.total {
 		color: var(--color-foreground);
-		font-weight: 500;
+		font-weight: 400;
 		white-space: nowrap;
 	}
 	.period {
@@ -1088,8 +1088,8 @@
 		transform: translateX(-50%) scale(0.96);
 		transform-origin: 50% 100%;
 		transition:
-			opacity 120ms var(--ease-premium),
-			transform 120ms var(--ease-premium);
+			opacity var(--motion-exit) var(--ease-premium),
+			transform var(--motion-exit) var(--ease-premium);
 		will-change: transform, opacity;
 	}
 	.bubble[data-open] {
@@ -1123,7 +1123,7 @@
 	}
 	.tip-primary {
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.3;
 		font-variant-numeric: tabular-nums;
 	}

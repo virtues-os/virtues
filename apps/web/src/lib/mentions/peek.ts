@@ -1,12 +1,13 @@
 /**
- * The card beside the `@` menu's highlighted row (`MentionMenu`): what your
+ * The card beside an `@` list's highlighted row (`MentionList`): what your
  * server already knows about the thing, read from what it already serves.
  * A person: when you last and first messaged. A page: its opening words. A
  * day: its article's first sentence and its hours as a strip. Anything else
  * has no card, and neither does a row whose record holds none of that.
  *
  * Cached per row for the session, since the arrows pass the same rows
- * again and again.
+ * again and again. `cachedPeek` says synchronously what an earlier load
+ * found, so a card already read shows with no wait.
  */
 
 import { getPage, getSkyDay, type SkyDay } from '$lib/api/client';
@@ -39,6 +40,8 @@ export interface Peek {
 const TEXT_MAX = 220;
 
 const cache = new Map<string, Promise<Peek | null>>();
+/** What each finished load found, by row key. */
+const found = new Map<string, Peek | null>();
 
 /** The last path segment of a route: a record's id. */
 function idOf(url: string): string {
@@ -129,8 +132,18 @@ async function fetchPeek(row: MentionRow, now: Date): Promise<Peek | null> {
 export function loadPeek(row: MentionRow, now: Date = new Date()): Promise<Peek | null> {
 	let hit = cache.get(row.key);
 	if (!hit) {
-		hit = fetchPeek(row, now).catch(() => null);
+		hit = fetchPeek(row, now)
+			.catch(() => null)
+			.then((peek) => {
+				found.set(row.key, peek);
+				return peek;
+			});
 		cache.set(row.key, hit);
 	}
 	return hit;
+}
+
+/** The card for `row` when a load has already finished: the card, null for none, or undefined when not loaded yet. */
+export function cachedPeek(row: MentionRow): Peek | null | undefined {
+	return found.get(row.key);
 }

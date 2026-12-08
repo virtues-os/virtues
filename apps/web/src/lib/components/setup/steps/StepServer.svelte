@@ -704,7 +704,7 @@
 		<div class="server-command">
 			<div class="server-install-line">
 				<pre><code>{INSTALL_LINE}</code></pre>
-				<button type="button" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</button>
+				<Button variant="secondary" class="server-copy" onclick={copyInstallLine}>{copied ? "Copied" : "Copy"}</Button>
 			</div>
 			<p>When it finishes, it prints a code. Choose Find my server and enter it.</p>
 			<p class="setup-quiet">If your server already runs Virtues, choose Find my server.</p>
@@ -984,22 +984,8 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.server-copy {
+	.server-install-line :global(.v-btn.server-copy) {
 		flex: none;
-		min-height: 36px;
-		padding: 0 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		color: var(--color-foreground);
-		font: inherit;
-		font-size: var(--text-small);
-		cursor: pointer;
-		transition: opacity var(--motion-hover-out) var(--ease-premium);
-	}
-	.server-copy:hover {
-		opacity: 0.9;
-		transition-duration: var(--motion-hover-in);
 	}
 	.server-why {
 		color: var(--color-foreground-muted);
@@ -1180,9 +1166,6 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.server-copy {
-			transition: none;
-		}
 		.server-install-spin,
 		.server-install-part[data-state="current"]::after {
 			animation: none;

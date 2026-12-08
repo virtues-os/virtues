@@ -1012,8 +1012,7 @@ pub async fn wiki_rewrite_day_handler(
 /// page after the Abstract (`api::day_picture`). A page that has a cover is
 /// painted again and the new one takes its place.
 ///
-/// `style` is `oil`, `watercolor`, `pencil` or `gouache`; without one, the
-/// owner's choice, and watercolor when they chose none. `pick` paints one of
+/// `pick` paints one of
 /// the subjects `GET .../picture/subjects` offered, and `ask` a subject the
 /// owner typed; without either the director chooses. Answers when it is done,
 /// which takes about twenty seconds: `{painted: true}`, or `{painted: false,
@@ -1025,7 +1024,7 @@ pub async fn wiki_paint_day_handler(
     Path(date): Path<String>,
     body: Option<Json<serde_json::Value>>,
 ) -> Response {
-    use crate::api::day_picture::{self, Choice, PaintOutcome, Pick, Style};
+    use crate::api::day_picture::{self, Choice, PaintOutcome, Pick};
 
     let Ok(date) = date.parse::<chrono::NaiveDate>() else {
         return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
@@ -1045,22 +1044,9 @@ pub async fn wiki_paint_day_handler(
     } else {
         Choice::Director
     };
-    let asked = body
-        .as_ref()
-        .and_then(|Json(b)| b.get("style"))
-        .and_then(|v| v.as_str())
-        .and_then(Style::parse);
-    let style = match asked {
-        Some(style) => style,
-        None => match day_picture::chosen_style(&pool).await {
-            Ok(chosen) => chosen.unwrap_or(day_picture::DEFAULT_STYLE),
-            Err(e) => return error_response(e),
-        },
-    };
-
     let yjs = state.yjs_state.clone();
     let drive = state.drive_config.clone();
-    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, style, true, choice).await })
+    let outcome = tokio::spawn(async move { day_picture::paint_day(&pool, &yjs, &drive, date, true, choice).await })
         .await
         .unwrap_or_else(|e| PaintOutcome::Failed(format!("the painting stopped: {e}")));
     Json(match outcome.reason() {

@@ -260,7 +260,7 @@ pub async fn link_mentions(db: &PgPool, names: &[String]) -> Result<Vec<Mention>
 }
 
 /// How a bookmark arrived, as the room's filters name it: `instagram`, `x`,
-/// `github`, `iphone`, `hand` or `browser`.
+/// `github`, `youtube`, `iphone`, `hand` or `browser`.
 ///
 /// This is the door, not the platform. A post shared from Instagram on the
 /// phone has `source_platform = 'instagram'` and arrived through the iPhone's
@@ -272,6 +272,7 @@ pub const DOOR_SQL: &str = "CASE \
      WHEN data_content_bookmark.source_platform = 'instagram' THEN 'instagram' \
      WHEN data_content_bookmark.source_platform = 'x' THEN 'x' \
      WHEN data_content_bookmark.source_platform = 'github' THEN 'github' \
+     WHEN data_content_bookmark.source_platform = 'youtube' THEN 'youtube' \
      WHEN data_content_bookmark.source_platform = 'web' THEN 'hand' \
      ELSE 'browser' END";
 

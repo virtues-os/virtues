@@ -149,15 +149,15 @@
 				{/if}
 				{#if scanNote}<p class="pair-note">{scanNote}</p>{/if}
 				{#if session.scanQr}
-					<button
-						type="button"
+					<TextAction
+						quiet
 						class="pair-toggle"
-						aria-expanded={typing}
-						aria-controls="pair-typed"
+						expanded={typing}
+						controls="pair-typed"
 						onclick={() => (typing = !typing)}
 					>
 						Can't scan? Type the address and code
-					</button>
+					</TextAction>
 				{/if}
 				{#if typedOpen}
 					<div id="pair-typed" class="pair-typed">
@@ -256,18 +256,8 @@
 		color: var(--color-foreground-muted);
 		text-wrap: pretty;
 	}
-	.pair-toggle {
+	:global(.v-textaction.pair-toggle) {
 		margin: 0 0 16px;
-		padding: 0;
-		border: 0;
-		background: none;
-		font: inherit;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground);
-		text-decoration: underline;
-		text-underline-offset: 3px;
-		cursor: pointer;
 	}
 	.pair-typed {
 		margin-bottom: 16px;

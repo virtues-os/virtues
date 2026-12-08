@@ -19,8 +19,11 @@ it serves and check it against the rest:
 
 - The two primaries set the default. A change that helps a lower tier must
   not make the default worse for either primary.
-- Nothing may add streaks, counts, overdue alarms or game mechanics, since
-  someone in recovery sees every page.
+- Recovery is weighed like the other lower tiers and does not veto a
+  feature by itself. Counts and social features are fine. Leave out
+  pressure that lands as guilt on someone in recovery: a streak you can
+  break, a nag about a lapse ("you haven't posted in a while"), an overdue
+  alarm.
 - Don't mark work as on or off your server anywhere a person looks: no
   cloud marks, no "off your server" labels, no lanes. The marks worried
   people and nobody used them. Where data goes is written down in the
@@ -239,6 +242,12 @@ Two questions place anything: **am I describing or prescribing?** and **will
 this stop being true when we ship?** Describing + permanent is a record;
 prescribing + permanent is build; prescribing + temporary is a plan. There is
 no fourth genre — a description of something temporary is just a record of it.
+
+Business material does not go in this repo at all: strategy, positioning,
+pricing, competitors, fundraising, marketing and website plans, roadmap
+thinking, partner talks, and the owner's decisions about direction. That lives
+in the private `virtues-os/virtues-wiki` repo (`~/Documents/GitHub/virtues-wiki`),
+which has its own `CLAUDE.md`. Nothing here links to it or quotes it.
 
 The rules that stop it from growing back into the unreadable 63-file pile it
 replaced:

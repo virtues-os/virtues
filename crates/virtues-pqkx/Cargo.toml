@@ -1,0 +1,23 @@
+[package]
+name = "virtues-pqkx"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# X25519MLKEM768, the hybrid post-quantum TLS key exchange, as a rustls group
+# on top of the `ring` provider (src/lib.rs says why). Its own crate so every
+# process that installs a rustls provider can use it: the box, the hosted
+# services and the iroh layer, without pulling iroh into the services.
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# ml-kem is pure Rust, so no cmake or C toolchain (the reason the tree is on
+# ring rather than aws-lc-rs, which ships this group already).
+# At least 0.3.4: 0.3.0 validates encapsulation keys (FIPS 203 §7.2), 0.3.3
+# removed secret-dependent table lookups in noise sampling (a timing leak 0.2
+# still has), 0.3.4 hardened reduction and zeroization. ring supplies the
+# randomness, so no rand_core here.
+ml-kem = { version = "0.3.4", default-features = false, features = ["zeroize"] }
+ring = "0.17"
+zeroize = "1"

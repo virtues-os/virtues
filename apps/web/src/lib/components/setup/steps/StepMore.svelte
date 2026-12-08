@@ -119,7 +119,7 @@
 	 *  knows. A source added later lands in Accounts, or in Data downloads
 	 *  when it is brought in with a file. */
 	const MEETINGS = new Set(["fathom", "fireflies", "granola"]);
-	const BOOKMARKS = new Set(["github", "x", "instagram"]);
+	const BOOKMARKS = new Set(["github", "x", "instagram", "youtube"]);
 	function kindOf(s: SourceCatalogItem): Kind {
 		if (isImportSource(s.id)) return "downloads";
 		if (MEETINGS.has(s.id)) return "meetings";
@@ -393,7 +393,7 @@
 		color: var(--color-foreground-subtle);
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		animation: more-fade 0.3s var(--ease-premium) backwards;
+		animation: more-fade var(--motion-layout) var(--ease-premium) backwards;
 	}
 	/* In place of the button, for a source Setup leaves for later. It wraps
 	   rather than ending in an ellipsis, so the whole sentence shows. */

@@ -35,9 +35,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // startup before any TLS work — the box serves no TLS itself, but
         // outbound HTTPS to atlas (via reqwest with rustls-tls-webpki-roots)
         // still needs the provider installed.
-        rustls::crypto::ring::default_provider()
+        //
+        // ring plus the hybrid post-quantum group (virtues_iroh::pqkx), so
+        // every outbound connection offers X25519MLKEM768 first. That covers
+        // chat turns leaving for the gateway and providers, which would
+        // otherwise be recordable now and readable once X25519 falls. Hosts
+        // without it answer with X25519 in the same handshake.
+        virtues_iroh::pqkx::provider()
             .install_default()
-            .expect("install rustls ring CryptoProvider");
+            .expect("install rustls CryptoProvider");
 
         // Load env in this priority order:
         //   1. Existing process env (set by systemd's EnvironmentFile or the
@@ -399,10 +405,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         key_file,
         volume,
         init_key,
+        rotate_key,
     }) = &cli.command
     {
-        if *init_key {
-            match virtues::cli::backup::init_key() {
+        if *init_key || *rotate_key {
+            let minted = if *rotate_key {
+                virtues::cli::backup::rotate_key()
+            } else {
+                virtues::cli::backup::init_key()
+            };
+            match minted {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -610,6 +622,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             Ok(()) => return Ok(()),
             Err(e) => {
+                if !*check {
+                    virtues::cli::auto_update::record_upgrade_failure(&e);
+                }
                 eprintln!("error: upgrade failed: {e}");
                 std::process::exit(1);
             }
@@ -1042,8 +1057,15 @@ fn maybe_reexec_as_service_user() {
     // already stripped root by the time it ran. run() gates on euid 0 itself,
     // so a non-root login user passing through this demotion skips repairs
     // rather than half-running them.
+    //
+    // A refusal (the release this binary is in can't run as staged) exits
+    // non-zero here, before any migration: the old orchestrator then refuses
+    // the release under `migrate --check` or flips back under `migrate`.
     if cmd == "migrate" {
-        virtues::cli::system_repairs::run();
+        if let Err(why) = virtues::cli::system_repairs::run() {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
     }
     eprintln!("(running as '{user}', switching to the '{service_user}' service user)");
     use std::os::unix::process::CommandExt;

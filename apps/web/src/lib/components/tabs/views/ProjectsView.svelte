@@ -1,6 +1,8 @@
 <script lang="ts">
 	/**
-	 * The Projects page: every project you have, under two tabs.
+	 * The Projects page: every project you have, under two tabs, Active and
+	 * Archived, chosen with the pills a project's page uses for its kinds
+	 * (`PillTabs`).
 	 *
 	 *   Active    open projects
 	 *   Archived  projects you archived, and ones an older app marked finished
@@ -36,6 +38,7 @@
 	import { notesStore } from '$lib/stores/notes.svelte';
 	import { taskDay, taskWhen } from '$lib/tasks/due';
 	import Icon from '$lib/components/Icon.svelte';
+	import PillTabs from '$lib/components/PillTabs.svelte';
 	import InboxView from './InboxView.svelte';
 	import { onMount } from 'svelte';
 
@@ -51,9 +54,9 @@
 	}
 
 	type Filter = 'active' | 'archived';
-	const FILTERS: { id: Filter; label: string }[] = [
-		{ id: 'active', label: 'Active' },
-		{ id: 'archived', label: 'Archived' },
+	const FILTERS: { value: Filter; label: string }[] = [
+		{ value: 'active', label: 'Active' },
+		{ value: 'archived', label: 'Archived' },
 	];
 	let filter = $state<Filter>('active');
 
@@ -188,11 +191,7 @@
 <Page title="Projects" maxWidth="medium" {heading}>
 
 	<div class="tools">
-		<div class="filters" role="tablist" aria-label="Show">
-			{#each FILTERS as f (f.id)}
-				<button class="vt" role="tab" aria-selected={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>
-			{/each}
-		</div>
+		<PillTabs value={filter} options={FILTERS} label="Show" onchange={(f) => (filter = f)} />
 		<button type="button" class="vt" onclick={showGraph}>Graph</button>
 	</div>
 
@@ -297,15 +296,12 @@
 		gap: 4px;
 		margin: 24px 0 8px;
 	}
-	.filters {
-		display: flex;
-		gap: 4px;
-	}
+	/* Graph is a pill like the tabs beside it. */
 	.vt {
-		height: 28px;
+		height: 24px;
 		padding: 0 12px;
 		border: 0;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-full);
 		background: transparent;
 		font: inherit;
 		font-size: var(--text-small);
@@ -316,10 +312,6 @@
 	.vt:hover {
 		background: var(--hover-bg);
 		transition-duration: var(--motion-hover-in);
-	}
-	.vt[aria-selected='true'] {
-		background: var(--active-bg);
-		color: var(--color-foreground);
 	}
 
 	.rows {

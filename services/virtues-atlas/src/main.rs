@@ -18,6 +18,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 mod config;
 mod db;
 mod email;
+mod retention;
 mod routes;
 mod stripe_api;
 mod virtues_api_client;
@@ -29,9 +30,11 @@ async fn main() -> Result<()> {
     // 0.23 (used by reqwest + tokio-rustls + hyper-rustls) requires the
     // provider to be installed before any TLS work. Mirrors what
     // virtues-core's main.rs does for the same reason.
-    rustls::crypto::ring::default_provider()
+    // ring plus the hybrid post-quantum group (X25519MLKEM768), offered first
+    // on every outbound connection; a host without it answers with X25519.
+    virtues_pqkx::provider()
         .install_default()
-        .expect("install rustls ring CryptoProvider");
+        .expect("install rustls CryptoProvider");
 
     dotenvy::dotenv().ok();
 
@@ -48,6 +51,9 @@ async fn main() -> Result<()> {
     tracing::info!("atlas starting on port {}", cfg.port);
 
     let pool = db::connect_and_migrate(&cfg.database_url).await?;
+
+    // Deletes expired sign-in, link and rate-limit rows and old crash reports, hourly.
+    retention::spawn(pool.clone());
 
     let virtues_api = virtues_api_client::VirtuesApiClient::new(
         cfg.virtues_api_url.clone(),

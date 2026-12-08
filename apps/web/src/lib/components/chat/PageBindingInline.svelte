@@ -193,7 +193,7 @@
 
 	.binding-page-title {
 		font-size: 0.875rem;
-		font-weight: 500;
+		font-weight: 400;
 		color: var(--color-foreground);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -220,9 +220,9 @@
 		border: none;
 		border-radius: var(--radius-md);
 		font-size: 0.8125rem;
-		font-weight: 500;
+		font-weight: 400;
 		cursor: pointer;
-		transition: opacity 0.15s ease;
+		transition: opacity var(--motion-state) ease;
 		white-space: nowrap;
 	}
 

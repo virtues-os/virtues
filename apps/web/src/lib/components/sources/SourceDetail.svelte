@@ -738,7 +738,7 @@
 	.sub-group {
 		margin: 24px 0 4px;
 		font-size: var(--text-label);
-		font-weight: 600;
+		font-weight: 400;
 		color: var(--color-foreground);
 	}
 	.device-actions {

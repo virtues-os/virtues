@@ -30,7 +30,7 @@
 <nav class="quick-nav" aria-label="Go to">
 	{#each places as p (p.label)}
 		<a class="go" href={p.route()} use:onScene onclick={(e) => go(e, p.label, p.route)}>
-			<Icon icon={p.icon} width="16" />
+			<Icon icon={p.icon} width="15" />
 			{p.label}
 		</a>
 	{/each}
@@ -38,24 +38,27 @@
 
 <style>
 	.quick-nav {
-		width: min(var(--reading-measure, 38rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
+		width: min(var(--reading-measure, 42rem), calc(100% - 2 * var(--reading-gutter, 1.5rem)));
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
+		gap: 4px;
 		/* Pulled left so the first icon stands on the composer's left edge
-		   and the item's hover fill reaches past it. */
+		   and the pill's hover fill reaches past it. */
 		margin-left: -20px;
 		pointer-events: auto;
 	}
 
+	/* Pills, as the website's header draws its links: no edge at rest, a
+	   wash under the pointer and full ink. */
 	.go {
-		height: 36px;
+		height: 32px;
 		padding: 0 14px 0 12px;
-		border-radius: var(--radius-md, 8px);
+		border-radius: var(--radius-full);
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 13px;
+		font-size: var(--text-label);
 		line-height: 16px;
 		color: var(--on-scene-muted, var(--color-foreground-muted));
 		text-shadow: var(--on-scene-shade, none);
@@ -72,7 +75,9 @@
 	}
 
 	.go:active {
-		scale: 0.98;
+		background: var(--active-bg);
+		scale: var(--press-scale);
+		transition-duration: var(--motion-press);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

@@ -154,7 +154,7 @@
 		border: none;
 		cursor: pointer;
 		color: var(--color-foreground);
-		transition: background 0.15s ease;
+		transition: background var(--motion-state) ease;
 	}
 
 	.card-header:hover {
@@ -168,7 +168,7 @@
 	}
 
 	.status-label {
-		font-weight: 500;
+		font-weight: 400;
 	}
 
 	.header-right {
@@ -218,7 +218,7 @@
 	.diff-marker {
 		flex-shrink: 0;
 		width: 1.25rem;
-		font-weight: 600;
+		font-weight: 400;
 		user-select: none;
 		color: inherit;
 	}

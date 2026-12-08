@@ -205,6 +205,19 @@ fn classify(status: u16, body: &str) -> Failure {
             "Google refused the sign-in ({message}). Tell the owner to reconnect Google in Sources."
         ));
     }
+    // Google does not answer 402. virtues-api does, for a sign-in made
+    // through it once the Virtues subscription has lapsed. Renewing comes
+    // first: for the first days of a lapse Sources still shows the account
+    // as working (`vendor_api::MARK_AFTER_DAYS`), so it offers no button to
+    // sign this account in again.
+    if status == 402 {
+        return Failure::Other(format!(
+            "virtues-api refused the call because the Virtues subscription is not active ({message}). \
+             Tell the owner that renewing it brings Google back on its own. Without a subscription, \
+             they can sign in to the same Google account again in Sources, and their server then \
+             reads it from Google directly."
+        ));
+    }
     Failure::Other(format!("Google answered {status}: {message}"))
 }
 

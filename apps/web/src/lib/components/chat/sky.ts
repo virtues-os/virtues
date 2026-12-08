@@ -1,5 +1,5 @@
 /**
- * What the chat sky (ChatSky) and the composer's `@` menu (ContextPanel)
+ * What the chat sky (ChatSky) and the composer's `@` menu (ComposerMentions)
  * share about today's moments: the day itself, how a moment's time reads,
  * which moments a typed query matches, and where each level of the sky puts
  * its dots ("stars").

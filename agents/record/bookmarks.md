@@ -29,7 +29,8 @@ Ingest applets are named for their *source* and fan out into whatever
 ontologies the payload supports; there is no `bookmark_ingest`. Doors: in-app
 save (`POST /api/bookmarks`, identity = canonicalized URL, so a re-save
 upserts), Mac browser bookmarks via `mac_ingest`, `github_stars_sync`,
-`x_bookmarks_sync`, `instagram_saves_sync`, and an iOS share sheet whose box
+`x_bookmarks_sync`, `youtube_likes_sync`, `instagram_saves_sync`, and an iOS
+share sheet whose box
 and app halves are built.
 
 The normalizer owns the row shape, identity and the deletion split: snapshot
@@ -58,6 +59,17 @@ nothing when tried. An earlier measurement found
 the endpoint's paging stopped after a few pages; that has not been checked
 against the current API. X's folder endpoints return folder names and post
 ids, and the sync does not read them yet.
+
+YouTube likes sync through the YouTube Data API's Liked videos playlist,
+signed in through the OAuth proxy with Google's own client as a source of its
+own (`youtube`, scope `youtube.readonly`), so adding it asked no mail or
+calendar account to sign in again. Each like is tagged `liked`, and
+`occurred_at` is the time the video was added to the playlist. A run reads new
+likes down to one it has seen, then walks older likes a thousand at a time
+from a kept page token, because each page costs a unit of a daily quota that
+every box shares. A liked video that was later made private or deleted is
+skipped. YouTube's developer policies limit how long API data may be kept;
+the owner chose on 2026-12-06 to keep likes as bookmarks regardless.
 
 **How the share sheet works: the extension writes files and the app sends
 them.** A share extension

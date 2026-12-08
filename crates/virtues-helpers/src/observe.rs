@@ -108,6 +108,10 @@ pub fn init_with(default_filter: &str, format: Format) {
             // triples the size of every line. The current span carries what a
             // reader filters on.
             .with_span_list(false)
+            // `filename` and `line_number`: where a record was logged. A crash
+            // report sends these in place of the message (see `crash_cut`).
+            .with_file(true)
+            .with_line_number(true)
             .with_env_filter(env_filter)
             .with_writer(std::io::stderr)
             .try_init();
@@ -174,9 +178,166 @@ pub fn new_request_id() -> String {
     format!("r{n}_{ms}")
 }
 
+/// The keys of a log record that may leave the server in a crash report:
+/// when and where it was logged, at what level. The message, the event's
+/// fields and the span are left out, because any of them can quote the
+/// owner's record (an event's title, a model's text, a device's name).
+const CRASH_KEYS: [&str; 5] = ["timestamp", "level", "target", "filename", "line_number"];
+
+/// Cut a crash log down to what may leave the server: where things failed,
+/// never what the server was working on.
+///
+/// - One of our JSON records keeps only [`CRASH_KEYS`].
+/// - A panic keeps its "panicked at" line, reduced to the thread and the
+///   source location. The panic's message is printed on the next line (or,
+///   from older Rust, inside this one) and is dropped.
+/// - A backtrace keeps its "stack backtrace:" header and its frames, which
+///   name our own functions and source files.
+/// - Every other line is dropped, including other JSON and plain text.
+///
+/// The server applies this before it sends a crash report, and atlas applies
+/// it again on receipt, because servers already installed send whole lines.
+pub fn crash_cut(log: &str) -> String {
+    let mut kept = Vec::new();
+    let mut in_backtrace = false;
+    for line in log.lines() {
+        let trimmed = line.trim();
+        if in_backtrace && is_frame(line) {
+            kept.push(line.trim_end().to_string());
+            continue;
+        }
+        in_backtrace = false;
+        if trimmed == "stack backtrace:" {
+            in_backtrace = true;
+            kept.push(trimmed.to_string());
+        } else if let Some(panic) = panic_location(trimmed) {
+            kept.push(panic);
+        } else if let Some(record) = record_location(trimmed) {
+            kept.push(record);
+        }
+    }
+    kept.join("\n")
+}
+
+/// A frame of a Rust backtrace: `  12: some::function` or `      at src/x.rs:3:9`.
+/// Both are indented, which a panic message on its own line is not.
+fn is_frame(line: &str) -> bool {
+    if !line.starts_with(' ') {
+        return false;
+    }
+    let t = line.trim_start();
+    if t.starts_with("at ") {
+        return true;
+    }
+    let digits = t.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && t[digits..].starts_with(": ")
+}
+
+/// `thread 'name' panicked at src/x.rs:3:9`, with nothing after the location.
+fn panic_location(line: &str) -> Option<String> {
+    let (before, rest) = line.split_once("panicked at ")?;
+    // Rust before 1.73 put the message first: `panicked at 'msg', src/x.rs:3:9`.
+    let location = if rest.starts_with('\'') { rest.rsplit_once("', ")?.1 } else { rest };
+    let location = location.trim().trim_end_matches(':');
+    if !is_source_location(location) {
+        return None;
+    }
+    let thread = before
+        .strip_prefix("thread '")
+        .and_then(|t| t.strip_suffix("' "))
+        .filter(|name| !name.contains('\''));
+    Some(match thread {
+        Some(name) => format!("thread '{name}' panicked at {location}"),
+        None => format!("panicked at {location}"),
+    })
+}
+
+/// `path:line:column`, with no spaces in the path.
+fn is_source_location(s: &str) -> bool {
+    let mut parts = s.rsplitn(3, ':');
+    let (Some(col), Some(line), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let numeric = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+    numeric(col) && numeric(line) && !path.is_empty() && !path.contains(char::is_whitespace)
+}
+
+/// One of our JSON records, reduced to [`CRASH_KEYS`]. `None` for anything else.
+fn record_location(line: &str) -> Option<String> {
+    let serde_json::Value::Object(record) = serde_json::from_str::<serde_json::Value>(line).ok()? else {
+        return None;
+    };
+    record.get("level")?;
+    let kept: serde_json::Map<String, serde_json::Value> = CRASH_KEYS
+        .iter()
+        .filter_map(|k| record.get(*k).map(|v| (k.to_string(), v.clone())))
+        .collect();
+    serde_json::to_string(&kept).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crash log with every shape that has carried the owner's record:
+    /// a model's text, an event's title, a device's name, an upstream error
+    /// and a panic message, in both of Rust's panic formats.
+    const CONTENT_LOG: &str = concat!(
+        r#"{"timestamp":"2026-12-07T10:00:00Z","level":"ERROR","message":"could not parse any events","date":"2026-12-06","response":"Lunch with David Okafor at the clinic","target":"virtues::api::day_summary","filename":"src/api/day_summary.rs","line_number":565,"span":{"run_id":"run_1"}}"#, "\n",
+        r#"{"timestamp":"2026-12-07T10:00:01Z","level":"ERROR","message":"could not store an event","label":"Therapy session","error":"duplicate key","target":"virtues::api::day_summary"}"#, "\n",
+        r#"{"timestamp":"2026-12-07T10:00:02Z","level":"ERROR","message":"upload failed","device":"Nick's iPhone","source":"device:dev_1","kind":"ios.upload"}"#, "\n",
+        "thread 'tokio-runtime-worker' panicked at src/api/events.rs:88:9:\n",
+        "called `Result::unwrap()` on an `Err` value: \"divorce lawyer\"\n",
+        "thread 'main' panicked at 'no row for Nick', src/main.rs:2:5\n",
+        "stack backtrace:\n",
+        "   0: rust_begin_unwind\n",
+        "             at /rustc/abc/library/std/src/panicking.rs:665:5\n",
+        "   1: virtues::api::events::store\n",
+        "note: run with `RUST_BACKTRACE=1` to display a backtrace\n",
+        "search: divorce lawyer\n",
+        r#"{"records":[{"name":"Nick"}]}"#, "\n",
+    );
+
+    #[test]
+    fn a_crash_cut_keeps_where_things_failed() {
+        let cut = crash_cut(CONTENT_LOG);
+        let lines: Vec<&str> = cut.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                r#"{"filename":"src/api/day_summary.rs","level":"ERROR","line_number":565,"target":"virtues::api::day_summary","timestamp":"2026-12-07T10:00:00Z"}"#,
+                r#"{"level":"ERROR","target":"virtues::api::day_summary","timestamp":"2026-12-07T10:00:01Z"}"#,
+                r#"{"level":"ERROR","timestamp":"2026-12-07T10:00:02Z"}"#,
+                "thread 'tokio-runtime-worker' panicked at src/api/events.rs:88:9",
+                "thread 'main' panicked at src/main.rs:2:5",
+                "stack backtrace:",
+                "   0: rust_begin_unwind",
+                "             at /rustc/abc/library/std/src/panicking.rs:665:5",
+                "   1: virtues::api::events::store",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crash_cut_leaves_out_the_owners_record() {
+        let cut = crash_cut(CONTENT_LOG);
+        for content in ["David", "clinic", "Therapy", "duplicate key", "Nick", "divorce", "run_1", "device:", "ios.upload"] {
+            assert!(!cut.contains(content), "{content:?} left in the cut:\n{cut}");
+        }
+    }
+
+    #[test]
+    fn a_crash_cut_of_a_cut_is_the_same() {
+        // Atlas cuts what an up-to-date server already cut.
+        let once = crash_cut(CONTENT_LOG);
+        assert_eq!(crash_cut(&once), once);
+    }
+
+    #[test]
+    fn a_panic_line_without_a_source_location_is_dropped() {
+        assert_eq!(crash_cut("thread 'main' panicked at the thought of Nick"), "");
+        assert_eq!(crash_cut("thread 'a b' panicked at src/x.rs:1:2:"), "thread 'a b' panicked at src/x.rs:1:2");
+    }
 
     #[test]
     fn ids_are_unique_and_short() {
@@ -230,6 +391,8 @@ mod tests {
             .flatten_event(true)
             .with_current_span(true)
             .with_span_list(false)
+            .with_file(true)
+            .with_line_number(true)
             .with_writer(buf.clone())
             .finish();
 
@@ -248,6 +411,9 @@ mod tests {
         // Event fields flattened to the top level, not nested under "fields".
         assert_eq!(line["kind"], "skill.stderr");
         assert_eq!(line["level"], "WARN");
+        // Where it was logged, which is what a crash report keeps.
+        assert_eq!(line["filename"], file!());
+        assert!(line["line_number"].as_u64().is_some());
     }
 
     #[test]

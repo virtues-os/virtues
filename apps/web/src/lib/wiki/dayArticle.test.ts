@@ -382,7 +382,7 @@ describe("runInBlock", () => {
 });
 
 describe("the cover", () => {
-	const COVER = "```figure\nkind: picture\nsrc: /api/drive/files/f_1/download\ncaption: Rain at ⟦the Ashgrove Museum⟧.\nstyle: oil\n```";
+	const COVER = "```figure\nkind: picture\nsrc: /api/drive/files/f_1/download\ncaption: Rain at ⟦the Ashgrove Museum⟧.\nstyle: band:oil\n```";
 
 	it("is the picture before the first section, and leaves the story", () => {
 		const a = parseDayArticle(`A day at the museum.\n\n${COVER}\n\n## The museum\n\nYou stayed until it closed.`);
@@ -394,6 +394,13 @@ describe("the cover", () => {
 		const a = parseDayArticle(`A quiet Sunday.\n\n${COVER}\n\nYou set dinner with Nick for six thirty.`);
 		expect(a.cover?.src).toBe("/api/drive/files/f_1/download");
 		expect(runInBlock(a.blocks)).toBe(0);
+	});
+
+	it("is not a card from before covers were bands, which leaves the story undrawn", () => {
+		const card = COVER.replace("style: band:oil", "style: watercolor\nground: clear");
+		const a = parseDayArticle(`A day at the museum.\n\n${card}\n\n## The museum\n\nYou stayed until it closed.`);
+		expect(a.cover).toBeNull();
+		expect(a.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph"]);
 	});
 
 	it("is not a picture inside a section, which stays in the story", () => {

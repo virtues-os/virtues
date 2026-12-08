@@ -14,8 +14,7 @@
 	opens it, and so does a sentence's source, on its own record; Back
 	returns to the story.
 
-	Write a note writes in the margin about the whole day (nothing reads day
-	notes yet); Edit opens the article page. The ⋯ menu holds the rest.
+	The ⋯ menu holds the day's actions.
 	Rewrite this page, there on a past day with a page, asks your server to
 	write the page again from the day's record; it keeps the current page in
 	History, asks before replacing changes you made, and says how it went in
@@ -40,7 +39,6 @@
 		getDayByDate,
 		getSimilarDays,
 		listNotes,
-		createNote,
 		resolveNote,
 		type WikiNote,
 		type SimilarDayApi,
@@ -51,7 +49,6 @@
 		getDayWriteAgain,
 		paintDay,
 		dayPictureSubjects,
-		type DayPictureStyle,
 		type DayPicturePick,
 		type DayPictureSubject,
 		revertArticle,
@@ -75,7 +72,7 @@
 	import UniversalDataGrid, { type Column } from "$lib/components/datagrid/UniversalDataGrid.svelte";
 	import DayArticleBody from "./DayArticleBody.svelte";
 	import DaySources from "./DaySources.svelte";
-	import DayPictureCard, { CARD_STOCKS, cardStock, type CardStock } from "./DayPictureCard.svelte";
+	import DayCover from "./DayCover.svelte";
 	import DayHours from "./DayHours.svelte";
 	import { dayRoute } from "$lib/wiki/dayRoute";
 	import { ApiError, getRecord, getAssistantProfile, updateUiPreferences, restoreTrashed } from "$lib/api/client";
@@ -83,7 +80,6 @@
 	import { pagesStore } from "$lib/stores/pages.svelte";
 	import { toast } from "svelte-sonner";
 	import { messageBody, nearTurns } from "$lib/wiki/recordWords";
-	import type { NoteAnchor } from "$lib/wiki/dayNotes";
 	import DayGloss from "./DayGloss.svelte";
 	import { parseDayArticle, abstractOf, veilMarks } from "$lib/wiki/dayArticle";
 	import {
@@ -138,7 +134,7 @@
 	const titleLabel = $derived(
 		date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }),
 	);
-	/** The phone's breadcrumb ends "Mar 14, 2026"; the title has the weekday. */
+	/** The short path ends "Mar 14, 2026"; the title has the weekday. */
 	const crumbLabel = $derived(
 		date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
 	);
@@ -149,14 +145,19 @@
 	/**
 	 * Whether the page is drawn under the desktop's page bar. On a phone the
 	 * day's controls go to the top bar too, but the page keeps its phone
-	 * layout: the short path at its top and the cover under the bar.
+	 * layout, with the cover under the bar.
 	 */
 	const underPageBar = $derived(dayToolbar.inToolbar && !mobileLayout.isMobile);
+	/**
+	 * On a phone the top bar holds the day's controls and Back, so the page
+	 * draws no bar and no path of its own.
+	 */
+	const onPhoneBar = $derived(dayToolbar.inToolbar && mobileLayout.isMobile);
 
 	/**
 	 * Below Wiki. On the desktop the path climbs through the year, a page of
 	 * its own, to the day's title. A month has no page, so it is left out.
-	 * The phone's line is shorter.
+	 * Outside a tab the line is shorter.
 	 */
 	const crumbPath = $derived(
 		underPageBar
@@ -444,8 +445,8 @@
 	// ─────────────────────────────────────────────────────────────────────────
 	// The day's prose (read-only here)
 	// ─────────────────────────────────────────────────────────────────────────
-	// READ-ONLY here. The day's prose lives on its article page, and `Edit`
-	// (openDayArticle, below) opens that page in the real editor.
+	// READ-ONLY here. The day's prose lives on its article page, which the
+	// page editor opens.
 	//
 	// Don't add an inline editor that writes the page's `content`. Once a page
 	// has been opened, its live Yjs document wins, and a plain content write
@@ -462,19 +463,6 @@
 	$effect(() => {
 		summaryText = (page.article ?? "") || "";
 	});
-
-	// The day article IS a page: Edit opens the page editor. The nightly writes
-	// a day's page once, and never over changes you made or over a page you've
-	// opened. After that, Rewrite this page writes it again when you ask, and
-	// asks before replacing changes you made.
-	async function openDayArticle() {
-		try {
-			const a = await getArticle("day", page.id);
-			if (a?.page_id) windowShellStore.openTabFromRoute(`/page/${a.page_id}`);
-		} catch {
-			toast.error("Your server couldn't open this day's page", { description: "Try again" });
-		}
-	}
 
 	// ── Remove this day's page ───────────────────────────────────────────────
 	// Removing takes the written page out of the day and sends it to Recently
@@ -763,9 +751,8 @@
 	const coverCaption = $derived(veilMarks(parsed.cover?.caption ?? "", "text"));
 	/** The cover whose file would not load: the page is drawn without it. */
 	let coverFailed = $state<string | null>(null);
-	/** The page has its card: it sits beside the title and the Abstract, inside the story's lead. */
-	/** The card's menu: open, the other subjects it offers for the day it was opened on, and what you typed. */
-	let cardMenuOpen = $state(false);
+	/** The cover's menu: open, the other subjects it offers for the day it was opened on, and what you typed. */
+	let coverMenuOpen = $state(false);
 	let offered = $state<{ day: string; subjects: DayPictureSubject[] | null; failed: boolean } | null>(null);
 	let asked = $state("");
 
@@ -790,7 +777,10 @@
 		void paintThisDay(choice);
 	}
 
-	const carded = $derived(view === "article" && showAutobiography && !!parsed.cover?.src && coverFailed !== parsed.cover.src);
+	/** The page has its cover: it sits above the title, inside the story's lead. */
+	const covered = $derived(view === "article" && showAutobiography && !!parsed.cover?.src && coverFailed !== parsed.cover.src);
+	/** Under the desktop's action toolbar the cover runs edge to edge from the pane's top, and the toolbar lies over it. */
+	const fullCover = $derived(covered && underPageBar);
 
 	const abstractLead = $derived.by(() => {
 		const m = /^([\p{L}\p{N}][\p{L}\p{N}'’-]*)(.*)$/su.exec(parsed.abstract);
@@ -843,14 +833,14 @@
 		return getLocalDateSlug(d);
 	}
 
-	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null; clear: boolean };
+	type Neighbor = { slug: string; date: Date; abstract: string; cover: string | null };
 	let prevDay = $state<Neighbor | null>(null);
 	let nextDay = $state<Neighbor | null>(null);
 
 	async function neighbor(slug: string): Promise<Neighbor> {
 		const d = await getDayByDate(slug).catch(() => null);
 		const cover = d?.article ? parseDayArticle(d.article).cover : null;
-		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null, clear: cover?.ground === "clear" };
+		return { slug, date: parseDateSlug(slug), abstract: abstractOf(d?.article), cover: cover?.src ? backendUrl(cover.src) : null };
 	}
 
 	const loadNeighbors = makeLoader(
@@ -874,19 +864,16 @@
 		if (browser && page?.date) loadSimilar(currentDateSlug);
 	});
 
-	/** How your days' pictures are made, the same on every day: watercolor until you choose. */
-	let pictures = $state<DayPictureStyle | "off">("watercolor");
-	/** The paper your days' cards are drawn on, the same on every day: neutral until you choose. */
-	let stock = $state<CardStock>("neutral");
+	/** Whether your server paints a cover for each day: on until you turn it off. */
+	let covers = $state(true);
 	$effect(() => {
 		if (!browser) return;
 		getAssistantProfile<{ ui_preferences?: Record<string, unknown> }>()
 			.then((p) => {
-				const style = p?.ui_preferences?.day_pictures;
-				pictures = PICTURE_CHOICES.some((c) => c.value === style) ? (style as DayPictureStyle | "off") : "watercolor";
-				stock = cardStock(p?.ui_preferences?.day_card);
+				// Only "off" is off. The name of a style an earlier release offered leaves covers on.
+				covers = p?.ui_preferences?.day_pictures !== "off";
 			})
-			// Unreadable: watercolor stays, and a later choice saves over it.
+			// Unreadable: covers stay on, and a later choice saves over it.
 			.catch(() => {});
 	});
 
@@ -896,12 +883,6 @@
 	$effect(() => {
 		if (browser && page?.id) loadNotes(currentDateSlug);
 	});
-
-	async function writeNote(body: string, anchor: NoteAnchor | null): Promise<WikiNote> {
-		const n = await createNote("day", page.id, body, { anchor: anchor ?? undefined });
-		dayNotes = [n, ...dayNotes];
-		return n;
-	}
 
 	/** Removing waits a few seconds, with an Undo, before the note is dismissed. */
 	const UNDO_MS = 5000;
@@ -933,8 +914,6 @@
 		removeTimers.delete(id);
 		removing = removing.filter((x) => x !== id);
 	}
-
-	let body: { writeAboutDay: () => void } | null = $state(null);
 
 	/** No hover and a coarse pointer: a phone or tablet, where "hold V" means nothing. */
 	const touchOnly = browser && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
@@ -1235,14 +1214,10 @@
 		}
 	}
 
-	// Paint this day, and how your days' pictures are made (api/day_picture.rs).
-	/** The choices, in the menu's order; "off" is no pictures. */
-	const PICTURE_CHOICES: { value: DayPictureStyle | "off"; label: string }[] = [
-		{ value: "watercolor", label: "Watercolor" },
-		{ value: "oil", label: "Oil" },
-		{ value: "pencil", label: "Pencil" },
-		{ value: "gouache", label: "Gouache" },
-		{ value: "off", label: "Off" },
+	// Paint this day, and whether your days have covers (api/day_picture.rs).
+	const COVER_CHOICES: { value: boolean; label: string }[] = [
+		{ value: true, label: "On" },
+		{ value: false, label: "Off" },
 	];
 	const PAINT_COPY: Record<string, string> = {
 		nothing_to_paint: "Your server found nothing on this page to paint, so the page hasn't changed.",
@@ -1260,23 +1235,22 @@
 	let paintLine = $state<{ day: string; text: string } | null>(null);
 	/** A server older than the picture route answers 404; the item stays gone until the page reloads. */
 	let paintMissing = $state(false);
-	const canPaint = $derived(canRewrite && pictures !== "off" && !paintMissing);
-	/** The card's own menu paints again whatever the Pictures choice: you asked from the picture itself. */
+	const canPaint = $derived(canRewrite && covers && !paintMissing);
+	/** The cover's own menu paints again whatever the Covers choice: you asked from the picture itself. */
 	const canRepaint = $derived(canRewrite && !paintMissing);
 
-	/** Paint this day in your style; a picture that lands brings the page as your server has it now. */
 	/**
 	 * Paint this day. Without a choice the director picks the subject; from
-	 * the card's menu, `choice` is another subject it offered or one you typed,
-	 * painted in your style (your server's default when pictures are off).
+	 * the cover's menu, `choice` is another subject it offered or one you
+	 * typed. A picture that lands brings the page as your server has it now.
 	 */
 	async function paintThisDay(choice?: { pick?: DayPicturePick; ask?: string }) {
-		if (paintingDay || (pictures === "off" && !choice)) return;
+		if (paintingDay || (!covers && !choice)) return;
 		const slug = currentDateSlug;
 		paintingDay = slug;
 		paintLine = null;
 		try {
-			const r = await paintDay(slug, pictures === "off" ? undefined : pictures, choice);
+			const r = await paintDay(slug, choice);
 			if (r.painted) {
 				const a = await fetchArticle(slug);
 				if (a.slug === currentDateSlug && a.article) summaryText = a.article;
@@ -1297,25 +1271,14 @@
 
 	/** Saves run one after another, so the last choice you made is the one kept. */
 	let pictureSave: Promise<void> = Promise.resolve();
-	function choosePictures(next: DayPictureStyle | "off") {
-		const prev = pictures;
+	function chooseCovers(next: boolean) {
+		const prev = covers;
 		if (next === prev) return;
-		pictures = next;
+		covers = next;
 		pictureSave = pictureSave
-			.then(() => updateUiPreferences({ day_pictures: next }))
+			.then(() => updateUiPreferences({ day_pictures: next ? "on" : "off" }))
 			.catch(() => {
-				pictures = prev;
-			});
-	}
-
-	function chooseStock(next: CardStock) {
-		const prev = stock;
-		if (next === prev) return;
-		stock = next;
-		pictureSave = pictureSave
-			.then(() => updateUiPreferences({ day_card: next }))
-			.catch(() => {
-				stock = prev;
+				covers = prev;
 			});
 	}
 
@@ -1353,18 +1316,6 @@
 {/snippet}
 
 {#snippet dayControls()}
-	{#if view === "article" && currentDateSlug <= todaySlug}
-		<button type="button" class="bar-action" title="Write in the margin about the whole day" onclick={() => body?.writeAboutDay()}>Write a note</button>
-	{/if}
-	{#if showAutobiography}
-		<button
-			type="button"
-			class="bar-action"
-			disabled={rewriteRunning}
-			title={rewriteRunning ? "Your server is writing this page again." : undefined}
-			onclick={openDayArticle}
-		>Edit</button>
-	{/if}
 	<IconButton
 		icon={veil.on ? "mynaui:eye-off" : "mynaui:eye"}
 		label={veil.on ? "Show names and sensitive passages" : "Hide names and sensitive passages"}
@@ -1423,36 +1374,21 @@
 						/>
 					{/if}
 					<div class="menu-rule" role="separator"></div>
-					<div class="menu-pictures" role="group" aria-label="Pictures">
-						<span class="menu-label" aria-hidden="true">Pictures</span>
+					<div class="menu-pictures" role="group" aria-label="Covers">
+						<span class="menu-label" aria-hidden="true">Covers</span>
 						<div class="picture-choices">
-							{#each PICTURE_CHOICES as choice (choice.value)}
+							{#each COVER_CHOICES as choice (choice.label)}
 								<button
 									type="button"
 									role="menuitemradio"
-									aria-checked={pictures === choice.value}
+									aria-checked={covers === choice.value}
 									class="picture-choice"
-									class:on={pictures === choice.value}
-									onclick={() => choosePictures(choice.value)}>{choice.label}</button
+									class:on={covers === choice.value}
+									onclick={() => chooseCovers(choice.value)}>{choice.label}</button
 								>
 							{/each}
 						</div>
-						<span class="menu-hint">A card for each day, painted from its page</span>
-					</div>
-					<div class="menu-pictures" role="group" aria-label="Card">
-						<span class="menu-label" aria-hidden="true">Card</span>
-						<div class="picture-choices">
-							{#each CARD_STOCKS as choice (choice.value)}
-								<button
-									type="button"
-									role="menuitemradio"
-									aria-checked={stock === choice.value}
-									class="picture-choice"
-									class:on={stock === choice.value}
-									onclick={() => chooseStock(choice.value)}>{choice.label}</button
-								>
-							{/each}
-						</div>
+						<span class="menu-hint">A cover for each day, painted from its page</span>
 					</div>
 				</div>
 			{/snippet}
@@ -1542,25 +1478,20 @@
 	</div>
 {/snippet}
 
-{#snippet dayCard()}
+{#snippet dayCover(full = false)}
 	{#if parsed.cover?.src}
 		{@const src = parsed.cover.src}
-		<div class="day-card-place" class:flat={stock === "none"}>
-			<DayPictureCard
-				src={backendUrl(src)}
-				caption={coverCaption}
-				date={currentDateSlug}
-				{stock}
-				clear={parsed.cover.ground === "clear"}
-				soft={parsed.cover.style === "watercolor" || parsed.cover.style === "pencil"}
-				veiling={veil.hiding}
-				hidden={veil.hiding && coverCaption.phrases.length > 0}
-				onerror={() => (coverFailed = src)}
-				menu={canRepaint ? cardMenu : undefined}
-				onmenu={loadSubjects}
-				bind:menuOpen={cardMenuOpen}
-			/>
-		</div>
+		<DayCover
+			src={backendUrl(src)}
+			{full}
+			caption={coverCaption}
+			veiling={veil.hiding}
+			hidden={veil.hiding && coverCaption.phrases.length > 0}
+			onerror={() => (coverFailed = src)}
+			menu={canRepaint ? cardMenu : undefined}
+			onmenu={loadSubjects}
+			bind:menuOpen={coverMenuOpen}
+		/>
 	{/if}
 {/snippet}
 
@@ -1587,12 +1518,13 @@
 
 {#snippet personGloss({ name, url }: { name: string; url: string })}<DayGloss {name} {url} date={currentDateSlug} onday={(slug) => navigateToDay(parseDateSlug(slug))} />{/snippet}
 
-<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "38.75rem"}>
+<div class="day-page-outer" class:day-full-col={width.width === "full"} style:--page-width={width.css} style:--day-col={width.width === "full" ? "46rem" : "42.75rem"}>
 	<div class="day-page-layout">
 		<article class="day-article wiki-article" bind:this={scrollContainerEl}>
 			{#if underPageBar}
-				<WikiCrumbs path={crumbPath} />
-			{:else}
+				<WikiCrumbs path={crumbPath} overCover={fullCover} />
+				{#if fullCover}<div class="cover-bleed">{@render dayCover(true)}</div>{/if}
+			{:else if !onPhoneBar}
 				<div class="day-bar" role="toolbar" aria-label="Day">
 					{#if view === "record"}
 						{@render backToStory()}
@@ -1605,12 +1537,12 @@
 			{/if}
 
 			<div class="day-content" class:reading={view === "article"}>
-				{#if !carded}{@render heading()}{/if}
+				{#if !covered}{@render heading()}{/if}
 
 				{#if view === "article"}
 					{#if showAutobiography}
 						{#snippet lead()}
-							{#if carded}{@render dayCard()}{@render heading()}{/if}
+							{#if covered}{#if !fullCover}{@render dayCover()}{/if}{@render heading()}{/if}
 							<div role="status">
 								{#if rewriteLine.kind === "running"}
 									<p class="rewrite-line">Your server is writing this day's page again. You can keep reading, or leave and come back.</p>
@@ -1643,17 +1575,15 @@
 							</div>
 						{/snippet}
 						<DayArticleBody
-							bind:this={body}
 							blocks={parsed.blocks}
 							{lead}
-							keepLead={carded}
+							keepLead={covered}
 							abstract={parsed.abstract ? abstractLead : null}
 							date={currentDateSlug}
 							timezone={page.start_timezone}
 							notes={dayNotes}
 							oncite={openCitation}
 							person={personGloss}
-							onwrite={writeNote}
 							onremove={removeNote}
 							onundo={undoRemove}
 							{removing}
@@ -1663,12 +1593,10 @@
 						{#if currentDateSlug <= todaySlug}
 							<!-- No page yet, but the day still has your notes. -->
 							<DayArticleBody
-								bind:this={body}
 								blocks={[]}
 								date={currentDateSlug}
 								timezone={page.start_timezone}
 								notes={dayNotes}
-								onwrite={writeNote}
 								onremove={removeNote}
 								onundo={undoRemove}
 								{removing}
@@ -1716,7 +1644,7 @@
 						<nav class="adjacent" aria-label="Adjacent days" in:fade>
 							{#if prevDay}
 								<button type="button" class="adjacent-day" class:pictured={!!prevDay.cover} onclick={() => navigateToDay(prevDay!.date)}>
-									{#if prevDay.cover}<span class="adjacent-cover" class:flat={stock === "none"}><DayPictureCard small src={prevDay.cover} caption={{ markdown: "", phrases: [] }} date={prevDay.slug} {stock} clear={prevDay.clear} hidden={veil.hiding} /></span>{/if}
+									{#if prevDay.cover}<span class="adjacent-cover"><DayCover small src={prevDay.cover} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">← {neighborLabel(prevDay)}</span>
 									{#if prevDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{prevDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1725,7 +1653,7 @@
 							{/if}
 							{#if nextDay}
 								<button type="button" class="adjacent-day adjacent-next" class:pictured={!!nextDay.cover} onclick={() => navigateToDay(nextDay!.date)}>
-									{#if nextDay.cover}<span class="adjacent-cover" class:flat={stock === "none"}><DayPictureCard small src={nextDay.cover} caption={{ markdown: "", phrases: [] }} date={nextDay.slug} {stock} clear={nextDay.clear} hidden={veil.hiding} /></span>{/if}
+									{#if nextDay.cover}<span class="adjacent-cover"><DayCover small src={nextDay.cover} hidden={veil.hiding} /></span>{/if}
 									<span class="adjacent-when">{neighborLabel(nextDay)} →</span>
 									{#if nextDay.abstract}<span class="adjacent-abstract" use:veiled={{ hiding: veil.hiding, whole: true }}>{nextDay.abstract}</span>{:else}<span class="adjacent-none">No page yet</span>{/if}
 								</button>
@@ -1842,8 +1770,8 @@
 </div>
 
 <style>
-	/* ── the toolbar: the breadcrumb (or Back) on the left, then Write a note,
-	   Edit, and ⋯ for the rest. ── */
+	/* ── the toolbar: the breadcrumb (or Back) on the left, then the day's
+	   controls and ⋯ for the rest. ── */
 	.day-bar {
 		display: flex;
 		align-items: center;
@@ -2029,35 +1957,29 @@
 		text-align: right;
 	}
 
-	/* A neighbor that has its card shows it small beside its words: on the
+	/* A neighbor that has its cover shows it small beside its words: on the
 	   outer side, so the two days' words meet in the middle. */
 	.adjacent-day.pictured {
 		display: grid;
-		grid-template-columns: 4.5rem minmax(0, 1fr);
+		grid-template-columns: 6rem minmax(0, 1fr);
 		column-gap: 1.25rem;
 		row-gap: 0.5rem;
-		/* The words sit level with the middle of the card. */
+		/* The words sit level with the middle of the cover. */
 		align-content: center;
 	}
 
 	.adjacent-next.pictured {
-		grid-template-columns: minmax(0, 1fr) 4.5rem;
+		grid-template-columns: minmax(0, 1fr) 6rem;
 	}
 
 	.adjacent-cover {
 		grid-column: 1;
 		grid-row: 1 / span 2;
 		align-self: center;
-		transform: rotate(-1.5deg);
 	}
 
 	.adjacent-next .adjacent-cover {
 		grid-column: 2;
-		transform: rotate(1.5deg);
-	}
-
-	.adjacent-cover.flat {
-		transform: none;
 	}
 
 	.adjacent-day.pictured > span:not(.adjacent-cover) {
@@ -2221,18 +2143,16 @@
 		padding: 0.5rem 2rem 2rem;
 	}
 
+	/* The cover under the action toolbar runs past the article's padding to
+	   the pane's edges. */
+	.cover-bleed {
+		margin: -0.5rem -2rem 0;
+	}
+
 	.day-article::-webkit-scrollbar {
 		display: none;
 	}
 
-
-	/* ── the day's card: floated beside the title and the Abstract, tilted a
-	   little, and set above the title, centered, where the pane is narrow ── */
-	.day-card-place {
-		float: right;
-		margin: 0.25rem -0.375rem 1.25rem 2.5rem;
-		transform: rotate(1.2deg);
-	}
 
 	.card-menu {
 		width: 17rem;
@@ -2280,19 +2200,6 @@
 		font: inherit;
 		font-family: var(--font-sans);
 		font-size: 13px;
-	}
-
-	.day-card-place.flat {
-		transform: none;
-	}
-
-	@container day (max-width: 40rem) {
-		.day-card-place {
-			float: none;
-			display: flex;
-			justify-content: center;
-			margin: 0 0 1.5rem;
-		}
 	}
 
 	.day-content {
@@ -2412,7 +2319,7 @@
 		gap: 0.375rem;
 		padding: 0.25rem 0.625rem;
 		font-size: 0.75rem;
-		font-weight: 500;
+		font-weight: 400;
 		line-height: 1.4;
 		border: 1px solid color-mix(in srgb, var(--color-foreground) 12%, transparent);
 		border-radius: var(--radius-full);
@@ -2421,10 +2328,10 @@
 		cursor: pointer;
 		opacity: 0.6;
 		transition:
-			opacity 0.12s ease,
-			background 0.12s ease,
-			border-color 0.12s ease,
-			color 0.12s ease;
+			opacity var(--motion-exit) ease,
+			background var(--motion-exit) ease,
+			border-color var(--motion-exit) ease,
+			color var(--motion-exit) ease;
 	}
 
 	.source-chip:hover {

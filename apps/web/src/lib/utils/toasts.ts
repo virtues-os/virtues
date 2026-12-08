@@ -37,7 +37,41 @@ const TRASH_ROUTE = '/storage/trash';
  * Long enough to read the line and reach for Undo. Matches the update toast in
  * the (app) layout, the other one with a button on it.
  */
-const UNDO_DURATION = 8000;
+export const UNDO_DURATION = 8000;
+
+/**
+ * Delete something that has no Recently deleted: it leaves the view at once
+ * (`hide`), a "Deleted" toast offers Undo (`unhide`), and the delete goes to
+ * your server (`send`) only when the toast closes, so Undo needs nothing back
+ * from it. If the server refuses, `unhide` puts it back and says so.
+ */
+export function deleteWithUndo(opts: { description?: string; hide: () => void; unhide: () => void; send: () => Promise<unknown> }): void {
+	opts.hide();
+	let settled = false;
+	const send = () => {
+		if (settled) return;
+		settled = true;
+		opts.send().catch((e) => {
+			console.error('[delete] failed:', e);
+			opts.unhide();
+			toast.error("Your server couldn't delete that", { description: "It's back where it was. Try again." });
+		});
+	};
+	toast('Deleted', {
+		description: opts.description,
+		duration: UNDO_DURATION,
+		action: {
+			label: 'Undo',
+			onClick: () => {
+				if (settled) return;
+				settled = true;
+				opts.unhide();
+			},
+		},
+		onAutoClose: send,
+		onDismiss: send,
+	});
+}
 
 /** A title in a toast, quoted and kept short enough not to wrap the toast. */
 function quoted(name: string | null | undefined): string {

@@ -710,10 +710,7 @@ export function getDayWriteAgain(date: string): Promise<DayWriteAgainStatus> {
 	return apiSend('GET', `/wiki/day/${encodeURIComponent(date)}/page/write-again`);
 }
 
-/** How the day's pictures are made: `ui_preferences.day_pictures`, watercolor when unset. */
-export type DayPictureStyle = 'oil' | 'watercolor' | 'pencil' | 'gouache';
-
-/** A subject the director chose for a day's card, as your server sends it and takes it back. */
+/** A subject the director chose for a day's cover, as your server sends it and takes it back. */
 export interface DayPicturePick {
 	candidate: number;
 	thing: string;
@@ -721,21 +718,21 @@ export interface DayPicturePick {
 	caption: string;
 }
 
-/** Another subject a day's card could be painted as: its label's first line (`⟦veiled⟧`) and the pick to paint it. */
+/** Another subject a day's cover could be painted as: its label's first line (`⟦veiled⟧`) and the pick to paint it. */
 export interface DayPictureSubject {
 	label: string;
 	pick: DayPicturePick;
 }
 
-/** Up to three other subjects for a day's card, from one director call on your server. */
+/** Up to three other subjects for a day's cover, from one director call on your server. */
 export async function dayPictureSubjects(date: string): Promise<DayPictureSubject[]> {
 	const r = await apiGet<{ subjects: DayPictureSubject[] }>(`/wiki/day/${encodeURIComponent(date)}/picture/subjects`);
 	return r?.subjects ?? [];
 }
 
 /**
- * Ask your server to paint a past day: one picture of a subject from the
- * page, set into the page. Without a choice the director picks the subject;
+ * Ask your server to paint a past day: one wide picture of a subject from
+ * the page, set into the page as its cover. Without a choice the director picks the subject;
  * `pick` paints one `dayPictureSubjects` offered, and `ask` a subject you
  * typed. It answers when it is done, in about twenty seconds. `reason` is
  * nothing_to_paint, not_paintable (what you typed names a person), busy
@@ -744,13 +741,12 @@ export async function dayPictureSubjects(date: string): Promise<DayPictureSubjec
  */
 export function paintDay(
 	date: string,
-	style?: DayPictureStyle,
 	choice?: { pick?: DayPicturePick; ask?: string }
 ): Promise<{
 	painted: boolean;
 	reason?: 'nothing_to_paint' | 'not_paintable' | 'busy' | 'billing' | 'failed';
 }> {
-	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, { ...(style ? { style } : {}), ...(choice ?? {}) });
+	return apiSend('POST', `/wiki/day/${encodeURIComponent(date)}/picture`, choice ?? {});
 }
 
 

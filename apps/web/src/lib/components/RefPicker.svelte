@@ -1,29 +1,32 @@
 <script lang="ts">
 	/**
-	 * RefPicker - entity search with its own search box
+	 * RefPicker: find a record with a search box of its own.
 	 *
 	 * For places with no text to type a query into: a task's home and what
-	 * it is also about, what a project holds, a PDF highlight's page. A page's
-	 * `@` is MentionMenu instead, which reads the query typed in the page,
-	 * and the chat composer's is ContextPanel.
+	 * it is also about, what a project holds, a PDF highlight's page. The
+	 * results are the `@` list every mention draws (MentionList): the same
+	 * groups, sliding highlight and card beside the highlighted row, here
+	 * with every row of every group in a list that scrolls. A page's `@` is
+	 * MentionMenu, which reads the query typed in the page, and the chat
+	 * composer's is ComposerMentions.
 	 *
-	 * Supports both internal entity search and external URL detection.
-	 * When the search input looks like a URL, a synthetic "Link" result
-	 * appears at the top of results.
+	 * A query that spells a web address offers it as a link at the top.
+	 * In multi mode a pick ticks a row, and the footer adds what is ticked.
 	 *
-	 * Uses: GET /api/pages/search/refs?q={query}
+	 * Uses: GET /api/pages/search/refs (through lib/mentions/search.ts).
 	 * Uses the floating UI system for dismiss handling when positioned.
 	 */
 
-	import Icon from '$lib/components/Icon.svelte';
+	import MentionList from '$lib/components/MentionList.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { fade } from '$lib/utils/transitions';
 	import { FloatingContent, useClickOutside, useEscapeKey } from '$lib/floating';
 	import type { VirtualAnchor } from '$lib/floating';
 	import { inComposition } from '$lib/utils/ime';
-	import { searchRefs, type RefSearchResult } from '$lib/api/client';
-	import { webAddress } from '$lib/mentions/menu';
+	import type { RefSearchResult } from '$lib/api/client';
+	import type { MentionRow } from '$lib/mentions/menu';
 
 	/** Entity result from the API */
 	export type EntityResult = RefSearchResult;
@@ -51,7 +54,7 @@
 		onClose: (typed?: string) => void;
 		/** Filter to specific entity types */
 		entityTypes?: string[];
-		/** IDs to exclude from results (already selected) */
+		/** Results to leave out (already chosen), by id or by route */
 		excludeIds?: string[];
 		/** Keep only results this returns true for (runs after the type/id filters) */
 		filter?: (entity: EntityResult) => boolean;
@@ -76,7 +79,7 @@
 		excludeIds = [],
 		filter,
 		position,
-		placeholder = 'Search entities...',
+		placeholder = 'Search',
 		keepOpen = false,
 		initialQuery = '',
 		footerAction
@@ -86,15 +89,14 @@
 	// as a combobox does, so a screen reader reads each row as it is reached.
 	const uid = $props.id();
 	const LIST_ID = `${uid}-results`;
-	const optionId = (index: number) => `${uid}-option-${index}`;
 
 	let query = $state(initialQuery);
-	let results = $state<EntityResult[]>([]);
-	let selectedIndex = $state(0);
 	let selectedItems = $state<EntityResult[]>([]);
 	let inputEl: HTMLInputElement | null = $state(null);
 	let pickerEl: HTMLDivElement | null = $state(null);
-	let isLoading = $state(false);
+	let list: ReturnType<typeof MentionList> | null = $state(null);
+	/** The row the arrows have reached, by its element's id. */
+	let activeOption = $state<string | null>(null);
 
 	// Convert position to virtual anchor for Floating UI (when position is provided)
 	const virtualAnchor = $derived<VirtualAnchor | null>(
@@ -109,72 +111,21 @@
 	);
 	useEscapeKey(() => onClose(query), () => true);
 
-	// Fetch results when query changes
-	$effect(() => {
-		fetchResults(query);
-	});
-
-	async function fetchResults(q: string) {
-		isLoading = true;
-		try {
-			const data = await searchRefs(q);
-			let items: EntityResult[] = (data.results as EntityResult[]) || [];
-
-			// Filter by entity types if specified
-			if (entityTypes && entityTypes.length > 0) {
-				items = items.filter((item) => entityTypes.includes(item.entity_type));
-			}
-
-			// Exclude already selected items
-			if (excludeIds.length > 0) {
-				items = items.filter((item) => !excludeIds.includes(item.id));
-			}
-
-			if (filter) {
-				items = items.filter(filter);
-			}
-
-			results = items;
-			selectedIndex = 0;
-		} catch (e) {
-			console.error('RefPicker fetch error:', e);
-		} finally {
-			isLoading = false;
-		}
+	/** The type, id and caller filters, in that order. The server is also asked for the types alone. */
+	function keepResult(r: EntityResult): boolean {
+		if (entityTypes?.length && !entityTypes.includes(r.entity_type)) return false;
+		if (excludeIds.includes(r.id) || excludeIds.includes(r.url)) return false;
+		return filter ? filter(r) : true;
 	}
 
-	// Synthetic URL result when query looks like a URL
-	const urlResult = $derived.by((): EntityResult | null => {
-		const address = webAddress(query);
-		if (!address) return null;
-		return {
-			id: `url:${address}`,
-			name: query.trim(),
-			entity_type: 'url',
-			icon: 'mynaui:link',
-			url: address,
-		};
-	});
+	/** The search's row for a list row; a web address becomes a link result. */
+	function resultOf(row: MentionRow): EntityResult {
+		return row.result ?? { id: `url:${row.url}`, name: row.name, entity_type: 'url', icon: row.icon, url: row.url };
+	}
 
-	// Flat list for keyboard navigation (URL result prepended if present)
-	const flatResults = $derived.by(() => {
-		if (urlResult) return [urlResult, ...results];
-		return results;
-	});
-
-	// Group results by entity type for display
-	const groupedResults = $derived.by(() => {
-		const groups: Record<string, EntityResult[]> = {};
-		if (urlResult) {
-			groups['url'] = [urlResult];
-		}
-		for (const item of results) {
-			const type = item.entity_type;
-			if (!groups[type]) groups[type] = [];
-			groups[type].push(item);
-		}
-		return groups;
-	});
+	function isSelected(item: EntityResult): boolean {
+		return selectedItems.some((i) => i.id === item.id);
+	}
 
 	onMount(() => {
 		inputEl?.focus();
@@ -185,43 +136,35 @@
 		// Only handle events if focus is within the picker or on its input
 		const target = e.target as HTMLElement;
 		const isWithinPicker = pickerEl?.contains(target) || target === inputEl;
-		if (!isWithinPicker) return;
+		if (!isWithinPicker || !list) return;
 
-		// Escape is handled by useEscapeKey hook
+		// Escape is handled by useEscapeKey hook. Enter picks the highlighted
+		// row, which is also the row Tab reached: a row takes the highlight
+		// as it takes the focus.
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			selectedIndex = Math.min(selectedIndex + 1, flatResults.length - 1);
+			list.move(1);
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
-			selectedIndex = Math.max(selectedIndex - 1, 0);
+			list.move(-1);
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
-			const item = flatResults[selectedIndex];
-			if (item) {
-				handleItemClick(item);
-			}
+			list.pick();
 		}
 	}
 
-	function handleItemClick(item: EntityResult) {
+	function handlePick(row: MentionRow) {
+		const item = resultOf(row);
 		if (mode === 'single') {
 			onSelect?.(item);
 			if (!keepOpen) {
 				onClose();
 			}
+		} else if (isSelected(item)) {
+			selectedItems = selectedItems.filter((i) => i.id !== item.id);
 		} else {
-			// Toggle selection in multi mode
-			const idx = selectedItems.findIndex((i) => i.id === item.id);
-			if (idx >= 0) {
-				selectedItems = selectedItems.filter((i) => i.id !== item.id);
-			} else {
-				selectedItems = [...selectedItems, item];
-			}
+			selectedItems = [...selectedItems, item];
 		}
-	}
-
-	function isSelected(item: EntityResult): boolean {
-		return selectedItems.some((i) => i.id === item.id);
 	}
 
 	function handleConfirm() {
@@ -230,27 +173,11 @@
 		}
 		onClose();
 	}
-
-	function getTypeLabel(type: string): string {
-		const labels: Record<string, string> = {
-			url: 'Link',
-			page: 'Pages',
-			person: 'People',
-			place: 'Places',
-			file: 'Files',
-			org: 'Organizations',
-			object: 'Objects',
-			chat: 'Chats',
-			project: 'Projects'
-		};
-		return labels[type] || type;
-	}
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
 
 {#snippet pickerContent()}
-	<!-- Search input -->
 	<div class="search-row">
 		<Icon icon="mynaui:search" width="14" />
 		<input
@@ -264,61 +191,28 @@
 			aria-autocomplete="list"
 			aria-expanded="true"
 			aria-controls={LIST_ID}
-			aria-activedescendant={flatResults.length ? optionId(selectedIndex) : undefined}
+			aria-activedescendant={activeOption ?? undefined}
 		/>
-		{#if isLoading}
-			<Icon icon="mynaui:spinner" width="14" />
-		{/if}
 	</div>
 
-	<!-- Results -->
-	<div
-		class="results"
-		id={LIST_ID}
-		role="listbox"
-		aria-label="Results"
-		aria-multiselectable={mode === 'multi' || undefined}
-	>
-		{#if flatResults.length === 0}
-			<div class="empty" role="presentation">
-				{query ? 'No results found' : 'Type to search...'}
-			</div>
-		{:else}
-			{#each Object.entries(groupedResults) as [type, items]}
-				<div class="type-group" role="group" aria-label={getTypeLabel(type)}>
-					<div class="type-header" aria-hidden="true">{getTypeLabel(type)}</div>
-					{#each items as item}
-						{@const globalIndex = flatResults.indexOf(item)}
-						<!-- A row Tab reached is the one Enter picks: the window's Enter takes the highlighted row. -->
-						<button
-							class="result-item"
-							id={optionId(globalIndex)}
-							role="option"
-							aria-selected={mode === 'multi' ? isSelected(item) : globalIndex === selectedIndex}
-							class:selected={globalIndex === selectedIndex}
-							class:checked={mode === 'multi' && isSelected(item)}
-							onclick={() => handleItemClick(item)}
-							onmouseenter={() => (selectedIndex = globalIndex)}
-							onfocus={() => (selectedIndex = globalIndex)}
-							type="button"
-						>
-							{#if mode === 'multi'}
-								<div class="checkbox" class:checked={isSelected(item)}>
-									{#if isSelected(item)}
-										<Icon icon="mynaui:check" width="12" />
-									{/if}
-								</div>
-							{/if}
-							<Icon icon={item.icon} width="14" />
-							<span class="item-name">{item.name}</span>
-						</button>
-					{/each}
-				</div>
-			{/each}
-		{/if}
+	<div class="results">
+		<MentionList
+			bind:this={list}
+			{query}
+			id={LIST_ID}
+			label="Results"
+			kinds={entityTypes?.length ? entityTypes : undefined}
+			keep={keepResult}
+			dates={false}
+			all
+			peeks={!!virtualAnchor}
+			checked={mode === 'multi' ? (row) => isSelected(resultOf(row)) : undefined}
+			maxHeight="280px"
+			onPick={handlePick}
+			onHighlight={(_, optionId) => (activeOption = optionId)}
+		/>
 	</div>
 
-	<!-- Footer (only when there's an action; keyboard hints removed) -->
 	{#if (mode === 'multi' && selectedItems.length > 0) || footerAction}
 		<div class="footer">
 			{#if mode === 'multi' && selectedItems.length > 0}
@@ -376,18 +270,21 @@
 		box-shadow: none;
 	}
 
+	/* The page's `@` menu's surface, with a search box over the list. Nothing
+	   clips here, so the card beside the highlighted row can show. */
 	.entity-picker {
 		position: absolute;
 		bottom: 100%;
 		left: 0;
 		margin-bottom: 8px;
-		width: 300px;
+		width: 344px;
+		max-width: calc(100vw - 16px);
+		box-sizing: border-box;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border);
-		border-radius: var(--card-radius);
+		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-float);
 		z-index: var(--z-overlay);
-		overflow: hidden;
 	}
 
 	.entity-picker.floating {
@@ -418,93 +315,7 @@
 	}
 
 	.results {
-		max-height: 280px;
-		overflow-y: auto;
-	}
-
-	.empty {
-		padding: 20px;
-		text-align: center;
-		color: var(--color-foreground-muted);
-		font-size: 13px;
-	}
-
-	.type-group {
-		border-bottom: 1px solid var(--color-border);
-	}
-
-	.type-group:last-child {
-		border-bottom: none;
-	}
-
-	.type-header {
-		padding: 6px 12px;
-		font-size: 11px;
-		font-weight: 500;
-		color: var(--color-foreground-muted);
-		background: var(--color-surface-elevated);
-		letter-spacing: 0.5px;
-	}
-
-	.result-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 8px 12px;
-		border: none;
-		background: none;
-		text-align: left;
-		cursor: pointer;
-		color: var(--color-foreground);
-		font-size: var(--chrome-label-font-size);
-		transition: background-color 0.1s;
-	}
-
-	/* A thumb's 44pt, inside the row (design.md, "Primitives"). */
-	@media (pointer: coarse) {
-		.result-item {
-			min-height: 44px;
-		}
-	}
-
-	.result-item:hover,
-	.result-item.selected {
-		background: var(--color-primary-subtle);
-	}
-
-	.result-item.checked {
-		background: var(--color-primary-subtle);
-	}
-
-	.result-item :global(svg) {
-		color: var(--color-foreground-muted);
-		flex-shrink: 0;
-	}
-
-	.checkbox {
-		width: 16px;
-		height: 16px;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-sm);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: var(--color-surface);
-		flex-shrink: 0;
-	}
-
-	.checkbox.checked {
-		background: var(--color-primary);
-		border-color: var(--color-primary);
-		color: var(--color-surface);
-	}
-
-	.item-name {
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		padding: 4px;
 	}
 
 	.footer {
@@ -513,28 +324,11 @@
 		gap: 12px;
 		padding: 8px 12px;
 		border-top: 1px solid var(--color-border);
-		background: var(--color-surface-elevated);
-	}
-
-	.hint {
-		font-size: 11px;
-		color: var(--color-foreground-subtle);
-	}
-
-	.hint kbd {
-		display: inline-block;
-		padding: 1px 4px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-sm);
-		font-family: inherit;
-		font-size: 10px;
 	}
 
 	.selection-count {
 		flex: 1;
-		font-size: 12px;
+		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 	}
-
 </style>

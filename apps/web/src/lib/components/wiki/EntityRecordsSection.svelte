@@ -225,7 +225,7 @@
 		background: none;
 		color: var(--color-foreground-subtle);
 		cursor: pointer;
-		transition: all 0.12s ease;
+		transition: all var(--motion-exit) ease;
 	}
 
 	.chip.on {

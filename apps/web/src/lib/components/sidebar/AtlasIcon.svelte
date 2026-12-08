@@ -194,7 +194,7 @@
 	/* The two drawings cross-fade, so the swap reads as the glyph filling. */
 	.glyph-outline,
 	.glyph-solid {
-		transition: opacity 120ms var(--ease-premium);
+		transition: opacity var(--motion-exit) var(--ease-premium);
 	}
 
 	.glyph-solid {

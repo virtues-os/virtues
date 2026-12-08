@@ -176,7 +176,9 @@ pub(crate) const SERVER_ARGS: [&str; 5] = ["server", "--host", "[::]", "--port",
 /// - `--cache-ram 0`: disables the prompt cache (an up-to-8 GB reservation)
 ///   — useless for embedding, where every input is unique.
 ///
-/// Together these cut the sidecar from ~2.5 GB RSS to ~1 GB. Core's
+/// Together these shrink the sidecar's buffers by about 1.5 GB. With
+/// embeddinggemma-2 its cgroup measured about 1.9 GB during a backfill; the
+/// unit's memory ceiling sits above that (`EMBED_UNIT_TEMPLATE`). Core's
 /// `cli::model_set::embed_unit_on` writes the same flags when it moves a box
 /// to a new model, and must match.
 pub(crate) fn embed_sidecar_args(model: &Path) -> Vec<String> {
