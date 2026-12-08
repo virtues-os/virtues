@@ -116,7 +116,7 @@
 		{#if !text.trim()}
 			<p class="empty">No words were heard in this recording.</p>
 		{:else if layout === "prose"}
-			<div class="prose">
+			<div class="spoken">
 				{#each paragraphs as p, i (i)}<p>{p}</p>{/each}
 			</div>
 		{:else if layout === "pair"}
@@ -188,17 +188,18 @@
 		font-size: 0.9rem;
 	}
 
-	.prose {
+	.spoken {
 		padding: 1.25rem 1.4rem 1.5rem;
+		overflow-wrap: break-word;
 	}
-	.prose p {
+	.spoken p {
 		margin: 0 0 0.9rem;
 		font-family: var(--font-serif);
 		font-size: 1.1rem;
 		line-height: 1.6;
 		color: var(--color-foreground);
 	}
-	.prose p:last-child {
+	.spoken p:last-child {
 		margin-bottom: 0;
 	}
 
