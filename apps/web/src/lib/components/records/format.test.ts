@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { minutesBetween, money, num, plainText, sleepStages, stageTotals, str, strings, timeRange, workoutName } from "./format";
+import { minutesBetween, money, num, plainText, secondsLabel, sleepStages, stageTotals, str, strings, timeRange, weatherCondition, workoutName } from "./format";
 
 describe("reading a row", () => {
 	it("returns null for a missing or wrong-shaped column", () => {
@@ -64,5 +64,24 @@ describe("sleep stages", () => {
 describe("plain text", () => {
 	it("strips a description's markup and keeps its breaks", () => {
 		expect(plainText("<p>Bring one passage.</p><p>Chapter four &amp; five<br>Room 2</p>")).toBe("Bring one passage.\nChapter four & five\nRoom 2");
+	});
+});
+
+describe("weatherCondition", () => {
+	it("names the codes the server's home weather names, and nothing else", () => {
+		expect(weatherCondition(0)).toBe("Clear");
+		expect(weatherCondition(2)).toBe("Mostly clear");
+		expect(weatherCondition(63)).toBe("Rain");
+		expect(weatherCondition(96)).toBe("Thunderstorm");
+		expect(weatherCondition(42)).toBeNull();
+		expect(weatherCondition(null)).toBeNull();
+	});
+});
+
+describe("secondsLabel", () => {
+	it("says seconds under a minute and minutes after", () => {
+		expect(secondsLabel(45)).toBe("45 sec");
+		expect(secondsLabel(0.2)).toBe("1 sec");
+		expect(secondsLabel(180)).toBe("3 min");
 	});
 });

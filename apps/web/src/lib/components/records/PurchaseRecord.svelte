@@ -8,7 +8,7 @@
 	import { getRecord } from "$lib/api/client";
 	import { money, num, str } from "./format";
 	import type { RecordViewProps } from "./index";
-	import Panel from "./Panel.svelte";
+	import FigurePanel from "./FigurePanel.svelte";
 
 	let { record }: RecordViewProps = $props();
 	const row = $derived(record.row);
@@ -70,65 +70,8 @@
 			account ? { label: "Account", value: account } : null,
 			channel ? { label: "Paid", value: channel } : null,
 			{ label: "Status", value: row.is_pending === true ? "Pending" : "Posted" },
-		].filter((l): l is { label: string; value: string } => l !== null),
+		],
 	);
 </script>
 
-<Panel label="Receipt">
-	<div class="total">
-		{#if amount}
-			<span class="amount">{amount.text}</span>
-			{#if amount.refund}<span class="refund">Refund</span>{/if}
-		{/if}
-	</div>
-	<dl class="lines">
-		{#each lines as l (l.label)}
-			<div><dt>{l.label}</dt><dd>{l.value}</dd></div>
-		{/each}
-	</dl>
-</Panel>
-
-<style>
-	.total {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 0.35rem;
-		padding: 2rem 1.4rem 1.6rem;
-		border-bottom: 1px dashed var(--color-border);
-	}
-	.amount {
-		font-family: var(--font-serif);
-		font-size: 2.75rem;
-		line-height: 1;
-		color: var(--color-foreground);
-		font-variant-numeric: lining-nums;
-	}
-	.refund {
-		font-size: 0.8rem;
-		color: var(--color-primary);
-	}
-	.lines {
-		margin: 0;
-		padding: 0.6rem 1.4rem 1rem;
-	}
-	.lines div {
-		display: flex;
-		justify-content: space-between;
-		gap: 1.5rem;
-		padding: 0.55rem 0;
-		font-size: 0.9rem;
-	}
-	.lines div + div {
-		border-top: 1px solid var(--color-border);
-	}
-	dt {
-		color: var(--color-foreground-subtle);
-	}
-	dd {
-		margin: 0;
-		color: var(--color-foreground);
-		text-align: right;
-		overflow-wrap: anywhere;
-	}
-</style>
+<FigurePanel label="Receipt" figure={amount?.text ?? null} note={amount?.refund ? "Refund" : null} {lines} />
