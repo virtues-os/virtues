@@ -465,6 +465,9 @@ export interface Skill {
 	 *  apart from the shipped file so a shipped fix still reaches the rest.
 	 *  `reset` in a patch returns it to what ships. */
 	has_override?: boolean;
+	/** The parts of that change that could not apply, one sentence each.
+	 *  The rest of the change still applies. */
+	override_notes?: string[];
 	/** Lifecycle: null = forever · "once" = archive after first success ·
 	 *  anything else = SQL boolean checked after each success. */
 	until: string | null;

@@ -440,6 +440,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         dir: dir.to_string(),
         unknown: Default::default(),
         notes,
+        override_notes: Vec::new(),
     })
 }
 
@@ -782,25 +783,44 @@ fn render_parts(mut top: Hash, meta: Hash, body: &str) -> Result<String, String>
 }
 
 /// A shipped skill's file with its override laid on top: the override's
+/// The shipped file with what applies of the override `over` laid on it, and
+/// one sentence for each part of `over` that cannot apply, for the skill's
+/// page.
+///
 /// `description`, its [`OVERRIDE_METADATA`] keys (an empty value removes the
 /// key) and its prompt, when it has one, replace the shipped ones. Any other
-/// key in an override is refused, so an override cannot change what a
-/// shipped skill runs or may use.
-pub(crate) fn overlay(shipped: &str, over: &str) -> Result<String, String> {
+/// key is left out, so an override cannot change what a shipped skill runs
+/// or may use. A part that cannot apply drops only itself: the person's
+/// other changes still apply. An override that cannot be read at all
+/// applies nothing. `Err` only when the shipped file cannot be read.
+pub(crate) fn overlay(shipped: &str, over: &str) -> Result<(String, Vec<String>), String> {
     let (mut top, mut meta, mut body) = parts(shipped)?;
-    let (o_top, o_meta, o_body) = parts(over)?;
+    let mut dropped = Vec::new();
+    let (o_top, o_meta, o_body) = match parts(over) {
+        Ok(p) => p,
+        Err(why) => {
+            dropped.push(format!("Your changes to this skill could not be read, because {why}. It runs as it ships."));
+            return Ok((render_parts(top, meta, &body)?, dropped));
+        }
+    };
     for (k, v) in o_top {
         match k.as_str() {
             Some("description") => {
                 top.insert(k, v);
             }
-            other => return Err(format!("an override cannot change `{}`", other.unwrap_or("?"))),
+            other => dropped.push(format!(
+                "Your change to `{}` was left out, because a built-in skill's `{0}` cannot change. Fork the skill to change it.",
+                other.unwrap_or("?")
+            )),
         }
     }
     for (k, v) in o_meta {
         let name = k.as_str().unwrap_or("?").to_string();
         if !OVERRIDE_METADATA.contains(&name.as_str()) {
-            return Err(format!("an override cannot change `metadata.{name}`; fork the skill to change it"));
+            dropped.push(format!(
+                "Your change to `metadata.{name}` was left out, because a built-in skill's `{name}` cannot change. Fork the skill to change it."
+            ));
+            continue;
         }
         if scalar(&v).is_some_and(|s| s.trim().is_empty()) {
             meta.remove(&k);
@@ -811,7 +831,55 @@ pub(crate) fn overlay(shipped: &str, over: &str) -> Result<String, String> {
     if !o_body.is_empty() {
         body = o_body;
     }
-    render_parts(top, meta, &body)
+    Ok((render_parts(top, meta, &body)?, dropped))
+}
+
+/// [`overlay`], and then the parts the reader refuses dropped too: when the
+/// merged file does not load, the override's parts are laid on one at a
+/// time, and a part whose file does not load is left out with the reader's
+/// reason. Without this, one bad value would stop the shipped skill from
+/// loading at all.
+pub(crate) fn overlay_checked(
+    shipped: &str,
+    over: &str,
+    folder: &Path,
+    dir: &str,
+) -> Result<(String, Vec<String>), String> {
+    let (merged, mut dropped) = overlay(shipped, over)?;
+    let loads = |text: &str| parse(text, folder, dir, true);
+    if loads(&merged).is_ok() || loads(shipped).is_err() {
+        // A shipped file that does not load is not the override's doing;
+        // the loader reports it.
+        return Ok((merged, dropped));
+    }
+    let (o_top, o_meta, o_body) = parts(over)?;
+    let mut singles: Vec<(String, String)> = Vec::new();
+    for (k, v) in o_top.into_iter().filter(|(k, _)| k.as_str() == Some("description")) {
+        let mut top = Hash::new();
+        top.insert(k, v);
+        singles.push(("description".into(), render_parts(top, Hash::new(), "")?));
+    }
+    for (k, v) in o_meta.into_iter().filter(|(k, _)| k.as_str().is_some_and(|n| OVERRIDE_METADATA.contains(&n))) {
+        let name = format!("metadata.{}", k.as_str().unwrap_or("?"));
+        let mut meta = Hash::new();
+        meta.insert(k, v);
+        singles.push((name, render_parts(Hash::new(), meta, "")?));
+    }
+    if !o_body.is_empty() {
+        singles.push(("the prompt".into(), render_parts(Hash::new(), Hash::new(), &o_body)?));
+    }
+    let mut text = shipped.to_string();
+    for (what, single) in singles {
+        let (next, _) = overlay(&text, &single)?;
+        match loads(&next) {
+            Ok(_) => text = next,
+            Err(problems) => {
+                let what = if what == "the prompt" { what } else { format!("`{what}`") };
+                dropped.push(format!("Your change to {what} was left out: {}", problems.join(" ")));
+            }
+        }
+    }
+    Ok((text, dropped))
 }
 
 /// Whether two `trigger` values start a skill at the same times: an edit
@@ -2129,20 +2197,49 @@ mod tests {
     }
 
     /// An override holds only what differs from the shipped file, an empty
-    /// value removes a key, and keys an override may not hold are refused.
+    /// value removes a key, and keys an override may not hold are left out
+    /// with a sentence while the rest of the override applies.
     #[test]
     fn an_override_is_the_difference_from_the_shipped_file() {
         let shipped = "---\nname: x\ndescription: Does x. Use when asked.\nmetadata:\n  trigger: every day at 07:00\n  limit: $1 per run\n---\nDo x.\n";
         assert_eq!(override_between(shipped, shipped).unwrap(), None);
-        let cleared = overlay(shipped, "---\nmetadata:\n  trigger: ''\n---\n").unwrap();
-        assert!(!cleared.contains("trigger") && cleared.contains("Do x."), "{cleared}");
-        let edited = overlay(shipped, "---\nmetadata:\n  limit: $2 per run\n---\nDo y.").unwrap();
+        let (cleared, dropped) = overlay(shipped, "---\nmetadata:\n  trigger: ''\n---\n").unwrap();
+        assert!(!cleared.contains("trigger") && cleared.contains("Do x.") && dropped.is_empty(), "{cleared}");
+        let (edited, _) = overlay(shipped, "---\nmetadata:\n  limit: $2 per run\n---\nDo y.").unwrap();
         let over = override_between(shipped, &edited).unwrap().unwrap();
         assert!(over.contains("$2 per run") && over.contains("Do y.") && !over.contains("07:00"), "{over}");
-        assert!(overlay(shipped, "---\nmetadata:\n  run: sql select 1\n---\n").is_err());
-        assert!(overlay(shipped, "---\nmetadata:\n  gate: select 1\n---\n").is_err());
+        for key in ["run: sql select 1", "gate: select 1"] {
+            let (text, dropped) = overlay(shipped, &format!("---\nmetadata:\n  {key}\n  limit: $3 per run\n---\n")).unwrap();
+            assert!(!text.contains("select 1") && text.contains("$3 per run"), "the rest applies: {text}");
+            assert_eq!(dropped.len(), 1, "{dropped:?}");
+            assert!(dropped[0].contains("Fork the skill"), "{dropped:?}");
+        }
+        let (text, dropped) = overlay(shipped, "---\nmetadata: [\n---\n").unwrap();
+        assert!(text.contains("Do x.") && dropped[0].contains("could not be read"), "{dropped:?}");
         let tools = shipped.replace("metadata:", "allowed-tools: shell\nmetadata:");
         assert!(override_between(shipped, &tools).is_err(), "what it may use is not an override's");
+    }
+
+    /// A value the reader refuses drops only itself: the shipped skill still
+    /// loads, with the override's other changes and a sentence naming what
+    /// was left out.
+    #[test]
+    fn a_refused_override_value_drops_only_itself() {
+        let f = tempfile::tempdir().unwrap();
+        let shipped = "---\nname: x\ndescription: Does x. Use when asked.\nmetadata:\n  trigger: every day at 07:00\n  limit: $1 per run\n---\nDo x.\n";
+        let over = "---\nmetadata:\n  trigger: whenever it feels right\n  limit: $2 per run\n---\nDo y.\n";
+        assert!(parse(&overlay(shipped, over).unwrap().0, f.path(), "x", true).is_err(), "the merged file does not load");
+
+        let (text, dropped) = overlay_checked(shipped, over, f.path(), "x").unwrap();
+        let t = parse(&text, f.path(), "x", true).expect("the checked file loads");
+        assert_eq!(t.agent.as_deref(), Some("Do y."));
+        assert!(text.contains("$2 per run") && !text.contains("feels right"), "{text}");
+        assert_eq!(dropped.len(), 1, "{dropped:?}");
+        assert!(dropped[0].contains("`metadata.trigger`"), "{dropped:?}");
+
+        // An override that applies whole has nothing to say.
+        let fine = "---\nmetadata:\n  limit: $2 per run\n---\n";
+        assert!(overlay_checked(shipped, fine, f.path(), "x").unwrap().1.is_empty());
     }
 
     /// A program may have a gate, and a skill may not say its gate twice.
