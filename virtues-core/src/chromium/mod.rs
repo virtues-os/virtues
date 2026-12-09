@@ -870,10 +870,7 @@ fn launch_script() -> String {
     )
 }
 
-/// `virtues browser-check <url>`, in a debug build only: start the browser,
-/// run every operation once against `url`, try a local address, and stop.
-/// Prints each step's answer, with pictures shortened. For trying the engine
-/// on a machine without the rest of a server.
+/// One request to a skill program's socket and its answer, for `dev_check`.
 #[cfg(debug_assertions)]
 async fn socket_ask(path: &std::path::Path, req: &Value) -> Value {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -884,6 +881,11 @@ async fn socket_ask(path: &std::path::Path, req: &Value) -> Value {
     serde_json::from_str(&line).unwrap_or(Value::Null)
 }
 
+/// `virtues browser-check <url>`, in a debug build only: start the browser,
+/// run every operation once against `url`, try a local address, and stop.
+/// Prints each step's answer, with pictures shortened. For trying the engine
+/// on a machine without the rest of a server.
+#[cfg(debug_assertions)]
 pub async fn dev_check(url: &str) -> i32 {
     let short = |v: &Value| {
         let mut v = v.clone();

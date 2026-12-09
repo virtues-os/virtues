@@ -63,6 +63,14 @@ impl<R: Runtime> Audio<R> {
       .map_err(Into::into)
   }
 
+  /// Turn listening for the wake phrase on or off.
+  pub fn set_wake_phrase(&self, enabled: bool) -> crate::Result<AudioStatus> {
+    self
+      .0
+      .run_mobile_plugin("setWakePhrase", SetNotifyRequest { enabled })
+      .map_err(Into::into)
+  }
+
   /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
   pub fn set_quiet_hours(&self, start: i32, end: i32) -> crate::Result<AudioStatus> {
     self

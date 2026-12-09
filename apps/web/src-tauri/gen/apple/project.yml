@@ -52,6 +52,11 @@ targets:
       - path: assets
         buildPhase: resources
         type: folder
+      # The "Hey Virtues" wake phrase: compiled Core ML models, the tap sound
+      # and their notices (plugins/audio/ios/Sources/WakePhrase.swift).
+      - path: WakeWord
+        buildPhase: resources
+        type: folder
       - path: LaunchScreen.storyboard
     info:
       path: virtues_iOS/Info.plist

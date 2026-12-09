@@ -12,7 +12,7 @@ pub struct StartDictationRequest {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EmptyRequest {}
 
-/// Toggle the "notify me if recording stops" gap-nudge.
+/// Toggle the "notify me if recording stops" gap-nudge, or the wake phrase.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SetNotifyRequest {
   pub enabled: bool,
@@ -87,6 +87,10 @@ pub struct AudioStatus {
   /// The gap-nudge notification is enabled (default true).
   #[serde(default)]
   pub notify: bool,
+  /// The phone listens for the wake phrase ("Hey Virtues"). Absent on a
+  /// native build that predates it.
+  #[serde(default)]
+  pub wake_phrase: Option<bool>,
   /// Quiet-hours window in minutes since local midnight. Only the `status`
   /// command reports these; None elsewhere (and on desktop).
   #[serde(default)]

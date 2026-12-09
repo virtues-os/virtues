@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
   "resume",
   "status",
   "set_notify",
+  "set_wake_phrase",
   "set_quiet_hours",
   "set_schedule",
   "set_places",

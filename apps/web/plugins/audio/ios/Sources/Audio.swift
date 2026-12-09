@@ -12,6 +12,9 @@ private func virtues_enqueue(_ stream: UnsafePointer<CChar>, _ json: UnsafePoint
 
 // One line for the phone's rolling diagnostics log (the location plugin's
 // `rows` table; its @_cdecl, same one-static-lib linkage). Any thread.
+@_silgen_name("virtues_drain_urgent")
+private func virtues_drain_urgent(_ timeoutSecs: Int32) -> Int32
+
 @_silgen_name("virtues_diag_note")
 private func virtues_diag_note(_ text: UnsafePointer<CChar>)
 
@@ -798,6 +801,10 @@ public final class AudioRecorder: NSObject {
     dictationLock.unlock()
   }
 
+  /// Set by the wake phrase when a spoken request has ended; the next tap
+  /// buffer cuts the recording there and uploads it at once.
+  private var wakeCutPending = false
+
   private func feedDictation(_ buf: AVAudioPCMBuffer) {
     dictationLock.lock()
     let sink = dictationSink
@@ -807,6 +814,8 @@ public final class AudioRecorder: NSObject {
 
   private override init() {
     super.init()
+    WakePhrase.shared.diag = { [weak self] line in self?.diag(line) }
+    WakePhrase.shared.onRequestEnded = { [weak self] in self?.wakeCutPending = true }
     let d = UserDefaults.standard
     cachedEnabled = d.bool(forKey: enabledKey)
     cachedNotify = d.object(forKey: notifyKey) == nil ? true : d.bool(forKey: notifyKey)
@@ -1421,6 +1430,9 @@ public final class AudioRecorder: NSObject {
     if #available(iOS 14.5, *) {
       try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
     }
+    // The wake phrase taps and buzzes while the mic is open; iOS mutes both
+    // during recording unless this is set.
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     do {
       try session.setActive(true, options: .notifyOthersOnDeactivation)
     } catch {
@@ -1514,6 +1526,7 @@ public final class AudioRecorder: NSObject {
     let why = muteReason(at: now)
     noteStretch(kept: why == nil, at: now)
     if let why = why {
+      if outFile != nil { WakePhrase.shared.streamBroke() }
       if let f = outFile {
         if sampleCount > 0 {
           rotate(restart: false)
@@ -1563,15 +1576,22 @@ public final class AudioRecorder: NSObject {
 
     try? outFile?.write(from: out)
     framesInChunk += out.frameLength
+    WakePhrase.shared.feed(out)
 
-    if Double(framesInChunk) >= chunkSeconds * targetSampleRate {
+    if wakeCutPending {
+      wakeCutPending = false
+      rotate(restart: true, urgent: true)
+    } else if Double(framesInChunk) >= chunkSeconds * targetSampleRate {
       rotate(restart: true)
     }
   }
 
   /// Close the current file (→ finalized on dealloc), enqueue it, open a fresh one.
   /// Runs on the tap thread at a boundary, or on `q` for stop/teardown.
-  private func rotate(restart: Bool) {
+  ///
+  /// `urgent` is a spoken request the wake phrase just closed: the chunk is
+  /// uploaded right after it is queued instead of at the next drain.
+  private func rotate(restart: Bool, urgent: Bool = false) {
     guard outFile != nil, let start = chunkStart, sampleCount > 0 else {
       if restart { try? openChunk() }
       return
@@ -1595,7 +1615,24 @@ public final class AudioRecorder: NSObject {
 
     let silent = avgDb < -60 && peakDb < -50
     q.async { [weak self] in
-      self?.finalizeAndEnqueue(url: url, start: start, end: end, avgDb: avgDb, silent: silent)
+      guard let self = self else { return }
+      let rc = self.finalizeAndEnqueue(url: url, start: start, end: end, avgDb: avgDb, silent: silent, wake: urgent)
+      if urgent && rc == 0 { self.uploadNow() }
+    }
+  }
+
+  /// Upload the outbox now, for a spoken request. Off the recorder's queue,
+  /// because a drain can take seconds, and under a background-task
+  /// assertion, so iOS lets it finish when the app is in the background.
+  private func uploadNow() {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      var bg: UIBackgroundTaskIdentifier = .invalid
+      bg = UIApplication.shared.beginBackgroundTask(withName: "virtues-spoken-request") {
+        UIApplication.shared.endBackgroundTask(bg); bg = .invalid
+      }
+      let rc = virtues_drain_urgent(20)
+      self?.diag("wake: request uploaded (rc \(rc))")
+      if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
     }
   }
 
@@ -1605,7 +1642,7 @@ public final class AudioRecorder: NSObject {
   /// serialization failed (file kept). rotate() ignores the value.
   @discardableResult
   private func finalizeAndEnqueue(
-    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool
+    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool, wake: Bool = false
   ) -> Int32 {
     // NO blanket `defer { removeItem }` here. Every other stream this app
     // collects re-reads a source that persists — chat.db, HealthKit, Contacts —
@@ -1629,6 +1666,9 @@ public final class AudioRecorder: NSObject {
       "is_silent": silent,
       "average_db_level": Double(avgDb),
     ]
+    // The wake phrase cut this chunk: it ends with a spoken request, so the
+    // server transcribes it and reads it for requests at once.
+    if wake { rec["wake"] = true }
     // Silent chunks (avg < -60 dBFS AND peak < -50 — an empty room) ship
     // metadata only: the timeline still shows the period was covered, but the
     // ~900 KB of measured silence never rides the radio. The box inserts a NULL

@@ -52,6 +52,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::resume,
       commands::status,
       commands::set_notify,
+      commands::set_wake_phrase,
       commands::set_quiet_hours,
       commands::set_schedule,
       commands::set_places,

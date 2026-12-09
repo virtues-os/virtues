@@ -12,6 +12,8 @@
 	    place is a wiki place; this screen and the place's own page on the
 	    desktop are the two doors to the same flag.
 	  - Notify me if recording stops (the gap nudge).
+	  - Listen for "Hey Virtues": the phone's wake phrase, shown only on a
+	    native build that reports it.
 	  - How recording works: the consent text, on its own page.
 
 	Everything here is mute-don't-release: the mic stays armed, chunks stop
@@ -70,6 +72,11 @@
 	// ── Notify ───────────────────────────────────────────────────────────
 	function toggleNotify() {
 		void call("set_notify", { enabled: !audio.notify });
+	}
+
+	// ── Wake phrase ──────────────────────────────────────────────────────
+	function toggleWakePhrase() {
+		void call("set_wake_phrase", { enabled: !audio.wakePhrase });
 	}
 
 	// ── Recording hours ─────────────────────────────────────────────────
@@ -336,6 +343,12 @@
 		<span class="r-label">Notify me if recording stops</span>
 		<span class="switch" class:on={audio.notify} aria-hidden="true"></span>
 	</button>
+	{#if audio.wakePhrase !== undefined}
+		<button class="row" type="button" onclick={toggleWakePhrase}>
+			<span class="r-label">Listen for "Hey Virtues"</span>
+			<span class="switch" class:on={audio.wakePhrase} aria-hidden="true"></span>
+		</button>
+	{/if}
 	<button class="row" type="button" onclick={() => (aboutOpen = true)}>
 		<div class="r-icon"><Icon icon="mynaui:info-circle" width={16} /></div>
 		<span class="r-label">How recording works</span>

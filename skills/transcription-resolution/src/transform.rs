@@ -143,6 +143,9 @@ struct PendingRecording {
     audio_url: Option<String>,
     audio_format: String,
     is_silent: bool,
+    /// The phone cut this chunk when the owner said the wake phrase ("Hey
+    /// Virtues"): it ends with a spoken request someone is waiting on.
+    wake: bool,
 }
 
 /// Resolve `audio_url` against both the lake and the legacy layout.
@@ -181,7 +184,33 @@ fn decode_pending(row: &sqlx::postgres::PgRow) -> Result<PendingRecording> {
         audio_url: row.try_get("audio_url")?,
         audio_format: row.try_get("audio_format")?,
         is_silent: row.try_get("is_silent")?,
+        wake: row.try_get("wake")?,
     })
+}
+
+/// Whether a chunk the wake phrase cut is waiting for its transcript. Recent
+/// ones only: an old wake chunk that keeps failing must not end every run.
+async fn wake_waiting(db: &PgPool) -> bool {
+    let found = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM data_audio_recording r
+               LEFT JOIN data_communication_transcription t
+                   ON t.source_stream_id = r.source_stream_id
+               WHERE t.id IS NULL
+                 AND (r.metadata->>'wake')::boolean IS TRUE
+                 AND r.created_at > now() - interval '10 minutes')"#,
+    )
+    .fetch_one(db)
+    .await;
+    match found {
+        Ok(v) => v,
+        Err(e) => {
+            // The check failing only costs the early stop: this run keeps
+            // draining, as it did before wake chunks existed.
+            tracing::warn!(error = %e, "could not check for a waiting wake chunk");
+            false
+        }
+    }
 }
 
 /// Drain up to `batch_size` untranscribed recordings.
@@ -191,7 +220,8 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
     let rows = sqlx::query(
         r#"
         SELECT r.source_stream_id, r.started_at, r.ended_at, r.duration_seconds,
-               r.audio_url, r.audio_format, r.is_silent
+               r.audio_url, r.audio_format, r.is_silent,
+               COALESCE((r.metadata->>'wake')::boolean, false) AS wake
         FROM data_audio_recording r
         LEFT JOIN data_communication_transcription t
             ON t.source_stream_id = r.source_stream_id
@@ -209,9 +239,11 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
                    $3::double precision
                    * power(2, COALESCE((r.metadata->>'transcribe_attempts')::int, 0)))
           )
-        -- What was just recorded goes first, so a phone that was offline for
-        -- hours does not put the last few minutes behind everything it missed.
-        ORDER BY (r.created_at > now() - interval '15 minutes') DESC, r.created_at ASC
+        -- A chunk the wake phrase cut goes first: the owner is waiting on it.
+        -- Then what was just recorded, so a phone that was offline for hours
+        -- does not put the last few minutes behind everything it missed.
+        ORDER BY COALESCE((r.metadata->>'wake')::boolean, false) DESC,
+                 (r.created_at > now() - interval '15 minutes') DESC, r.created_at ASC
         LIMIT $1
         "#,
     )
@@ -247,6 +279,14 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
         }
     }
 
+    // A run that finds a wake chunk does only the wake chunks. The run ending
+    // is what starts the skills that read new transcripts (spoken-requests),
+    // so the request is read as soon as its own transcript lands instead of
+    // after nine other chunks. The rest wait for the next run.
+    if pending.first().is_some_and(|p| p.wake) {
+        pending.retain(|p| p.wake);
+    }
+
     // The box's home timezone, for the per-call ground-truth time anchor. A
     // missing/unparseable profile falls back to UTC — the anchor is only a
     // consistency hint, never load-bearing. Same source as the nightly
@@ -274,6 +314,13 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
     let mut vad_init_failed = false;
 
     for rec in &pending {
+        // A wake chunk that arrived during this run is waiting behind it. Stop
+        // here: the run ending starts the next one, which takes it first.
+        if !rec.wake && wake_waiting(db).await {
+            tracing::info!("a wake chunk arrived; ending this run so it goes next");
+            break;
+        }
+
         // Silent recordings: insert an empty transcript directly, no Gemini call
         if rec.is_silent {
             match insert_silent_transcript(db, rec).await {
@@ -400,7 +447,7 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
         // "morning routine" onto an evening chunk.
         let ground_truth = build_ground_truth(rec, &tz);
 
-        match transcribe(client, &audio_b64, &rec.audio_format, &ground_truth).await {
+        match transcribe(client, &audio_b64, &rec.audio_format, &ground_truth, rec.wake).await {
             // Cost is captured at the BearerClient chokepoint (post_json records
             // the gateway usage.cost into app_ai_calls, tagged "transcription").
             Ok(t) => {
@@ -614,9 +661,14 @@ async fn insert_transcription(
     let entities_json = t.entities.clone().unwrap_or_else(|| serde_json::json!({}));
     // Persist the audio scene (sounds/music/setting) in metadata so the
     // non-speech "essence" is queryable alongside the transcript.
-    let metadata_json = serde_json::json!({
+    let mut metadata_json = serde_json::json!({
         "scene": t.scene.clone().unwrap_or(serde_json::Value::Null)
     });
+    // The owner said the wake phrase in this recording: skills that read
+    // transcripts for requests treat it as very likely holding one.
+    if rec.wake {
+        metadata_json["wake"] = serde_json::Value::Bool(true);
+    }
 
     sqlx::query(
         r#"INSERT INTO data_communication_transcription (
@@ -692,7 +744,17 @@ async fn transcribe(
     audio_b64: &str,
     audio_format: &str,
     ground_truth: &str,
+    wake: bool,
 ) -> std::result::Result<TranscriptionResponse, TranscribeError> {
+    // Google's flex tier bills about half the standard rate (measured $0.0025
+    // vs $0.0053 for a 5-minute chunk) for slower, lower-priority serving.
+    // Nothing waits on an ordinary transcript, so it takes flex. A wake chunk
+    // takes the standard tier: the owner is waiting on it.
+    let google = if wake {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({ "serviceTier": "flex" })
+    };
     let mime_type = audio_mime_type(audio_format);
     let request_body = serde_json::json!({
         "model": default_model_for_slot(ModelSlot::Omni),
@@ -723,12 +785,9 @@ async fn transcribe(
         // almost no chain-of-thought, and "low" cut reasoning tokens ~332→18 in
         // live probes — a direct per-call cost saving with no quality loss here.
         "reasoning_effort": "low",
-        // Google's flex tier bills about half the standard rate (measured
-        // $0.0025 vs $0.0053 for a 5-minute chunk) in exchange for slower,
-        // lower-priority serving. Nothing waits on a transcript to the second,
-        // so the extra seconds cost nothing. virtues-api merges its ZDR flag into this
-        // object rather than replacing it.
-        "providerOptions": { "google": { "serviceTier": "flex" } }
+        // virtues-api merges its ZDR flag into this object rather than
+        // replacing it.
+        "providerOptions": { "google": google }
         // NOTE: no `response_format` — the Vercel gateway rejects it for Gemini
         // (HTTP 400 "Invalid input" on param response_format). The system prompt
         // enforces raw-JSON output, and the parse path below strips ```json
