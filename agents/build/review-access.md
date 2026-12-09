@@ -67,18 +67,25 @@ acceptable only when all of these are true:
    `REVIEW PAIR CODE IS UNRATE-LIMITED` at boot when the code is active
    without the variable. Verify it: eleven bad codes in a row give ten 401s
    and then a 429.
-3. **`ENVIRONMENT=production`.** Under `ENVIRONMENT=dev`, core gives the
-   owner's authority to every request Caddy forwards from loopback
-   (`owner_by_transport` in `virtues-core/src/middleware/auth.rs`). Whoever
-   reaches the hostname is then the owner on every route with no code, and
-   neither the rate limit nor the list below bounds what they can do. Check
-   the value before every submission (step 6b).
+3. **Caddy's password gate covers every path except the app's two.** The
+   demo server runs `ENVIRONMENT=dev` (step 6b), and under `dev` core gives
+   the owner's authority to every request Caddy forwards from loopback
+   (`owner_by_transport` in `virtues-core/src/middleware/auth.rs`). That is
+   how a browser uses the demo, because a browser behind a proxy has no other
+   way to log in. It also means Caddy's basic auth is the server's only
+   access control: a path Caddy forwards without the gate is the owner's on
+   every route, with no code. Only `/api/pair/consume` and
+   `/api/box/identity` may skip it (step 3). Neither handler reads the
+   caller's identity, so being the owner changes nothing there.
 
 Risks accepted with all three in place: the limit is per address, so a
 distributed sweep is slowed and not stopped; a correct guess earns a
 permanent allowlisted device, can spend inference credit through
 `virtues-api`, and sees anything the reviewer's device synced. Attempts over
-the relay share one bucket of 30 per 30 minutes.
+the relay share one bucket of 30 per 30 minutes. The gate's password is
+shared with everyone given the demo, and anyone who has it is the owner in a
+browser. That is acceptable because the server stores only invented data and
+the prepaid API balance caps what they can spend.
 
 **Rotate the code whenever the server's address becomes known outside App
 Review.** An unpublished hostname only keeps opportunistic scanners away. It
@@ -104,8 +111,28 @@ clash, and owner access next to the billing service.
    mailed. Then key-only sshd, no root login, ufw 22/80/443,
    unattended-upgrades.
 2. A records for both hostnames to the VPS address.
-3. Caddy in front: `<review-host> { reverse_proxy 127.0.0.1:8000 }`.
-   Port 80 stays open for the ACME http-01 challenge.
+3. Caddy in front of both hostnames, with basic auth on everything. On the
+   review hostname, `/api/pair/consume` and `/api/box/identity` skip the gate,
+   because the app cannot send basic-auth credentials:
+
+   ```caddy
+   <review-host> {
+     @app path /api/pair/consume /api/box/identity
+     handle @app {
+       reverse_proxy 127.0.0.1:8000
+     }
+     handle {
+       basic_auth {
+         <user> <bcrypt hash>
+       }
+       reverse_proxy 127.0.0.1:8000
+     }
+   }
+   ```
+
+   The stable hostname gets the `basic_auth` block on everything, with no
+   exception. A bare `reverse_proxy` with no gate makes every visitor the
+   owner (condition 3). Port 80 stays open for the ACME http-01 challenge.
 4. 4 GB of swap. 4 GB of RAM is enough at rest, but the first index build
    needs headroom. Slow is acceptable; out of memory is not.
 5. Install a current release (`gh release list`), pinned. Over ssh there is no
@@ -135,12 +162,14 @@ clash, and owner access next to the billing service.
    The terminal and the owner's browser socket accept the app's own origins
    only. Without the list every page waits on Loading and saves nothing.
 
-   `ENVIRONMENT` in this file must be `production`, which is what the
-   installer writes. On `dev`, the Host check
-   (`middleware::security::ServedNames`) serves only the proxied names in this
-   list, and a name left out gets 421 on every API and socket request,
-   pairing included. `dev` also removes condition 3 above. Check the value
-   before each submission.
+   Set `ENVIRONMENT=dev` in this file, in place of the `production` the
+   installer writes. It lets a browser use the demo through Caddy, and it
+   makes Caddy's gate the only access control (condition 3). On `dev`, the
+   Host check (`middleware::security::ServedNames`) serves only the proxied
+   names in this list, and a name left out gets 421 on every API and socket
+   request, pairing included. With `production`, the iOS app still works,
+   because it pairs with the code and then uses iroh, but no browser can use
+   either hostname.
 6c. On the cloud server, `OAUTH_RETURN_HOSTS` in `/etc/virtues/api.env` lists
    the stable hostname (comma-separated, exact hostnames, https only). A
    connect started from an unlisted public name is refused with "invalid
@@ -177,6 +206,9 @@ run locally on CPU.
   someone runs `sudo virtues upgrade`, so a request field the app stopped
   sending can fail every message against an older server. Send the app's
   exact request shape to the demo server before submitting.
+- **Check that the gate is in place.** Both hostnames' root must return 401
+  without credentials, and `/api/box/identity` on the review hostname must
+  return 200. The demo health check tests all three every ten minutes.
 - **Check the claims in this file against the running server.** The first
   bring-up found four of them false, three of which looked like success:
   [review-access-first-run.md](../record/review-access-first-run.md).
