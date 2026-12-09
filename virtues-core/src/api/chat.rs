@@ -212,6 +212,12 @@ pub struct ChatRequest {
     /// Optional client-generated message ID for idempotency
     #[serde(rename = "messageId")]
     pub message_id: Option<String>,
+    /// The id the reply row is stored under, set only by a caller on the box
+    /// that reads the reply back by id (`api::voice`). A browser's
+    /// `messageId` is not used for the row: on regenerate it names the reply
+    /// being replaced, which may still be stored.
+    #[serde(skip)]
+    pub reply_id: Option<String>,
     /// The project this chat lives in. Stored on the chat and inlined into
     /// the system prompt as a salience lens (name + memo + member URLs).
     #[serde(rename = "threadId", default)]
@@ -1701,7 +1707,7 @@ async fn chat_handler_inner(
 
 /// Start one chat turn and return it running. Stores the user's message,
 /// builds the request and spawns the driver, which writes the assistant row
-/// under `request.message_id` (a fresh id when absent). `Err` is the refusal
+/// under `request.reply_id` (a fresh id when absent). `Err` is the refusal
 /// to send: AI not connected, a turn already running in the chat, a model
 /// the box does not take, or a failed read.
 ///
@@ -2337,6 +2343,7 @@ fn create_agent_stream(
     // few fields and must not persist a ghost turn either.
     let temporary = request.temporary;
     let agent_id = request.agent_id.clone();
+    let reply_id = request.reply_id.clone();
 
     Box::pin(async_stream::stream! {
         // The token was registered by the handler; this is the same one the
@@ -2468,7 +2475,10 @@ fn create_agent_stream(
         let usage = recorder.usage();
         let delegated = recorder.delegated_usage().to_vec();
         let subject = recorder.subject(was_cancelled, was_unattended);
-        let message = recorder.into_message(&model, agent_id, subject);
+        let mut message = recorder.into_message(&model, agent_id, subject);
+        if let (Some(message), Some(id)) = (message.as_mut(), reply_id) {
+            message.id = Some(id);
+        }
         persist_turn(&pool, &chat_id, &model, mode.wire_name(), temporary, message, usage, &delegated, sent_media, Some(started_at)).await;
 
         // Clean up cancellation token when stream ends

@@ -285,6 +285,7 @@ pub async fn ask_handler(
     let mut chat_request =
         turn_request(&ask.chat_id, &user_message_id, request, ask.words.as_deref(), lines, ask.timezone);
     chat_request.message_id = Some(assistant_message_id.clone());
+    chat_request.reply_id = Some(assistant_message_id.clone());
     chat_request.active_page = ask.page.map(|page| crate::api::chat::ActivePageContext {
         page_id: Some(page.page_id),
         page_title: page.page_title,
@@ -382,6 +383,7 @@ fn turn_request(
         model: None,
         agent_id: "auto".to_string(),
         message_id: None,
+        reply_id: None,
         project_id: None,
         active_page: None,
         trigger: None,
