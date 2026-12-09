@@ -104,7 +104,7 @@ fn create_task_tool() -> ToolConfig {
         id: "create_task".to_string(),
         name: "Add a task".to_string(),
         description: "Add tasks to your list".to_string(),
-        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it. priority only if they said one."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["tasks"],
@@ -123,6 +123,7 @@ fn create_task_tool() -> ToolConfig {
                             "also_about": { "type": "array", "items": { "type": "string" } },
                             "recur_every": { "type": "integer" },
                             "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
+                            "priority": { "type": "string", "enum": ["low", "medium", "high"] },
                             "source": { "type": "string", "description": "The record it was asked for in, /record/<record_type>/<id>, when a run started on that record" }
                         }
                     }
@@ -144,7 +145,7 @@ fn update_task_tool() -> ToolConfig {
         id: "update_task".to_string(),
         name: "Update a task".to_string(),
         description: "Edit, finish or dismiss a task".to_string(),
-        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit."#.to_string(),
+        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit, priority."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["id"],
@@ -158,6 +159,7 @@ fn update_task_tool() -> ToolConfig {
                 "also_about": { "type": "array", "items": { "type": "string" } },
                 "recur_every": { "type": "integer" },
                 "recur_unit": { "type": "string" },
+                "priority": { "type": "string", "enum": ["low", "medium", "high", "none"] },
                 "status": { "type": "string", "enum": ["open", "active", "done", "dismissed"] },
                 "note": { "type": "string" }
             }

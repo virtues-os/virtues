@@ -10,6 +10,7 @@ use axum::{
 };
 use serde::Deserialize;
 
+mod task_guess;
 mod time_phrase;
 
 use super::{api_response, error_response};
@@ -22,6 +23,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/tasks", get(list_tasks_handler).post(create_task_handler))
         .route("/api/tasks/read-time", post(read_time_handler))
+        .route("/api/tasks/guess", post(guess_handler))
         .route("/api/tasks/:id", get(get_task_handler).patch(update_task_handler).delete(delete_task_handler))
         .route("/api/tasks/:id/notes", post(add_note_handler))
         .route("/api/tasks/:id/events", get(list_events_handler))
@@ -138,6 +140,14 @@ async fn read_time_handler(State(state): State<AppState>, Json(request): Json<Re
             .await
             .map(|read| serde_json::json!({ "read": read })),
     )
+}
+
+/// POST /api/tasks/guess — guess, from a task the owner is typing, which of
+/// their projects it belongs to, the person it names and how long it takes.
+/// Answers `{ project_id, person_url, person_name, minutes }`, each null when
+/// there is no guess. One lite-slot call; nothing is saved.
+async fn guess_handler(State(state): State<AppState>, Json(request): Json<ReadTimeRequest>) -> Response {
+    api_response(task_guess::guess(state.db.pool(), &request.text).await)
 }
 
 /// DELETE /api/tasks/:id/reminders/:reminder_id — take one reminder off.

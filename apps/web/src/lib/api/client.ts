@@ -2812,6 +2812,8 @@ export interface Task {
 	 * Triage section leaves it out. Absent from a server older than the field.
 	 */
 	is_triaged?: boolean;
+	/** Low, medium or high, or null when it has none. Absent from a server older than the field. */
+	priority?: TaskPriority | null;
 	/**
 	 * The times you asked to be reminded of it, earliest first, past ones
 	 * included. Absent from a server older than the field.
@@ -2833,6 +2835,23 @@ export interface Task {
 	closed_at: string | null;
 	created_at: string;
 	updated_at: string;
+}
+
+/** A task's priority (`lib/tasks/priority.ts`). */
+export type TaskPriority = 'low' | 'medium' | 'high';
+
+/** What your server guessed about a task being typed: each field null when it has no guess. */
+export interface TaskGuess {
+	project_id: string | null;
+	/** A person's ref url, `/person/{id}`. */
+	person_url: string | null;
+	person_name: string | null;
+	minutes: number | null;
+}
+
+/** POST /api/tasks/guess — the project, person and length of a task being typed. One lite-slot call; nothing is saved. A server without the route answers 404. */
+export function guessTask(text: string): Promise<TaskGuess> {
+	return apiSend<TaskGuess>('POST', '/tasks/guess', { text });
 }
 
 export interface TaskEvent {
@@ -2859,6 +2878,7 @@ export interface NewTask {
 	recur_every?: number | null;
 	recur_unit?: RecurUnit | null;
 	duration_minutes?: number | null;
+	priority?: TaskPriority | null;
 }
 
 /**
@@ -2885,6 +2905,7 @@ export type TaskPatch = Partial<
 		| 'sort_order'
 		| 'duration_minutes'
 		| 'is_triaged'
+		| 'priority'
 	>
 >;
 
