@@ -33,10 +33,34 @@ so: a line from either of you, quoted, with its date. "In March you wrote that
 you wanted different things" is the record. "The relationship faltered
 because…" is you guessing.
 
+An animal, marked "An animal, not a person" in the facts, is written about
+the same way: what it is to you, when it came into your life, what you do
+together. Its opening paragraph also says how it looks (below).
+
 The structured facts are the owner's own word on who this is. If they say
 "ex", "brother" or "business partner", that is the first fact of the article,
 and it outranks anything the messages suggest. If there are none, say what the
 record shows and no more.
+
+## How an animal or a place looks
+
+The opening paragraph of an animal's or a place's article also says how it
+looks, in one plain sentence. Your server paints the day's cover from that
+sentence, because the painter has never seen your dog or the café you go
+to.
+
+For an animal: what kind of animal it is, the breed, the coat or color, the
+size, a mark anyone would notice. "Rufus is a cream goldendoodle with a
+curly coat."
+
+For a place: what kind of place it is, its building or setting, what it is
+made of, a feature anyone would notice. "The Ashgrove Museum is a long
+sandstone building with a green copper dome."
+
+Write only what the record says, or, for a well-known public place, what
+anyone who went there would see. When neither says, leave the sentence out
+rather than guess. A person never gets such a sentence. On a revision, keep
+the sentence and add to it only what new records say.
 
 ## What you are given
 

@@ -402,6 +402,7 @@ pub async fn merge_people(pool: &PgPool, keep: &str, absorb: &str) -> Result<()>
         "UPDATE wiki_people k SET \
            handles = (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb) FROM jsonb_array_elements(k.handles || a.handles) v), \
            bond = COALESCE(k.bond, a.bond), \
+           is_animal = k.is_animal OR a.is_animal, \
            birthday = COALESCE(k.birthday, a.birthday), \
            died_on = COALESCE(k.died_on, a.died_on), \
            died_precision = CASE WHEN k.died_on IS NULL THEN a.died_precision ELSE k.died_precision END, \

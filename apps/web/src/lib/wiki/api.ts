@@ -28,6 +28,8 @@ export interface WikiPersonApi {
 	died_precision: string | null;
 	/** The authored line about what this person means — one sentence, verbatim. */
 	bond: string | null;
+	/** An animal, not a human: a pet is a person's row too. A server older than this field leaves it out. */
+	is_animal?: boolean;
 	instagram: string | null;
 	facebook: string | null;
 	linkedin: string | null;
@@ -709,10 +711,9 @@ export function getDayWriteAgain(date: string): Promise<DayWriteAgainStatus> {
 	return apiSend('GET', `/wiki/day/${encodeURIComponent(date)}/page/write-again`);
 }
 
-/** A subject the director chose for a day's cover, as your server sends it and takes it back. */
+/** One of the subjects the day's scout kept for its cover, as your server sends it and takes it back. */
 export interface DayPicturePick {
 	candidate: number;
-	thing: string;
 	scene: string;
 	caption: string;
 }
@@ -723,7 +724,7 @@ export interface DayPictureSubject {
 	pick: DayPicturePick;
 }
 
-/** Up to three other subjects for a day's cover, from one director call on your server. */
+/** Up to three other subjects for a day's cover, from the ones the day's scout kept. No model call. */
 export async function dayPictureSubjects(date: string): Promise<DayPictureSubject[]> {
 	const r = await apiGet<{ subjects: DayPictureSubject[] }>(`/wiki/day/${encodeURIComponent(date)}/picture/subjects`);
 	return r?.subjects ?? [];
@@ -731,7 +732,8 @@ export async function dayPictureSubjects(date: string): Promise<DayPictureSubjec
 
 /**
  * Ask your server to paint a past day: one wide picture of a subject from
- * the page, set into the page as its cover. Without a choice the director picks the subject;
+ * the page, set into the page as its cover. Without a choice your server paints the first of
+ * the day's subjects that passes its checks;
  * `pick` paints one `dayPictureSubjects` offered, and `ask` a subject you
  * typed. It answers when it is done, in about twenty seconds. `reason` is
  * nothing_to_paint, not_paintable (what you typed names a person), busy

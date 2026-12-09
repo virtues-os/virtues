@@ -60,6 +60,10 @@ pub struct UpdateAssistantProfileRequest {
     /// Whether your server makes suggestions at all
     /// (`suggestions::owner_is_suggesting`).
     pub is_suggesting: Option<bool>,
+    /// The voice to speak in, one of `api::voice::VOICES` in any case;
+    /// `null` goes back to the first.
+    #[serde(deserialize_with = "double_option")]
+    pub voice: Option<Option<String>>,
 }
 
 /// Longest the style notes may be, in characters. They ride in every chat's
@@ -106,6 +110,13 @@ pub async fn update_assistant_profile(
     // The singleton ID (stored as TEXT)
     let profile_id = "00000000-0000-0000-0000-000000000001";
 
+    // Stored as the voice's listed spelling, so every reader compares it as is.
+    let mut request = request;
+    if let Some(Some(voice)) = &request.voice {
+        let listed = crate::api::voice::pick_voice(Some(voice)).map_err(Error::InvalidInput)?;
+        request.voice = Some(Some(listed.to_string()));
+    }
+
     // Build dynamic UPDATE query based on which fields are present
     let mut set_clauses = Vec::new();
     let mut param_idx = 1;
@@ -131,6 +142,7 @@ pub async fn update_assistant_profile(
     add_field!(request.style_notes, "style_notes");
     add_field!(request.is_estimating_task_time, "is_estimating_task_time");
     add_field!(request.is_suggesting, "is_suggesting");
+    add_field!(request.voice, "voice");
 
     if set_clauses.is_empty() {
         // No updates requested, just return current profile
@@ -181,6 +193,9 @@ pub async fn update_assistant_profile(
     }
     if let Some(v) = request.is_suggesting {
         q = q.bind(v);
+    }
+    if let Some(v) = &request.voice {
+        q = q.bind(v.as_deref());
     }
     q = q.bind(profile_id);
 

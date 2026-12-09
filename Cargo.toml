@@ -69,6 +69,15 @@ repository = "https://github.com/virtues-os/virtues"
 opt-level = 3
 lto = "thin"
 
+# Build scripts and proc-macros unstripped, for the same macOS 27 dyld check
+# as `profile.dev.package."*"` below: with debug off, release strips debug
+# info from them by default, and rustc then reports a stripped proc-macro as
+# "can't find crate". It broke every local release build on the Mac, the Mac
+# app and the iroh framework included. The profiles that inherit `release`
+# get it too.
+[profile.release.build-override]
+strip = "none"
+
 # Faster-compiling profile for staging/test builds: drops LTO and eases the
 # optimizer so CI turns around quicker. Runtime is marginally slower than
 # `release` (negligible for this I/O- and network-bound workload), so it's only

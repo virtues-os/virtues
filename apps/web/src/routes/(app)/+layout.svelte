@@ -512,6 +512,12 @@
 	<notice.default />
 {/await}
 
+<!-- The small live view: a voice session follows you to any tab or page.
+     Loaded after the first paint, which does not need it. -->
+{#await import("$lib/components/voice/MiniLive.svelte") then mini}
+	<mini.default />
+{/await}
+
 <!-- Top-center on the desktop, as onboarding and auth already are: the offset
      drops the toast just below the chrome row (tab bar + pane toolbar), so it
      reads as falling out of the chrome rather than sitting on it. On the phone

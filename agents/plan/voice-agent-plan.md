@@ -349,9 +349,8 @@ named.
   (`api/notices.rs`). Phones get it through Apple push like any notice. The
   list of answers is kept in memory: a restart also ends the turn that would
   have made one. A turn still running after an hour makes no notice.
-- The owner's message in the chat is the voice model's request. The words
-  you said are not stored yet (gap 11): the phone has the model's input
-  transcription, and slice 3 decides how both appear.
+- The owner's message in the chat is what you said, with the voice
+  model's request beside it (gap 11, built 2026-12-09).
 
 Measured on the dev server on 2026-12-09, with invented requests sent
 straight to the routes (gap 6): adding a reminder took 6.3 seconds, a task
@@ -383,12 +382,10 @@ browser, `native.ts` and `VoiceSession.swift` on the iPhone. A session
 started from the composer talks in the open chat (`chat_id` on
 `POST /api/voice/session`).
 
-- **The composer.** The voice button sits where the mic does while the
-  field is empty and becomes a stop while a session runs. The field shows
-  "Connecting", "Listening", "Working on it", "Speaking" and the request
-  it heard. Silence ends a session after 8 seconds, except while a "still
-  working" reply is pending, and every session ends at 10 minutes. A reply
-  that lands after "still working" is spoken when it arrives.
+- **The session.** Slice 7 first showed the session inside the composer;
+  live mode replaced that ("Live mode, as built on 2026-12-09"). Silence
+  does not end a session while a "still working" reply is pending, and a
+  reply that lands after "still working" is spoken when it arrives.
 - **Speaking a late reply.** `tell()` sends one `response-create` whose
   instructions carry the text. That frame worked live; a user-side item
   was not tried.
@@ -397,6 +394,16 @@ started from the composer talks in the open chat (`chat_id` on
   the model spoke its reply, and the 8-second limit closed the session.
   Not checked: a real microphone, the Mac app's microphone permission, and
   the 10-minute limit outside unit tests.
+- **Checked end to end on the rebuilt dev server**, with a spoken request
+  made by macOS `say` fed in place of the microphone: "What tasks do I
+  have open right now?" appeared in the open chat as your message, the
+  reply (a 21-row table) streamed in 5 seconds later, and the voice said
+  "Let me check your open tasks" before the call and gave a five-sentence
+  gist ending "The rest of the detail is in the chat" about 8 seconds
+  after the request. The session then ended on the silence limit.
+  Greetings: the first request wrote and rendered ten lines in 3.3 seconds
+  (Lite wrote them; the fixed lines were not needed), and the next one
+  took 4 ms.
 - **The iPhone.** `VoiceSession.swift` reads the recorder's tap (or a small
   engine of its own when the recorder is off), plays on the recorder's
   engine, holds the mic back while the assistant speaks on the speaker,
@@ -414,6 +421,39 @@ started from the composer talks in the open chat (`chat_id` on
   model. The gateway rendered a one-second MP3 in about half a second, and
   refused `openai/tts-1` with zero retention pinned. The phone does not
   download or play them yet; that is slice 4.
+
+## Live mode, as built on 2026-12-09
+
+The owner picked the design on the canvas
+(https://claude.ai/artifact/HEixcpWBjimphmg5kWaHqW): a loose cloud of dots,
+two buttons in the composer (dictate and a seven-dot voice mark), and the
+voice mark opens live mode and nothing else, with no session state inside
+the composer. Built for the Mac and the browser:
+
+- `LiveMode.svelte` over the chat, with `DotCloud` drawn on a canvas from
+  the real mic and playback levels: it swells with your voice, gathers into
+  a lit line with one ring per step (`POST /api/voice/steps` reads the
+  running turn's tool calls, worded with the chat's own tool labels),
+  follows its voice in ochre and rose, and falls into a row when the
+  session ends. Captions stream the assistant's words; yours arrive whole
+  when you stop, because the gateway sends no input transcription deltas.
+- A session follows you around the app. Away from its chat, `MiniLive`
+  shows a small cloud, one caption line and End above every page; clicking
+  it reopens the chat. The voice model gets a `Looking at:` line naming
+  what is open, and a request made on a page carries the page to the turn.
+- After 30 quiet seconds the assistant asks whether you are still there;
+  15 more and it says goodbye and the session ends. Your code keeps the
+  clock and the model only says the line. Speech resets it, a request in
+  flight holds it, and the 10-minute limit stays. The session keeps running
+  with the phone locked; one that ends there leaves the recorder's engine
+  running and takes its player off when the app comes back.
+- Settings has a voice picker (six voices, a greeting clip as each one's
+  sample), stored as `app_assistant_profile.voice` (migration 0177), which
+  sessions and greetings use when a request names none.
+
+Not built yet: records lining up as dots (needs a records hint in the
+reply), the dot row above spoken turns (needs gap 11), and the iPhone's
+mute, levels and `Looking at` updates.
 
 ## Decisions needed
 
@@ -437,8 +477,11 @@ Each has a proposed answer.
    headphones", for people who use the phone in shared spaces.
 6. **The voice.** Proposed: a voice picker in Settings with a sample of
    each, defaulting to one chosen by the owner.
-7. **Limits.** Proposed: a session ends after 8 seconds with no speech from
-   either side, and at 10 minutes in any case.
+7. **Limits.** After 30 seconds with no speech from either side the
+   assistant asks whether you are still there, and after 15 more it says
+   goodbye and the session ends (8 seconds was too short once a session
+   followed you between pages and kept running with the phone locked). It
+   ends at 10 minutes in any case.
 8. **Billing.** The gateway charges by session length and by client
    message. Proposed: `api.virtues.com` charges a fixed block of seconds per
    token, as dictation does, and the phone fetches a new token for each
@@ -496,10 +539,15 @@ Each has a proposed answer.
     drain, push address and notices). The wake path runs with the web view
     asleep, so the session request and `ask_virtues` need a native call over
     reach.
-11. **Transcripts in the chat.** Your words come from the model's input
-    transcription, whose accuracy is not measured. When `ask_virtues` runs,
-    the chat row shows what you said, and the chat agent gets both your
-    words and the voice model's request.
+11. **Transcripts in the chat.** Built 2026-12-09. Your words come from
+    the model's input transcription, whose accuracy is not measured. When
+    `ask_virtues` runs, the chat row shows what you said, with the voice
+    model's request and the lines that led up to it in a `voice` part; the
+    chat agent gets your words and the request. When the session ends, what
+    was said after its last request goes under that reply
+    (`POST /api/voice/transcript`), or into a row of its own when the
+    session made no request and you said something. The thread shows the
+    lines collapsed under "Said out loud".
 12. **One mint helper.** Done in slice 1
     (`services/virtues-api/src/routes/client_secret.rs`).
 13. **The Lock Screen.** A Live Activity for an open session (Listening,

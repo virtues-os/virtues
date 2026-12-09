@@ -12,6 +12,7 @@
 	import { onMount } from 'svelte';
 	import AssistantNameSettings from '$lib/components/AssistantNameSettings.svelte';
 	import StyleNotesSettings from '$lib/components/StyleNotesSettings.svelte';
+	import VoiceSettings from '$lib/components/VoiceSettings.svelte';
 	import RulesSettings from '$lib/components/RulesSettings.svelte';
 	import TaskTimeSettings from '$lib/components/TaskTimeSettings.svelte';
 	import SuggestionsSettings from '$lib/components/SuggestionsSettings.svelte';
@@ -99,6 +100,7 @@
 			<div class="block" id="setting-style">
 				<StyleNotesSettings bind:notes={styleNotes} assistantName={spoken} disabled={assistant !== 'ready'} />
 			</div>
+			<div class="block" id="setting-voice"><VoiceSettings /></div>
 			<div class="block" id="setting-subjects"><RulesSettings assistantName={spoken} /></div>
 			<div class="block" id="setting-task-time"><TaskTimeSettings /></div>
 			<div class="block" id="setting-suggestions"><SuggestionsSettings /></div>

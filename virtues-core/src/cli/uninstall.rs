@@ -62,6 +62,8 @@ const LEGACY_UNITS: &[&str] = &[
     "virtues-captive-redirect.service",
     "virtues-firstboot.service",
     "virtues-wireguard.service",
+    // The one-off job the `data-disk-layout` repair starts.
+    "virtues-data-disk.service",
 ];
 
 /// Files outside `/etc/systemd/system` that exist only because we put them
@@ -80,6 +82,8 @@ const LEGACY_EXTRA_FILES: &[&str] = &[
     // on a machine we no longer occupy does nothing at all — neither our reset
     // nor the power-off the hardware label implies.
     "/etc/systemd/logind.conf.d/10-virtues-power-key.conf",
+    // The script that job runs.
+    "/usr/local/lib/virtues/move-releases-to-data-disk.sh",
 ];
 
 /// The systemd drop-in older releases wrote to arm a board's hardware watchdog.
@@ -92,6 +96,12 @@ const BINARIES: &[&str] = &[
     "/usr/local/bin/virtues-qnnd",
 ];
 const WEB_DIR: &str = "/usr/local/share/virtues";
+/// The mount units `tools/move-releases-to-data-disk.sh` writes on a
+/// hardware server. One bind-mounts the releases at [`WEB_DIR`], the other
+/// [`STATE_ON_DISK`] at the state root.
+const RELEASES_MOUNT_UNIT: &str = "usr-local-share-virtues.mount";
+const STATE_MOUNT_UNIT: &str = "var-lib-virtues.mount";
+const STATE_ON_DISK: &str = "/srv/virtues/state";
 const AVAHI_SERVICE: &str = "/etc/avahi/services/virtues.service";
 /// The state root the installer configured (`paths::installed_data_dir`).
 /// Not `paths::data_dir`: an override in root's environment must not change
@@ -104,6 +114,18 @@ fn data_dir() -> PathBuf {
 const PG_LINK: &str = "/var/lib/postgresql";
 fn models_dir() -> PathBuf {
     data_dir().join("models")
+}
+/// Where `tools/move-releases-to-data-disk.sh` has put the releases: in the
+/// state root (its first versions) or beside it on the data disk. They are
+/// program files, not data, so they go even with `--keep-data`.
+fn releases_copies() -> [PathBuf; 2] {
+    [data_dir().join("install"), PathBuf::from("/srv/virtues/releases")]
+}
+
+/// The `What=` of one of our mount units, if it is installed.
+fn mount_unit_source(unit: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(format!("/etc/systemd/system/{unit}")).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("What=")).map(PathBuf::from)
 }
 
 // ── What uninstall may delete ───────────────────────────────────────────
@@ -186,6 +208,12 @@ struct Manifest {
     /// `/var/lib/postgresql` is OUR symlink into the data dir, not the
     /// distro's directory.
     pg_symlink: bool,
+    /// [`RELEASES_MOUNT_UNIT`] is installed.
+    releases_mount: bool,
+    /// The releases the move script put on the data disk, if any.
+    releases_copy: Option<PathBuf>,
+    /// [`STATE_MOUNT_UNIT`] is installed and mounts [`STATE_ON_DISK`].
+    state_mount: bool,
     web_dir: bool,
     avahi: bool,
     data_dir: bool,
@@ -233,6 +261,14 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
         crate::service::reload_definitions();
     }
 
+    // ── The releases mount ──────────────────────────────────────────────
+    // After the services, which run from it. Before the release folder is
+    // removed: through a live mount, that removal would empty the copy and
+    // then fail on the mount point.
+    if m.releases_mount {
+        unmount_releases();
+    }
+
     // ── Files the units point at ────────────────────────────────────────
     // After the units, never before: removing a file out from under a running
     // unit (an old box's `virtues-display` kiosk) would leave it restarting into a missing
@@ -268,11 +304,18 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
     for bin in &m.binaries {
         report(std::fs::remove_file(bin).is_ok(), &format!("removed {bin}"));
     }
-    if m.web_dir {
+    if m.web_dir && is_mount_point(Path::new(WEB_DIR)) {
+        ui::skip(&format!("skipped: {WEB_DIR} is still mounted, so it was left"));
+    } else if m.web_dir {
+        // A link (from the move script's first version) is removed, never
+        // followed: `remove_dir_all` does not follow a symlink.
         report(
             std::fs::remove_dir_all(WEB_DIR).is_ok(),
             &format!("removed {WEB_DIR}"),
         );
+    }
+    if let Some(copy) = m.releases_copy.as_ref().filter(|_| !is_mount_point(Path::new(WEB_DIR))) {
+        report(remove_real_dir(copy), &format!("removed {} (the releases on the data disk)", copy.display()));
     }
     if m.avahi {
         report(
@@ -331,6 +374,9 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
     // ── Data tier (skipped with --keep-data) ────────────────────────────
     if keep_data {
         ui::skip(&format!("kept {} (env, encryption key, lake)", data_dir().display()));
+        if m.state_mount {
+            ui::skip(&format!("kept {STATE_MOUNT_UNIT}, which mounts {STATE_ON_DISK} there"));
+        }
         ui::skip("kept the Postgres database and the system users");
     } else {
         if m.pg {
@@ -356,6 +402,16 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
             if run_quiet("getent", &["group", user]) {
                 report(run_quiet("groupdel", &[user]), &format!("removed group '{user}'"));
             }
+        }
+        // The state root is a bind mount of the data disk's `state` folder:
+        // unmount it, then remove the folder itself. The data disk stays
+        // mounted at /srv/virtues, as the disk stayed at the state root before.
+        if m.state_mount {
+            unmount_unit(STATE_MOUNT_UNIT, &data_dir());
+            report(
+                remove_real_dir(Path::new(STATE_ON_DISK)),
+                &format!("removed {STATE_ON_DISK} (env, encryption key, lake)"),
+            );
         }
         if m.data_dir {
             report(
@@ -453,7 +509,19 @@ fn probe(purge_models: bool) -> Manifest {
             .into_iter()
             .filter(|f| expected_extra_file(f, Platform::Linux) && Path::new(f).exists())
             .collect(),
-        web_dir: Path::new(WEB_DIR).exists(),
+        releases_mount: Path::new(&format!("/etc/systemd/system/{RELEASES_MOUNT_UNIT}")).exists(),
+        releases_copy: Some(()).filter(|()| expected_state_root(&data_dir(), Platform::Linux)).and_then(|()| {
+            let source = mount_unit_source(RELEASES_MOUNT_UNIT);
+            let link = std::fs::read_link(WEB_DIR).ok();
+            releases_copies()
+                .into_iter()
+                .find(|c| releases_copy_is_ours(c, source.as_deref(), link.as_deref()))
+        }),
+        state_mount: expected_state_root(&data_dir(), Platform::Linux)
+            && mount_unit_source(STATE_MOUNT_UNIT).as_deref() == Some(Path::new(STATE_ON_DISK)),
+        // `symlink_metadata`: the first version of the move script left a
+        // link here, and `exists()` would say false once its target is gone.
+        web_dir: std::fs::symlink_metadata(WEB_DIR).is_ok(),
         avahi: Path::new(AVAHI_SERVICE).exists(),
         // `symlink_metadata`, not `is_symlink()` on the resolved path: on a box
         // whose data disk is missing the target does not exist, and that is
@@ -504,6 +572,9 @@ impl Manifest {
             && self.binaries.is_empty()
             && self.extra_files.is_empty()
             && !self.pg_symlink
+            && !self.releases_mount
+            && self.releases_copy.is_none()
+            && !self.state_mount
             && !self.web_dir
             && !self.avahi
             && !self.data_dir
@@ -531,6 +602,15 @@ fn print_manifest(m: &Manifest, keep_data: bool) {
     }
     if m.web_dir {
         ui::kv_at(MANIFEST_COL, "web UI", WEB_DIR);
+    }
+    if m.releases_mount {
+        ui::kv_at(MANIFEST_COL, "systemd unit", &format!("/etc/systemd/system/{RELEASES_MOUNT_UNIT}  (unmounted + disabled)"));
+    }
+    if let Some(copy) = &m.releases_copy {
+        ui::kv_at(MANIFEST_COL, "releases", &format!("{}  (program files, removed even with --keep-data)", copy.display()));
+    }
+    if m.state_mount && !keep_data {
+        ui::kv_at(MANIFEST_COL, "systemd unit", &format!("/etc/systemd/system/{STATE_MOUNT_UNIT}  (mounts {STATE_ON_DISK}, removed with it)"));
     }
     let opened = crate::install_manifest::get().as_ref().map(|m| m.firewall.clone()).unwrap_or_default();
     if !opened.is_empty() {
@@ -655,6 +735,42 @@ fn close_firewall() {
 /// Run a prepared command, swallowing output; true on exit 0.
 fn succeeds(cmd: &mut Command) -> bool {
     cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// Whether `copy` is a folder `tools/move-releases-to-data-disk.sh` made: a
+/// real folder holding `releases/` that the script's mount unit mounts, or
+/// that [`WEB_DIR`] links to (the script's first version).
+fn releases_copy_is_ours(copy: &Path, mount_source: Option<&Path>, web_dir_link: Option<&Path>) -> bool {
+    let real_dir = std::fs::symlink_metadata(copy).is_ok_and(|m| m.file_type().is_dir());
+    real_dir && copy.join("releases").is_dir() && (mount_source == Some(copy) || web_dir_link == Some(copy))
+}
+
+/// Unmount [`WEB_DIR`] and remove [`RELEASES_MOUNT_UNIT`].
+fn unmount_releases() {
+    unmount_unit(RELEASES_MOUNT_UNIT, Path::new(WEB_DIR));
+}
+
+/// Unmount `place` and remove `unit`, which mounts it. This process runs
+/// from the releases mount (`/usr/local/bin/virtues` resolves into it), so a
+/// plain stop can fail as busy, and the unmount falls back to a lazy one,
+/// which detaches it now and frees it when this process exits.
+fn unmount_unit(unit: &str, place: &Path) {
+    let path = format!("/etc/systemd/system/{unit}");
+    run_quiet("systemctl", &["disable", unit]);
+    run_quiet("systemctl", &["stop", unit]);
+    if is_mount_point(place) {
+        run_quiet("umount", &["--lazy", &place.display().to_string()]);
+    }
+    report(!is_mount_point(place), &format!("unmounted {}", place.display()));
+    report(std::fs::remove_file(&path).is_ok(), &format!("removed {path}"));
+    crate::service::reload_definitions();
+    // A busy stop leaves the unit failed, and systemd lists a failed unit
+    // until told to forget it.
+    run_quiet("systemctl", &["reset-failed", unit]);
+}
+
+fn is_mount_point(dir: &Path) -> bool {
+    run_quiet("mountpoint", &["-q", &dir.display().to_string()])
 }
 
 /// Remove `dir` when it is a real folder and not a link to one elsewhere.
@@ -995,5 +1111,35 @@ mod tests {
         assert!(expected_firewall_program("/usr/local/share/virtues/releases/v0.2.0-abc1234/virtues"));
         assert!(!expected_firewall_program("/usr/local/share/virtues/releases/../../../bin/sh/virtues"));
         assert!(!expected_firewall_program("/Applications/Safari.app"));
+    }
+
+    #[test]
+    fn only_the_move_scripts_releases_copy_is_removed() {
+        let root = std::env::temp_dir().join(format!("vir457-{}", std::process::id()));
+        let copy = root.join("install");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Missing: nothing to remove, whatever else is there.
+        assert!(!releases_copy_is_ours(&copy, Some(&copy), None));
+
+        std::fs::create_dir_all(copy.join("releases")).unwrap();
+        assert!(releases_copy_is_ours(&copy, Some(&copy), None), "the mount unit mounts it");
+        assert!(releases_copy_is_ours(&copy, None, Some(&copy)), "the first version's link points at it");
+        assert!(!releases_copy_is_ours(&copy, None, None), "neither: someone else's folder");
+        assert!(!releases_copy_is_ours(&copy, Some(Path::new("/srv/virtues/releases")), None), "the unit mounts another folder");
+        assert!(!releases_copy_is_ours(&copy, None, Some(Path::new("/elsewhere"))));
+
+        // A folder of that name without releases in it is not ours.
+        std::fs::remove_dir_all(copy.join("releases")).unwrap();
+        assert!(!releases_copy_is_ours(&copy, Some(&copy), None));
+
+        // A link in its place is never followed.
+        std::fs::remove_dir_all(&copy).unwrap();
+        let target = root.join("target");
+        std::fs::create_dir_all(target.join("releases")).unwrap();
+        std::os::unix::fs::symlink(&target, &copy).unwrap();
+        assert!(!releases_copy_is_ours(&copy, Some(&copy), None));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -107,6 +107,11 @@ impl LiveTurn {
         self.notify.notify_waiters();
     }
 
+    /// Every data line pushed so far, in order.
+    pub fn lines(&self) -> Vec<String> {
+        self.log.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
     }

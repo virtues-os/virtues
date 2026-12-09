@@ -60,6 +60,16 @@ verifies its sha, and execs it. The installer is idempotent. Its order is in
 The install needs no `make` command and no `.env` editing. Subscription is
 opt-in and separate from install.
 
+**Servers with the old installer's data disk.** The appliance installer that
+was removed in `a0142c761` booted servers from a small card and mounted a
+data disk labeled `virtues-data` at `/var/lib/virtues`. The
+`data-disk-layout` repair (`virtues-core/src/cli/system_repairs.rs`) moves
+those servers to a different layout. The disk is mounted at `/srv/virtues`
+and owned by root, with `state/` bind-mounted at `/var/lib/virtues` and
+`releases/` bind-mounted at `/usr/local/share/virtues`. Every path above
+stays the same. `tools/move-releases-to-data-disk.sh` does the move and
+explains why the layout looks like this.
+
 **`--appliance`.** The operating system's policy for a dedicated server runs
 only with this flag: security-only automatic updates with no automatic
 reboot, firewall rules (ufw or firewalld opening 8000/tcp, 5353/udp and the

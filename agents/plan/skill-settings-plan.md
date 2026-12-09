@@ -3,8 +3,8 @@
 **Status:** proposed 2026-12-09, revised the same day after an audit against
 the code. All six slices are built; slices 3 and 4 were tried on a scratch
 server, and none has run on a real server. The manual page waits for a
-release. Two decisions are the owner's, listed at the
-end with the pick this plan assumes. Delete this plan when settings ship;
+release. The owner made both decisions listed at the end on 2026-12-09:
+inline syntax, and values in the skill's row. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
 
@@ -258,18 +258,21 @@ Slice 1 goes first. 3 and 4 can go in either order after 2.
   shipped prompt adds later. That is the existing cost of overriding a
   prompt, and the page already shows it as drift.
 
-## Decisions for the owner
+## Decisions
 
-1. **How the list is written.** A one-line string under `metadata`, as
-   above (this plan's pick: one file, and the same style as `limit:`), or a
-   separate `settings.json` in the skill's folder, as MCP bundles do.
-2. **Where values live.** The skill's row (this plan's pick, changed after
-   the audit), or the override file. The override file is plain text in
-   the state root, but an override that cannot apply is dropped whole
-   today, and a server rolled back to a release without settings would
-   refuse an override that holds them, taking the person's prompt and
-   schedule edits with it. The row has neither problem, and values are
-   state the box keeps beside the file, like `enabled` and `memory`.
+1. **How the list is written.** Decided 2026-12-09: inline, a one-line
+   string under `metadata`, as above (owner: "inline"). A separate
+   `settings.json` in the skill's folder, as MCP bundles do, was the other
+   option.
+2. **Where values live.** Decided 2026-12-09: the skill's row (owner: "go
+   tit yes", agreeing to the recommendation). The override file was the
+   other option. It is plain text in the state root, but a value the
+   server cannot read there puts the person's other edits at risk, and a
+   server rolled back to a release without settings would refuse an
+   override that holds them. An authored skill has no override, so its
+   values would need a second home anyway. The row has none of these
+   problems, and values are state the box keeps beside the file, like
+   `enabled` and `memory`.
 
 ## References
 

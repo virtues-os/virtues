@@ -749,6 +749,20 @@ pub fn build_context_for_llm(
                     UIPart::Checkpoint { .. } => {
                         // Skip checkpoint parts - handled above
                     }
+                    UIPart::Voice { request, .. } => {
+                        // The owner's text above is a speech transcription; the
+                        // voice model's wording of the request goes beside it,
+                        // so a misheard name or number can be caught. The
+                        // spoken lines stay in the thread only.
+                        if let Some(request) = request.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                            parts.push(serde_json::json!({
+                                "type": "text",
+                                "text": format!(
+                                    "(Said out loud in a voice session and transcribed, so names and numbers may be misheard. The voice assistant passed it on as: \"{request}\")"
+                                )
+                            }));
+                        }
+                    }
                     UIPart::Unknown => {}
                 }
             }
@@ -977,6 +991,34 @@ mod tests {
             reasoning_details: None,
             parts: None,
         }
+    }
+
+    /// A spoken request reaches the chat model as the owner's words with the
+    /// voice model's wording beside them; a transcript-only row reaches it not
+    /// at all.
+    #[test]
+    fn a_spoken_turn_carries_the_request_and_a_transcript_row_is_left_out() {
+        use crate::api::chat::{UIPart, VoiceLine};
+        let mut said = text("user", "move the cake thing to friday".into());
+        said.parts = Some(vec![
+            UIPart::Text { text: "move the cake thing to friday".into() },
+            UIPart::Voice {
+                request: Some("Move my task Order the cake to Friday".into()),
+                lines: vec![VoiceLine { who: "assistant".into(), text: "Hi Nick.".into() }],
+            },
+        ]);
+        let mut transcript = text("assistant", String::new());
+        transcript.parts = Some(vec![UIPart::Voice {
+            request: None,
+            lines: vec![VoiceLine { who: "assistant".into(), text: "Bye for now.".into() }],
+        }]);
+        let context = build_context_for_llm(&[said, transcript], None, 0, None, None, None);
+        assert_eq!(context.len(), 1, "the transcript-only row is not sent");
+        let blocks = context[0]["content"].as_array().unwrap();
+        let texts: Vec<&str> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+        assert_eq!(texts[0], "move the cake thing to friday");
+        assert!(texts[1].contains("Move my task Order the cake to Friday"));
+        assert!(!texts.iter().any(|t| t.contains("Hi Nick")), "spoken lines stay in the thread");
     }
 
     /// The summarizer used to be handed the whole history in one call: at

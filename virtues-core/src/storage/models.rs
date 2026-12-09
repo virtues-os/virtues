@@ -136,6 +136,9 @@ pub struct AssistantProfile {
     /// Whether the server makes suggestions at all
     /// (`crate::api::suggestions::owner_is_suggesting`).
     pub is_suggesting: bool,
+    /// The voice for live voice sessions and the spoken greetings, one of
+    /// `crate::api::voice::VOICES`. NULL = the first. Migration 0177.
+    pub voice: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -50,7 +50,42 @@
 	// being a day out is noticed.
 	const birthday = $derived(page.birthday ? parseDateSlug(page.birthday) : null);
 	const diedOn = $derived(page.died_on ? parseDateSlug(page.died_on) : null);
-	const relationship = $derived(page.relationship_category ?? "Contact");
+	// ── person or animal ──────────────────────────────────────────────────
+	// A pet is a person's row. Marked an animal, the day's cover may paint it
+	// and your server writes its page as an animal's.
+	let isAnimal = $state(untrack(() => page.is_animal ?? false));
+	let kindButton = $state<HTMLButtonElement | null>(null);
+	let kindError = $state<string | null>(null);
+	const relationship = $derived(page.relationship_category ?? (isAnimal ? "Animal" : "Contact"));
+
+	function kindMenu() {
+		if (!kindButton) return;
+		const r = kindButton.getBoundingClientRect();
+		const choose = (next: boolean) => () => saveKind(next);
+		contextMenu.show(
+			{ x: r.left, y: r.bottom },
+			[
+				{ id: "person", label: "A person", role: "menuitemradio", checked: !isAnimal, action: choose(false) },
+				{
+					id: "animal",
+					label: "An animal",
+					description: "A pet, for example. It can appear on a day's cover",
+					role: "menuitemradio",
+					checked: isAnimal,
+					action: choose(true),
+				},
+			],
+			{ anchor: { x: r.left, y: r.top, width: r.width, height: r.height }, placement: "bottom-start" },
+		);
+	}
+
+	async function saveKind(next: boolean) {
+		if (next === isAnimal) return;
+		kindError = null;
+		const saved = await updatePerson(page.id, { is_animal: next });
+		if (saved) isAnimal = saved.is_animal ?? next;
+		else kindError = "Your server couldn't save that. Try again.";
+	}
 
 	function formatBirthday(date: Date): string {
 		return date.toLocaleDateString("en-US", {
@@ -304,7 +339,15 @@
 				<div class="person-heading">
 					<h1 class="person-title" data-page-heading>{page.name}</h1>
 					<div class="person-meta">
-						<span class="meta-badge">{relationship}</span>
+						<button
+							bind:this={kindButton}
+							type="button"
+							class="meta-badge kind-button"
+							onclick={kindMenu}
+							title="A person or an animal"
+						>
+							{relationship}
+						</button>
 						{#if lifespan}
 							<span class="meta-sep">·</span>
 							<span class="meta-lifespan">{lifespan}</span>
@@ -314,6 +357,9 @@
 			</header>
 			{#if pictureError}
 				<p class="picture-error" role="alert">{pictureError}</p>
+			{/if}
+			{#if kindError}
+				<p class="picture-error" role="alert">{kindError}</p>
 			{/if}
 
 			<!-- Found after the page is up, so it opens its own space instead of
@@ -697,6 +743,19 @@
 	.meta-badge {
 		color: var(--color-primary);
 		font-weight: 400;
+	}
+
+	.kind-button {
+		padding: 0;
+		border: none;
+		background: none;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.kind-button:hover {
+		text-decoration: underline;
+		text-underline-offset: 2px;
 	}
 
 	.meta-sep {

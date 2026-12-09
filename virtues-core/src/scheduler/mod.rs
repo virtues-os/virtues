@@ -98,9 +98,11 @@ impl Scheduler {
         // runner loads only an active credential, so every firing would
         // record a failed run. It is left unscheduled until the account is
         // active again, and the next refresh picks it up.
-        let rows: Vec<(String, String, String, Option<chrono::DateTime<chrono::Utc>>)> =
+        let rows: Vec<(String, String, String, Option<chrono::DateTime<chrono::Utc>>, Option<i32>)> =
             sqlx::query_as(
-                r#"SELECT id, name, schedule, next_due_at
+                r#"SELECT id, name, schedule, next_due_at,
+                      CASE WHEN jsonb_typeof(config->'spread_minutes') = 'number'
+                           THEN (config->>'spread_minutes')::int END
                FROM app_skills
                WHERE enabled = TRUE
                  AND archived_at IS NULL
@@ -115,14 +117,21 @@ impl Scheduler {
             .fetch_all(&self.db)
             .await?;
 
-        let mut desired: HashMap<String, (String, String, Option<chrono::DateTime<chrono::Utc>>)> =
+        // The registered job is named by its cron and its spread together, so
+        // a changed spread re-registers it as a changed cron does.
+        let mut desired: HashMap<String, (String, String, Option<chrono::DateTime<chrono::Utc>>, u32)> =
             rows.into_iter()
-                .map(|(id, name, cron, due)| (id, (name, cron, due)))
+                .map(|(id, name, cron, due, spread)| {
+                    let spread = spread.and_then(|m| u32::try_from(m).ok()).unwrap_or(0);
+                    (id, (name, cron, due, spread))
+                })
                 .collect();
 
         // Single-tenant box → one timezone for every schedule. Resolved per
         // sync so a profile timezone change is picked up too.
         let tz = resolve_schedule_tz(&self.db).await;
+        // The server's browser shows sites the same timezone.
+        crate::chromium::set_timezone(tz.name());
         let offset = utc_offset_seconds(tz, chrono::Utc::now());
 
         // A job registered under another offset fires an hour off after a
@@ -133,7 +142,7 @@ impl Scheduler {
             .iter()
             .filter(|(id, (cron, registered_offset, _))| {
                 *registered_offset != offset
-                    && desired.get(*id).is_some_and(|(_, want, _)| want == cron)
+                    && desired.get(*id).is_some_and(|(_, want, _, spread)| job_key(want, *spread) == *cron)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -155,7 +164,7 @@ impl Scheduler {
             .filter(|(id, (cron, _, _))| {
                 desired
                     .get(*id)
-                    .map(|(_, want, _)| want != cron)
+                    .map(|(_, want, _, spread)| job_key(want, *spread) != *cron)
                     .unwrap_or(true)
             })
             .map(|(id, _)| id.clone())
@@ -188,7 +197,7 @@ impl Scheduler {
 
         let mut added = 0usize;
 
-        for (skill_id, (name, cron_expr, next_due_at)) in desired {
+        for (skill_id, (name, cron_expr, next_due_at, spread_minutes)) in desired {
             // Slot bookkeeping runs on EVERY pass, not just for newly
             // registered jobs — a missed slot is precisely the case where the
             // job was already registered and simply did not fire (box asleep,
@@ -223,6 +232,16 @@ impl Scheduler {
                         return;
                     }
 
+                    // A window (`every day between 07:00 and 10:00`) starts
+                    // the run at a random moment inside it. The slot is
+                    // claimed already, so a restart during the wait skips
+                    // this run and the next window runs.
+                    let wait = spread_wait(spread_minutes);
+                    if !wait.is_zero() {
+                        tracing::info!(skill_id, minutes = wait.as_secs() / 60, "starting later inside the schedule's window");
+                        tokio::time::sleep(wait).await;
+                    }
+
                     if let Err(e) =
                         crate::skill_runner::run_skill(&deps, &skill_id, "cron", None).await
                     {
@@ -250,7 +269,7 @@ impl Scheduler {
 
             match self.scheduler.add(job).await {
                 Ok(job_id) => {
-                    self.registered.insert(skill_id.clone(), (cron_expr, offset, job_id));
+                    self.registered.insert(skill_id.clone(), (job_key(&cron_expr, spread_minutes), offset, job_id));
                     added += 1;
                     tracing::debug!(skill_id = %skill_id, name = %name, "registered cron action");
                 }
@@ -397,6 +416,24 @@ impl Scheduler {
 
 }
 
+/// What a registered job is named by: its cron, and its spread when it has one.
+fn job_key(cron: &str, spread_minutes: u32) -> String {
+    if spread_minutes == 0 {
+        cron.to_string()
+    } else {
+        format!("{cron} spread {spread_minutes}m")
+    }
+}
+
+/// A random wait inside a spread of `minutes`, to the second.
+fn spread_wait(minutes: u32) -> std::time::Duration {
+    if minutes == 0 {
+        return std::time::Duration::ZERO;
+    }
+    let secs = rand::random_range(0..u64::from(minutes) * 60);
+    std::time::Duration::from_secs(secs)
+}
+
 /// Record that the slot this firing belongs to has been handled.
 ///
 /// The slot is the scheduled occurrence, not the wake moment: a job wakes some
@@ -452,6 +489,16 @@ pub(crate) async fn resolve_schedule_tz(db: &PgPool) -> Tz {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spread_wait_stays_inside_its_window() {
+        assert!(spread_wait(0).is_zero());
+        for _ in 0..200 {
+            assert!(spread_wait(180) < std::time::Duration::from_secs(180 * 60));
+        }
+        assert_eq!(job_key("0 0 7 * * *", 0), "0 0 7 * * *");
+        assert_ne!(job_key("0 0 7 * * *", 180), job_key("0 0 7 * * *", 120));
+    }
 
     /// When the clocks go back, a re-registered job wakes again for times in
     /// the repeated hour. Its slot is already claimed, so it does not run

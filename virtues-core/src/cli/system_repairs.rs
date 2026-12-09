@@ -753,7 +753,122 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
     ("console-socket", console_socket),
     ("sidecar-limits", sidecar_limits),
     ("browser-packages", browser_packages),
+    ("data-disk-layout", data_disk_layout),
 ];
+
+/// The script that moves a hardware server's data disk to its own layout,
+/// built in so the repair and the curl command people run run the same code.
+#[cfg(any(target_os = "linux", test))]
+const DATA_DISK_SCRIPT: &str = include_str!("../../../tools/move-releases-to-data-disk.sh");
+#[cfg(any(target_os = "linux", test))]
+const DATA_DISK_SCRIPT_PATH: &str = "/usr/local/lib/virtues/move-releases-to-data-disk.sh";
+/// The one-off job that runs it. Not enabled: the repair starts it.
+pub const DATA_DISK_JOB: &str = "virtues-data-disk.service";
+#[cfg(any(target_os = "linux", test))]
+const DATA_DISK_JOB_UNIT: &str = "[Unit]
+Description=Virtues: move the data disk to the layout where updates fit (VIR-457)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/lib/virtues/move-releases-to-data-disk.sh --wait
+# It waits for the update that started it to finish, then stops the
+# services for seconds. Copying the releases off the card can take minutes.
+TimeoutStartSec=2h
+";
+
+/// Which layout `/etc/fstab` gives a hardware server's data disk, the one
+/// the old installer labeled `virtues-data`.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq)]
+enum DiskLayout {
+    /// No such disk: one disk, or a disk of the owner's own.
+    None,
+    /// Mounted whole at `/var/lib/virtues`, with the releases on the card.
+    Old,
+    /// Mounted at `/srv/virtues`, with `state` and `releases` bind-mounted.
+    New,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn disk_layout(fstab: &str) -> DiskLayout {
+    for line in fstab.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("LABEL=virtues-data") {
+            continue;
+        }
+        match fields.next() {
+            Some("/var/lib/virtues") => return DiskLayout::Old,
+            Some("/srv/virtues") => return DiskLayout::New,
+            _ => {}
+        }
+    }
+    DiskLayout::None
+}
+
+/// A hardware server's data disk has the layout where updates fit and the
+/// service account can't change its programs (VIR-457).
+///
+/// The old installer mounted the whole disk at `/var/lib/virtues` and left
+/// the releases on a 7.5 GB card, which updates outgrow. The move stops
+/// Postgres and the services, so it can't run here: under `migrate --check`
+/// the release may never activate, and under `migrate` the update is still
+/// going. This writes the script and a one-off job and starts it; the job
+/// waits for the update's lock, then moves the disk to `/srv/virtues` with
+/// `state` and `releases` bind-mounted at the old paths. Once the disk is
+/// in the new layout, the job and script are removed.
+#[cfg(target_os = "linux")]
+fn data_disk_layout(data_dir: &std::path::Path) -> Outcome {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    if data_dir != std::path::Path::new(crate::paths::DEFAULT_DATA_DIR) {
+        return Outcome::Converged;
+    }
+    let job_path = format!("/etc/systemd/system/{DATA_DISK_JOB}");
+    match disk_layout(&std::fs::read_to_string("/etc/fstab").unwrap_or_default()) {
+        DiskLayout::None => Outcome::Converged,
+        DiskLayout::New => {
+            let job = std::path::Path::new(&job_path);
+            let script = std::path::Path::new(DATA_DISK_SCRIPT_PATH);
+            if !job.exists() && !script.exists() {
+                return Outcome::Converged;
+            }
+            let _ = std::fs::remove_file(job);
+            let _ = std::fs::remove_file(script);
+            crate::service::reload_definitions();
+            Outcome::Repaired("the data disk is in its new layout; removed the job that moved it".to_string())
+        }
+        DiskLayout::Old if std::env::args().any(|a| a == "--check") => Outcome::Converged,
+        DiskLayout::Old => {
+            let write = |path: &str, body: &str, mode: u32| -> std::io::Result<()> {
+                if std::fs::read_to_string(path).ok().as_deref() != Some(body) {
+                    if let Some(dir) = std::path::Path::new(path).parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::write(path, body)?;
+                }
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            };
+            if let Err(e) = write(DATA_DISK_SCRIPT_PATH, DATA_DISK_SCRIPT, 0o755) {
+                return Outcome::Failed(format!("writing {DATA_DISK_SCRIPT_PATH}: {e}"));
+            }
+            if let Err(e) = write(&job_path, DATA_DISK_JOB_UNIT, 0o644) {
+                return Outcome::Failed(format!("writing {job_path}: {e}"));
+            }
+            crate::service::reload_definitions();
+            let started = Command::new("systemctl")
+                .args(["start", "--no-block", DATA_DISK_JOB])
+                .status()
+                .is_ok_and(|s| s.success());
+            if !started {
+                return Outcome::Failed(format!("could not start {DATA_DISK_JOB}"));
+            }
+            Outcome::Repaired(format!(
+                "the data disk moves to its new layout once this update finishes (`journalctl -u {DATA_DISK_JOB}`)"
+            ))
+        }
+    }
+}
 
 /// The tmpfiles rule that makes the console socket's folder at every boot.
 /// The server runs as `virtues` and cannot create a folder under `/run`.
@@ -1553,5 +1668,24 @@ mod tests {
         let roles = Login::ALL.iter().map(|l| l.role()).collect::<Vec<_>>().join(",");
         assert_eq!(logins_tcp_line().split_whitespace().nth(2), Some(roles.as_str()));
         assert_eq!(writer_socket_line().split_whitespace().nth(2), Some(Login::Writer.role()));
+    }
+
+    #[test]
+    fn the_data_disk_layout_is_read_off_the_labeled_fstab_line() {
+        let old = "UUID=1234 / ext4 defaults 0 1\nLABEL=virtues-data /var/lib/virtues ext4 defaults,nofail,x-systemd.device-timeout=300s 0 2\n";
+        assert_eq!(disk_layout(old), DiskLayout::Old);
+        assert_eq!(disk_layout("LABEL=virtues-data\t/srv/virtues\text4\tdefaults,nofail 0 2\n"), DiskLayout::New);
+        // One disk, a disk of the owner's own, a commented-out line.
+        assert_eq!(disk_layout("UUID=1234 / ext4 defaults 0 1\n"), DiskLayout::None);
+        assert_eq!(disk_layout("LABEL=my-disk /var/lib/virtues ext4 defaults 0 2\n"), DiskLayout::None);
+        assert_eq!(disk_layout("# LABEL=virtues-data /var/lib/virtues ext4 defaults 0 2\n"), DiskLayout::None);
+    }
+
+    #[test]
+    fn the_data_disk_job_runs_the_built_in_script_whole() {
+        assert!(DATA_DISK_JOB_UNIT.contains(&format!("ExecStart=/bin/sh {DATA_DISK_SCRIPT_PATH} --wait")));
+        assert!(DATA_DISK_SCRIPT.starts_with("#!/bin/sh"));
+        // Everything runs from main(), called last, so a cut-off copy runs nothing.
+        assert_eq!(DATA_DISK_SCRIPT.trim_end().lines().last(), Some("main \"$@\""));
     }
 }

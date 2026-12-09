@@ -56,16 +56,20 @@ export function toolOutput(callId: string, name: string, output: string): string
  * instructions, the frame the spike's greeting used, so the model says it in
  * its voice and what it says joins the conversation.
  */
-export function tellFrame(text: string): string {
-	return JSON.stringify({
-		type: 'response-create',
-		options: {
-			instructions:
-				'The answer to the earlier request has just arrived from ask_virtues. ' +
-				'Tell the person, briefly, in your own words:\n\n' +
-				text,
-		},
-	});
+export function tellFrame(instructions: string): string {
+	return JSON.stringify({ type: 'response-create', options: { instructions } });
+}
+
+/**
+ * A late reply as news to pass on. Sent bare, a reply such as "Move it to
+ * Friday" would reach the model as an instruction to act on.
+ */
+export function tellInstructions(text: string): string {
+	return (
+		'The answer to the earlier request has just arrived from ask_virtues. ' +
+		'Tell the person, briefly, in your own words:\n\n' +
+		text
+	);
 }
 
 /** A server event, narrowed to the fields this code reads. */
@@ -74,6 +78,7 @@ export type ServerEvent =
 	| { type: 'speech-started' }
 	| { type: 'input-transcription-completed'; transcript: string }
 	| { type: 'audio-delta'; delta: string }
+	| { type: 'transcript-delta'; who: 'you' | 'assistant'; delta: string }
 	| { type: 'audio-transcript-done'; transcript: string }
 	| { type: 'function-call-arguments-done'; callId: string; name: string; arguments: string }
 	| { type: 'response-done' }
@@ -102,6 +107,12 @@ export function parseServerEvent(data: string): ServerEvent {
 		case 'audio-delta':
 		case 'audio-chunk':
 			return { type: 'audio-delta', delta: text('delta') };
+		// Pieces of both transcripts as they stream, before the `-done` and
+		// `-completed` events carry the whole line.
+		case 'audio-transcript-delta':
+			return { type: 'transcript-delta', who: 'assistant', delta: text('delta') };
+		case 'input-transcription-delta':
+			return { type: 'transcript-delta', who: 'you', delta: text('delta') };
 		case 'function-call-arguments-done':
 			return { type: ev.type, callId: text('callId'), name: text('name'), arguments: text('arguments') };
 		case 'error':
@@ -144,6 +155,19 @@ export function int16ToBase64(samples: Int16Array): string {
 	}
 	return btoa(binary);
 }
+
+/**
+ * How loud a stretch of samples is, 0 to 1: the root mean square, scaled so
+ * ordinary speech reaches about 0.6 and a shout tops out at 1.
+ */
+export function loudness(samples: Float32Array): number {
+	if (samples.length === 0) return 0;
+	let sum = 0;
+	for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+	return Math.min(1, Math.sqrt(sum / samples.length) * SPEECH_GAIN);
+}
+/** Speech sits around 0.05 to 0.15 RMS; this maps it to the middle of 0 to 1. */
+const SPEECH_GAIN = 6;
 
 /** The model's audio, 16-bit little-endian, as samples between -1 and 1. */
 export function base64ToFloat32(data: string): Float32Array {

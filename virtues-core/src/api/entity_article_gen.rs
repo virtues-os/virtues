@@ -75,7 +75,7 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<String> {
     let (name, facts): (String, String) = match entity.kind.as_str() {
         "person" => {
             let row = sqlx::query(
-                "SELECT name, relationship_category, bond \
+                "SELECT name, relationship_category, bond, is_animal \
                  FROM wiki_people WHERE id = $1",
             )
             .bind(&entity.id)
@@ -84,6 +84,11 @@ async fn build_dossier(pool: &PgPool, entity: &DueEntity) -> Result<String> {
             .map_err(|e| Error::Database(format!("Failed to load person: {}", e)))?;
             let name: String = row.get("name");
             let mut f = String::new();
+            // Marked on the person's page; the brief says how an animal's
+            // article differs.
+            if row.get::<bool, _>("is_animal") {
+                f.push_str("- An animal, not a person\n");
+            }
             if let Some(v) = row.get::<Option<String>, _>("relationship_category") {
                 f.push_str(&format!("- Relationship: {}\n", v));
             }

@@ -26,6 +26,8 @@ mod traffic_lights;
 mod swipe_nav;
 #[cfg(target_os = "macos")]
 mod frame_rate;
+#[cfg(target_os = "macos")]
+mod summon_keys;
 use browser::{browser_login, browser_login_user_agent, browser_pane_agent, browser_pane_bounds, browser_pane_go, browser_pane_open};
 use chatgpt_plan::chatgpt_sign_in;
 use local_agents::{local_agent_snapshot, local_agent_stores};
@@ -913,19 +915,9 @@ fn stop_dictation(app: AppHandle) -> Result<(), String> {
 /// ⌘⇧Space is free on a stock macOS and reads as adjacent to ⌘Space, which is
 /// already what "summon a thing" means to most people.
 ///
-/// ## Why not double-⌘
-///
-/// It cannot be a registered hotkey at all. `RegisterEventHotKey` (which this
-/// plugin sits on) takes a non-modifier key plus a modifier mask; modifiers
-/// alone are not expressible. Detecting either double-tap-⌘ or
-/// left-⌘-plus-right-⌘ means watching `flagsChanged` globally — an event tap or
-/// an `NSEvent` global monitor — and both need Accessibility permission, whose
-/// prompt says the app will be able to control your computer. That is a bad
-/// first-launch trade on an appliance holding someone's entire life, so if it
-/// ships it ships as an opt-in the user goes looking for, never as the default.
-/// (Left and right ⌘ *are* distinguishable once you're there —
-/// `NX_DEVICELCMDKEYMASK` / `NX_DEVICERCMDKEYMASK` — so the idea is sound; it is
-/// the permission, not the detection, that is the obstacle.)
+/// On macOS, pressing both ⌘ keys also summons the app (summon_keys.rs). This
+/// chord stays as the one that works on every desktop OS and that a person can
+/// rebind.
 const DEFAULT_SUMMON_CHORD: &str = "CmdOrCtrl+Shift+Space";
 
 /// Event the webview listens for. Carries no payload — the frontend decides
@@ -2064,6 +2056,13 @@ fn main() {
                     );
                 }
             }
+            // Both ⌘ keys at once summon the app too. It needs no permission
+            // (summon_keys.rs).
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                summon_keys::install(move || bring_to_front(&handle));
+            }
 
             // Keep the installed collector matching what this app bundle ships
             // (a stale collector after an app update is the only reconcile case
@@ -2423,7 +2422,7 @@ fn main() {
 
 #[cfg(test)]
 mod notice_tests {
-    use super::{dechunk, fresh_notices, Notice};
+    use super::{fresh_notices, Notice};
 
     fn n(key: &str, kind: &str) -> Notice {
         Notice { key: key.into(), kind: kind.into(), title: String::new(), body: String::new() }

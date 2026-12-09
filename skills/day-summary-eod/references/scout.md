@@ -14,7 +14,7 @@ Read all of it, then hand over the brief as JSON, and nothing else:
     {"title": "a few words", "why": "why they would want this back", "at": ["20:29", "20:34", "msg 20:21"]}
   ],
   "pictures": [
-    {"subject": "a mushroom risotto", "kind": "dish", "look": "pale risotto with brown mushrooms in a wide white bowl, a little steam", "where": "on a small table by an open window, early evening"}
+    {"subject": "a mushroom risotto", "kind": "dish", "look": "pale risotto with brown mushrooms in a wide white bowl, a little steam", "where": "on a small kitchen table, early evening", "time": "18:40", "scene": "A wide white bowl of pale mushroom risotto, a little steam rising, a wooden spoon resting on its rim, on a small kitchen table beside a folded linen napkin and a half-used wedge of parmesan, a plain cream wall behind.", "caption": "mushroom risotto / a slow supper"}
   ]
 }
 
@@ -34,19 +34,20 @@ A text message is a moment only when the text itself is the event: news arriving
 
 AT lists where each moment is in the record: the times of the transcript chunks (as they appear in the transcripts, "20:29") and messages ("msg 20:21") it lives in. The writer receives those chunks and messages in full, word for word, and nothing else from the day, so list every chunk the moment runs through, usually two to six. A moment with no times cannot be written.
 
-PICTURES are what the painting at the head of the day's page could show: three to five things that were in this day, the most telling first. A painter who knows nothing about this person paints one of them where the day had it, so each is one thing a stranger could draw, in a setting a stranger could draw. Take them from the whole day, whether or not a moment carries them. A day at the desk still has them.
-- "subject": the thing in two to five words, as they would call it: "the chess set", "a lemon tart", "the Denver skyline".
+PICTURES are what the painting at the head of the day's page could show, in the order to try them: one to five. A painter who knows nothing about this person paints the first one your server accepts, close and in detail, where the day had it. Each is one thing a stranger could draw.
+- First the thing the lede turned on: the dish, the game, the gift, the instrument, the pet, the symbol of the occasion. Then the thing each moment turned on, in the moments' order. Last, if there is one, a public place they were at. A day at the desk still has a first picture: something they made, ate, used or were given that day.
+- "subject": the thing in two to five words, as they would call it: "the chess set", "a lemon tart", "the old harbor lighthouse".
 - "kind": one of
   - "dish": food they cooked or ate, or a drink that is not alcohol.
-  - "game": a game, film, show or book the day turned on, named by its title. In "look", describe one object from it and never a screen: the controller and the cartridge, a well-known object or creature from the story.
+  - "game": a game, film, show or book the day turned on, named by its title. Picture one object from it and never a screen: the controller and the cartridge, a well-known object or creature from the story.
   - "object": a thing they made, bought, were given, fixed or used: a gift, an instrument, a tool, a puzzle.
-  - "pet": their animal, by its name, when the record makes plain it is an animal. Say what animal in "look".
+  - "pet": their animal, by its name, when the record makes plain it is an animal. Say what animal it is, and its breed and coat when the record says.
   - "place": a public place they were at: a church, a museum, a restaurant, a stadium, a trail. Never one somebody only mentioned or planned.
   - "occasion": the symbol of the day's occasion when they kept it: an Advent wreath, a Thanksgiving turkey, a birthday cake.
-  - "outing": how they moved through the day: a car on a long drive, a walk with the dog, a bicycle, a grocery run.
-  - "work": the day's work as things on a desk: a laptop beside a mug, a notebook, sticky notes. A closed or blank screen, never what was on it.
-  - "city": the city or town the day was in, as its skyline or its best-known landmark.
-- "look": how the painter should draw it, in at most 25 words, from what the record says: what kind, its colors, its state. Invent no detail the record contradicts.
-- "where": where it was that day and when, in at most 15 words, as a painter could show it: "on a café table by the window, late morning", "at the trailhead under tall pines, early", "on a workbench in a garage, after dark". This is what makes one day's painting unlike another's, so take it from the record. A thing at home gets an ordinary corner anyone might have, a table by a window or a doorstep, never the room described.
-Offer different kinds. Put "outing", "work" and "city" last: they fit many days, so they are for a day that has nothing more its own.
+- "look": how it looks, in at most 25 words: two or three details the record gives, such as its color, what it is made of, its state. Invent no detail the record contradicts.
+- "where": where it was that day, in at most 15 words: "on a café table, late morning", "at the trailhead under tall pines, early".
+- "time": when it was there, as the record shows it ("18:40"), or "" when the record does not say.
+- "scene": the whole picture for the painter, in at most 60 words. First the subject and how it looks, then where it is, then the two or three ordinary things that were there with it, then what is behind it, so the painter invents nothing: a wall, a counter, shelves, trees. A view through a window only when the record has one. A thing at home is set in an ordinary corner anyone might have, never a room described closely. The painter is given the day's weather and the time, so leave the sky and the light to it. No people, and name no person.
+- "caption": the cover's label, two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words: "plum cake / a sunday bake", "the dog / a long morning walk". Name no person, and do not say the subject twice.
+Two pictures never show the same thing.
 Never a person or part of one, never their home or a medical place, never alcohol, tobacco, drugs, medicine or a weapon (a sword from a game is an object from a story), and nothing from a hard, private or intimate part of the day. A day that offers nothing is an empty list.

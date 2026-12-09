@@ -5,9 +5,11 @@ import {
 	base64ToFloat32,
 	chunker,
 	int16ToBase64,
+	loudness,
 	parseServerEvent,
 	sessionUpdate,
 	tellFrame,
+	tellInstructions,
 	toolOutput,
 } from './wire';
 
@@ -48,9 +50,10 @@ describe('frames sent', () => {
 	});
 
 	it('carries a late reply in a response of its own', () => {
-		const frame = JSON.parse(tellFrame('Three flights found.'));
+		const frame = JSON.parse(tellFrame(tellInstructions('Three flights found.')));
 		expect(frame.type).toBe('response-create');
 		expect(frame.options.instructions).toContain('Three flights found.');
+		expect(frame.options.instructions).toContain('Tell the person');
 	});
 
 	it('sends audio as base64 little-endian samples', () => {
@@ -100,5 +103,26 @@ describe('audio', () => {
 	it('encodes a chunk past the size one call can spread', () => {
 		const samples = new Int16Array(40000).fill(256);
 		expect(base64ToFloat32(int16ToBase64(samples)).length).toBe(40000);
+	});
+});
+
+describe('transcript pieces and loudness', () => {
+	it('reads the pieces of both transcripts', () => {
+		expect(parseServerEvent(JSON.stringify({ type: 'audio-transcript-delta', delta: 'You have' }))).toEqual({
+			type: 'transcript-delta',
+			who: 'assistant',
+			delta: 'You have',
+		});
+		expect(parseServerEvent(JSON.stringify({ type: 'input-transcription-delta', delta: 'What' }))).toEqual({
+			type: 'transcript-delta',
+			who: 'you',
+			delta: 'What',
+		});
+	});
+
+	it('measures silence as 0 and a loud signal as 1', () => {
+		expect(loudness(new Float32Array(480))).toBe(0);
+		expect(loudness(new Float32Array(480).fill(0.5))).toBe(1);
+		expect(loudness(new Float32Array(480).fill(0.05))).toBeCloseTo(0.3, 5);
 	});
 });

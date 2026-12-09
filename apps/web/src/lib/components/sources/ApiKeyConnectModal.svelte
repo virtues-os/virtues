@@ -13,6 +13,12 @@
 	 * instead, where the app can open a window of its own: the shell returns the
 	 * site's cookie jar and the fields are filled from it, then posted the same
 	 * way. The paste fields stay one click away, and are all a browser tab gets.
+	 *
+	 * A server that can show its own browser signs the source in there
+	 * instead, in the app and in a browser tab alike: the login page opens in
+	 * the Browser tab, this form waits until the server's browser is logged
+	 * in, and the server keeps that browser's cookies as the credential
+	 * (`$lib/api/browserSignIn`).
 	 */
 	import Modal from '$lib/components/Modal.svelte';
 	// Each from its own file: the `$lib` barrel re-exports Markdown and the
@@ -20,6 +26,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import Input from '$lib/components/Input.svelte';
 	import { apikeyComplete, type SourceCatalogItem } from '$lib/api/client';
+	import { browserSignIn, browserSignInState } from '$lib/api/browserSignIn';
 	import { fieldLabel, fieldPhrase, isSecretField, keyHelp, missingField } from '$lib/sources/keys';
 	import {
 		browserLogin,
@@ -66,6 +73,8 @@
 	/** The login opens in the Browser pane beside the app (Mac), not a window.
 	 *  This modal steps aside while it does: a modal would cover the pane. */
 	let inPane = $state(false);
+	/** The source signs in from the server's own browser, in the Browser tab. */
+	let serverBrowser = $state(false);
 
 	$effect(() => {
 		if (open && source) {
@@ -75,8 +84,14 @@
 			pasting = false;
 			waitingForLogin = false;
 			loginAvailable = false;
+			serverBrowser = false;
 			if (source.login) {
 				const forSource = source.id;
+				void browserSignInState(forSource)
+					.then((s) => {
+						if (source?.id === forSource && s.available) serverBrowser = true;
+					})
+					.catch(() => {});
 				void canBrowserLogin().then((ok) => {
 					if (source?.id === forSource) loginAvailable = ok;
 				});
@@ -100,9 +115,52 @@
 		return { ...named, jar, ...(userAgent ? { user_agent: userAgent } : {}) };
 	}
 
+	/** How long a sign-in in the server's browser may take. */
+	const SIGN_IN_WAIT_MS = 15 * 60_000;
+
+	/** Sign in from the server's browser: open the login page in the Browser
+	 *  tab, wait until the browser is logged in, then keep its sign-in. One
+	 *  already logged in there is kept at once. */
+	async function signInOnServer(login: NonNullable<SourceCatalogItem['login']>, forSource: string) {
+		let state = await browserSignInState(forSource);
+		if (!state.signed_in) {
+			const { showBrowserTab } = await import('$lib/components/tabs/browserPaneListener');
+			showBrowserTab(login.url);
+			waitingForLogin = true;
+			const deadline = Date.now() + SIGN_IN_WAIT_MS;
+			while (!state.signed_in) {
+				if (!open || source?.id !== forSource) throw new Error('closed');
+				if (Date.now() > deadline) throw new Error('timeout');
+				await new Promise((r) => setTimeout(r, 2000));
+				// A failed ask is tried again: the browser may be busy with a step.
+				state = await browserSignInState(forSource).catch(() => state);
+			}
+		}
+		waitingForLogin = false;
+		submitting = true;
+		const { credential_id } = await browserSignIn(forSource, credentialId);
+		onSuccess(credential_id);
+	}
+
 	async function logIn() {
 		if (!source?.login) return;
 		error = null;
+		if (serverBrowser) {
+			try {
+				await signInOnServer(source.login, source.id);
+			} catch (e) {
+				const why = e instanceof Error ? e.message : String(e);
+				if (why === 'closed') return;
+				error =
+					why === 'timeout'
+						? `Signing in to ${source.name} timed out after 15 minutes. Sign in again to connect.`
+						: `Couldn't connect ${source.name}: ${why}`;
+			} finally {
+				waitingForLogin = false;
+				submitting = false;
+			}
+			return;
+		}
 		waitingForLogin = true;
 		try {
 			const jar = await browserLogin(
@@ -169,18 +227,23 @@
 	}
 </script>
 
-<Modal open={open && !(waitingForLogin && inPane)} {onClose} title={source ? `${credentialId ? 'Reconnect' : 'Connect'} ${source.name}` : 'Connect source'}>
+<Modal open={open && !(waitingForLogin && (inPane || serverBrowser))} {onClose} title={source ? `${credentialId ? 'Reconnect' : 'Connect'} ${source.name}` : 'Connect source'}>
 	{#if source}
 		<div class="apikey-form">
 			{#if source.description}
 				<p class="muted">{source.description}</p>
 			{/if}
 
-			{#if loginAvailable && !pasting}
+			{#if (serverBrowser || loginAvailable) && !pasting}
 				<p class="muted">
-					Log in to {source.name} {inPane ? 'in the browser beside this view' : 'in a window here'}.
-					Your server keeps the session with this source, so you don't copy
-					anything by hand.
+					{#if serverBrowser}
+						Sign in to {source.name} in your server's browser. It opens in the Browser tab, and
+						your server keeps the sign-in, so you don't copy anything by hand.
+					{:else}
+						Log in to {source.name} {inPane ? 'in the browser beside this view' : 'in a window here'}.
+						Your server keeps the session with this source, so you don't copy
+						anything by hand.
+					{/if}
 				</p>
 				{#if waitingForLogin}
 					<p class="muted">Finish logging in to {source.name} in the window that opened.</p>
@@ -195,7 +258,11 @@
 						Paste cookies instead
 					</Button>
 					<Button variant="primary" onclick={logIn} disabled={waitingForLogin || submitting}>
-						{waitingForLogin ? 'Waiting for login…' : submitting ? 'Connecting…' : `Log in to ${source.name}`}
+						{waitingForLogin
+							? 'Waiting for login…'
+							: submitting
+								? 'Connecting…'
+								: `${serverBrowser ? 'Sign in' : 'Log in'} to ${source.name}`}
 					</Button>
 				</div>
 			{:else}

@@ -63,8 +63,10 @@ pub struct Source {
     /// A login page whose session is the credential, for sources with no API a
     /// personal box can use (Instagram). The app opens `url` in a browser
     /// window, the owner logs in, and once every cookie in `cookies` is set the
-    /// app fills the `api_key` fields from the cookie jar. Only meaningful for
-    /// `api_key` sources; the paste form stays the fallback.
+    /// app fills the `api_key` fields from the cookie jar. A server that can
+    /// show its own browser has the owner log in there instead, and keeps that
+    /// browser's cookies (`api::source_auth::browser_signin_handler`). Only
+    /// meaningful for `api_key` sources; the paste form stays the fallback.
     #[serde(default)]
     pub login: Option<SourceLogin>,
     /// Release this source's connections 30 days after the box's subscription
@@ -1888,7 +1890,7 @@ async fn upsert_row(
             owner          = EXCLUDED.owner,
             agent          = EXCLUDED.agent,
             schedule       = EXCLUDED.schedule,
-            config         = (app_skills.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts' - 'websites')
+            config         = (app_skills.config - 'limits' - 'model_slot' - 'models' - 'each' - 'allowed_tools' - 'net_hosts' - 'websites' - 'spread_minutes')
                              || EXCLUDED.config,
             triggers       = EXCLUDED.triggers,
             credential_id  = EXCLUDED.credential_id,

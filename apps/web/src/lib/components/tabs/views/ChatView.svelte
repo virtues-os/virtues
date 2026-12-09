@@ -22,6 +22,8 @@
 	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
 	import { voice } from "$lib/voice/voice.svelte";
+	import LiveMode from "$lib/components/voice/LiveMode.svelte";
+	import VoiceTranscript from "$lib/components/voice/VoiceTranscript.svelte";
 	import MediaLightbox from "$lib/components/MediaLightbox.svelte";
 	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { getInitializationPromise } from "$lib/stores/models.svelte";
@@ -548,10 +550,24 @@
 		const turn = voice.turn;
 		if (!turn || turn.chatId !== conversationId) return;
 		untrack(() => {
+			// A spoken turn in a new chat gives it its id, as a typed one does,
+			// so the small live view can find this tab again.
+			void promoteNewChatRoute();
 			void reloadMessages().then(() => {
 				if (!turn.ended) resumeIfDangling();
 			});
 		});
+	});
+
+	// When live mode closes, the thread comes back at its newest turn: the
+	// spoken turns landed while the thread was hidden.
+	let voiceWasLive = false;
+	$effect(() => {
+		const live = voice.activeIn(conversationId);
+		if (voiceWasLive && !live) {
+			untrack(() => void reloadMessages().then(() => tick()).then(() => scrollToBottom("smooth")));
+		}
+		voiceWasLive = live;
 	});
 
 	// A turn the box started and never finished, with nothing left to rejoin.
@@ -2146,6 +2162,8 @@
 													</div>
 											{:else if part.type === "file"}
 												<MessageFile part={part as any} onOpenImage={openLightbox} />
+											{:else if (part as any).type === "voice"}
+												<VoiceTranscript lines={(part as any).lines ?? []} />
 											{:else if part.type.startsWith("tool-") && (part as any).state === "output-available" && (part as any).output?.permission_needed}
 												<!-- Any gated tool (a skill run or delete, sql_write, …) awaiting the user's "I allow" -->
 												{@const output = (part as any).output}
@@ -2373,6 +2391,11 @@
 												.filter((p: any) => p.type === "text")
 												.map((p: any) => p.text)
 												.join("")}
+											<!-- A spoken request: what led up to it, collapsed, above your words. -->
+											{@const spokenPart = message.parts.find((p: any) => p.type === "voice") as any}
+											{#if spokenPart?.lines?.length}
+												<VoiceTranscript lines={spokenPart.lines} align="end" />
+											{/if}
 											{#if userText.trim()}
 												<UserMessage text={userText} />
 											{/if}
@@ -2606,6 +2629,9 @@
 				</div>
 			</div>
 		</div>
+		{#if !isGhost && !inInterview}
+			<LiveMode chatId={conversationId} title={chatTitle} shown={active} />
+		{/if}
 	</div>
 {/if}
 

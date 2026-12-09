@@ -1240,7 +1240,8 @@
 	const canRepaint = $derived(canRewrite && !paintMissing);
 
 	/**
-	 * Paint this day. Without a choice the director picks the subject; from
+	 * Paint this day. Without a choice your server paints the first of the
+	 * day's subjects that passes its checks; from
 	 * the cover's menu, `choice` is another subject it offered or one you
 	 * typed. A picture that lands brings the page as your server has it now.
 	 */
