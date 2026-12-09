@@ -47,7 +47,8 @@
 //! | 23 | a project has a story: `GET /api/projects/:id/story` answers `{ story }`, null when it has none, where a story is `{ text, page_id, updated_at }` and each sentence of `text` ends with links labelled `source` to the records it rests on; `POST /api/projects/:id/story` writes it now and answers `{ outcome, story }`, with `outcome` one of `wrote`, `exists`, `nothing` or `no_records` |
 //! | 24 | a project's story is revised: `POST /api/projects/:id/story` on a project that has a story revises it from the records filed since the editor last looked, and answers `outcome` `revised`, `unchanged` or `refused`, where 23 answered `exists`; your server also writes and revises stories by itself at night |
 //! | 25 | asking for a project's story goes through the wiki maintainer: `POST /api/projects/:id/story` keeps the request, starts the skill and answers 202 `{ requested: true }`, or 400 when nothing is filed in the project; `GET /api/projects/:id/story` adds `asking`, true while the request waits for a run or a run of the wiki maintainer is going, so the page asks again until it is false and then shows the story it finds |
-pub const API_VERSION: u32 = 25;
+//! | 26 | `POST /api/voice/session`, with an optional body `{ voice, timezone }`, answers `{ token, url, model, sample_rate, voice, instructions, tools, chat_id }` for one voice session, or `{ error }` with a sentence to show; the device opens `url` with the token and sends `instructions`, `tools` and `voice` in its first frame |
+pub const API_VERSION: u32 = 26;
 
 #[cfg(test)]
 mod tests {

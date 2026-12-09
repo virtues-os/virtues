@@ -300,6 +300,9 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
             // gateway on a token (`api::dictation`), which a BYO endpoint
             // cannot mint. Nothing to re-address.
             ModelSlot::Dictation => None,
+            // Voice is the same: the phone streams to the gateway on a token
+            // (`api::voice`), so no body goes through a BYO endpoint.
+            ModelSlot::Voice => None,
         },
     };
     if let Some(theirs) = theirs {
