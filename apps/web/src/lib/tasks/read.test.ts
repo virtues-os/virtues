@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readTask } from './read';
+import { readLines, readTask } from './read';
 
 // A Wednesday morning, local time.
 const NOW = new Date(2030, 0, 2, 9, 0);
@@ -38,5 +38,21 @@ describe('readTask', () => {
 
 	it('leaves a title with nothing to read alone', () => {
 		expect(readTask('Run 5 miles', {}, NOW)).toEqual({ title: 'Run 5 miles', due: null, priority: null, minutes: null, marks: [] });
+	});
+});
+
+describe('readLines', () => {
+	it('reads each line as its own task, with marks in the whole text', () => {
+		const text = 'Buy tape tomorrow\n\nCall Nick about the tile, 30 min\n- Water the plants, low priority';
+		const { lines, marks } = readLines(text, NOW);
+		expect(lines.map((l) => l.read.title)).toEqual(['Buy tape', 'Call Nick about the tile', 'Water the plants']);
+		expect(lines[0].read.due?.due_on).toBe('2030-01-03');
+		expect(lines[1].read.minutes).toBe(30);
+		expect(lines[2].read.priority).toBe('low');
+		expect(marks.map(([s, e]) => text.slice(s, e))).toEqual(['tomorrow', '30 min', '-', 'low priority']);
+	});
+
+	it('skips empty lines and lines that are only a bullet', () => {
+		expect(readLines('1. Mail the forms\n2. \n   \n[ ] Return the drill', NOW).lines.map((l) => l.read.title)).toEqual(['Mail the forms', 'Return the drill']);
 	});
 });

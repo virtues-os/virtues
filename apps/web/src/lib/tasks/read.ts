@@ -95,3 +95,39 @@ export function readTask(
 	if (marks.length) title = title.replace(/\s+(?:on|at|by|for|due)$/i, '');
 	return { title, due, priority, minutes, marks };
 }
+
+/** A list's bullet or number at the start of a line. */
+const BULLET = /^\s*(?:[-*•–]|\d{1,3}[.)]|\[[ xX]?\])\s+/;
+
+/** One line of a list, read as its own task. */
+export interface LineRead {
+	/** Where the line starts in the whole text. */
+	start: number;
+	read: TaskRead;
+}
+
+/**
+ * Text with line breaks, read as one task a line: a pasted list. A bullet
+ * or number at the start of a line ("- ", "* ", "• ", "1. ", "[ ] ") is
+ * read as part of the list, so it is marked and left out of the title.
+ * Empty lines are skipped. `marks` are positions in the whole text.
+ */
+export function readLines(input: string, now: Date = new Date()): { lines: LineRead[]; marks: [number, number][] } {
+	const lines: LineRead[] = [];
+	const marks: [number, number][] = [];
+	let at = 0;
+	for (const line of input.split('\n')) {
+		const start = at;
+		at += line.length + 1;
+		const bullet = BULLET.exec(line)?.[0] ?? '';
+		const rest = line.slice(bullet.length);
+		if (!rest.trim()) continue;
+		const read = readTask(rest, {}, now);
+		if (!read.title) continue;
+		if (bullet.trim()) marks.push([start, start + bullet.trimEnd().length]);
+		const offset = start + bullet.length;
+		for (const [s, e] of read.marks) marks.push([offset + s, offset + e]);
+		lines.push({ start, read });
+	}
+	return { lines, marks };
+}

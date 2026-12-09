@@ -15,7 +15,12 @@
 	 * and 18px once it would wrap.
 	 *
 	 * Return creates. Shift+Return in the title moves to the description;
-	 * Backspace in an empty description goes back. Escape closes an open
+	 * Backspace in an empty description goes back.
+	 *
+	 * With `pasteLines`, a pasted line break is kept and the title becomes a
+	 * list, one item a line (New task's several at once). While the title
+	 * has more than one line, Shift+Return starts a new line, there is no
+	 * description, and the owner shows what it read under the text (`list`). Escape closes an open
 	 * picker first, then the dialog. Closing keeps what you wrote: the dialog
 	 * that owns the draft decides when to clear it.
 	 */
@@ -35,11 +40,14 @@
 		bodyPlaceholder,
 		bodyMarks = [],
 		bodyAlways = false,
+		pasteLines = false,
+		list,
 		chips,
 		note,
 		canCreate,
 		saving = false,
 		createLabel,
+		createText,
 		onCreate,
 	}: {
 		open: boolean;
@@ -58,6 +66,10 @@
 		bodyMarks?: [number, number][];
 		/** The description is always shown, and Return in the title moves to it. */
 		bodyAlways?: boolean;
+		/** A pasted line break is kept, so the title can be a list. */
+		pasteLines?: boolean;
+		/** Under the text while the title is a list. */
+		list?: Snippet;
 		chips: Snippet;
 		/** A line under the text, such as why nothing was guessed. */
 		note?: string | null;
@@ -65,13 +77,16 @@
 		saving?: boolean;
 		/** What the round button does, for a screen reader and its tooltip: "Add task". */
 		createLabel: string;
+		/** Words beside the arrow, such as "Add 3". */
+		createText?: string | null;
 		onCreate: () => void;
 	} = $props();
 
 	let titleEl = $state<HTMLTextAreaElement | null>(null);
 	let bodyEl = $state<HTMLTextAreaElement | null>(null);
 	let bodyShown = $state(false);
-	const showBody = $derived(bodyAlways || bodyShown || !!body);
+	const isList = $derived(pasteLines && title.includes('\n'));
+	const showBody = $derived(!isList && (bodyAlways || bodyShown || !!body));
 
 	$effect(() => {
 		if (open) requestAnimationFrame(() => titleEl?.focus());
@@ -105,7 +120,7 @@
 		if (!measure) return;
 		const family = getComputedStyle(el).fontFamily;
 		measure.font = `22px ${family}`;
-		big = measure.measureText(text).width <= el.clientWidth;
+		big = !text.includes('\n') && measure.measureText(text).width <= el.clientWidth;
 	});
 
 	// The field grows with what is in it; the copy behind it follows.
@@ -124,6 +139,8 @@
 
 	function onTitleKey(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.isComposing) return;
+		// In a list, Shift+Return is a new line, as the textarea does it.
+		if (e.shiftKey && isList) return;
 		e.preventDefault();
 		if (e.shiftKey || bodyAlways) {
 			bodyShown = true;
@@ -146,9 +163,9 @@
 		}
 	}
 
-	/** A pasted line break would make a title of two lines: it becomes a space. */
+	/** A pasted line break would make a title of two lines: it becomes a space, unless the title can be a list. */
 	function onTitleInput() {
-		if (title.includes('\n')) title = title.replace(/\s*\n\s*/g, ' ');
+		if (!pasteLines && title.includes('\n')) title = title.replace(/\s*\n\s*/g, ' ');
 	}
 </script>
 
@@ -198,17 +215,23 @@
 			</p>
 		{/if}
 
+		{#if isList && list}
+			<div class="list">{@render list()}</div>
+		{/if}
+
 		<div class="foot">
 			<div class="chips">{@render chips()}</div>
 			<button
 				type="button"
 				class="add"
+				class:worded={!!createText}
 				aria-label={createLabel}
 				title={createLabel}
 				disabled={!canCreate || saving}
 				onclick={create}
 			>
 				<Icon icon="mynaui:arrow-up" width="14" height="14" aria-hidden="true" />
+				{#if createText}<span>{createText}</span>{/if}
 			</button>
 		</div>
 	</div>
@@ -353,6 +376,9 @@
 		color: var(--color-foreground-subtle);
 	}
 
+	.list {
+		margin-top: 16px;
+	}
 	.note {
 		display: flex;
 		align-items: flex-start;
@@ -392,6 +418,15 @@
 		transition:
 			background-color var(--motion-state) var(--ease-premium),
 			transform var(--motion-release) var(--ease-premium);
+	}
+	/* With words: a pill, the arrow first. */
+	.add.worded {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		width: auto;
+		padding: 0 12px 0 8px;
+		font-size: var(--text-small);
 	}
 	.add:active:not(:disabled) {
 		transform: scale(0.92);
