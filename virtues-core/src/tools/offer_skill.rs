@@ -135,6 +135,7 @@ mod tests {
             icon: None,
             shipped: true,
             files: vec![],
+            settings: Vec::new(),
         }
     }
 

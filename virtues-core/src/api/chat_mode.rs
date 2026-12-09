@@ -123,7 +123,10 @@ impl ChatMode {
                 Err(e) => tracing::warn!(error = %e, "getting-started state unavailable; ordinary chat"),
             }
         }
-        Self::from_wire(requested)
+        match Self::from_wire(requested) {
+            Self::Skill(turn) => Self::Skill(crate::api::chat_skills::with_settings(pool, turn).await),
+            other => other,
+        }
     }
 
     /// The mode's name: `app_ai_calls.feature`, logs, and what the client

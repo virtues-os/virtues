@@ -6,6 +6,7 @@ metadata:
   invoke: chat, assistant
   limit: $2.5 per run, 8 minutes
   icon: ri:sun-line
+  settings: max_words (number 100-500, 200)
 ---
 <morning_brief>
 Brief the person on the day ahead, as of now.
@@ -18,5 +19,5 @@ Write it in this order:
 - Waiting on you: messages and emails that need a reply, with who sent each and what they asked.
 - One thing to prepare: the event that most needs something ready beforehand, and what that is.
 
-Speak to them as "you". Link each item to its record. Leave out anything with no action or time attached. If the calendar is empty, say so in one line and go on to the rest. Keep it under 200 words.
+Speak to them as "you". Link each item to its record. Leave out anything with no action or time attached. If the calendar is empty, say so in one line and go on to the rest. Keep it under {{max_words}} words.
 </morning_brief>

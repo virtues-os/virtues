@@ -1,8 +1,8 @@
 # Settings a skill declares
 
 **Status:** proposed 2026-12-09, revised the same day after an audit against
-the code. Slices 1 to 4 are built; slices 3 and 4 were tried on a scratch
-server, and none has run on a real server. The rest is not built. Two decisions are the owner's, listed at the
+the code. Slices 1 to 5 are built; slices 3 and 4 were tried on a scratch
+server, and none has run on a real server. Slice 6, the docs, is not built. Two decisions are the owner's, listed at the
 end with the pick this plan assumes. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
@@ -207,12 +207,16 @@ writes the file, `edit` writes what the server keeps beside it.
    value saves nothing and the page shows the server's sentence.
 4. **Chat.** `settings` on `setup` to declare, `patch.settings` on `edit`
    to set values, settings in `get`, and the tool description.
-5. **First users.** Move numbers out of shipped prompts where a person
-   would want to change them. clarity-review is the first candidate: its
-   prompt says "three of today's conversations", its query in the prompt
-   reads six, and its description names three, so the description has to
-   stop naming the number. Read the other shipped prompts for more in this
-   slice; do not list them before reading them.
+5. **First users.** Built. clarity-review has `conversations (number 1-5,
+   3)`. Its description no longer names a number, and its query still
+   reads six rows, which covers five and the conversation the request came
+   from. morning-brief, weekly-review and meeting-prep each have
+   `max_words` for the length a person reads every day, with their old
+   limits as defaults. The other shipped prompts' numbers are cost ceilings
+   or define the skill (a weekly review's seven days), so they stay. A
+   `/name` turn and a prompt `use_skill` loads now get their settings
+   filled in too (`skill_templates::fill_settings`); before this slice only
+   a run did.
 6. **Docs.** `agents/build/skill-shape.md`, `skills/AUTHORING.md` and
    `skills/AGENTS.md`. The manual has no page about skills today, so a page
    on changing a skill is written once this is in a release.

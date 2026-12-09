@@ -1067,6 +1067,8 @@ pub struct ChatSkill {
     pub shipped: bool,
     /// Its `references/` and `assets/` files (`Template::files`).
     pub files: Vec<String>,
+    /// What a person can set, which [`fill_settings`] puts into `body`.
+    pub settings: Vec<settings::Setting>,
 }
 
 /// Every skill `/name` in chat can start, shipped ones first, each group by
@@ -1098,6 +1100,7 @@ pub fn chat_skills() -> Vec<ChatSkill> {
                 icon: t.icon.clone(),
                 shipped: t.owner == "system",
                 files: t.files.clone(),
+                settings: t.settings.clone(),
             })
         })
         .collect();
@@ -1141,6 +1144,10 @@ pub struct UsableSkill {
     /// The schema its tables are in, when it has `tables/`. Its prompt names
     /// them without it, which a chat turn that loads the prompt has to add.
     pub schema: Option<String>,
+    /// The row its settings values are kept in.
+    pub skill_id: Option<String>,
+    /// What a person can set, which [`fill_settings`] puts into `body`.
+    pub settings: Vec<settings::Setting>,
 }
 
 /// Every skill with a prompt, shipped first, each group by name.
@@ -1168,6 +1175,8 @@ fn usable_skills() -> Vec<UsableSkill> {
                         .as_deref()
                         .filter(|_| t.folder.as_ref().is_some_and(|f| f.join(crate::tools::skill_schema::TABLES_DIR).is_dir()))
                         .and_then(crate::scheduler::skills::skill_schema_name),
+                    skill_id: t.id_prefix.clone(),
+                    settings: t.settings.clone(),
                 },
             ))
         })
@@ -1263,6 +1272,33 @@ pub fn declared_settings(skill_id: &str) -> Vec<settings::Setting> {
     template_for_skill_id(&guard.action, skill_id)
         .map(|t| t.settings.clone())
         .unwrap_or_default()
+}
+
+/// A prompt started from chat with each `{{name}}` filled from the skill's
+/// row, or its default. A headless run fills its own (`skill_runner`); this
+/// is for a `/name` turn and a prompt `use_skill` loads, which do not go
+/// through it.
+pub async fn fill_settings(
+    pool: &sqlx::PgPool,
+    skill_id: &str,
+    declared: &[settings::Setting],
+    body: &str,
+) -> Result<String> {
+    if declared.is_empty() || settings::placeholders(body).is_empty() {
+        return Ok(body.to_string());
+    }
+    let row: Option<Option<serde_json::Value>> =
+        sqlx::query_scalar("SELECT config->'settings' FROM app_skills WHERE id = $1")
+            .bind(skill_id)
+            .fetch_optional(pool)
+            .await?;
+    // absent-ok: no row yet, or no values set, means every setting takes its default.
+    let row = row.flatten();
+    let resolved = settings::resolve(declared, row.as_ref());
+    for why in &resolved.dropped {
+        tracing::warn!(skill_id, why = %why, "a stored setting value no longer fits; it takes its default");
+    }
+    Ok(settings::fill(body, &resolved.values))
 }
 
 /// The parts of the owner's override of the skill behind this id that could
