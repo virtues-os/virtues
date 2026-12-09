@@ -1,9 +1,9 @@
 # Day cover: the object from the main moment
 
-**Status:** Open. Slices 1 to 3 are built on wave, not yet in a release:
+**Status:** Open. Slices 1 to 4 are built on wave, not yet in a release:
 the painter wording, declines that expire, the scout choosing the cover's
-subject, and animals with their likeness. Directions agreed with the owner
-on 2026-12-09. Slices 4 and 5 are left.
+subject, and animals and places with their likeness. Directions agreed
+with the owner on 2026-12-09. Slice 5 is left, and may never be needed.
 
 The day's cover is the oil band at the head of a day page
 (`virtues-core/src/api/day_picture.rs`, whose header describes today's
@@ -108,14 +108,17 @@ own page is the only way to get a likeness.
   under the name on its page. `day_names` leaves animals out of the
   cover's deny list, and `PageFacts::without_animals` drops an animal's
   name the page links like a person's.
-- **The line lives in the article.** For a row marked an animal, the
-  wiki editor's first write and revisions are told so, and the entity brief
-  asks for one plain sentence in the opening paragraph on what kind of
-  animal it is and how it looks, as the record says. You can edit it like
-  any sentence of the article, and the editor keeps your sentences.
+- **The line lives in the article.** The entity brief's section "How an
+  animal or a place looks" asks for one plain sentence in the opening
+  paragraph, as the record says, or for a well-known public place what
+  anyone who went there would see. For a row marked an animal, the wiki
+  editor's first write and revisions are told so. You can edit the
+  sentence like any sentence of the article, and the editor keeps your
+  sentences.
 - **How it reaches the painter.** When the cover's subject names an animal,
-  one Lite call reads that sentence from the article's opening
-  (`likeness`), without the animal's name or anyone else's, and the
+  or a place with an article (looked up only for a place or a subject you
+  typed), one Lite call reads that sentence from the article's opening
+  (`likeness`), without the subject's name or anyone else's, and the
   painter is told "How it looks:" after the subject.
 - **People never.** No likeness of a person on a cover, from any source.
 
@@ -137,8 +140,8 @@ own page is the only way to get a likeness.
    how an animal looks, and the likeness read from the article at paint
    time. An article written before this has no such sentence until the
    editor next revises it or you add one.
-4. **Places.** The same sentence in a place's article, read the same way
-   when the subject is a place with a page.
+4. **Places.** Built: the same sentence in a place's article, read the
+   same way when the cover's subject is a place with an article.
 5. **Last resort.** The day's place in its weather, only if days without a
    cover turn out common.
 

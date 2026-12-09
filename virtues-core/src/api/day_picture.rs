@@ -525,7 +525,7 @@ impl PageFacts {
     /// links and veils a pet as it does a person, so [`PageFacts::read`]
     /// took its name for one. A name a human of the day also goes by
     /// (`people`) stays.
-    pub(crate) fn without_animals(mut self, animals: &[Animal], people: &[String]) -> Self {
+    pub(crate) fn without_animals(mut self, animals: &[Known], people: &[String]) -> Self {
         self.names.retain(|n| people.contains(n) || !animals.iter().any(|a| a.names.contains(n)));
         self
     }
@@ -544,7 +544,7 @@ fn first_name(full: &str) -> Option<String> {
 
 /// What the check knows about a day's page, and the animals that may be
 /// painted.
-async fn day_facts(pool: &PgPool, date: NaiveDate, md: &str) -> Result<(PageFacts, Vec<Animal>)> {
+async fn day_facts(pool: &PgPool, date: NaiveDate, md: &str) -> Result<(PageFacts, Vec<Known>)> {
     let people = day_names(pool, date, md).await?;
     let animals = animals(pool).await?;
     let facts = PageFacts::read(md, people.clone()).without_animals(&animals, &people);
@@ -584,55 +584,87 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
     Ok(names)
 }
 
-// ── Animals ──────────────────────────────────────────────────────────────────
+// ── Animals and places with a page ───────────────────────────────────────────
 
-/// An animal in your life (`wiki_people.is_animal`): a pet is a person's row,
-/// and the cover may paint it.
+/// An animal or a place your server keeps a page for, as the cover reads it.
+/// An animal (`wiki_people.is_animal`, a pet is a person's row) is left out
+/// of the day's people so the cover may paint it; either one's article says
+/// how it looks ([`likeness`]).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Animal {
+pub(crate) struct Known {
+    /// `person` for an animal, or `place`: the article's `subject_type`.
+    subject_type: &'static str,
     id: String,
     /// Its name and every alias, as the page would write them.
     names: Vec<String>,
 }
 
+impl Known {
+    fn new(subject_type: &'static str, id: String, name: &str, aliases: &[String]) -> Self {
+        let mut names = vec![crate::api::day_article::clean_name(name)];
+        names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
+        names.retain(|n| n.chars().filter(|c| c.is_alphabetic()).count() >= 2);
+        Known { subject_type, id, names }
+    }
+}
+
 /// Every animal row, with the names it goes by.
-async fn animals(pool: &PgPool) -> Result<Vec<Animal>> {
+async fn animals(pool: &PgPool) -> Result<Vec<Known>> {
     let rows: Vec<(String, String, Vec<String>)> = sqlx::query_as(&format!(
         "SELECT p.id, p.name, {} FROM wiki_people p WHERE p.is_animal",
         crate::api::aliases::list_sql("p.id")
     ))
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, aliases)| {
-            let mut names = vec![crate::api::day_article::clean_name(&name)];
-            names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
-            names.retain(|n| n.chars().filter(|c| c.is_alphabetic()).count() >= 2);
-            Animal { id, names }
-        })
-        .collect())
+    Ok(rows.into_iter().map(|(id, name, aliases)| Known::new("person", id, &name, &aliases)).collect())
 }
 
-/// The animal a subject names, by any of its names: "Rufus", "Rufus on the
-/// porch".
-fn animal_in<'a>(subject: &str, animals: &'a [Animal]) -> Option<&'a Animal> {
-    animals.iter().find(|a| a.names.iter().any(|n| has_phrase(subject, n, false)))
+/// Every place with an article, with the names it goes by: a place without
+/// one has nothing to say about how it looks.
+async fn places(pool: &PgPool) -> Result<Vec<Known>> {
+    let rows: Vec<(String, String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.id, p.name, {} FROM wiki_places p \
+         WHERE EXISTS (SELECT 1 FROM wiki_articles a JOIN app_pages pg ON pg.id = a.page_id \
+                       WHERE a.subject_type = 'place' AND a.subject_id = p.id AND pg.deleted_at IS NULL)",
+        crate::api::aliases::list_sql("p.id")
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id, name, aliases)| Known::new("place", id, &name, &aliases)).collect())
 }
 
-/// What the painter is told about reading an animal's likeness.
-const LIKENESS_PROMPT: &str = "You are given the opening of a wiki article about an animal in someone's life. Copy how the animal looks, as the article says it, in one line of at most 25 words: what kind of animal it is, its breed, its coat or color, its size, a mark anyone would notice. Do not name the animal or anyone else, and add nothing the article does not say. If the article does not say how it looks, answer with the single word none.";
+/// The animal or place a subject names, by any of its names: "Rufus on the
+/// porch", "the Ashgrove Museum".
+fn known_in<'a>(subject: &str, known: &'a [Known]) -> Option<&'a Known> {
+    known.iter().find(|k| k.names.iter().any(|n| has_phrase(subject, n, false)))
+}
 
-/// How `animal` looks, read from its article's opening on the Lite slot:
-/// written once on its page and read by every cover that shows it. `None`
-/// when it has no article, the article does not say, or the answer names
-/// someone from the day.
-async fn likeness(pool: &PgPool, animal: &Animal, facts: &PageFacts) -> Result<Option<String>> {
+static THE_IT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bthe it\b").expect("static regex"));
+
+/// What the Lite slot is told about reading a likeness, for an animal
+/// (`person`) or a place.
+fn likeness_prompt(subject_type: &str) -> String {
+    let (what, details) = if subject_type == "place" {
+        ("a place", "what kind of place it is, its building or setting, what it is made of, a feature anyone would notice")
+    } else {
+        ("an animal", "what kind of animal it is, its breed, its coat or color, its size, a mark anyone would notice")
+    };
+    format!(
+        "You are given the opening of a wiki article about {what} in someone's life. Copy how it looks, as the article says it, in one line of at most 25 words: {details}. Do not name it or anyone else, and add nothing the article does not say. If the article does not say how it looks, answer with the single word none."
+    )
+}
+
+/// How an animal or place looks, read from its article's opening on the
+/// Lite slot: written once on its page and read by every cover that shows
+/// it. `None` when it has no article, the article does not say, or the
+/// answer names someone from the day.
+async fn likeness(pool: &PgPool, known: &Known, facts: &PageFacts) -> Result<Option<String>> {
     let article: Option<Option<String>> = sqlx::query_scalar(
         "SELECT left(pg.content, 1500) FROM wiki_articles a JOIN app_pages pg ON pg.id = a.page_id \
-         WHERE a.subject_type = 'person' AND a.subject_id = $1 AND pg.deleted_at IS NULL",
+         WHERE a.subject_type = $1 AND a.subject_id = $2 AND pg.deleted_at IS NULL",
     )
-    .bind(&animal.id)
+    .bind(known.subject_type)
+    .bind(&known.id)
     .fetch_optional(pool)
     .await?;
     let Some(article) = article.flatten().filter(|a| !a.trim().is_empty()) else {
@@ -642,28 +674,30 @@ async fn likeness(pool: &PgPool, animal: &Animal, facts: &PageFacts) -> Result<O
         pool,
         ModelSlot::Lite,
         LIKENESS_FEATURE,
-        LIKENESS_PROMPT,
+        &likeness_prompt(known.subject_type),
         &format!("<article>\n{}\n</article>\n", page_words(&article)),
         Thinking::Low,
         0.2,
     )
     .await?;
-    Ok(read_likeness(&raw, animal, facts))
+    Ok(read_likeness(&raw, known, facts))
 }
 
 /// The likeness as the painter gets it: one line of at most
-/// [`LOOK_MAX_WORDS`] words, with the animal's own names taken out, or
+/// [`LOOK_MAX_WORDS`] words, with the subject's own names taken out, or
 /// nothing when the answer is "none", too long, or names a person.
-fn read_likeness(raw: &str, animal: &Animal, facts: &PageFacts) -> Option<String> {
+fn read_likeness(raw: &str, known: &Known, facts: &PageFacts) -> Option<String> {
     let mut line = one_line(raw).replace(['⟦', '⟧'], "").trim().trim_end_matches('.').trim().to_string();
     if line.is_empty() || line.eq_ignore_ascii_case("none") || word_count(&line) > LOOK_MAX_WORDS {
         return None;
     }
-    for name in &animal.names {
+    for name in &known.names {
         if let Some(re) = phrase_regex(name) {
             line = re.replace_all(&line, "it").into_owned();
         }
     }
+    // "The Ashgrove Museum is..." became "The it is...".
+    line = THE_IT.replace_all(&line, "it").into_owned();
     if facts.names.iter().any(|n| has_phrase(&line, n, true)) {
         return None;
     }
@@ -1407,8 +1441,11 @@ async fn paint_locked(
     };
 
     let light = light_at(day_light(pool, date).await?, checked.time);
-    let looks = match animal_in(&checked.subject, &animals) {
-        Some(animal) => likeness(pool, animal, &facts).await?,
+    // A place is looked up only for a place, or a subject you typed: a dish
+    // or a game may share a word with a place's name.
+    let places = if matches!(checked.kind.as_str(), "place" | "asked") { places(pool).await? } else { Vec::new() };
+    let looks = match known_in(&checked.subject, &animals).or_else(|| known_in(&checked.subject, &places)) {
+        Some(known) => likeness(pool, known, &facts).await?,
         None => None,
     };
     let image = crate::api::image_gen::generate_image_via_gateway(
@@ -2129,8 +2166,12 @@ mod tests {
         assert_eq!(check(&timed, &f).expect("passes").time, NaiveTime::from_hms_opt(18, 40, 0));
     }
 
-    fn rufus() -> Animal {
-        Animal { id: "person_r".into(), names: vec!["Rufus".into()] }
+    fn rufus() -> Known {
+        Known { subject_type: "person", id: "person_r".into(), names: vec!["Rufus".into()] }
+    }
+
+    fn museum() -> Known {
+        Known { subject_type: "place", id: "place_a".into(), names: vec!["Ashgrove Museum".into(), "the Ashgrove".into()] }
     }
 
     #[test]
@@ -2157,10 +2198,14 @@ mod tests {
     #[test]
     fn an_animal_is_found_by_its_name_in_the_subject() {
         let animals = [rufus()];
-        assert_eq!(animal_in("Rufus on the porch", &animals), Some(&animals[0]));
-        assert_eq!(animal_in("rufus", &animals), Some(&animals[0]));
-        assert_eq!(animal_in("a rufous fox", &animals), None, "not inside a longer word");
-        assert_eq!(animal_in("the dog", &animals), None);
+        assert_eq!(known_in("Rufus on the porch", &animals), Some(&animals[0]));
+        assert_eq!(known_in("rufus", &animals), Some(&animals[0]));
+        assert_eq!(known_in("a rufous fox", &animals), None, "not inside a longer word");
+        assert_eq!(known_in("the dog", &animals), None);
+        let places = [museum()];
+        assert_eq!(known_in("the Ashgrove Museum", &places), Some(&places[0]));
+        assert_eq!(known_in("the ashgrove", &places), Some(&places[0]), "by an alias");
+        assert_eq!(known_in("Ashgrove Park", &places), None);
     }
 
     #[test]
@@ -2171,6 +2216,10 @@ mod tests {
         assert_eq!(read_likeness(" none ", &rufus(), &f), None);
         assert_eq!(read_likeness("A cream goldendoodle that sleeps on Nick's bed.", &rufus(), &f), None, "a person's name never reaches the painter");
         assert_eq!(read_likeness(&"curly ".repeat(LOOK_MAX_WORDS + 1), &rufus(), &f), None);
+
+        let place = read_likeness("The Ashgrove Museum is a long sandstone building with a green copper dome.", &museum(), &f);
+        assert_eq!(place.as_deref(), Some("it is a long sandstone building with a green copper dome"));
+        assert!(likeness_prompt("place").contains("about a place") && likeness_prompt("person").contains("about an animal"));
 
         let prompt = paint_prompt("Rufus", "Rufus lying on a wooden porch.", Some("a cream goldendoodle with a curly coat"), Some("in the morning"));
         assert!(prompt.contains("It is a picture of Rufus. How it looks: a cream goldendoodle with a curly coat. The light: in the morning."), "{prompt}");
@@ -2188,6 +2237,17 @@ mod tests {
         assert!(names.contains(&"Nick Halden".to_string()) && names.contains(&"Nick".to_string()), "{names:?}");
         assert!(!names.contains(&"Rufus".to_string()), "{names:?}");
         assert_eq!(animals(&pool).await.unwrap(), vec![rufus()]);
+
+        // Only a place with an article has a likeness to read.
+        sqlx::query("INSERT INTO wiki_places (id, name) VALUES ('place_a', 'Ashgrove Museum'), ('place_b', 'Lindell Park')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::api::wiki_articles::create_article(&pool, "place", "place_a", "Ashgrove Museum", "A long sandstone building.")
+            .await
+            .unwrap();
+        let found = places(&pool).await.unwrap();
+        assert_eq!(found.iter().map(|k| (k.subject_type, k.id.as_str())).collect::<Vec<_>>(), vec![("place", "place_a")]);
         let (facts, _) = day_facts(&pool, a_day(), md).await.unwrap();
         assert!(!facts.names.contains(&"Rufus".to_string()) && facts.names.contains(&"Nick".to_string()), "{:?}", facts.names);
     }
