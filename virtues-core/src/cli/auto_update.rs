@@ -71,11 +71,11 @@ pub struct LastRun {
     /// it the page could only wait and time out. Kept apart from `install`
     /// so the night still tries the release once the cause is fixed.
     #[serde(default)]
-    pub upgrade_failed: Option<UpgradeFailed>,
+    pub upgrade_failed: Option<UpdateFailed>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpgradeFailed {
+pub struct UpdateFailed {
     pub at: DateTime<Utc>,
     pub error: String,
     /// Set when the server's storage is too full to take the release.
@@ -108,7 +108,7 @@ fn save(run: &LastRun) {
     let Ok(body) = serde_json::to_vec_pretty(run) else { return };
     let path = last_path();
     let tmp = path.with_extension("json.tmp");
-    // Best-effort: a record that fails to write must never fail an upgrade
+    // Best-effort: a record that fails to write must never fail an update
     // that succeeded. The journal still has the whole story.
     if fs::write(&tmp, body).is_ok() {
         let _ = fs::rename(&tmp, &path);
@@ -131,7 +131,7 @@ pub async fn run() -> Result<(), crate::Error> {
             super::ui::ok("already on the newest build for this channel");
             // No release tonight, but a search model change may have finished
             // or still need starting (a failed download is retried here).
-            // Under the release lock, so a hand-run upgrade can't do the same
+            // Under the release lock, so a hand-run update can't do the same
             // work at the same moment; if one holds it, it does this itself.
             if let Ok(_lock) = update::acquire_lock() {
                 super::model_set::settle_finished_change(true).await;
@@ -201,7 +201,7 @@ pub async fn activate_recorded() -> Result<(), crate::Error> {
 /// records its own failure and then this process returns `Ok`, so clearing
 /// here would erase it. Settings only reads a record newer than its click.
 ///
-/// A refusal for a held lock is not kept, since another upgrade is running
+/// A refusal for a held lock is not kept, since another update is running
 /// and records its own outcome.
 pub fn record_update_failure(err: &crate::Error) {
     if update::is_lock_held(err) {
@@ -209,7 +209,7 @@ pub fn record_update_failure(err: &crate::Error) {
     }
     let error = err.to_string();
     let mut record = last();
-    record.upgrade_failed = Some(UpgradeFailed { at: Utc::now(), no_space: update::NoSpace::find_and_measure(&error), error });
+    record.upgrade_failed = Some(UpdateFailed { at: Utc::now(), no_space: update::NoSpace::find_and_measure(&error), error });
     save(&record);
 }
 

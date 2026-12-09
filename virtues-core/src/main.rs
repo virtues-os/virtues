@@ -639,10 +639,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // ─── `virtues channel` ──────────────────────────────────────────────────
-    // Read or write the followed release channel. Sits with upgrade/rollback
+    // Read or write the followed release channel. Sits with update/rollback
     // above the DB setup because it must work on a box whose database is
     // unhealthy — the channel file is in the state root precisely so that
-    // upgrading a broken box doesn't depend on the broken part.
+    // updating a broken box doesn't depend on the broken part.
     if let Some(Commands::Channel { channel }) = &cli.command {
         use virtues::cli::channel::{self, Channel};
         match channel {
@@ -661,7 +661,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             // Going back to stable does not roll anything back;
                             // say so here rather than letting it look like the
-                            // next upgrade silently did nothing.
+                            // next update silently did nothing.
                             virtues::cli::ui::skip(
                                 "a box ahead of stable stays put until stable catches up",
                             );
@@ -683,7 +683,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ─── `virtues rollback` ─────────────────────────────────────────────────
     // Flip `current` back to the previous release slot and restart — the
-    // atomic inverse of an upgrade's activation. Like Upgrade, needs no DB.
+    // atomic inverse of an update's activation. Like Update, needs no DB.
     if let Some(Commands::Rollback) = &cli.command {
         match virtues::cli::update::rollback().await {
             Ok(()) => return Ok(()),
@@ -725,7 +725,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ─── `virtues activate` ─────────────────────────────────────────────────
     // Install what `prepare` staged, and record how it went where Settings
-    // reads it. Like Upgrade, deliberately does NOT touch the DB here; the new
+    // reads it. Like Update, deliberately does NOT touch the DB here; the new
     // binary's `migrate` does that after the flip.
     if let Some(Commands::Activate) = &cli.command {
         match virtues::cli::auto_update::activate_recorded().await {
@@ -1053,7 +1053,7 @@ fn maybe_reexec_as_service_user() {
     if user.is_empty() || user == service_user {
         return;
     }
-    // The one root moment the NEW binary gets during an upgrade, and the last
+    // The one root moment the NEW binary gets during an update, and the last
     // instruction before it is given away: the orchestrator (the OLD binary)
     // spawns `virtues migrate` as root, and this guard is about to demote it
     // to `virtues` — which can never chown root-owned state back to itself.

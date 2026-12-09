@@ -161,14 +161,14 @@ export function installClientHeader(): void {
 }
 
 // ── Staleness watch ─────────────────────────────────────────────────────────
-// A box-served page outlives the box build that served it: after an upgrade
+// A box-served page outlives the box build that served it: after an update
 // the flipped web/ slot no longer holds this page's content-hashed chunks, so
 // the first lazy navigation 404s — and until now nothing told any open page
 // (other tabs, the desktop webview) to reload; only the tab that pressed the
 // update button did. The box now stamps every response with its build
 // (`X-Virtues-Box-Build`); when it moves under us, reload — but only from the
 // background, never out from under someone mid-thought. The bundled mobile SPA
-// serves its chunks locally (a box upgrade cannot strand it), so this guards
+// serves its chunks locally (a box update cannot strand it), so this guards
 // exactly the surfaces that had no other recovery.
 //
 // WHAT THIS CAN AND CANNOT SEE. `X-Virtues-Box-Build` is stamped from the

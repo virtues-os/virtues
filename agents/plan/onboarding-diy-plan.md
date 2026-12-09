@@ -66,7 +66,7 @@ history).
    commands, `crates/virtues-improv`, `maintenance/ble_provision.rs`,
    `api/setup_phrase.rs` and the installer's appliance profile are gone;
    migration 0076 drops `app_setup_phrase` and `app_display`. Kept: the code
-   that reads a Postgres cluster relocated to a data disk on upgrade, because
+   that reads a Postgres cluster relocated to a data disk on update, because
    servers installed on the old hardware have one.
 
 `--appliance` now means only the operating system's policy for a dedicated

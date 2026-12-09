@@ -3,7 +3,7 @@
 //! The Mac app has self-updated on a 6h poll since it shipped; the box has
 //! never had an update path in the UI at all — `sudo virtues update` typed at
 //! a terminal was the whole story, and nothing told you there was anything to
-//! upgrade to. This is the missing half.
+//! update to. This is the missing half.
 //!
 //! ## On checking in the background
 //!
@@ -65,7 +65,7 @@ pub struct UpdateStatus {
     /// The channel of the RUNNING BUILD, derived from that same tag:
     /// `stable` | `staging` | `edge` | `dev`. Compare with `channel` to see a
     /// box whose build came from a different track than its preference — the
-    /// state that made this screen offer a downgrade as an upgrade.
+    /// state that made this screen offer a downgrade as an update.
     pub running_channel: String,
     /// The running build came off a different, later track than the channel
     /// being followed — so the newest tag on that channel is probably BEHIND
@@ -87,6 +87,10 @@ pub struct UpdateStatus {
     /// On a Mac, how the last update the server asked the updater for ended
     /// (`service::last_root_result`). Always `None` on Linux.
     pub last_request: Option<crate::service::RootResult>,
+    /// The command that updates this server by hand. The iPhone app carries
+    /// its own copy of Settings, so it can be newer than the server; a server
+    /// from before the rename sends nothing, and the app shows the old name.
+    pub update_command: &'static str,
 }
 
 /// Body of `PUT /api/system/update/channel`, which carries both update
@@ -133,7 +137,7 @@ pub async fn status() -> UpdateStatus {
 
             // OFF-CHANNEL BUILD. A box running `edge`/`staging` while its
             // preference says stable is normally AHEAD of the newest stable
-            // tag, so "v0.3.0 is available" offered a downgrade as an upgrade —
+            // tag, so "v0.3.0 is available" offered a downgrade as an update —
             // seen live on a box running an edge build newer than the tag it
             // was being offered (2026-08-13).
             //
@@ -168,6 +172,7 @@ pub async fn status() -> UpdateStatus {
                 check_error: None,
                 auto_update: auto_update_status(),
                 last_request: crate::service::last_root_result(),
+                update_command: UPDATE_COMMAND,
             }
         }
         Err(e) => UpdateStatus {
@@ -184,9 +189,13 @@ pub async fn status() -> UpdateStatus {
             check_error: Some(e.to_string()),
             auto_update: auto_update_status(),
             last_request: crate::service::last_root_result(),
+            update_command: UPDATE_COMMAND,
         },
     }
 }
+
+/// What a person types to update this server, without `sudo`.
+const UPDATE_COMMAND: &str = "virtues update";
 
 /// The update channel this server follows, by name ('stable', 'prerelease').
 pub fn channel_name() -> String {
@@ -234,7 +243,7 @@ const BINARY_PATH: &str = "/usr/local/bin/virtues";
 
 #[derive(Debug, Serialize)]
 pub struct ApplyResponse {
-    /// Where the upgrade runs: its transient unit on Linux, for
+    /// Where the update runs: its transient unit on Linux, for
     /// `journalctl -u`, or the updater job on a Mac.
     pub unit: String,
     /// Whether this is activating an already-staged release (seconds) or
@@ -476,16 +485,16 @@ mod tests {
     }
 }
 
-/// Start an upgrade and return immediately.
+/// Start an update and return immediately.
 ///
 /// ## Why this cannot just run `virtues update` as a child
 ///
 /// `update` does `systemctl stop virtues` → flip → migrate →
 /// `systemctl start virtues`. This server *is* `virtues.service`. A child
-/// process inherits the service's cgroup, so the moment the upgrade stops the
-/// unit, systemd kills the whole cgroup — including the upgrade itself, midway
+/// process inherits the service's cgroup, so the moment the update stops the
+/// unit, systemd kills the whole cgroup — including the update itself, midway
 /// through, with the symlink possibly already flipped and migrations not yet
-/// run. The upgrade would reliably kill itself at its most dangerous moment.
+/// run. The update would reliably kill itself at its most dangerous moment.
 ///
 /// `systemd-run` puts it in its own transient unit and therefore its own
 /// cgroup, which survives the restart of ours. That is the whole reason it is
@@ -518,7 +527,7 @@ pub fn apply() -> Result<ApplyResponse> {
     if !std::path::Path::new(BINARY_PATH).exists() {
         return Err(Error::Other(format!(
             "{BINARY_PATH} is not installed — this looks like a dev checkout \
-             rather than a box, and there is nothing to upgrade"
+             rather than a box, and there is nothing to update"
         )));
     }
 

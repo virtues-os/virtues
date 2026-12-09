@@ -2,7 +2,7 @@
 //!
 //! A box on the recommended setup (`VIRTUES_INFERENCE=bundled`) runs the
 //! embedding model its release names (`inference_report::EMBED_GGUF`). When an
-//! upgrade brings a different one, [`start_recommended_change`] downloads it,
+//! update brings a different one, [`start_recommended_change`] downloads it,
 //! starts it beside the current model as `virtues-embed-next` on :18183, and
 //! points `VIRTUES_EMBED_NEXT_*` at it. The indexer then builds the index for it
 //! in the background and swaps it in (`search::next_index`); search keeps using
@@ -262,7 +262,7 @@ async fn stage_next(target: &Path) -> Result<(), String> {
 /// After a release is running: on the recommended setup, retire the reranker,
 /// and if this release recommends a different embedding model, start the move
 /// to it. Search keeps working throughout; the indexer finishes the move.
-/// Never fails an upgrade; a step that can't run says so and tries again on
+/// Never fails an update; a step that can't run says so and tries again on
 /// the next one.
 pub(crate) async fn start_recommended_change() {
     if !on_recommended_setup() || !units_are_systemd() {
@@ -296,7 +296,7 @@ pub(crate) async fn start_recommended_change() {
 
 /// A next sidecar nothing will use: its change was called off (the owner
 /// moved search to their own server) or never armed. Remove it whatever the
-/// setup, or every upgrade that restarts sidecars brings it back.
+/// setup, or every update that restarts sidecars brings it back.
 fn remove_abandoned_next() {
     if !unit_path(NEXT).exists() {
         return;
@@ -329,7 +329,7 @@ pub(crate) async fn settle_finished_change(restart_server: bool) {
     else {
         return;
     };
-    // An upgrade that replaces the sidecars stops this one before it settles.
+    // An update that replaces the sidecars stops this one before it settles.
     // Starting a running unit is a no-op.
     let _ = service::start(NEXT);
     // The index was built for what :18183 actually serves, which is what moves.
@@ -496,7 +496,7 @@ pub async fn use_recommended() -> Result<(), crate::Error> {
 
 /// Download the recommended model, verified against the checksum this binary
 /// pins. A copy already on disk is kept if it verifies. Callers hold the
-/// upgrade lock; the part file is still this process's own, and is checked
+/// update lock; the part file is still this process's own, and is checked
 /// again on disk before it takes the model's name.
 async fn fetch_model(dest: &Path) -> Result<(), String> {
     if sha256_file(dest).is_ok_and(|h| h == EMBED_GGUF_SHA256) {

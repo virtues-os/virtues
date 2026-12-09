@@ -182,7 +182,7 @@ impl TarballCache {
     ///
     /// `dir` is resolved ONCE, and the manifest and the walk both read the
     /// resolved path. On a box `STATIC_DIR` runs through the `current` slot
-    /// link, and an upgrade can flip that link mid-request; reading the
+    /// link, and an update can flip that link mid-request; reading the
     /// manifest through one target and the files through another would ship
     /// a tarball whose hash matches neither build.
     ///

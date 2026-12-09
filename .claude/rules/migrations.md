@@ -21,7 +21,7 @@ a single `0001_initial.sql` on 2026-08-18 and has grown since; the counter
 reads the directory, so never pick a number by hand.) Otherwise two agents will usually
 pick the same number, and git will not warn you:
 `sqlx::migrate!` keys on the version, and renumbering after a box has applied
-it breaks that box's upgrades. Migration 52 once killed a box for 3¼ hours.
+it breaks that box's updates. Migration 52 once killed a box for 3¼ hours.
 
 **A migration number above the directory's highest is a PRE-SQUASH number.**
 Comments across the tree cite migrations 0037, 0051, 0071, 0080, 0081, 0101

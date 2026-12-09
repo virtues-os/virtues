@@ -7,7 +7,7 @@
  * can my shell run it?" without downloading anything first.
  *
  * The bundle describes ITSELF rather than inheriting the box's version. That
- * matters: once a client caches a bundle, the box can be upgraded while the
+ * matters: once a client caches a bundle, the box can be updated while the
  * client still runs the previous one, and reporting the box's number would
  * assert something the client never loaded. See agents/record/spa-delivery.md and
  * agents/record/mac-silent-outage.md ("no component asserts a fact it didn't observe").

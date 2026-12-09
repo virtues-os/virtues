@@ -130,7 +130,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         }
 
         Commands::Activate => {
-            // Same — the staged half of an upgrade; the new binary's `migrate`
+            // Same — the staged half of an update; the new binary's `migrate`
             // touches the DB after the flip, not this process.
             unreachable!("Activate command should be handled in main.rs");
         }
@@ -232,9 +232,9 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                 virtues.database.initialize().await?;
                 println!("Migrations completed successfully");
                 // The box's own migrations, after the schema's: `virtues
-                // upgrade` runs this as root right after the flip, which is
+                // update` runs this as root right after the flip, which is
                 // what lets a release repair the filesystem of a box that
-                // only ever upgrades in place. AFTER initialize(), so a
+                // only ever updates in place. AFTER initialize(), so a
                 // schema refusal rolls the release back without a half-run
                 // repair muddying the picture; the repairs themselves never
                 // fail this command (see the module doc), except by refusing

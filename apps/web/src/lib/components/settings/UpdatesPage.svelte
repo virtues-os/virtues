@@ -30,7 +30,7 @@
 	import ServerSaid from './ServerSaid.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import { getUpdateStatus, setUpdateChannel, applyUpdate, type UpdateStatus } from '$lib/api/client';
-	import { autoUpdateOf, setAutoUpdate, type AutoUpdateStatus, type NoSpace } from '$lib/api/autoUpdate';
+	import { autoUpdateOf, updateCommandOf, setAutoUpdate, type AutoUpdateStatus, type NoSpace } from '$lib/api/autoUpdate';
 	import { confirmAction } from '$lib/stores/dialog.svelte';
 	import { reloadApp } from '$lib/reload';
 	import { scrollToPendingSetting } from '$lib/settings/scroll';
@@ -296,9 +296,9 @@
 			if (install && !install.ok && new Date(install.at).getTime() >= since) {
 				return { to: install.to, error: install.error, noSpace: install.no_space ?? null };
 			}
-			const upgrade = auto?.upgrade_failed;
-			if (upgrade && new Date(upgrade.at).getTime() >= since) {
-				return { to: null, error: upgrade.error, noSpace: upgrade.no_space };
+			const failed = auto?.upgrade_failed;
+			if (failed && new Date(failed.at).getTime() >= since) {
+				return { to: null, error: failed.error, noSpace: failed.no_space };
 			}
 		} catch {
 			// No record to read; the caller says what it can without one.
@@ -427,7 +427,7 @@
 		{#if applyError}
 			<ServerSaid text={applyError} />
 			<p class="settings-sub">You can also install it with this command on your server:</p>
-			<div class="command"><Command command="sudo virtues update" /></div>
+			<div class="command"><Command command={`sudo ${updateCommandOf(status)}`} /></div>
 		{/if}
 	</div>
 

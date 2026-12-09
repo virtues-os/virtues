@@ -6,7 +6,7 @@
 //! install manifest instead (`state_paths`), which only root can write
 //! (`install_manifest::load_trusted`). [`settle_for_root`] applies that at
 //! start and records the full set the first time the manifest holds none,
-//! `virtues storage set-path` moves one on purpose, and the first root upgrade
+//! `virtues storage set-path` moves one on purpose, and the first root update
 //! also records a hand-set value a box already used before the manifest had
 //! any.
 

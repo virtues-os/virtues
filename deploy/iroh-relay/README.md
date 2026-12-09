@@ -162,7 +162,7 @@ VIRTUES_RELAY_URL=https://relay.virtues.ch
    the relay; then confirm it upgrades to a hole-punched direct path when both
    ends allow UDP.
 
-## Upgrading the binary on the live host
+## Updating the binary on the live host
 
 Build into a separate root so the running binary is untouched until the
 swap. A non-interactive ssh shell has no `~/.cargo/bin` on its `PATH`.

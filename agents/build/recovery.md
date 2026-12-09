@@ -254,7 +254,7 @@ registry lives in the database being restored.
 
 - The service is stopped (`--force` overrides).
 - The archive's schema version is not newer than this binary. This cannot be
-  bypassed; upgrade first.
+  bypassed; update first.
 - Every sha256 matches the manifest. This cannot be bypassed.
 - The database answers.
 - The disk has room to unpack the archives and load the database. The check
@@ -271,7 +271,7 @@ and the server's has one (`apply`).
 `virtues_view_reader` and `virtues_skill_writer`, which are HMACs of the key
 (`database/restricted.rs`). Roles belong to the cluster, so `pg_restore`
 never touches them; without the repair every chat SQL call, skill face and
-sandboxed skill write fails until the next upgrade. Then `check_restored_key`
+sandboxed skill write fails until the next update. Then `check_restored_key`
 tries the key against the restored `credentials` and fails the command if it
 opens none. The repairs run before that check, so the logins follow whatever
 key the env file has. The fix it prints: put back the right `virtues.env`,
@@ -300,7 +300,7 @@ link while root works:
 **An interrupted restore leaves the stage behind**, with the plaintext dump
 and the backup's env file in it. The next restore sweeps it as root. A backup
 runs as the service user and cannot remove it, so it warns and names the
-folder. The `state-ownership` repair, which every upgrade and
+folder. The `state-ownership` repair, which every update and
 `sudo virtues migrate` runs, hands everything under the data dir to the
 service user, and a backup after that removes the stage. `virtues reset`
 leaves the staging folder alone because it can contain root's files
@@ -331,9 +331,9 @@ the iroh secret. Paired devices keep working against the new machine. Then
 revoke the devices you no longer use from the new server
 (`virtues device rm`).
 
-## Upgrades and rollback
+## Updates and rollback
 
-An upgrade stages a whole release into `releases/<slot>/`, preflights it (the
+An update stages a whole release into `releases/<slot>/`, preflights it (the
 staged binary must pass `migrate --check` and a version smoke test), then
 activates by flipping the `current` symlink, so the binary, web and actions
 move together. A failure before the flip leaves the server untouched. A

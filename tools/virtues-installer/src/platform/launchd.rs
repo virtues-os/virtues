@@ -220,7 +220,7 @@ fn embed(cfg: &InstallConfig) -> LaunchDaemon {
 /// [`UPDATE_COMMANDS`]. So the only thing a write into the queue can put on a
 /// root command line is one of those four words. The job removes every entry
 /// whatever its name, because launchd starts it again for as long as the
-/// directory isn't empty. Running as its own job also keeps an upgrade alive
+/// directory isn't empty. Running as its own job also keeps an update alive
 /// while it restarts the server, which is what the transient unit is for on
 /// Linux.
 ///

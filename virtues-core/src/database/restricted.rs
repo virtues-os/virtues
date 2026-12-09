@@ -14,7 +14,7 @@
 //! server and the root repair that sets it (`db-logins` in
 //! `cli/system_repairs.rs`) agree without storing it anywhere. The installer
 //! and first boot run that repair before the server first starts, and every
-//! upgrade runs it again. The connection goes over TCP to the same host,
+//! update runs it again. The connection goes over TCP to the same host,
 //! because a box's own login uses peer auth on the socket and these two roles
 //! have no OS user. Debian's default `pg_hba.conf` accepts a password on
 //! `127.0.0.1`; where a cluster's does not, the repair adds a line that does.

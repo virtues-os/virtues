@@ -41,7 +41,7 @@ pub struct UpdateAssistantProfileRequest {
     #[serde(deserialize_with = "double_option")]
     pub lite_model_id: Option<Option<String>>,
     /// `chat_model_id` is what a client from before the Standard/Deep rename
-    /// sends for this slot. A phone's bundle outlives a box upgrade, so its
+    /// sends for this slot. A phone's bundle outlives a box update, so its
     /// save has to keep landing.
     #[serde(deserialize_with = "double_option", alias = "chat_model_id")]
     pub standard_model_id: Option<Option<String>>,
@@ -302,7 +302,7 @@ mod tests {
     /// (default_model_id/background_model_id, and coding_model_id from before
     /// the Standard/Deep rename) alongside their slot. Those keys must be
     /// silently ignored — not an error — or every stale SPA's model save
-    /// starts failing on upgrade. And their `chat_model_id` is the Standard
+    /// starts failing on update. And their `chat_model_id` is the Standard
     /// slot, so it must still land there.
     #[test]
     fn retired_legacy_keys_from_old_clients_are_ignored() {

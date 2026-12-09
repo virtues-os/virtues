@@ -76,7 +76,7 @@ pub fn path_for_startup() -> PathBuf {
 /// --only` writes shipped files. The state locations
 /// (`paths::STATE_LOCATIONS`) are not here: `cli::storage::settle_for_root`
 /// replaces each with the manifest's value, and has to see the env file's
-/// value to refuse it, or to record it on the first root upgrade.
+/// value to refuse it, or to record it on the first root update.
 pub const ROOT_IGNORES: &[&str] = &[
     "INSTALL_PREFIX",
     "VIRTUES_DATA_DIR",

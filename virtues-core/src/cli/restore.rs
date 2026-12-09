@@ -188,7 +188,7 @@ pub async fn run(
 /// Restoring onto a reinstalled or new box brings back the archive's key while
 /// the logins still match the key the installer made, and the server cannot
 /// reset them itself. Every model and skill query would then fail until the
-/// next upgrade or `sudo virtues migrate`. The `db-logins` repair reads the
+/// next update or `sudo virtues migrate`. The `db-logins` repair reads the
 /// key from `<data dir>/virtues.env` on disk, the file `apply` wrote, so it
 /// follows the restored key.
 ///
@@ -461,7 +461,7 @@ fn psql_lines(database_url: &str, sql: &str) -> Result<Vec<String>, crate::Error
 /// user and the URL carries explicit credentials, so dropping would break what
 /// already works. Decide from the environment rather than assuming either one.
 fn db_command(program: &str) -> Command {
-    // Reuses upgrade's EUID probe rather than a second copy. A dev Mac run
+    // Reuses update's EUID probe rather than a second copy. A dev Mac run
     // through sudo is root but has no service user, so it does not drop.
     let am_root = super::update::running_as_root();
     let service_user = crate::install_manifest::service_user();

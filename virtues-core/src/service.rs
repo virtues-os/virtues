@@ -52,7 +52,7 @@ const UPDATER_LOG: &str = "/Library/Logs/Virtues/updater.log";
 /// (`… 'server' '--host' '[::]' '--port' '8000'`).
 ///
 /// Parsed rather than hardcoded because the probe's failure mode is
-/// asymmetric: an upgrade that probes the wrong port rolls back a perfectly
+/// asymmetric: an update that probes the wrong port rolls back a perfectly
 /// good release. An unreadable definition, or one with no `--port`, falls
 /// back to the 8000 the installer writes.
 pub fn server_port() -> u16 {

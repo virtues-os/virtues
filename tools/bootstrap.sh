@@ -75,7 +75,7 @@ command -v curl >/dev/null 2>&1 || die "curl is required but not installed"
 # The index (virtues.com/releases.json) is the website's cached copy of this
 # repo's release list, kept in GitHub's field names and order. GitHub allows 60
 # unauthenticated API requests an hour per address, and a network that runs
-# installs, upgrades and update checks used them up; the index has no such
+# installs, updates and update checks used them up; the index has no such
 # limit. It lists releases only: the files below still download from GitHub
 # and are checked against their `.sha256` files there. It is used only when it
 # says `"schema":1` and names this repo, and only for virtues-os/virtues.
@@ -91,7 +91,7 @@ command -v curl >/dev/null 2>&1 || die "curl is required but not installed"
 # and `/releases/latest` immediately began answering `mac-latest` — meaning
 # `curl virtues.com/sh | sudo sh` would fetch
 # `.../download/mac-latest/virtues-installer-mac-latest-<arch>-linux` and 404.
-# So this takes only a box tag (`vX.Y.Z`), the same rule as the Rust upgrader's
+# So this takes only a box tag (`vX.Y.Z`), the same rule as the Rust updater's
 # `is_box_tag`: the list also carries `mac-*`, `win-*`, `linux-desktop-*` and
 # `models-1`, and a filter that names what to skip misses the next product.
 #

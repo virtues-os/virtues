@@ -341,11 +341,11 @@ pub async fn fetch_asset(cfg: &InstallConfig, name: &str, dest: std::path::PathB
 /// `dst` is a CURRENTLY-RUNNING binary (the systemd service). A plain
 /// `fs::copy` opens the destination with `O_TRUNC`, which the kernel refuses
 /// with ETXTBSY ("text file busy") while the file is being executed — that's
-/// the upgrade failure on a live box. Instead, stage the new bytes in a temp
+/// the update failure on a live box. Instead, stage the new bytes in a temp
 /// file in the SAME directory (so the rename stays on one filesystem) and
 /// `rename(2)` it over the target: rename only swaps the directory entry, so a
 /// running process keeps its old inode and the next exec picks up the new file.
-/// No need to stop the service to upgrade.
+/// No need to stop the service to update.
 fn install_executable(src: &Path, dst: &Path) -> Result<()> {
     let dir = dst.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir).ok();
@@ -465,7 +465,7 @@ fn releases_from_index(status: u16, body: &[u8], repo: &str) -> Result<Vec<serde
 /// GitHub's `releases/latest` is whichever release GitHub flagged, and one
 /// repo publishes the box, the desktop apps and the model bucket, so that
 /// answer is often not a box release at all. This takes only a box tag (`v`
-/// and a digit), the rule `bootstrap.sh`'s `resolve_tag` and the upgrader's
+/// and a digit), the rule `bootstrap.sh`'s `resolve_tag` and the updater's
 /// `is_box_tag` use, and only one whose release carries this machine's
 /// tarball: a release ships without its macOS assets when the macOS build
 /// fails. Newest means the latest `published_at`, because GitHub's own list is
@@ -588,7 +588,7 @@ fn atomic_flip(share: &Path, slot: &Path) -> Result<()> {
 /// HTML and schema. The result discarded (`let _ =`), so a partial failure
 /// wasn't even reported.
 ///
-/// Now it renames the directory aside and says so. The upgrade still proceeds,
+/// Now it renames the directory aside and says so. The update still proceeds,
 /// nothing is lost, and the operator has a recoverable copy. That does not
 /// make it correct to keep user state under a versioned prefix — it makes the
 /// blast radius survivable while that gets fixed properly.
@@ -830,7 +830,7 @@ mod tests {
     }
 
     /// Replacing an existing symlink stays a plain swap — no stray
-    /// `.preserved` clutter on every routine upgrade.
+    /// `.preserved` clutter on every routine update.
     #[test]
     fn force_symlink_replaces_a_symlink_without_preserving() {
         let tmp = tempfile::tempdir().unwrap();

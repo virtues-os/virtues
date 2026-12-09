@@ -161,7 +161,7 @@ fn expected_extra_file(path: &str, platform: Platform) -> bool {
     }
 }
 
-/// A program an upgrade or the installer let through the macOS firewall:
+/// A program an update or the installer let through the macOS firewall:
 /// the server in one of the release slots.
 fn expected_firewall_program(program: &str) -> bool {
     program
@@ -241,7 +241,7 @@ pub async fn run(keep_data: bool, purge_models: bool, force: bool) -> Result<()>
         report(std::fs::remove_file(f).is_ok(), &format!("removed {f}"));
     }
     // Not in `extra_files`: older releases armed a board's hardware watchdog
-    // from an upgrade's repair pass, which doesn't rewrite the manifest.
+    // from an update's repair pass, which doesn't rewrite the manifest.
     // Removing it hands the watchdog back to the OS default (off) at the
     // reload below.
     let watchdog = WATCHDOG_DROPIN;
@@ -752,13 +752,13 @@ mod mac {
     }
 
     /// The manifest's firewall entries, `socketfilterfw:<program>` for the
-    /// program the installer let through. Upgrades let each new slot's server
+    /// program the installer let through. Updates let each new slot's server
     /// through as well (`update::let_through_firewall`) without rewriting
     /// the manifest, so every slot's server binary is added when the manifest
     /// has any such entry.
     fn firewall_entries() -> Vec<String> {
         let mut rules: Vec<String> = crate::install_manifest::get().as_ref().map(|m| m.firewall.clone()).unwrap_or_default();
-        // Every program an upgrade let through since (`update::let_through_firewall`).
+        // Every program an update let through since (`update::let_through_firewall`).
         for program in crate::cli::update::firewall_allowed() {
             let rule = format!("socketfilterfw:{program}");
             if !rules.contains(&rule) {

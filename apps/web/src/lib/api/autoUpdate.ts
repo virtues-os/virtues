@@ -30,7 +30,7 @@ export interface AutoUpdateInstall {
 }
 
 /** The last `virtues update` that failed, by hand or from the Install button. */
-export interface UpgradeFailed {
+export interface UpdateFailed {
 	at: string;
 	error: string;
 	no_space: NoSpace | null;
@@ -44,13 +44,22 @@ export interface AutoUpdateStatus {
 	install: AutoUpdateInstall | null;
 	/** Why the last pass stopped short, when it did. */
 	problem: string | null;
-	/** Absent on a server older than this field. */
-	upgrade_failed?: UpgradeFailed | null;
+	/** Absent on a server older than this field. The field keeps the
+	 *  command's old name, which every server sends. */
+	upgrade_failed?: UpdateFailed | null;
 }
 
 /** Absent on a server that predates automatic updates. */
 export function autoUpdateOf(status: object | null): AutoUpdateStatus | null {
 	return (status as { auto_update?: AutoUpdateStatus } | null)?.auto_update ?? null;
+}
+
+/** The command that updates this server by hand. A server from before the
+ *  command was renamed sends nothing and only knows `virtues upgrade`. The
+ *  iPhone app carries its own copy of this page, so it can be newer than the
+ *  server it shows. */
+export function updateCommandOf(status: object | null): string {
+	return (status as { update_command?: string } | null)?.update_command ?? 'virtues upgrade';
 }
 
 /** A refusal throws the server's own reason, e.g. a state root it can't write. */

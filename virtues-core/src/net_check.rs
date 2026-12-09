@@ -228,7 +228,7 @@ pub struct ByoTransport {
 }
 
 /// `wg0` — excluded from BYO-overlay detection. The relay-model box no longer
-/// brings up a WireGuard interface, but a box upgraded from a WireGuard-era
+/// brings up a WireGuard interface, but a box updated from a WireGuard-era
 /// release may still have a leftover `wg0`; don't misreport that as a user
 /// "bring-your-own" overlay.
 const BUILTIN_WG_IFNAME: &str = "wg0";

@@ -265,7 +265,7 @@ async fn dnf_install(label: &str, pkgs: &[&str]) -> Result<()> {
 }
 
 /// Install the packages of `pkgs` this machine doesn't have. One it has is
-/// left at the version it is, because on Arch upgrading a single package
+/// left at the version it is, because on Arch updating a single package
 /// ahead of the rest of the system (a partial upgrade) can leave it built
 /// against newer libraries than the machine has. For the same reason the
 /// package lists are not refreshed first (`-Sy`): a stale list fails here,
@@ -416,7 +416,7 @@ fn embed_unit(bin: &Path, model: &Path, supp_groups: &str) -> String {
 /// The resource lines (low CPU and I/O weight, a memory ceiling) are core's
 /// `cli::model_set::SIDECAR_LIMITS`, which explains the numbers; a test there
 /// fails if these drift from it. Existing boxes get them from the
-/// `sidecar-limits` system repair on their next upgrade.
+/// `sidecar-limits` system repair on their next update.
 ///
 /// `__SUPP_GROUPS__` is replaced at install time with a `SupplementaryGroups=`
 /// line for whatever GPU groups exist (see `gpu_access_groups`), or removed
@@ -721,7 +721,7 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
     // Add `virtues` to the host's GPU-access groups so the inference sidecars
     // can reach the GPU device nodes (else they silently run on CPU — see
     // gpu_access_groups + the sidecar units). Runs on both the fresh and
-    // already-exists paths so upgrades of older boxes pick it up; `usermod -aG`
+    // already-exists paths so updates of older boxes pick it up; `usermod -aG`
     // is additive and idempotent. No-op on a CPU-only host (no such groups).
     let gpu_groups = gpu_access_groups().await;
     if !gpu_groups.is_empty() {
@@ -761,7 +761,7 @@ pub async fn create_user(cfg: &InstallConfig) -> Result<()> {
     // the prune matches nothing.
     //
     // `-prune` rather than a chown of each sibling: subdirectories here are not
-    // a fixed list (lake, models, skills, journal, backups, upgrade
+    // a fixed list (lake, models, skills, journal, backups, update
     // staging, and whatever comes next), and enumerating them means the next
     // one added is silently left with root ownership.
     //
@@ -1291,7 +1291,7 @@ pub async fn run_bringup(cfg: &InstallConfig) -> Result<()> {
 /// first starts. SQL that chat or a skill writes logs in as them, and a box
 /// refuses to run that SQL without them (core's `database::restricted`).
 ///
-/// This runs core's own `db-logins` system repair, the one every upgrade
+/// This runs core's own `db-logins` system repair, the one every update
 /// runs, so the installer holds no second copy of it. `virtues migrate`
 /// started as root runs the system repairs before it drops to the service
 /// user. Linux passes `--check`, which applies no migration; the Mac runs it
@@ -1731,7 +1731,7 @@ fn former_skill_state(cfg: &InstallConfig, value: &str) -> String {
 /// Move the writable skills folder from its name before the rename to
 /// skills, `<data dir>/applets`, to `<data dir>/skills`, leaving no old name.
 /// A link `applets -> skills`, which release A left, is removed. Core's
-/// `skill-folders` repair does the same on an upgrade
+/// `skill-folders` repair does the same on an update
 /// (`cli/system_repairs.rs`); the installer does it first because it creates
 /// `skills` and writes the env file and install.json under the new name.
 ///

@@ -62,7 +62,7 @@ unknown fields are ignored.
 
 ## Nightly updates do not replace the floor
 
-This plan once listed nightly auto-upgrade under "what not to do". The code
+This plan once listed nightly auto-update under "what not to do". The code
 changed: a nightly pass (`virtues auto-update`) now activates a prepared
 release unless the owner turns it off, and `api/updates.rs` says why. It
 shortens the gap and does not close it. It cannot reach a server that is off,

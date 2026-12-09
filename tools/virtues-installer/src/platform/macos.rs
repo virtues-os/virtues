@@ -11,7 +11,7 @@
 //!
 //! Every command that changes the Mac is built as an argument list by a
 //! function the tests check, and run by a thin wrapper (`platform::shell`).
-//! Re-running the installer over an existing install upgrades it in place:
+//! Re-running the installer over an existing install updates it in place:
 //! each step checks what is already there and changes only what differs.
 //!
 //! What the steps do, in order:
@@ -898,7 +898,7 @@ async fn allow_through_firewall(cfg: &InstallConfig) -> Vec<String> {
 }
 
 /// The folders Time Machine leaves out: what is downloaded again or rebuilt
-/// (the search models, the upgrade staging folder, the logs, and the run
+/// (the search models, the update staging folder, the logs, and the run
 /// folder of sockets). The rest of the state root stays in Time Machine.
 /// Time Machine copies from an APFS snapshot, so the Postgres cluster in a
 /// backup is a crash-consistent copy, which Postgres recovers from at start
@@ -915,7 +915,7 @@ fn tmutil_exclude_argv(path: &Path) -> Vec<String> {
 }
 
 /// Leave the folders in [`time_machine_exclusions`] out of Time Machine.
-/// The upgrade staging folder is made first, as `virtues update` makes it
+/// The update staging folder is made first, as `virtues update` makes it
 /// (root's, 0700), so the attribute has a folder to sit on. A failure warns:
 /// the folders are then backed up too, which wastes space and loses nothing.
 async fn exclude_from_time_machine(cfg: &InstallConfig) -> Result<()> {

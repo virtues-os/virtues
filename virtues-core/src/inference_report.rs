@@ -58,13 +58,13 @@ impl ResolutionReport {
 pub const EMBED_GGUF: &str = "embeddinggemma-2-Q8_0.gguf";
 
 /// The recommended embedder's checksum, pinned in the binary so `virtues
-/// upgrade` (`cli::model_set`) verifies the download against what this release
+/// update` (`cli::model_set`) verifies the download against what this release
 /// was built with, not against a sidecar file on the same host.
 pub const EMBED_GGUF_SHA256: &str =
     "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135";
 
 /// The recommended embedder's prompt prefixes. Facts about the model, written
-/// into the box env alongside it when an upgrade moves a box to it; never a
+/// into the box env alongside it when an update moves a box to it; never a
 /// fallback for another endpoint. Must match the installer's GEMMA_*_PROMPT.
 pub const EMBED_QUERY_PROMPT: &str = "task: search result | query: ";
 pub const EMBED_DOC_PROMPT: &str = "title: none | text: ";

@@ -4,7 +4,7 @@
 A `vX.Y.Z-staging.N` release is spent once a stable release at or above X.Y.Z
 exists: semver orders it below that stable, so `virtues update --pre` never
 offers it again. They are cut several times a week and pile up, and the
-upgrader and bootstrap.sh read only the newest 30 releases, so enough of them
+updater and bootstrap.sh read only the newest 30 releases, so enough of them
 push the newest stable out of the window those two look in.
 
 Always kept:

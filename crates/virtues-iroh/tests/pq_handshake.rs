@@ -69,7 +69,7 @@ async fn iroh_connects_with_the_default_provider() {
 }
 
 /// A peer on the old build (ring, X25519 only) still connects to a new one:
-/// the upgrade can roll out one device at a time.
+/// the update can roll out one device at a time.
 #[tokio::test]
 async fn an_old_peer_still_connects() {
     let text = roundtrip(pqkx::provider_arc(), x25519_only()).await.expect("old client");

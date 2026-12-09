@@ -99,7 +99,7 @@ const MIGRATIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(600)
 
 /// Run [`empty_revoked_sources`] once the server has started. It waits for
 /// the migrations, which run beside it and rename the columns it reads on a
-/// box upgrading from an older schema. It runs only with a key that opens the
+/// box updating from an older schema. It runs only with a key that opens the
 /// saved secrets: under the wrong key every revoked row would look unreadable
 /// and be sealed again under that key, which would also hide the wrong key
 /// from `secrets::check_key_at_start` on the next start. It logs what it did

@@ -11,7 +11,7 @@
 #
 #   1. install from <dist> with `--artifacts`, with no terminal to ask on
 #   2. the server answers /health on 127.0.0.1:8000, and `virtues doctor` passes
-#   3. the same install again over the top, which is the upgrade in place
+#   3. the same install again over the top, which is the update in place
 #   4. `virtues uninstall --force` removes the services and the state root
 #
 # It CHANGES THE MACHINE it runs on (accounts, services, /usr/local), so it

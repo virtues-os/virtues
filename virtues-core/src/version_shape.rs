@@ -48,7 +48,7 @@
 /// ```
 ///
 /// which compares EQUAL to `v0.1.7-staging.78` — the truth about what the
-/// binary was built from — and upgrades to `.79` with nothing overridden.
+/// binary was built from — and updates to `.79` with nothing overridden.
 ///
 /// Only CI's own builds avoid all of this, because CI sets
 /// `VIRTUES_BUILD_VERSION` to the exact tag and never reaches `git describe`.

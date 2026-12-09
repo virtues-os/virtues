@@ -33,7 +33,7 @@ export function getBackendOrigin(): string {
  * `/auth/session` is the session gate: miss it and the app thinks it's
  * unpaired and bounces to the connect screen. `/health` matters because the
  * app's origin answers any other extension-less path with the SPA's HTML and a
- * 200, so the box-upgrade watcher would never see the box go down. `/view` is
+ * 200, so the box-update watcher would never see the box go down. `/view` is
  * a skill view's own files.
  */
 const BACKEND_PREFIXES = ['/api', '/auth', '/webhook', '/health', '/view', '/ws', '/oauth'];
