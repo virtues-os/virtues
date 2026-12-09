@@ -206,6 +206,11 @@ async fn ingest_one(db: &PgPool, record: &Value) -> Result<bool> {
     if let Some(reason) = record.get("muted_by").and_then(|v| v.as_str()) {
         metadata.insert("muted_by".into(), Value::String(reason.to_string()));
     }
+    // The phone cut this chunk when it heard the wake phrase ("Hey Virtues"):
+    // transcription takes it first, on the faster tier.
+    if record.get("wake").and_then(|v| v.as_bool()) == Some(true) {
+        metadata.insert("wake".into(), Value::Bool(true));
+    }
 
     let id = row_id(MICROPHONE_STREAM_TABLE, &stream_id);
 

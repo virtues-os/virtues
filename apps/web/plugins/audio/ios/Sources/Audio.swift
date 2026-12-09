@@ -1616,7 +1616,7 @@ public final class AudioRecorder: NSObject {
     let silent = avgDb < -60 && peakDb < -50
     q.async { [weak self] in
       guard let self = self else { return }
-      let rc = self.finalizeAndEnqueue(url: url, start: start, end: end, avgDb: avgDb, silent: silent)
+      let rc = self.finalizeAndEnqueue(url: url, start: start, end: end, avgDb: avgDb, silent: silent, wake: urgent)
       if urgent && rc == 0 { self.uploadNow() }
     }
   }
@@ -1642,7 +1642,7 @@ public final class AudioRecorder: NSObject {
   /// serialization failed (file kept). rotate() ignores the value.
   @discardableResult
   private func finalizeAndEnqueue(
-    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool
+    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool, wake: Bool = false
   ) -> Int32 {
     // NO blanket `defer { removeItem }` here. Every other stream this app
     // collects re-reads a source that persists — chat.db, HealthKit, Contacts —
@@ -1666,6 +1666,9 @@ public final class AudioRecorder: NSObject {
       "is_silent": silent,
       "average_db_level": Double(avgDb),
     ]
+    // The wake phrase cut this chunk: it ends with a spoken request, so the
+    // server transcribes it and reads it for requests at once.
+    if wake { rec["wake"] = true }
     // Silent chunks (avg < -60 dBFS AND peak < -50 — an empty room) ship
     // metadata only: the timeline still shows the period was covered, but the
     // ~900 KB of measured silence never rides the radio. The box inserts a NULL
