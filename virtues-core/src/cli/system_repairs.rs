@@ -1082,6 +1082,8 @@ fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
     };
     let mut pkgs = vec![
         "xvfb",
+        // The live view captures and encodes the virtual display with it.
+        "ffmpeg",
         // Latin metric fonts, and one font that covers Arabic, Hebrew,
         // Greek and Cyrillic, so a page in those scripts shows letters in
         // the live view and screenshots instead of empty boxes.
@@ -1540,6 +1542,7 @@ mod tests {
             assert_eq!(pkgs.contains(&"libasound2t64"), t64, "{release}");
             assert_eq!(pkgs.contains(&"libasound2"), !t64, "{release}");
             assert!(pkgs.contains(&"xvfb"));
+            assert!(pkgs.contains(&"ffmpeg"));
         }
     }
 

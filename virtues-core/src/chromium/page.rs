@@ -195,17 +195,18 @@ impl Page<'_> {
         Ok(v)
     }
 
-    /// The assistant does not type a password, a card or a one-time code. See
-    /// `refuse_secret_field` in the Mac app for what each check catches.
+    /// The assistant does not type a card number or a one-time code, and does
+    /// not type into a field it cannot check. It does type a password the
+    /// owner gave it. See `refuse_secret_field` in the Mac app for what each
+    /// check catches.
     pub async fn refuse_secret_field(&self, r#ref: Option<&str>) -> Result<(), String> {
         self.ensure_agent().await?;
         let body = SECRET_FIELD.replace("__REF__", &serde_json::to_string(&r#ref).unwrap_or_else(|_| "null".into()));
         match self.eval(&body, true).await?.as_str() {
-            "password" => Err("That is a password field, and you never type passwords. Call browser_handoff and ask the owner to sign in.".into()),
             "code" => Err("That field wants a one-time code, which only the owner has. Call browser_handoff and ask them to enter it.".into()),
             "card" => Err("That is a payment card field. Call browser_handoff and let the owner enter their card.".into()),
             "frame" => Err("That field is inside a frame from another site, such as a payment or sign-in form, which you cannot read. Call browser_handoff and ask the owner to fill it in.".into()),
-            "closed" => Err("That field is inside a page component the browser cannot look into, so it cannot tell whether the field wants a password, a card or a code. Call browser_handoff and ask the owner to fill it in.".into()),
+            "closed" => Err("That field is inside a page component the browser cannot look into, so it cannot tell whether the field wants a card or a code. Call browser_handoff and ask the owner to fill it in.".into()),
             "unchecked" => Err("The browser could not check that field. Take a fresh browser_snapshot and try again.".into()),
             _ => Ok(()),
         }

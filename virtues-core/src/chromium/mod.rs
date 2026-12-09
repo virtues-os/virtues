@@ -38,6 +38,7 @@ pub mod cdp;
 pub mod install;
 mod page;
 pub mod run_socket;
+pub mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -75,8 +76,10 @@ const STATE_INSIDE: &str = "/var/lib/virtues-browser";
 /// The virtual display's program. The installer installs it.
 const XVFB: &str = "/usr/bin/Xvfb";
 
-pub const HANDOFF_UNAVAILABLE: &str = "The owner cannot see the browser on the server yet, so they cannot take a \
-     step in it. Stop here and tell the owner in the chat what you need, such as a sign-in or a code.";
+/// A handoff no one can take: a skill's run, which the owner is not
+/// watching, or a server with no live view.
+pub const HANDOFF_UNAVAILABLE: &str = "The owner is not watching this browser, so they cannot take a step in it. \
+     Stop here and say what you need from them, such as a sign-in or a code.";
 
 /// Why a skill cannot browse here.
 pub const UNAVAILABLE: &str = "This server cannot run its own browser, so a skill cannot browse here. \
@@ -282,6 +285,12 @@ impl Engine {
 /// Run one browser operation (`open`, `snapshot`, …) on the server's browser,
 /// starting it when it is not running.
 pub async fn run_op(op: &str, args: &Value) -> Result<Value, String> {
+    // A handoff waits on the owner without holding the browser, which they
+    // use meanwhile through the live view.
+    if op == "handoff" {
+        let skill_task = collected().lock().map(|c| c.is_some()).unwrap_or(false);
+        return if view::can_view() && !skill_task { view::handoff(args).await } else { Err(HANDOFF_UNAVAILABLE.into()) };
+    }
     let mut slot = ENGINE.lock().await;
     let engine = engine(&mut slot).await?;
     // What the proxy and the pages did before this step belongs to earlier
@@ -294,6 +303,14 @@ pub async fn run_op(op: &str, args: &Value) -> Result<Value, String> {
     engine.follow_targets();
     let refused = page_refusals(engine.take_requests(), engine.page_hosts.as_ref());
     with_refusals(op, out, &refused)
+}
+
+/// The CDP client and the active tab's session, for the live view's input,
+/// starting the browser when it is not running.
+async fn view_target() -> Result<(Arc<Cdp>, String), String> {
+    let mut slot = ENGINE.lock().await;
+    let engine = engine(&mut slot).await?;
+    engine.view_target().await
 }
 
 /// Make a request from inside a signed-in tab of `page`'s website, for a
@@ -456,7 +473,10 @@ fn watch_idle() {
             let mut slot = ENGINE.lock().await;
             let stop = match slot.as_ref() {
                 None => true,
-                Some(e) => e.last_used.elapsed() >= IDLE_STOP || e.cdp.is_closed(),
+                Some(e) => {
+                    e.cdp.is_closed()
+                        || (e.last_used.elapsed() >= IDLE_STOP && view::VIEWERS.load(Ordering::SeqCst) == 0)
+                }
             };
             if stop {
                 if let Some(mut e) = slot.take() {
@@ -661,6 +681,14 @@ impl Engine {
         Ok((target, session))
     }
 
+    /// The active tab for the live view's input. Watching counts as use.
+    async fn view_target(&mut self) -> Result<(Arc<Cdp>, String), String> {
+        self.last_used = Instant::now();
+        self.follow_targets();
+        let (_, session) = self.active().await?;
+        Ok((self.cdp.clone(), session))
+    }
+
     fn is_side_tab(&self, id: &str) -> bool {
         self.side_tabs.values().any(|(t, _)| t == id)
     }
@@ -741,9 +769,6 @@ impl Engine {
 
     async fn perform(&mut self, op: &str, args: &Value) -> Result<Value, String> {
         let arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
-        if op == "handoff" {
-            return Err(HANDOFF_UNAVAILABLE.into());
-        }
         let url = if op == "open" { Some(checked_url(&arg("url").ok_or("`url` is required")?)?) } else { None };
         // Refused here as well as at the proxy: a page in the cache would
         // load with no request to refuse.

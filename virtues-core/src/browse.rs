@@ -351,8 +351,9 @@ chart, an image, an empty outline. It costs several times a snapshot. \
 Words drawn inside an image, such as a comic, a chart or a scanned page, are \
 not in the outline at all: read them from a screenshot.
 
-Steps that belong to the owner go to browser_handoff: signing in, passwords, \
-one-time codes, CAPTCHAs, payment details. When it returns, snapshot again.
+Type a password the owner gave you. Steps that belong to the owner go to \
+browser_handoff: a sign-in whose password you were not given, one-time codes, \
+CAPTCHAs, payment details. When it returns, snapshot again.
 
 The task says how far to go. When finishing it would buy, send, post, \
 cancel, delete or accept something the task did not name, stop there and \
