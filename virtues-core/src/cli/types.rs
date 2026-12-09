@@ -397,7 +397,7 @@ pub enum Commands {
     Migrate {
         /// Check lineage only — apply NOTHING. Diffs the DB's applied
         /// migrations against this binary's embedded set and exits non-zero
-        /// on divergence (applied-but-missing or checksum drift). The upgrade
+        /// on divergence (applied-but-missing or checksum drift). The update
         /// preflight runs this under the STAGED binary before any swap, so a
         /// lineage mismatch is a clean refusal instead of a mid-swap brick.
         #[arg(long)]
@@ -476,7 +476,7 @@ pub enum Commands {
     /// Destructive. The current Postgres DB is dropped + recreated; the lake
     /// directory is replaced; the env file is overwritten. Refuses to run if
     /// the server is running (unless `--force`), or
-    /// if the tarball was produced by a binary newer than this one (upgrade
+    /// if the tarball was produced by a binary newer than this one (update
     /// the binary first; we never restore-into-older-schema).
     Restore {
         /// Path to the archive. Omit when using `--from-volume`.
@@ -586,9 +586,8 @@ pub enum Commands {
     /// then activates by flipping the `current` symlink — binary + web +
     /// actions move together. Failures before the flip leave the box
     /// untouched; failures after flip straight back.
-    ///
-    /// `upgrade` is a hidden alias: releases before the rename only know that
-    /// name, and the Mac updater an installer laid down still runs it.
+    // `upgrade` is a hidden alias: releases before the rename only know that
+    // name, and the Mac updater an installer laid down still runs it.
     #[command(alias = "upgrade")]
     Update {
         /// Report the available version without changing anything.
