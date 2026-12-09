@@ -309,14 +309,15 @@ pub async fn skill_data_tables(db: &PgPool, skill_id: &str) -> Result<Vec<String
 /// Fields that can change on a shipped skill. Its prompt and schedule go
 /// into its override file; `enabled` and `memory` are the box's own state.
 /// `reset` removes the override, returning it to exactly what ships.
-pub const SYSTEM_EDITABLE_FIELDS: &[&str] = &["enabled", "schedule", "agent", "memory", "reset"];
+pub const SYSTEM_EDITABLE_FIELDS: &[&str] = &["enabled", "schedule", "agent", "memory", "settings", "reset"];
 
 /// What the box keeps beside the file, written to the row. Every other field
 /// is what the skill is, written to its file (`skill_templates::write_edit`).
-const ROW_FIELDS: &[&str] = &["enabled", "memory"];
+const ROW_FIELDS: &[&str] = &["enabled", "memory", "settings"];
 
-/// Partial update for a skill. `enabled` and `memory` are written to the
-/// row. Everything else describes the skill, so it is written to its file,
+/// Partial update for a skill. `enabled`, `memory` and `settings` (values
+/// by name, `null` to clear one, checked against what the skill declares)
+/// are written to the row. Everything else describes the skill, so it is written to its file,
 /// and the row is rebuilt from the file by a reconcile: the file is the only
 /// source of truth for what a skill is. Shipped skills take only
 /// [`SYSTEM_EDITABLE_FIELDS`].
@@ -340,7 +341,7 @@ pub async fn update_skill(
 
     // Validate every field name up front so we either apply the whole patch
     // or reject it cleanly.
-    const ALLOWED: &[&str] = &["name", "agent", "schedule", "enabled", "config", "triggers", "memory", "reset"];
+    const ALLOWED: &[&str] = &["name", "agent", "schedule", "enabled", "config", "triggers", "memory", "settings", "reset"];
     for key in obj.keys() {
         if key == "condition" {
             return Err(Error::InvalidInput(
@@ -366,6 +367,18 @@ pub async fn update_skill(
             return Err(Error::InvalidInput("enabled must be a bool".into()));
         }
     }
+    // What a person set, checked against what the skill declares before
+    // anything is written (`skill_templates::settings`).
+    let settings = match obj.get("settings") {
+        Some(patch) => {
+            let declared = crate::skill_templates::declared_settings(skill_id);
+            Some(
+                crate::skill_templates::settings::merge(&declared, current.config.get("settings"), patch)
+                    .map_err(Error::InvalidInput)?,
+            )
+        }
+        None => None,
+    };
 
     // Webhook invariant (mirror of reconcile + dispatch guards): if the
     // patch touches `triggers` and the resulting set contains `webhook`,
@@ -437,8 +450,29 @@ pub async fn update_skill(
             .execute(db)
             .await?;
     }
+    if let Some(settings) = settings {
+        write_settings(db, skill_id, settings).await?;
+    }
 
     get_skill(db, skill_id).await
+}
+
+/// Store a skill's settings values in its row's `config.settings`, beside
+/// the file's config keys. Reconcile replaces those keys and leaves
+/// `settings` alone.
+async fn write_settings(db: &PgPool, skill_id: &str, settings: serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    let res = sqlx::query(
+        "UPDATE app_skills SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{settings}', $1::jsonb), \
+         updated_at = now() WHERE id = $2",
+    )
+    .bind(serde_json::Value::Object(settings))
+    .bind(skill_id)
+    .execute(db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(Error::NotFound(format!("nothing set up on this server has the id {skill_id}")));
+    }
+    Ok(())
 }
 
 /// Validate a cron expression the way the scheduler and the SKILL.md reader
@@ -1178,6 +1212,27 @@ mod tests {
                 { "host": "inside.example.com", "requests": 1, "refused": 1, "sent_bytes": 0, "received_bytes": 0 },
             ])
         );
+    }
+
+    /// Settings values go to the row beside the file's config keys, and a
+    /// name the skill does not declare is refused before anything is
+    /// written.
+    #[sqlx::test]
+    async fn settings_are_written_to_the_row_and_checked_first(pool: PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner, agent, config) VALUES ('trip', 'trip', 'user', 'x', '{\"limits\": {\"timeout_s\": 60}}')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refused = update_skill(&pool, "trip", &serde_json::json!({ "settings": { "city": "Elmridge" } })).await.unwrap_err();
+        assert!(refused.to_string().contains("`city` is not a setting"), "{refused}");
+        assert!(get_skill(&pool, "trip").await.unwrap().config.get("settings").is_none(), "nothing was written");
+
+        let mut values = serde_json::Map::new();
+        values.insert("city".into(), serde_json::json!("Elmridge"));
+        write_settings(&pool, "trip", values).await.unwrap();
+        let config = get_skill(&pool, "trip").await.unwrap().config;
+        assert_eq!(config, serde_json::json!({ "limits": { "timeout_s": 60 }, "settings": { "city": "Elmridge" } }));
+        assert!(write_settings(&pool, "nope", serde_json::Map::new()).await.is_err());
     }
 
     async fn seed_run(pool: &PgPool, skill: &str, status: &str, summary: &str, secs: i64) {

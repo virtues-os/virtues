@@ -206,6 +206,70 @@ pub fn resolve(declared: &[Setting], row: Option<&Value>) -> Resolved {
     out
 }
 
+/// The row's `config.settings` after `patch`, an object of values by
+/// name where `null` removes a value. A name the skill does not declare, or
+/// a value that does not fit, refuses the whole patch with a sentence. A
+/// stored value whose setting is gone is dropped here too.
+pub fn merge(declared: &[Setting], row: Option<&Value>, patch: &Value) -> Result<Map<String, Value>, String> {
+    let patch = patch.as_object().ok_or("`settings` is an object of values by name.")?;
+    let mut out: Map<String, Value> = row
+        .and_then(Value::as_object)
+        .map(|m| m.iter().filter(|(k, _)| declared.iter().any(|s| &s.name == *k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    for (name, value) in patch {
+        let s = declared
+            .iter()
+            .find(|s| &s.name == name)
+            .ok_or_else(|| format!("`{name}` is not a setting of this skill."))?;
+        if value.is_null() {
+            out.remove(name);
+        } else {
+            let v = s.kind.check(value).map_err(|why| format!("`{name}` was not saved, because {why}"))?;
+            out.insert(name.clone(), v);
+        }
+    }
+    Ok(out)
+}
+
+/// The settings as the skill's page shows them: each with its type, default
+/// and the person's own value (`null` when they set none or it no longer
+/// fits), and whether the skill needs a value before it can run. The
+/// sentences are the values [`resolve`] drops.
+pub fn describe(declared: &[Setting], row: Option<&Value>) -> (Vec<Value>, Vec<String>) {
+    let resolved = resolve(declared, row);
+    let given = row.and_then(Value::as_object);
+    let list = declared
+        .iter()
+        .map(|s| {
+            let mine = given.and_then(|g| g.get(&s.name)).and_then(|v| s.kind.check(v).ok());
+            let mut out = serde_json::json!({
+                "name": s.name,
+                "default": s.default,
+                "value": mine,
+                "required": s.default.is_none(),
+                "missing": resolved.missing.contains(&s.name),
+            });
+            let o = out.as_object_mut().expect("an object");
+            match &s.kind {
+                Kind::Number { min, max } => {
+                    o.insert("type".into(), "number".into());
+                    o.insert("min".into(), serde_json::json!(min));
+                    o.insert("max".into(), serde_json::json!(max));
+                }
+                Kind::Text => {
+                    o.insert("type".into(), "text".into());
+                }
+                Kind::Choice(options) => {
+                    o.insert("type".into(), "choice".into());
+                    o.insert("options".into(), serde_json::json!(options));
+                }
+            }
+            out
+        })
+        .collect();
+    (list, resolved.dropped)
+}
+
 /// What a run whose required settings have no value records as its
 /// summary.
 pub fn missing_sentence(missing: &[String]) -> String {
@@ -397,6 +461,28 @@ mod tests {
         let prompt = "List {{ items }} things to do in {{city}}, in {{units}} units. Keep {{other}} and {{Not A Name}}.";
         assert_eq!(placeholders(prompt), ["items", "city", "units", "other"]);
         assert_eq!(fill(prompt, &values), "List 3 things to do in Elmridge, in metric units. Keep {{other}} and {{Not A Name}}.");
+    }
+
+    #[test]
+    fn a_patch_sets_clears_and_refuses() {
+        let d = declared();
+        let row = json!({ "city": "Elmridge", "gone": 1 });
+        let merged = merge(&d, Some(&row), &json!({ "items": "7", "city": null })).unwrap();
+        assert_eq!(Value::Object(merged), json!({ "items": 7 }), "set, cleared, and a stale value dropped");
+        assert!(merge(&d, None, &json!({ "colour": "red" })).unwrap_err().contains("`colour` is not a setting"));
+        assert!(merge(&d, None, &json!({ "items": 40 })).unwrap_err().contains("outside 1 to 10"));
+        assert!(merge(&d, None, &json!([])).is_err());
+    }
+
+    #[test]
+    fn the_page_sees_each_setting_with_its_value() {
+        let d = declared();
+        let (list, notes) = describe(&d, Some(&json!({ "items": 4, "units": "kelvin" })));
+        assert_eq!(list[0], json!({ "name": "items", "type": "number", "min": 1.0, "max": 10.0, "default": 3, "value": 4, "required": false, "missing": false }));
+        assert_eq!(list[1]["missing"], json!(true), "city is required and has no value");
+        assert_eq!(list[2]["value"], Value::Null, "a value that no longer fits shows as none");
+        assert_eq!(list[2]["options"], json!(["metric", "imperial"]));
+        assert_eq!(notes.len(), 1, "{notes:?}");
     }
 
     #[test]

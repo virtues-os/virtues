@@ -1,8 +1,8 @@
 # Settings a skill declares
 
 **Status:** proposed 2026-12-09, revised the same day after an audit against
-the code. Slices 1 and 2 are built and not run on a server; the rest is
-not built. Two decisions are the owner's, listed at the
+the code. Slices 1 to 3 are built; slice 3 was tried on a scratch server
+in the browser, and none has run on a real server. The rest is not built. Two decisions are the owner's, listed at the
 end with the pick this plan assumes. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
@@ -189,7 +189,12 @@ description in `crates/virtues-registry/src/tools.rs` gains one paragraph.
    refusal and each drop.
 3. **The page and the PATCH.** The settings section in
    `apps/web/src/lib/components/skills/SkillSettings.svelte`, and the edit
-   route accepting `config.settings`.
+   route accepting `config.settings`. Built as one field per setting among
+   the page's other fields, each saving when it changes: a number box with
+   its range, a text box, or a segmented control for a choice. An empty box
+   returns the setting to its default. The edit route checks every value
+   against the skill's declaration before it writes any, so a refused
+   value saves nothing and the page shows the server's sentence.
 4. **Chat.** `settings` on `setup`, and the tool description.
 5. **First users.** Move numbers out of shipped prompts where a person
    would want to change them. clarity-review is the first candidate: its

@@ -487,6 +487,11 @@ export interface Skill {
 	 *  with whether the owner has set it. Names only. On the one-skill
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
+	/** What a person can set on the skill (`settings` in its file), each with
+	 *  its own value or null. On the one-skill response only. */
+	settings?: SkillSettingField[];
+	/** One sentence for each stored setting value the skill no longer uses. */
+	settings_notes?: string[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
 	 *  the row so the list does not fetch it per skill. */
 	pulse: SkillRun['status'][];
@@ -729,6 +734,22 @@ export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
 
+/** One setting a skill declares, as its page shows it. */
+export type SkillSettingField = {
+	name: string;
+	/** The person's own value; null when they set none or it no longer fits. */
+	value: number | string | null;
+	/** Null makes the setting required. */
+	default: number | string | null;
+	required: boolean;
+	/** Required and without a value, so the skill does not run. */
+	missing: boolean;
+} & (
+	| { type: 'number'; min: number | null; max: number | null }
+	| { type: 'text' }
+	| { type: 'choice'; options: string[] }
+);
+
 export interface PatchSkillBody {
 	name?: string;
 	agent?: string | null;
@@ -739,6 +760,8 @@ export interface PatchSkillBody {
 	memory?: string | null;
 	/** Remove your changes to a shipped skill. */
 	reset?: boolean;
+	/** Settings values by name; null returns one to its default. */
+	settings?: Record<string, number | string | null>;
 }
 
 export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
