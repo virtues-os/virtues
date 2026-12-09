@@ -1,128 +1,126 @@
 ---
-title: Updating
-description: How a Virtues server moves between releases - channels, the atomic update, dry runs, and rollback.
+title: Updates
+description: How a Virtues server moves between releases - automatic updates, channels, rollback, and recovery.
 updated: 2026-12-09
+reviewed: 2026-12-08
 ---
 
-Updates are one command, run on the server:
+Before an update changes your database, your server saves a full copy of it,
+and it won't update if it can't save that copy first.
+
+## Automatic updates
+
+In Settings → Server → **Updates**:
+
+- **Install automatically** runs the nightly update. It's on by default.
+- **Which updates** picks the channel: **Released** for tested releases, or
+  **Beta** for prereleases, which can break.
+
+The page also shows whether an update is available, with **Check again** and
+**Download and install**.
+
+## Update now
+
+To update immediately, run this on the server:
 
 ```bash
 sudo virtues update
 ```
 
-It needs root, because the update replaces the installed binary and restarts
-the service. It downloads and stages the whole new release before changing
-anything, then activates it in one atomic switch. The binary, the web app and
-the actions runtime are updated together, so the UI can't end up newer than
-the server. A failure before the flip leaves the server exactly as it was; a failure
-after the flip rolls straight back.
-
 The command used to be called `upgrade`, and that name still works. A server
-on an older release only knows `upgrade`, so use that name for its next
-update.
+on an older release only knows `upgrade`, so use that name for its next update.
 
-## Channels
+## Other commands
 
-There are two release channels:
+| Command | What it does |
+|---|---|
+| `virtues update --check` | Reports the version you'd get, without updating. Add `--pre` for the prerelease line. |
+| `sudo virtues channel pre` | Follows prereleases from now on. `sudo virtues channel stable` goes back. |
+| `sudo virtues update --pre` | Installs the newest prerelease once, without changing the channel. |
+| `sudo virtues update --version vX.Y.Z` | Installs a specific tag. A tag older than the one you run needs `--force`. |
+| `sudo virtues rollback` | Returns to the previous release. Doesn't undo database changes; prints the newest pre-update database copy and the command that restores it. |
 
-- **Stable** - `vX.Y.Z` releases. Use this unless you have a reason not to.
-  It's the default for every command below.
-- **Prerelease** - the newest staging build, versioned like
-  `vX.Y.Z-staging.N`. You opt in with `--pre`. It's sometimes called *edge*
-  or *nightly*.
+## If your install is too old
 
-Your server remembers its channel, so a plain `sudo virtues update` keeps
-following whichever line it's on. `--pre` applies to one update only and
-doesn't change the saved channel.
-
-## Checking for an update
-
-```bash
-sudo virtues update --check
-```
-
-reports what's available without changing anything. Add `--pre` to check the
-prerelease line. This is the dry run: it shows the version you'd get and
-whether the server is ready to install it.
-
-## Pinning a version
-
-```bash
-sudo virtues update --version v0.1.4
-```
-
-installs a specific tag instead of the newest release. `--version` takes
-priority over `--pre`, which takes priority over the saved channel, which
-defaults to stable.
-
-## Rolling back
-
-```bash
-sudo virtues rollback
-```
-
-switches back to the previous release and restarts the service. The
-database isn't changed. The server keeps releases
-in slots on disk so the previous working release is still available.
-
-## If the update says your install is too old
-
-Very old installs predate the slot layout the updater expects. The command
-will tell you, and the fix is the installer, which migrates in place:
+Very old installs predate the layout the updater expects. The command tells you
+when yours does. Run the installer, which migrates in place:
 
 ```bash
 curl -sSL https://virtues.com/sh | sudo sh
 ```
 
-## If the update refuses to downgrade
+Running the installer again is safe for your data. It brings the Virtues
+programs and the on-disk layout up to date, then restarts the server. It keeps
+your database, your data lake of recordings and files, your encryption key, your
+paired devices, and your update channel. It resets or wipes nothing.
 
-Release numbers started over in October 2026. A server last updated before
-then runs a version numbered higher than the newest release, so
-`sudo virtues upgrade` refuses to move it. Your server won't fetch an update on
-its own either, for the same reason. A release that old only knows the
-command's old name, `upgrade`, so the commands in this section use it.
+## If an update refuses to downgrade
 
-One forced update moves it onto the current line. In the app, open Terminal
-under Developer and paste this line:
+Release numbers started over in October 2026, so a server last updated before
+then runs a version numbered higher than the newest release. `sudo virtues
+upgrade` refuses to move it, and nightly updates stop. A release that old only
+knows the command's old name, `upgrade`, so the commands in this section use it.
 
-```bash
-sudo systemd-run --unit virtues-upgrade --collect /usr/local/bin/virtues upgrade $(virtues --version | grep -qE "^virtues v[0-9.]+ " || echo --pre) --force
-```
-
-A server running a prerelease build, versioned like `vX.Y.Z-staging.N`, moves
-to the newest prerelease. Its database can be ahead of the newest stable
-release. Any other server moves to the newest release on its channel.
-
-The update restarts the server, and the Terminal runs inside the server. So
-the line starts the update in its own system unit, where the restart can't
-stop it. Expect the Terminal to disconnect a minute or two later and reconnect
-when the server is back. Then check the version:
-
-```bash
-virtues --version
-```
-
-If it still shows the old version, this shows what went wrong:
-
-```bash
-sudo journalctl -u virtues-upgrade -n 50
-```
-
-Over SSH you can run the update directly and watch it. On a prerelease build:
+One forced update fixes it. Check your build with `virtues --version`. If it
+shows `-staging.N`, you're on a prerelease:
 
 ```bash
 sudo virtues upgrade --pre --force
 ```
 
-On anything else:
+Otherwise:
 
 ```bash
 sudo virtues upgrade --force
 ```
 
-Like any update, it saves a copy of your database before anything changes and
-keeps the release you had, so you can roll back. After the move, regular
-updates work again.
+The update runs as its own unit, so the restart can't stop it. The Terminal
+disconnects for a minute or two; then run `virtues --version` again. If it
+still shows the old version, check `sudo journalctl -u virtues-upgrade -n 50`
+on Linux, or `/Library/Logs/Virtues/updater.log` on a Mac.
 
-Keep `--force` for this move. It also skips the check that a release's database
-changes fit your server.
+`--force` also skips the check that a release's database changes fit your
+server.
+
+---
+
+## App updates
+
+The Mac and iPhone apps update separately from your server.
+
+- **The Mac app** updates itself. A few seconds after it opens, and every six
+  hours after, it checks GitHub for a new version and installs it in the
+  background. The new version takes effect the next time you open the app, or
+  after the app has been hidden for a couple of hours. It follows the stable
+  line even when your server is on Beta.
+- **The Mac collector** reads this Mac's messages, apps and browsing. It ships
+  inside the Mac app and updates with it: an app update replaces the collector
+  and restarts it, so it has no separate update.
+- **The iPhone app** updates through the App Store, like any other app.
+
+## How updates work
+
+The server program, web app and skills update together in one atomic switch: a
+failure before the switch changes nothing, and after it your server returns to
+the previous version on its own.
+
+Your database is separate. Before migrating it, your server saves an unencrypted
+copy as `pre-update-<old>-<new>.dump` in `/var/lib/virtues/backups/`
+(`/usr/local/var/virtues/backups/` on a Mac), keeps the last two, and refuses to
+update if it can't write that copy. Copies made by older releases are named
+`pre-upgrade-<old>-<new>.dump`. Migrations only move forward, so `virtues
+rollback` restores the program but not the database; if a migration goes wrong,
+you restore that copy by hand. A failed update and `virtues rollback` both print
+the steps. Restoring the copy loses anything written after the update started.
+
+Each update restarts your server, so your devices drop for a minute or two and
+reconnect on their own.
+
+The nightly update runs at a random time in the half hour after 3:00 in your
+home timezone. If a release fails to install, your server waits for a newer one.
+
+Your server remembers its channel, so a plain `sudo virtues update` follows
+whichever line it's on. The channels are **Stable** (`vX.Y.Z`, **Released** in
+the app) and **Prerelease** (`vX.Y.Z-staging.N`, **Beta**). Switching from Beta
+back to Released doesn't downgrade your server; it stays on its build until a
+stable release catches up.

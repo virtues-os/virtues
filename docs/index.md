@@ -1,13 +1,8 @@
 ---
 title: Overview
-description: Virtues is a server you run at home that stores the data of your life on your own disk, and the software that turns it into a readable record.
-updated: 2026-11-15
+description: Virtues is a server you run at home, on a Linux machine or a Mac with Apple silicon that stays on, storing the data of your life on your own disk and turning it into a readable record.
+updated: 2026-12-08
 ---
-
-Virtues is a server you run at home. It pulls in data you already generate,
-keeps it in one database on your own disk, and turns it into a record you can
-read. It runs on your own Linux machine, one that stays on.
-
 To start, read [what to run it on](/docs/setup/requirements), set up
 [inference](/docs/inference), then run the [installer](/docs/setup/install).
 
@@ -26,8 +21,7 @@ your tables, search over the record, and a sandbox. Its answers come from what
 is in your record.
 
 Each day is written after it ends. At the end of Setup, your server also
-writes the last week from what your devices and sources have sent
-([Meet yourself](/docs/setup/meet-yourself)). `virtues status` shows what is
+writes the last week from what your devices and sources have sent. `virtues status` shows what is
 coming in.
 
 ## What leaves the server
@@ -56,7 +50,8 @@ The Mac app checks GitHub for a newer version of itself. It first checks 5
 seconds after it opens, before it is paired with a server, and then every 6
 hours. The request carries nothing about you or your server. When a newer
 version is listed, the app downloads it from GitHub, about 41 MB, and uses it
-after it next restarts.
+after it next restarts. If its window has been hidden for two hours, the app
+restarts on its own to use it.
 
 Nothing comes in. The server opens no inbound port. Your devices reach it by
 key, the server keeps the list of allowed keys, and we are not on that list.
