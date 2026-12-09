@@ -11,7 +11,7 @@
 #
 # - The prefix is the NEXT stable, never the current one. A prerelease sorts
 #   below its own release, so once vA.B.C is stable every vA.B.C-staging.N is a
-#   downgrade that `virtues upgrade --pre` refuses, and prerelease servers sit
+#   downgrade that `virtues update --pre` refuses, and prerelease servers sit
 #   with nothing newer. After vA.B.C ships the series is vA.B.(C+1)-staging.N,
 #   unless a higher series has already been started.
 # - N counts up across prefixes, so of two tags the higher N is the later build.

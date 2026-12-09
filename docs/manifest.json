@@ -53,7 +53,7 @@
 			"title": "Operate",
 			"pages": [
 				{ "slug": "operate/reach", "title": "Reaching your server" },
-				{ "slug": "operate/upgrading", "title": "Upgrading" },
+				{ "slug": "operate/upgrading", "title": "Updating" },
 				{ "slug": "operate/backup-and-restore", "title": "Backup & restore" },
 				{ "slug": "operate/recovery", "title": "When something breaks" },
 				{ "slug": "operate/access", "title": "Devices & access", "planned": true },

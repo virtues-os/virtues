@@ -12,7 +12,7 @@
 //! running them once; running them on an already-correct box changes nothing.
 //!
 //! WHERE the root context actually is took two releases to get right, so
-//! spell it out. During `virtues upgrade`, the orchestrator (the OLD binary,
+//! spell it out. During `virtues update`, the orchestrator (the OLD binary,
 //! root) spawns the NEW binary as `virtues migrate` — also root, but only for
 //! an instant: main.rs's `maybe_reexec_as_service_user` immediately re-execs
 //! every DB-touching subcommand, `migrate` included, as the `virtues` user
@@ -23,7 +23,7 @@
 //!   1. main.rs, in the re-exec guard, before the drop — the NEW binary's
 //!      root instant, which is what heals a box on the upgrade that first
 //!      carries a repair;
-//!   2. upgrade.rs, after migrate succeeds — the orchestrator's own pass,
+//!   2. update.rs, after migrate succeeds — the orchestrator's own pass,
 //!      which keeps firing on future upgrades once this release is the old
 //!      half;
 //!   3. restore.rs, after the backup's database loads and before its key
@@ -227,8 +227,8 @@ fn complete_slot(slot: &std::path::Path, roots: &[std::path::PathBuf], require_r
         .find(|extracted| trusted(extracted) && build_sha(&extracted.join("BUILD.json")).as_deref() == Some(sha.as_str()));
     let Some(archive) = archive else {
         return Err(format!(
-            "{} has no {what}, which the upgrader that staged it left out, and its unpacked archive is gone. \
-             Upgrade again with `sudo virtues upgrade`, which unpacks the archive again",
+            "{} has no {what}, which the updater that staged it left out, and its unpacked archive is gone. \
+             Update again with `sudo virtues update`, which unpacks the archive again",
             slot.display()
         ));
     };
@@ -766,7 +766,7 @@ pub const CONSOLE_TMPFILES_RULE: &str = "d /run/virtues 0755 virtues virtues -\n
 /// the login that ran this through sudo is in the group.
 ///
 /// That login is whoever ran the installer or `sudo virtues migrate` or
-/// `sudo virtues upgrade`. It already has root through sudo, so the group
+/// `sudo virtues update`. It already has root through sudo, so the group
 /// gives it nothing it could not take, and it is what lets that person reach
 /// the console without sudo, including from a browser over SSH. Membership
 /// applies at once: the console socket checks the caller's uid against the

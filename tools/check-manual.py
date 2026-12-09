@@ -21,7 +21,7 @@ else:
 
 The rule for versions: PROSE DESCRIBES SHAPE, FENCES SHOW EXAMPLES. Write
 "versioned like `vX.Y.Z-staging.N`" in a sentence, and put the concrete
-`sudo virtues upgrade --version v0.1.4` in a code block, where a reader
+`sudo virtues update --version v0.1.4` in a code block, where a reader
 understands they are seeing one example rather than a claim about what is
 current. Fenced blocks are therefore exempt and sentences are not.
 Pages under `whats-new/` are exempt too: each is pinned to its release tag.

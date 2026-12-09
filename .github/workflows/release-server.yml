@@ -35,11 +35,11 @@ on:
   push:
     tags:
       # Stable releases: `v0.1.0` (bare semver → prerelease:false, what
-      # virtues.com/sh + `virtues upgrade` serve). Pre-1.0 staging tags
+      # virtues.com/sh + `virtues update` serve). Pre-1.0 staging tags
       # `v0.1.0-staging.N` still work (any `-` identifier → prerelease).
       - 'v*'
       # Edge channel: the rolling `edge` tag, force-pushed each test build →
-      # one prerelease release that overwrites itself (`virtues upgrade --pre`).
+      # one prerelease release that overwrites itself (`virtues update --pre`).
       - 'edge'
   workflow_dispatch:
     inputs:
@@ -417,9 +417,9 @@ jobs:
       # Channel = the GitHub `prerelease` flag, derived from the tag:
       #   • `edge` or any `-` semver identifier (e.g. v0.1.0-staging.5) → edge
       #     channel, prerelease:true. `releases/latest` skips these; they're
-      #     served by `virtues upgrade --pre` + virtues.com/sh-pre.
+      #     served by `virtues update --pre` + virtues.com/sh-pre.
       #   • bare `v0.1.0` → stable, prerelease:false → CLAIMS `releases/latest`,
-      #     served by virtues.com/sh + `virtues upgrade`.
+      #     served by virtues.com/sh + `virtues update`.
       #
       # --latest is claimed EXPLICITLY (not left to GitHub's auto algorithm) so
       # this is the sole owner of the repo-global pointer. The Mac app uploads

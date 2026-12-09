@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn an_old_manifest_with_an_appliance_key_still_parses() {
         // Servers installed when the installer still wrote `appliance` keep
-        // that key forever (`virtues upgrade` does not rewrite the manifest),
+        // that key forever (`virtues update` does not rewrite the manifest),
         // so an unknown key must not make the manifest unreadable.
         let d = tmp("legacy");
         let p = write(&d, r#"{"profile":"bundled","appliance":true,"sidecars":["virtues-embed"]}"#);

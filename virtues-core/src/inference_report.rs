@@ -2,7 +2,7 @@
 //!
 //! On the recommended setup, local ML is one llama-server embedding sidecar the
 //! installer ships and pins, on :18181 (see `search/embedder.rs`,
-//! `cli/model_set.rs`). `virtues doctor`, `upgrade`, `deploy` and box status
+//! `cli/model_set.rs`). `virtues doctor`, `update`, `deploy` and box status
 //! consume this report shape.
 
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ pub struct ResolutionReport {
 impl ResolutionReport {
     /// GGUF file names of models not present on disk (`ModelSource::Download`).
     /// One place to answer "which models are missing" so the several callers
-    /// (`doctor`, `upgrade`, `deploy`, box status) don't each open-code the
+    /// (`doctor`, `update`, `deploy`, box status) don't each open-code the
     /// `ModelSource::Download` match and drift apart.
     pub fn missing(&self) -> Vec<&str> {
         self.models

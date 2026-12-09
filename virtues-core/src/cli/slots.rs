@@ -61,7 +61,7 @@ impl SlotLayout {
     }
 
     /// Scratch space for unpacking a release, beside the slots and as
-    /// private as they are (`upgrade::mkstage`).
+    /// private as they are (`update::mkstage`).
     pub fn staging_dir(&self) -> PathBuf {
         self.base.join("staging")
     }

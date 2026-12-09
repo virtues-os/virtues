@@ -18,7 +18,7 @@ every message with a Retry that failed again. An App Store reviewer was two
 taps from hitting it.
 
 The asymmetry is permanent. Phones update themselves, and a server updates
-when its owner runs `sudo virtues upgrade` or its nightly pass applies one. So
+when its owner runs `sudo virtues update` or its nightly pass applies one. So
 the app is the side that runs ahead, and the error appears in the app even
 though the app is the part that is up to date.
 

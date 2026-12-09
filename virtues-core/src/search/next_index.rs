@@ -10,7 +10,7 @@
 //! search uses the new model.
 //!
 //! A change is under way while `VIRTUES_EMBED_NEXT_URL` is set (with the rest of
-//! an endpoint's settings beside it: see [`EndpointConfig`]). `virtues upgrade`
+//! an endpoint's settings beside it: see [`EndpointConfig`]). `virtues update`
 //! sets it when a release recommends a different model for a box on the
 //! recommended setup; nothing here cares who set it.
 //!

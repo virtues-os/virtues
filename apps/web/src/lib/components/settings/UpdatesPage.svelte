@@ -287,7 +287,7 @@
 
 	/** The server's record of an install that failed after `since`, if there
 	 *  is one. `virtues activate` records a staged release it couldn't
-	 *  install. `virtues upgrade` records a failure of its own, most often a
+	 *  install. `virtues update` records a failure of its own, most often a
 	 *  download or a full disk, which stops before the server restarts. */
 	async function failedInstallSince(since: number): Promise<Failure | null> {
 		try {
@@ -334,7 +334,7 @@
 	function watchForServer(before: string | null) {
 		const startedAt = Date.now();
 		// Long enough for a download and a migration on a slow server; short
-		// enough that a stuck upgrade doesn't spin forever.
+		// enough that a stuck update doesn't spin forever.
 		const LIMIT_MS = 10 * 60 * 1000;
 		let sawItGo = false;
 
@@ -427,7 +427,7 @@
 		{#if applyError}
 			<ServerSaid text={applyError} />
 			<p class="settings-sub">You can also install it with this command on your server:</p>
-			<div class="command"><Command command="sudo virtues upgrade" /></div>
+			<div class="command"><Command command="sudo virtues update" /></div>
 		{/if}
 	</div>
 
@@ -517,7 +517,7 @@
 		</section>
 
 		<p class="settings-aside">
-			The manual’s <a href={GUIDE} target="_blank" rel="noopener noreferrer">Upgrading</a> page covers channels, pinning a
+			The manual’s <a href={GUIDE} target="_blank" rel="noopener noreferrer">Updating</a> page covers channels, pinning a
 			version, and going back to an earlier one.
 		</p>
 	{/if}

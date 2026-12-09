@@ -29,7 +29,7 @@
 ///
 /// `79` is numeric; `78-13-ga2ee5292-dirty` is alphanumeric. So the local
 /// build outranks `staging.79` — and `.80`, and `.150`, because the rule is
-/// about type, not magnitude. `cli/upgrade.rs` compares with `semver::Version`
+/// about type, not magnitude. `cli/update.rs` compares with `semver::Version`
 /// and correctly reports the real release as a DOWNGRADE, so a box that was
 /// once hot-patched with a local binary can never take another prerelease
 /// without `--force`. That is what happened to the dev board on 2026-09-16.

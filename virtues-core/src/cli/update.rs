@@ -28,11 +28,13 @@ const BINARY_PATH: &str = "/usr/local/bin/virtues";
 pub(super) const RELEASE_REPO: &str = "virtues-os/virtues";
 const USER_AGENT: &str = concat!("virtues-upgrade/", env!("CARGO_PKG_VERSION"));
 
-/// Transient unit an upgrade or an activation runs under, whether Settings
+/// Transient unit an update or an activation runs under, whether Settings
 /// started it or it re-launched itself out of the service (see
 /// [`relaunched_outside_service`]). Named, so a second one while the first is
 /// running fails on the name collision instead of starting over the top of it.
-pub(crate) const UPGRADE_UNIT: &str = "virtues-upgrade";
+/// It keeps the command's old name because a release from before the rename
+/// uses the same unit, and the collision only protects if both agree.
+pub(crate) const UPDATE_UNIT: &str = "virtues-upgrade";
 
 /// Transient unit `virtues rollback` re-launches itself under.
 const ROLLBACK_UNIT: &str = "virtues-rollback";
@@ -69,7 +71,7 @@ pub async fn run(
     let current = super::super::codename::version().trim_start_matches('v');
     let target = target_tag.trim_start_matches('v');
 
-    ui::section("Upgrade");
+    ui::section("Update");
     ui::kv("current", current);
     ui::kv("channel", channel.as_str());
     ui::kv("target", target);
@@ -98,7 +100,7 @@ pub async fn run(
         if older {
             ui::ok(&format!("{target} is older than what's running ({current}) — nothing to apply"));
         } else {
-            ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+            ui::ok(&format!("{target} is available — run `virtues update` to apply"));
         }
         return Ok(());
     }
@@ -131,13 +133,13 @@ pub async fn run(
     // Only root can write to /usr/local/bin or restart the service.
     if !running_as_root() {
         return Err(crate::Error::Other(
-            "virtues upgrade must run as root (try with sudo)".to_string(),
+            "virtues update must run as root (try with sudo)".to_string(),
         ));
     }
 
     // `--only` refreshes files in the live slot and never stops the service,
     // so it can run where it was typed.
-    if only.is_none() && relaunched_outside_service(UPGRADE_UNIT)? {
+    if only.is_none() && relaunched_outside_service(UPDATE_UNIT)? {
         return Ok(());
     }
 
@@ -566,7 +568,7 @@ async fn activate(
 
     println!();
     ui::ok(&format!(
-        "upgraded to {target_tag} (slot {slot_id}) — `virtues rollback` restores the previous release"
+        "updated to {target_tag} (slot {slot_id}) — `virtues rollback` restores the previous release"
     ));
     println!();
     Ok(())
@@ -825,7 +827,7 @@ pub async fn activate_prepared() -> Result<(), crate::Error> {
     let layout = slots::SlotLayout::system();
     let slot = layout.prepared_slot().ok_or_else(|| {
         crate::Error::Other(
-            "no prepared release to activate — run `virtues upgrade` to fetch and \
+            "no prepared release to activate — run `virtues update` to fetch and \
              install one in a single pass"
                 .to_string(),
         )
@@ -862,7 +864,7 @@ pub async fn activate_prepared() -> Result<(), crate::Error> {
         if tgt < cur {
             return Err(crate::Error::Other(format!(
                 "the staged release {target} is older than what's running ({current}) — \
-                 refusing to downgrade. Remove it with `virtues upgrade --check` guidance \
+                 refusing to downgrade. Remove it with `virtues update --check` guidance \
                  or clear the prepared slot."
             )));
         }
@@ -968,7 +970,7 @@ pub async fn rollback() -> Result<(), crate::Error> {
     if let Some(dump) = newest_pre_upgrade_dump() {
         println!();
         ui::warn("the schema was NOT rolled back — migrations only roll forward.");
-        println!("  If a migration is what went wrong, restore the pre-upgrade dump:");
+        println!("  If a migration is what went wrong, restore the dump taken before the update:");
         println!(
             "    sudo -u {} {} --clean --if-exists --no-owner --no-acl \\\n       -d \"$DATABASE_URL\" {}",
             crate::install_manifest::service_user(),
@@ -1461,7 +1463,7 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
                 let _ = fs::remove_file(path); // stale — reclaim and retry
             }
             Err(e) => {
-                return Err(crate::Error::Other(format!("acquire upgrade lock: {e}")));
+                return Err(crate::Error::Other(format!("acquire update lock: {e}")));
             }
         }
     }
@@ -3176,8 +3178,8 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
     if let Some(free) = crate::storage::lake::free_bytes_at(&dir) {
         if free < need {
             return Err(crate::Error::Other(format!(
-                "refusing to upgrade: the pre-migration dump needs ~{} MB and {} has \
-                 {} MB free. Migrations roll forward only, so upgrading without this \
+                "refusing to update: the pre-migration dump needs ~{} MB and {} has \
+                 {} MB free. Migrations roll forward only, so updating without this \
                  dump means `virtues rollback` could not undo a migration that ate \
                  data. Free some space, or re-run with --force to skip the guard.",
                 need / (1024 * 1024),

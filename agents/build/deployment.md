@@ -33,7 +33,7 @@ on the same tag and no server-side copy can drift. The command uses `-L`
 because the endpoint is a redirect. `release-server.yml` claims GitHub's
 Latest flag for a stable box tag, and the Mac, Windows and Linux-desktop
 workflows publish with `make_latest: false`, so the one-liner never serves a
-prerelease or another product. Testers use `virtues upgrade --pre` or
+prerelease or another product. Testers use `virtues update --pre` or
 `virtues.com/sh-pre`.
 
 Bootstrap downloads the platform's `virtues-installer` from the release,
@@ -49,7 +49,7 @@ verifies its sha, and execs it. The installer is idempotent. Its order is in
    roles the migrations expect.
 4. The release: the tarball is verified against its `.sha256`, staged in a
    slot under `/usr/local/share/virtues/releases/`, and the `current` link
-   flipped. `virtues upgrade` and `rollback` work within that layout.
+   flipped. `virtues update` and `rollback` work within that layout.
 5. The `virtues-embed` sidecar in bundled mode, then libpdfium.
 6. The env file `<data dir>/virtues.env` (`VIRTUES_ENCRYPTION_KEY` is
    generated only if absent), migrations, and `virtues.service`.
@@ -86,7 +86,7 @@ ship (imported skills) runs under `systemd-run` with `NoNewPrivileges=yes`,
 so it cannot take that route to root; see
 [architecture.md](architecture.md#dispatch).
 
-`cli/upgrade.rs` disables and removes a leftover `virtues-wireguard.service`
+`cli/update.rs` disables and removes a leftover `virtues-wireguard.service`
 on boxes upgrading from a build that had one. Keep it until no such box
 remains.
 
@@ -200,7 +200,7 @@ in the same change as its migration.
 **Which tags a box reads.** One release list carries every product: the box
 (`vX.Y.Z`, `vX.Y.Z-staging.N`, `edge`), the apps (`mac-*`, `win-*`,
 `linux-desktop-*`) and the model bucket (`models-1`, published as a
-prerelease). The upgrader (`is_box_tag` in `cli/upgrade.rs`) and
+prerelease). The upgrader (`is_box_tag` in `cli/update.rs`) and
 `bootstrap.sh`'s `resolve_tag` take the newest box tag among the newest 30
 releases. Releases cut before 2026-10-19 carry an upgrader that skips only
 `mac-` tags, so a box running one takes the newest prerelease of any other

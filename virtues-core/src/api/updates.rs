@@ -1,7 +1,7 @@
 //! Update status and channel, for Settings → Box.
 //!
 //! The Mac app has self-updated on a 6h poll since it shipped; the box has
-//! never had an update path in the UI at all — `sudo virtues upgrade` typed at
+//! never had an update path in the UI at all — `sudo virtues update` typed at
 //! a terminal was the whole story, and nothing told you there was anything to
 //! upgrade to. This is the missing half.
 //!
@@ -78,7 +78,7 @@ pub struct UpdateStatus {
     /// A release already downloaded, verified, and preflighted — activating it
     /// is a flip, migrations, and a restart, with no transfer left to do.
     /// `None` means an update (if any) still has to be fetched first.
-    pub staged: Option<crate::cli::upgrade::StagedRelease>,
+    pub staged: Option<crate::cli::update::StagedRelease>,
     /// Set when the lookup failed, so the UI can say "couldn't check" instead
     /// of "up to date" — those are very different claims.
     pub check_error: Option<String>,
@@ -102,11 +102,11 @@ pub struct SetChannelRequest {
 pub async fn status() -> UpdateStatus {
     let channel = channel::current();
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let staged = crate::cli::upgrade::staged_release();
+    let staged = crate::cli::update::staged_release();
 
     let latest = match channel {
-        Channel::Stable => crate::cli::upgrade::fetch_latest_tag().await,
-        Channel::Prerelease => crate::cli::upgrade::fetch_latest_prerelease().await,
+        Channel::Stable => crate::cli::update::fetch_latest_tag().await,
+        Channel::Prerelease => crate::cli::update::fetch_latest_prerelease().await,
     };
 
     match latest {
@@ -123,9 +123,9 @@ pub async fn status() -> UpdateStatus {
             // Two small requests, and only when this screen is open or the
             // scheduled check runs. The tarball that also carries this answer is
             // ~120MB, which is the entire argument for asking this way.
-            let commit = crate::cli::upgrade::fetch_tag_sha(&tag).await.ok();
-            let by_commit = match (&commit, crate::cli::upgrade::running_commit()) {
-                (Some(sha), Some(_)) => Some(!crate::cli::upgrade::is_running_commit(sha)),
+            let commit = crate::cli::update::fetch_tag_sha(&tag).await.ok();
+            let by_commit = match (&commit, crate::cli::update::running_commit()) {
+                (Some(sha), Some(_)) => Some(!crate::cli::update::is_running_commit(sha)),
                 // Either the lookup failed or this binary can't say what commit
                 // it is (a dev build). Fall through rather than guess.
                 _ => None,
@@ -196,7 +196,7 @@ pub fn channel_name() -> String {
 /// Switch channels.
 ///
 /// Note the asymmetry going back to stable: a box on `prerelease` is usually
-/// *ahead* of the newest stable tag, and `virtues upgrade`'s downgrade guard
+/// *ahead* of the newest stable tag, and `virtues update`'s downgrade guard
 /// refuses to move backwards. So switching to stable doesn't roll anything
 /// back — it means "stop taking prereleases", and the box stays where it is
 /// until stable catches up. The UI has to say that plainly, or it reads as the
@@ -478,9 +478,9 @@ mod tests {
 
 /// Start an upgrade and return immediately.
 ///
-/// ## Why this cannot just run `virtues upgrade` as a child
+/// ## Why this cannot just run `virtues update` as a child
 ///
-/// `upgrade` does `systemctl stop virtues` → flip → migrate →
+/// `update` does `systemctl stop virtues` → flip → migrate →
 /// `systemctl start virtues`. This server *is* `virtues.service`. A child
 /// process inherits the service's cgroup, so the moment the upgrade stops the
 /// unit, systemd kills the whole cgroup — including the upgrade itself, midway
@@ -512,7 +512,7 @@ mod tests {
 /// ## No user input reaches the command line
 ///
 /// The argv is fixed. The channel comes from the state-root file that
-/// `virtues upgrade` reads for itself, never from the request — so there is no
+/// `virtues update` reads for itself, never from the request — so there is no
 /// path from an HTTP body to a root command's arguments.
 pub fn apply() -> Result<ApplyResponse> {
     if !std::path::Path::new(BINARY_PATH).exists() {
@@ -523,18 +523,18 @@ pub fn apply() -> Result<ApplyResponse> {
     }
 
     // Use what's already on disk. A prepared release has been downloaded,
-    // checksummed, and preflighted, so `upgrade` would spend minutes fetching a
+    // checksummed, and preflighted, so `update` would spend minutes fetching a
     // byte-identical copy of a slot it is standing next to.
     //
     // Falls back to the full path when nothing is staged, which keeps this
     // endpoint working exactly as before on a box that has never prepared —
     // including one that just switched channels and hasn't checked yet.
-    let staged = crate::cli::upgrade::staged_release().is_some();
-    let verb = if staged { RootVerb::Activate } else { RootVerb::Upgrade };
+    let staged = crate::cli::update::staged_release().is_some();
+    let verb = if staged { RootVerb::Activate } else { RootVerb::Update };
     // Surfaces the actual reason on failure. "Update failed" with nothing
     // behind it is the thing that sends someone to SSH into the box to find
     // out why.
-    let unit = crate::service::request_root_verb(verb, "virtues upgrade (started from Settings)")?;
+    let unit = crate::service::request_root_verb(verb, "virtues update (started from Settings)")?;
 
     Ok(ApplyResponse {
         unit,

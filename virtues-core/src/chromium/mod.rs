@@ -299,7 +299,8 @@ pub async fn run_op(op: &str, args: &Value) -> Result<Value, String> {
 /// Make a request from inside a signed-in tab of `page`'s website, for a
 /// skill program (`run_socket`): the tab's cookies go with it, and the
 /// website sees its own page asking. `headers` values may hold
-/// `{cookie:NAME}` or `{sessionStorage:KEY}`, filled in the page. Only
+/// `{cookie:NAME}`, filled from the cookies sent to `url`, or
+/// `{sessionStorage:KEY}`, filled from the page ([`page::Page::fetch`]). Only
 /// `websites` are reached for the length of the call. Answers
 /// `{status, redirected, url, page_url, body}` and what the browser sent.
 pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> Result<(Value, Vec<Request>), String> {

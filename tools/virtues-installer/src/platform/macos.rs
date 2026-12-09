@@ -4,7 +4,7 @@
 //! `agents/plan/macos-server-plan.md` is the design these follow.
 //!
 //! The release slots sit where Linux keeps them, in
-//! `/usr/local/share/virtues/releases`, so `virtues upgrade` and `rollback`
+//! `/usr/local/share/virtues/releases`, so `virtues update` and `rollback`
 //! flip the same tree on both. The state root is `/usr/local/var/virtues`:
 //! macOS manages `/var` itself, and `/usr/local` is where software that
 //! doesn't come with macOS lives, kept across macOS updates.
@@ -183,7 +183,7 @@ impl Platform for MacOs {
             } else {
                 "  • The application firewall: advice only, without --appliance".to_string()
             },
-            "  • Time Machine leaves out the models, logs, run folder and upgrade staging".to_string(),
+            "  • Time Machine leaves out the models, logs, run folder and update staging".to_string(),
             "  • These LaunchDaemons (com.virtues.embed only when search runs on this Mac's CPU):".to_string(),
         ];
         for daemon in launchd::daemons(cfg, &InferenceMode::Bundled) {
@@ -847,7 +847,7 @@ fn socketfilterfw_argv(args: &[&str]) -> Vec<String> {
 /// default, and the server is signed, so most Macs need nothing. One where
 /// the owner turned that off gets the server's binary allowed by name, and
 /// the rule goes into the manifest for uninstall to remove. The binary sits
-/// in a release slot, so `virtues upgrade` has to allow the new slot's. A
+/// in a release slot, so `virtues update` has to allow the new slot's. A
 /// firewall set to block everything is the owner's choice and is left as it
 /// is. Never fails the install: devices away from home reach the server
 /// through the relay either way.
@@ -915,7 +915,7 @@ fn tmutil_exclude_argv(path: &Path) -> Vec<String> {
 }
 
 /// Leave the folders in [`time_machine_exclusions`] out of Time Machine.
-/// The upgrade staging folder is made first, as `virtues upgrade` makes it
+/// The upgrade staging folder is made first, as `virtues update` makes it
 /// (root's, 0700), so the attribute has a folder to sit on. A failure warns:
 /// the folders are then backed up too, which wastes space and loses nothing.
 async fn exclude_from_time_machine(cfg: &InstallConfig) -> Result<()> {
@@ -927,7 +927,7 @@ async fn exclude_from_time_machine(cfg: &InstallConfig) -> Result<()> {
         }
     }
     if failed.is_empty() {
-        ui::ok("Time Machine leaves out the search models, logs, run folder and upgrade staging");
+        ui::ok("Time Machine leaves out the search models, logs, run folder and update staging");
     } else {
         ui::warn(&format!(
             "Couldn't leave {} out of Time Machine, so it backs them up too. To leave them out, run sudo tmutil addexclusion on each.",

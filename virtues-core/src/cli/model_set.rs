@@ -18,7 +18,7 @@
 //! owner didn't choose. Going back is the owner's call, and one command:
 //! [`use_recommended`].
 //!
-//! Runs as root, from `virtues upgrade`, the nightly `virtues auto-update`, and
+//! Runs as root, from `virtues update`, the nightly `virtues auto-update`, and
 //! `virtues configure-inference --recommended`.
 //!
 //! The units here are systemd units, written and edited as text. A Mac's
@@ -63,7 +63,7 @@ fn models_dir() -> PathBuf {
 
 fn models_base() -> String {
     box_env::get("VIRTUES_MODELS_BASE").unwrap_or_else(|| {
-        format!("https://github.com/{}/releases/download/models-1", super::upgrade::RELEASE_REPO)
+        format!("https://github.com/{}/releases/download/models-1", super::update::RELEASE_REPO)
     })
 }
 
@@ -462,14 +462,14 @@ pub async fn use_recommended() -> Result<(), crate::Error> {
                 .into(),
         ));
     }
-    if !super::upgrade::running_as_root() {
+    if !super::update::running_as_root() {
         return Err(crate::Error::Other(
             "going back to the recommended setup starts a system service; run it with sudo: \
              sudo virtues configure-inference --recommended"
                 .into(),
         ));
     }
-    let _lock = super::upgrade::acquire_lock()?;
+    let _lock = super::update::acquire_lock()?;
     // A change whose index is already live finishes here first, as the next
     // update would. With automatic updates off, this command is how it does.
     settle_finished_change(true).await;
@@ -522,9 +522,9 @@ async fn fetch_model(dest: &Path) -> Result<(), String> {
 
 async fn download_to(part: &Path, dir: &Path) -> Result<(), String> {
     let url = format!("{}/{EMBED_GGUF}", models_base());
-    let mut resp = super::upgrade::send_get(&url).await.map_err(|e| e.to_string())?;
+    let mut resp = super::update::send_get(&url).await.map_err(|e| e.to_string())?;
     if let Some(len) = resp.content_length() {
-        super::upgrade::ensure_space(dir, len, "download the new search model")
+        super::update::ensure_space(dir, len, "download the new search model")
             .map_err(|e| e.to_string())?;
     }
     let mut file = std::fs::OpenOptions::new()

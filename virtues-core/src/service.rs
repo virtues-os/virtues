@@ -372,28 +372,32 @@ pub enum RootVerb {
     Prepare,
     AutoUpdate,
     Activate,
-    Upgrade,
+    Update,
 }
 
 impl RootVerb {
     /// The `virtues` subcommand, and the request file's name on a Mac.
+    ///
+    /// `Update` is sent as `upgrade`, the command's old name. The Mac updater
+    /// accepts only the names in the list its installer wrote, and an update
+    /// does not rewrite that list, so installed Macs only know `upgrade`.
     pub fn as_str(self) -> &'static str {
         match self {
             RootVerb::Prepare => "prepare",
             RootVerb::AutoUpdate => "auto-update",
             RootVerb::Activate => "activate",
-            RootVerb::Upgrade => "upgrade",
+            RootVerb::Update => "upgrade",
         }
     }
 
     /// The transient unit it runs under on Linux. An activation and an
-    /// upgrade share one, since either restarts the server and they must not
+    /// update share one, since either restarts the server and they must not
     /// overlap.
     pub fn unit(self) -> &'static str {
         match self {
             RootVerb::Prepare => "virtues-prepare",
             RootVerb::AutoUpdate => "virtues-auto-update",
-            RootVerb::Activate | RootVerb::Upgrade => crate::cli::upgrade::UPGRADE_UNIT,
+            RootVerb::Activate | RootVerb::Update => crate::cli::update::UPDATE_UNIT,
         }
     }
 }
@@ -493,7 +497,7 @@ pub fn last_root_result() -> Option<RootResult> {
 fn last_root_result_in(results: &Path, requested: &Path) -> Option<RootResult> {
     let asked: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>> =
         std::fs::read(requested).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
-    [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Upgrade]
+    [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Update]
         .into_iter()
         .filter_map(|verb| {
             let raw = std::fs::read(results.join(format!("{}.json", verb.as_str()))).ok()?;
@@ -649,19 +653,19 @@ mod tests {
     #[test]
     fn the_verbs_are_the_ones_the_mac_updater_accepts() {
         let names: Vec<&str> =
-            [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Upgrade].map(RootVerb::as_str).into();
+            [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Update].map(RootVerb::as_str).into();
         assert_eq!(names, ["prepare", "auto-update", "activate", "upgrade"]);
-        assert_eq!(RootVerb::Activate.unit(), RootVerb::Upgrade.unit());
+        assert_eq!(RootVerb::Activate.unit(), RootVerb::Update.unit());
     }
 
     #[test]
     fn a_request_is_an_empty_file_named_for_its_verb() {
         let dir = tempfile::tempdir().unwrap();
         let queue = dir.path().join("requests");
-        assert!(write_request(&queue, RootVerb::Upgrade).is_err(), "no queue, no request");
+        assert!(write_request(&queue, RootVerb::Update).is_err(), "no queue, no request");
         std::fs::create_dir(&queue).unwrap();
-        write_request(&queue, RootVerb::Upgrade).unwrap();
-        write_request(&queue, RootVerb::Upgrade).expect("a waiting request is the same request");
+        write_request(&queue, RootVerb::Update).unwrap();
+        write_request(&queue, RootVerb::Update).expect("a waiting request is the same request");
         let names: Vec<String> =
             std::fs::read_dir(&queue).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["upgrade"]);
@@ -745,7 +749,7 @@ TimeoutStartSec=120
         assert!(!found.succeeded());
         assert_eq!(found.output, "line one\nline two");
 
-        note_requested(&requested, RootVerb::Upgrade, chrono::Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap());
+        note_requested(&requested, RootVerb::Update, chrono::Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap());
         assert_eq!(last_root_result_in(&results, &requested), None, "the 10:00 result predates the 11:00 request");
 
         write("upgrade", 0, "2026-11-23T11:02:00Z");

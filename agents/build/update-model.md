@@ -32,7 +32,7 @@ and Linux desktop apps and the iPhone app.
 
 | App / artifact | Tier | Notes |
 |----------------|------|-------|
-| Box (`virtues` + inference sidecar) | Continuous | `virtues.com/sh` + `virtues upgrade`; a nightly `virtues auto-update` follows the box's channel unless the owner turns it off |
+| Box (`virtues` + inference sidecar) | Continuous | `virtues.com/sh` + `virtues update`; a nightly `virtues auto-update` follows the box's channel unless the owner turns it off |
 | Cloud (atlas, virtues-api) | Continuous | build from a pushed ref + redeploy ([deployment.md](deployment.md)) |
 | Web SPA (desktop **and** mobile payload) | Continuous | box-serve / OTA |
 | **Mac desktop shell** | Continuous | **our own Tauri updater feed, not the Mac App Store**: `mac-latest` (stable) and `mac-edge` (prerelease) on GitHub Releases |

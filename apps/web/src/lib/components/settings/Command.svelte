@@ -2,7 +2,7 @@
 	/**
 	 * A command to run on your server, with an outlined Copy button beside it.
 	 * Settings shows a command where the work has to happen in a terminal on
-	 * the server: backup keys, drives, restoring, exporting, upgrading by hand.
+	 * the server: backup keys, drives, restoring, exporting, updating by hand.
 	 * A long command scrolls inside its box rather than wrapping, so it can be
 	 * read as one line.
 	 */

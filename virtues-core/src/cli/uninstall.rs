@@ -10,7 +10,7 @@
 //!    That rule was true of the *probe* and false of the list it probed
 //!    from — a `const UNITS` here that still named `virtues-wireguard`
 //!    (deleted with the move to the relay, and actively retired by
-//!    `cli::upgrade`) and had never heard of the display, first-boot or
+//!    `cli::update`) and had never heard of the display, first-boot or
 //!    captive-redirect units an appliance install writes. So uninstalling an
 //!    appliance left a kiosk enabled against a server that no longer existed,
 //!    a polkit grant for a deleted user, and a wildcard-DNS drop-in. The list
@@ -726,7 +726,7 @@ mod mac {
     /// The updater's log folder, outside the state root because it runs as
     /// root (`UPDATER_LOG` in the installer's `launchd.rs`).
     const UPDATER_LOGS: &str = "/Library/Logs/Virtues";
-    use crate::cli::upgrade::SOCKETFILTERFW;
+    use crate::cli::update::SOCKETFILTERFW;
 
     /// The manifest's labels, then any of [`LABELS`] it does not list, kept to
     /// those with a plist on disk.
@@ -753,13 +753,13 @@ mod mac {
 
     /// The manifest's firewall entries, `socketfilterfw:<program>` for the
     /// program the installer let through. Upgrades let each new slot's server
-    /// through as well (`upgrade::let_through_firewall`) without rewriting
+    /// through as well (`update::let_through_firewall`) without rewriting
     /// the manifest, so every slot's server binary is added when the manifest
     /// has any such entry.
     fn firewall_entries() -> Vec<String> {
         let mut rules: Vec<String> = crate::install_manifest::get().as_ref().map(|m| m.firewall.clone()).unwrap_or_default();
-        // Every program an upgrade let through since (`upgrade::let_through_firewall`).
-        for program in crate::cli::upgrade::firewall_allowed() {
+        // Every program an upgrade let through since (`update::let_through_firewall`).
+        for program in crate::cli::update::firewall_allowed() {
             let rule = format!("socketfilterfw:{program}");
             if !rules.contains(&rule) {
                 rules.push(rule);

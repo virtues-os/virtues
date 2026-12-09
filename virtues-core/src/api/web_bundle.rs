@@ -52,7 +52,7 @@ const MANIFEST_NAME: &str = ".virtues-bundle.json";
 ///
 /// The default is relative to the process's working directory, which is what
 /// makes `make dev` work from a checkout. A box sets `STATIC_DIR` outright
-/// (`/usr/local/share/virtues/web`; see `cli/upgrade.rs`).
+/// (`/usr/local/share/virtues/web`; see `cli/update.rs`).
 pub fn static_dir() -> PathBuf {
     PathBuf::from(
         std::env::var("STATIC_DIR").unwrap_or_else(|_| "../../apps/web/build".to_string()),

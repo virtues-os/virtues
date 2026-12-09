@@ -80,7 +80,7 @@ branch from it.
 
 Why `wave` exists rather than working on `staging` directly: `staging.N`
 prereleases cut from `staging`, and real boxes install them with
-`virtues upgrade --pre`. Half-finished work must not land there.
+`virtues update --pre`. Half-finished work must not land there.
 
 ### Commands that destroy other agents' work
 

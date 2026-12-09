@@ -103,7 +103,7 @@ lists all of them.
 
 To install differently, run one of these instead of the recommended command:
 
-- **A prerelease.** [Upgrading](/docs/operate/upgrading) explains release
+- **A prerelease.** [Updating](/docs/operate/upgrading) explains release
   channels.
 
   ```bash

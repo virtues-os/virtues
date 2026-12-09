@@ -357,7 +357,7 @@ cmd_stage() {
   [ -x "$rel/virtues-door" ] || die "virtues-door not built at $rel/virtues-door"
   cp "$rel/virtues-door" "$server/skills-bin/virtues-door"
 
-  # BUILD.json is the tarball's build identity. `virtues upgrade` reads it to
+  # BUILD.json is the tarball's build identity. `virtues update` reads it to
   # tell whether an upgrade would change anything (prerelease builds all
   # report the bare crate version, so the commit is the only identity they
   # have) and to name the release slot (<tag>-<sha7>).

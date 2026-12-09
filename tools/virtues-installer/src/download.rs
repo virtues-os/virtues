@@ -9,7 +9,7 @@
 //! `$INSTALL_PREFIX/share/virtues/releases/<slot>/`, flips the `current`
 //! symlink, and maintains the stable routing links every well-known path
 //! resolves through (see virtues-core `cli/slots.rs` for the layout). The
-//! installer is the ONLY creator of this layout; `virtues upgrade` requires
+//! installer is the ONLY creator of this layout; `virtues update` requires
 //! it and `virtues rollback` flips within it.
 
 use anyhow::{anyhow, Context, Result};

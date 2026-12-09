@@ -211,7 +211,7 @@ deletes the extracted copy before the command stops, and nothing on the
 server changes. Once restore has started replacing data, Ctrl-C stops it at
 once and leaves the server partly restored, so run the restore again. You
 can't skip the version check or the checksums. If an archive came from a
-newer release, [upgrade](/docs/operate/upgrading) first and then restore.
+newer release, [update](/docs/operate/upgrading) first and then restore.
 
 After the database loads, restore resets the passwords of the two limited
 database logins that the assistant and sites use to query your data. Your
@@ -230,7 +230,7 @@ power cut, it can leave a plain copy of your database in the `staging`
 folder, and after a restore your encryption key too. The next backup or
 restore deletes what a backup left. What a restore left belongs to root, so
 the next restore deletes it. A backup can't delete it until your
-next upgrade or `sudo virtues migrate` hands it back to the server's own
+next update or `sudo virtues migrate` hands it back to the server's own
 user. Until then, a backup that finds it names the folder for you to delete
 with `sudo rm -r`.
 

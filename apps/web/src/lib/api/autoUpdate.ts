@@ -8,7 +8,7 @@
 
 import { apiSend } from '$lib/api/client';
 
-/** The server's storage was too full to take a release (`NoSpace` in cli/upgrade.rs). */
+/** The server's storage was too full to take a release (`NoSpace` in cli/update.rs). */
 export interface NoSpace {
 	/** The folder that is out of space. */
 	path: string;
@@ -29,7 +29,7 @@ export interface AutoUpdateInstall {
 	no_space?: NoSpace | null;
 }
 
-/** The last `virtues upgrade` that failed, by hand or from the Install button. */
+/** The last `virtues update` that failed, by hand or from the Install button. */
 export interface UpgradeFailed {
 	at: string;
 	error: string;

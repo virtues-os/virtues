@@ -19,7 +19,7 @@ Every pin site **must agree**, or the box serves one model while the runtime
 expects another.
 
 1. `virtues-core/src/inference_report.rs`: `EMBED_GGUF`, `EMBED_GGUF_SHA256`
-   (what `virtues upgrade` downloads and verifies), and the model's prompts
+   (what `virtues update` downloads and verifies), and the model's prompts
    `EMBED_QUERY_PROMPT` / `EMBED_DOC_PROMPT`.
 2. `tools/virtues-installer/src/config.rs`: `embed_gguf`, what a fresh
    install downloads and writes into the unit's `-m`. Its prompts are
@@ -48,7 +48,7 @@ old names, so they stay.
 
 ## Getting it onto a box
 
-**Bundled boxes switch models automatically.** On `virtues upgrade` and the
+**Bundled boxes switch models automatically.** On `virtues update` and the
 nightly `virtues auto-update`, `cli::model_set` (root):
 
 1. retires the reranker sidecar older installs ran;
@@ -73,7 +73,7 @@ rescores every day. Settings → Search shows the progress.
 **Re-running the installer on an existing bundled box** rewrites
 `virtues-embed` to the new model in place and keeps the box's env values,
 including any `VIRTUES_EMBED_DIMS`, so search refuses the old index until
-`virtues reindex` runs. Prefer `virtues upgrade`.
+`virtues reindex` runs. Prefer `virtues update`.
 
 ## Reindex
 

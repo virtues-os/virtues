@@ -109,11 +109,11 @@ journalctl -u virtues-embed -n 50
 | The binary | `/usr/local/bin/virtues` |
 
 The binary is a symlink into the currently active release, which is what lets
-an upgrade swap versions atomically and roll back with one flip.
+an update swap versions atomically and roll back with one flip.
 
-## An upgrade went wrong
+## An update went wrong
 
-A failure before an upgrade switches releases leaves the server unchanged,
+A failure before an update switches releases leaves the server unchanged,
 and a failure after the switch rolls straight back. If the release you're on
 isn't working properly:
 
@@ -123,7 +123,7 @@ sudo virtues rollback
 
 That returns the binary, the web app, and the actions runtime together. The
 database is not rolled back - migrations only move forward, and the previous
-release tolerates a newer schema. [Upgrading](/docs/operate/upgrading) has the
+release tolerates a newer schema. [Updating](/docs/operate/upgrading) has the
 full model.
 
 ## You can't reach the server

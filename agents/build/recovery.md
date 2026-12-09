@@ -146,7 +146,7 @@ Everything logs to the journal; there is no Virtues log file on Linux.
 | `virtues` | the server, port 8000 |
 | `virtues-embed` | embedding sidecar, `127.0.0.1:18181` |
 | `virtues-embed-next` | only during a search model change, `127.0.0.1:18183` |
-| `virtues-rerank` | older installs only; `virtues upgrade` retires it |
+| `virtues-rerank` | older installs only; `virtues update` retires it |
 
 ## Postgres won't start
 
@@ -339,9 +339,9 @@ activates by flipping the `current` symlink, so the binary, web and actions
 move together. A failure before the flip leaves the server untouched. A
 failure after it flips back.
 
-`virtues upgrade --pre` takes the newest prerelease once and does not persist;
+`virtues update --pre` takes the newest prerelease once and does not persist;
 `virtues channel prerelease` does. `virtues prepare` stages and preflights,
-and `virtues activate` installs what it staged. `virtues upgrade --only
+and `virtues activate` installs what it staged. `virtues update --only
 web,actions` refreshes the payload in the current release with no binary
 swap, migration or restart.
 

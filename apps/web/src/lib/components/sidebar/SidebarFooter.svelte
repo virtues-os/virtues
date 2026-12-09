@@ -54,7 +54,7 @@
 	//   `/_app/version.json`, so `updated.current` is the comparison. It is
 	//   bundle to bundle, so a reload converges by construction. Not `/health`:
 	//   that reports the box BINARY's commit, which drifts from the served UI
-	//   on purpose (`virtues upgrade --only web`, a hand-built box).
+	//   on purpose (`virtues update --only web`, a hand-built box).
 	const ownCopy = runsOwnCopy();
 	let bundleStaged = $state(false);
 	const uiStale = $derived(ownCopy ? bundleStaged : updated.current);

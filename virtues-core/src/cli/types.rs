@@ -22,7 +22,7 @@ pub(crate) fn default_port() -> u16 {
 /// subcommand that touches the database, add it here and to the one that
 /// sets its noise floor.
 ///
-/// Deliberately absent: the root-only lifecycle verbs (`upgrade`, `prepare`,
+/// Deliberately absent: the root-only lifecycle verbs (`update`, `prepare`,
 /// `activate`, `auto-update`, `rollback`, `uninstall`, `bringup`), which
 /// drive systemd and must not drop
 /// privilege.
@@ -586,7 +586,11 @@ pub enum Commands {
     /// then activates by flipping the `current` symlink — binary + web +
     /// actions move together. Failures before the flip leave the box
     /// untouched; failures after flip straight back.
-    Upgrade {
+    ///
+    /// `upgrade` is a hidden alias: releases before the rename only know that
+    /// name, and the Mac updater an installer laid down still runs it.
+    #[command(alias = "upgrade")]
+    Update {
         /// Report the available version without changing anything.
         #[arg(long)]
         check: bool,
@@ -595,7 +599,7 @@ pub enum Commands {
         #[arg(long)]
         version: Option<String>,
 
-        /// Track the staging channel: upgrade to the newest *prerelease* instead
+        /// Track the staging channel: update to the newest *prerelease* instead
         /// of the latest stable. (Once staging tags are marked prerelease, the
         /// default `latest` follows stable; `--pre` opts into staging.)
         #[arg(long)]
@@ -618,11 +622,11 @@ pub enum Commands {
     /// Show or set the release channel this box follows.
     ///
     /// With no argument, prints the current channel. With one, persists it to
-    /// the state root, so `virtues upgrade` follows that line from then on
+    /// the state root, so `virtues update` follows that line from then on
     /// without needing `--pre` every time — which is the whole point: `--pre`
     /// is a one-off override and forgets itself, so a box meant to track
     /// staging silently drifted back to stable the first time anyone typed a
-    /// bare `virtues upgrade`.
+    /// bare `virtues update`.
     ///
     /// Accepts `stable` or `prerelease` (`pre`, `edge` and `nightly` are taken
     /// as prerelease — they are what people actually type).
@@ -633,14 +637,14 @@ pub enum Commands {
 
     /// Flip back to the previous release slot and restart.
     ///
-    /// The atomic inverse of `upgrade`: one symlink flip restores binary +
+    /// The atomic inverse of `update`: one symlink flip restores binary +
     /// web + actions together. Schema is not rolled back (migrations only go
     /// forward); the previous binary tolerates a newer schema.
     Rollback,
 
     /// Download, verify, and preflight the newest release — without installing.
     ///
-    /// The first half of `upgrade`, on its own: the release is staged into its
+    /// The first half of `update`, on its own: the release is staged into its
     /// slot and made to prove itself (`--version` smoke + `migrate --check`),
     /// but `current` is not touched, so the box is byte-identical afterwards
     /// whether this succeeds or fails. `virtues activate` installs the result.
@@ -654,7 +658,7 @@ pub enum Commands {
         ///
         /// Does NOT re-stage the release this box is already RUNNING: that
         /// resolves to the live slot, and staging starts by deleting it. Use
-        /// `upgrade --force` to reinstall in place, which restarts into the
+        /// `update --force` to reinstall in place, which restarts into the
         /// result rather than leaving it half-written underneath a live box.
         #[arg(long)]
         force: bool,
@@ -662,7 +666,7 @@ pub enum Commands {
 
     /// Install the release `prepare` staged: flip, migrate, restart.
     ///
-    /// The second half of `upgrade`. Preflights the staged release again first,
+    /// The second half of `update`. Preflights the staged release again first,
     /// because the box's schema may have moved since it was prepared. Fails
     /// cleanly if nothing is staged.
     Activate,
@@ -1115,6 +1119,16 @@ mod tests {
     fn the_skill_command_parses() {
         let cli = <Cli as clap::Parser>::try_parse_from(["virtues", "skill", "ls"]);
         assert!(cli.is_ok(), "{:?}", cli.err());
+    }
+
+    /// `virtues update` is the command, and `upgrade` still parses to it:
+    /// older releases, the Mac updater and people's scripts use that name.
+    #[test]
+    fn update_parses_under_both_names() {
+        for name in ["update", "upgrade"] {
+            let cli = <Cli as clap::Parser>::try_parse_from(["virtues", name, "--check"]);
+            assert!(matches!(cli, Ok(Cli { command: Some(Commands::Update { check: true, .. }), .. })), "{name}");
+        }
     }
 
     use super::*;

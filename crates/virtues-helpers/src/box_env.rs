@@ -72,7 +72,7 @@ pub fn path_for_startup() -> PathBuf {
 
 /// Keys a root process takes only from its own environment, never from the
 /// env file, which the service user can write. Each one moves where root
-/// reads the install manifest or the state root, or where `virtues upgrade
+/// reads the install manifest or the state root, or where `virtues update
 /// --only` writes shipped files. The state locations
 /// (`paths::STATE_LOCATIONS`) are not here: `cli::storage::settle_for_root`
 /// replaces each with the manifest's value, and has to see the env file's
@@ -232,7 +232,7 @@ pub fn edit(path: &Path, set: &[(&str, String)], unset: &[&str]) -> Result<bool>
     let Ok(file) = std::fs::File::open(path) else {
         return Ok(false);
     };
-    // Root (`virtues upgrade`) and the service user (the indexer promoting a
+    // Root (`virtues update`) and the service user (the indexer promoting a
     // model change) both rewrite this file. Without a lock, two read-modify-
     // writes interleave and one loses its change. Held until return; the
     // rename replaces the inode, so a waiter re-reads the new file below.

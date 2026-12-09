@@ -72,7 +72,7 @@ async fn install_deps_apt(target: &Target, distro_postgres: bool) -> Result<()> 
 /// Automatic OS security patching, with `--appliance`.
 ///
 /// The system layer (kernel, OpenSSL, Postgres, everything from the package
-/// manager) is not carried in a Virtues release, so `virtues upgrade` cannot
+/// manager) is not carried in a Virtues release, so `virtues update` cannot
 /// patch it. The distro's own updater closes that: the server pulls security
 /// fixes on a timer and applies them itself.
 ///
@@ -322,7 +322,7 @@ fn install_file(path: &str, body: &str) -> Result<()> {
 /// SHA-verified.
 ///
 /// No reranker: search doesn't rerank (see `search::query` in core), and
-/// `virtues upgrade` retires the one older installs ran.
+/// `virtues update` retires the one older installs ran.
 pub async fn install_inference(cfg: &InstallConfig) -> Result<()> {
     let bin = cfg.llama_binary_path();
     if !bin.exists() {
@@ -1598,7 +1598,7 @@ pub(crate) async fn check_binary(cfg: &InstallConfig) -> u32 {
 
 /// Write `install.json` — the box's topology manifest, the single place that
 /// records what shape this install is (which inference profile, which sidecar
-/// units exist, where models live). `virtues upgrade`/`doctor` READ this
+/// units exist, where models live). `virtues update`/`doctor` READ this
 /// instead of sniffing unit files, so what-to-restart is declared, not
 /// guessed (the guessing is what once restarted the wrong sidecars). Rewritten on every install run — the installer is the
 /// only writer.
@@ -1607,7 +1607,7 @@ pub(crate) async fn check_binary(cfg: &InstallConfig) -> u32 {
 ///
 /// Three consumers used to each keep their own idea of what an install
 /// contains, and all three were wrong in different directions: `uninstall.rs`
-/// carried a hardcoded unit list naming units long deleted, and `upgrade.rs`
+/// carried a hardcoded unit list naming units long deleted, and `update.rs`
 /// restarted a different subset. So the installer, the thing that actually
 /// creates the units, declares the full set once, and the others read it. A
 /// unit that stops being installed stops being listed.

@@ -173,9 +173,9 @@ export function installClientHeader(): void {
 //
 // WHAT THIS CAN AND CANNOT SEE. `X-Virtues-Box-Build` is stamped from the
 // BINARY's compiled-in commit, once, into a OnceLock — so it moves when the box
-// process is replaced and at no other time. `virtues upgrade --only web`
+// process is replaced and at no other time. `virtues update --only web`
 // refreshes the served build with no binary swap and no restart
-// (`cli/upgrade.rs`), which flips exactly the web/ slot this guard exists to
+// (`cli/update.rs`), which flips exactly the web/ slot this guard exists to
 // notice, and moves nothing this guard reads. That blind spot is covered
 // elsewhere, by the sidebar chip polling SvelteKit's own `/_app/version.json`;
 // this stays as the fast path for the common case, a box that restarted.

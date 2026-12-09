@@ -203,7 +203,7 @@ run locally on CPU.
 
 - **The demo server runs a release at least as new as the app being
   submitted.** Phones update themselves and a server upgrades only when
-  someone runs `sudo virtues upgrade`, so a request field the app stopped
+  someone runs `sudo virtues update`, so a request field the app stopped
   sending can fail every message against an older server. Send the app's
   exact request shape to the demo server before submitting.
 - **Check that the gate is in place.** Both hostnames' root must return 401
