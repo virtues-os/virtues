@@ -349,9 +349,8 @@ named.
   (`api/notices.rs`). Phones get it through Apple push like any notice. The
   list of answers is kept in memory: a restart also ends the turn that would
   have made one. A turn still running after an hour makes no notice.
-- The owner's message in the chat is the voice model's request. The words
-  you said are not stored yet (gap 11): the phone has the model's input
-  transcription, and slice 3 decides how both appear.
+- The owner's message in the chat is what you said, with the voice
+  model's request beside it (gap 11, built 2026-12-09).
 
 Measured on the dev server on 2026-12-09, with invented requests sent
 straight to the routes (gap 6): adding a reminder took 6.3 seconds, a task
@@ -540,10 +539,15 @@ Each has a proposed answer.
     drain, push address and notices). The wake path runs with the web view
     asleep, so the session request and `ask_virtues` need a native call over
     reach.
-11. **Transcripts in the chat.** Your words come from the model's input
-    transcription, whose accuracy is not measured. When `ask_virtues` runs,
-    the chat row shows what you said, and the chat agent gets both your
-    words and the voice model's request.
+11. **Transcripts in the chat.** Built 2026-12-09. Your words come from
+    the model's input transcription, whose accuracy is not measured. When
+    `ask_virtues` runs, the chat row shows what you said, with the voice
+    model's request and the lines that led up to it in a `voice` part; the
+    chat agent gets your words and the request. When the session ends, what
+    was said after its last request goes under that reply
+    (`POST /api/voice/transcript`), or into a row of its own when the
+    session made no request and you said something. The thread shows the
+    lines collapsed under "Said out loud".
 12. **One mint helper.** Done in slice 1
     (`services/virtues-api/src/routes/client_secret.rs`).
 13. **The Lock Screen.** A Live Activity for an open session (Listening,

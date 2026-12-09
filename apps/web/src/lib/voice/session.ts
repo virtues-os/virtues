@@ -26,16 +26,56 @@ import { tellInstructions } from './wire';
 export interface VoiceReply {
 	status: 'done' | 'working' | 'failed';
 	reply: string;
+	/** The reply's row in the chat, for `done` and `working`. */
+	message_id?: string;
+}
+
+/** One finished spoken line, as a chat row keeps it. */
+export interface SpokenLine {
+	who: 'you' | 'assistant';
+	text: string;
+}
+
+/** What a spoken request carries besides the request: what you said and what led up to it. */
+export interface SpokenContext {
+	/** What you said last, the chat row's text. */
+	words?: string;
+	/** The finished lines since the previous request, both sides. */
+	lines: SpokenLine[];
+}
+
+/**
+ * Split the lines since the previous request into what you said last (your
+ * lines after the assistant last spoke) and the whole stretch, which the
+ * chat row keeps collapsed.
+ */
+export function spokenContext(lines: SpokenLine[]): SpokenContext {
+	let start = lines.length;
+	while (start > 0 && lines[start - 1].who === 'you') start--;
+	const words = lines
+		.slice(start)
+		.map((line) => line.text)
+		.join(' ')
+		.trim();
+	return { ...(words ? { words } : {}), lines };
 }
 
 export interface SessionDeps {
 	/** `POST /api/voice/session`. Rejects with a sentence (`VoiceError`) or anything else. */
 	start(body: { chat_id: string; timezone: string; voice?: string }): Promise<VoiceSession>;
 	/** `signal` aborts when the session ends or the request passes its deadline. */
-	ask(body: { chat_id: string; request: string; timezone: string; page?: LookedAtPage }, signal: AbortSignal): Promise<VoiceReply>;
+	ask(
+		body: { chat_id: string; request: string; timezone: string; page?: LookedAtPage } & SpokenContext,
+		signal: AbortSignal,
+	): Promise<VoiceReply>;
 	wait(body: { chat_id: string }, signal: AbortSignal): Promise<VoiceReply>;
 	/** `POST /api/voice/steps`: the tool calls of the turn running in the chat. */
 	steps?(body: { chat_id: string }): Promise<{ steps: VoiceStep[]; done: boolean }>;
+	/**
+	 * `POST /api/voice/transcript`: when a session ends, what was said after
+	 * its last request, kept under that request's reply (`after`).
+	 */
+	transcript?(body: { chat_id: string; lines: SpokenLine[]; after?: string }): Promise<unknown>;
 	transport(): Promise<VoiceTransport>;
 	/** The levels, about 30 times a second. Kept out of `state`, which changes far less often. */
 	onLevel?(mic: number, out: number): void;
@@ -229,6 +269,10 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	let checkedIn = false;
 	/** The goodbye after an unanswered check-in is playing. Speech cancels it. */
 	let signingOff = false;
+	/** Finished spoken lines since the session's last request, for the chat to keep. */
+	let spoken: SpokenLine[] = [];
+	/** The reply row of the session's last request. */
+	let lastReply: string | undefined;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	let limit: ReturnType<typeof setTimeout> | undefined;
 	let goodbye: ReturnType<typeof setTimeout> | undefined;
@@ -287,6 +331,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	function finish(id: number, reason: 'closed' | 'idle' | 'limit' | 'error', message?: string) {
 		if (id !== current || state.phase === 'idle') return;
 		current++;
+		keepTranscript();
 		clearTimeout(idle);
 		clearTimeout(limit);
 		clearTimeout(goodbye);
@@ -342,6 +387,26 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		}
 	}
 
+	/**
+	 * Hand what was said after the last request to your server, which keeps
+	 * it in the chat. A session that made no request and heard nothing from
+	 * you leaves no chat behind.
+	 */
+	function keepTranscript() {
+		const chatId = state.chatId;
+		const lines = spoken;
+		const after = lastReply;
+		spoken = [];
+		if (!chatId || !deps.transcript || lines.length === 0) return;
+		if (!after && !lines.some((line) => line.who === 'you')) return;
+		deps
+			.transcript({ chat_id: chatId, lines, ...(after ? { after } : {}) })
+			.then(() => deps.onTurn?.(chatId, true))
+			.catch(() => {
+				// The spoken lines are lost; the requests and replies are already in the chat.
+			});
+	}
+
 	/** One request to your server, ended by the session's end or `ms`, whichever comes first. */
 	async function withDeadline<T>(ms: number, send: (signal: AbortSignal) => Promise<T>): Promise<T> {
 		const one = new AbortController();
@@ -372,8 +437,10 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		deps.onTurn?.(chatId, false);
 		void readSteps(id, chatId);
 		let reply: VoiceReply;
+		const said = spokenContext(spoken);
+		spoken = [];
 		try {
-			const body = { chat_id: chatId, request, timezone, ...(looking.page ? { page: looking.page } : {}) };
+			const body = { chat_id: chatId, request, timezone, ...(looking.page ? { page: looking.page } : {}), ...said };
 			reply = await withDeadline(ASK_DEADLINE_MS, (signal) => deps.ask(body, signal));
 		} catch {
 			reply = { status: 'failed', reply: NOT_REACHED };
@@ -381,6 +448,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		// A newer session reset the count when it started.
 		if (id !== current) return;
 		asking--;
+		if (reply.message_id) lastReply = reply.message_id;
 		transport?.toolResult(callId, name, JSON.stringify(reply));
 		if (reply.status === 'working') void waitForReply(id, chatId);
 		else deps.onTurn?.(chatId, true);
@@ -454,6 +522,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				return;
 			case 'heard':
 				youSpoke(id);
+				spoken.push({ who: 'you', text: event.text });
 				state.heard = event.text;
 				state.lines = finishCaption(state.lines, 'you', event.text);
 				state.spoken = [...state.spoken, 'you'];
@@ -461,6 +530,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				rearmIdle(id);
 				return;
 			case 'said':
+				spoken.push({ who: 'assistant', text: event.text });
 				state.said = event.text;
 				state.lines = finishCaption(state.lines, 'assistant', event.text);
 				state.spoken = [...state.spoken, 'assistant'];
@@ -515,6 +585,8 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			checkedIn = false;
 			signingOff = false;
 			endReason = 'closed';
+			spoken = [];
+			lastReply = undefined;
 			Object.assign(state, {
 				phase: 'connecting',
 				chatId,

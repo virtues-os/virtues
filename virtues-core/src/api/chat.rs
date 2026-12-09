@@ -402,8 +402,30 @@ pub enum UIPart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filename: Option<String>,
     },
+    /// What was said in a live voice session (`api::voice`). On the owner's
+    /// row, `request` is what the voice model passed on to the chat, and the
+    /// row's text is the owner's own words as the voice model heard them;
+    /// `lines` are the spoken lines that led up to it. On an assistant row it
+    /// has no `request`, and `lines` are what was said after the session's
+    /// last request. The thread shows `lines` collapsed; only `request` goes
+    /// to the chat model.
+    #[serde(rename = "voice")]
+    Voice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+        #[serde(default)]
+        lines: Vec<VoiceLine>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// One spoken line of a live voice session, as the voice model transcribed it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VoiceLine {
+    /// `you` or `assistant`.
+    pub who: String,
+    pub text: String,
 }
 
 /// The `parts` jsonb column, read.

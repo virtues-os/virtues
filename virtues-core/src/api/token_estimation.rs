@@ -73,6 +73,12 @@ pub fn estimate_message_tokens(message: &ChatMessage) -> i64 {
                 }
                 // Folded into the system prompt, counted there.
                 UIPart::Checkpoint { .. } => {}
+                // Only the request rides to the model; the lines stay in the thread.
+                UIPart::Voice { request, .. } => {
+                    if let Some(request) = request {
+                        tokens += estimate_tokens(request) + 30;
+                    }
+                }
                 UIPart::Unknown => {}
             }
         }

@@ -40,7 +40,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use virtues_registry::models::ModelSlot;
 
-use crate::api::chat::{ChatCancellationState, ChatRequest, UIMessage, UIPart};
+use crate::api::chat::{ChatCancellationState, ChatRequest, UIMessage, UIPart, VoiceLine};
 use crate::api::chat_permissions::GhostPermissions;
 use crate::api::live_turn::{self, LiveTurn, LiveTurns};
 use crate::middleware::auth::AuthUser;
@@ -190,6 +190,45 @@ pub struct AskRequest {
     /// as a typed chat turn does with its bound page.
     #[serde(default)]
     pub page: Option<AskPage>,
+    /// What the owner said, as the voice model transcribed it: the chat row's
+    /// text. Absent, the row shows `request`.
+    #[serde(default)]
+    pub words: Option<String>,
+    /// The spoken lines since the session's previous request, kept on the
+    /// owner's row and shown collapsed.
+    #[serde(default)]
+    pub lines: Vec<VoiceLine>,
+}
+
+/// `POST /api/voice/transcript`, sent when a session ends.
+#[derive(Debug, Deserialize)]
+pub struct TranscriptRequest {
+    pub chat_id: String,
+    /// What was said after the session's last request, or in the whole
+    /// session when it made none.
+    pub lines: Vec<VoiceLine>,
+    /// The reply row of the session's last request (`message_id` from
+    /// `/api/voice/ask`), which the lines go under.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+/// At most this many lines are kept from one request or one transcript, and
+/// each line is cut to [`MAX_LINE_CHARS`].
+const MAX_LINES: usize = 200;
+const MAX_LINE_CHARS: usize = 2_000;
+
+/// The lines worth keeping: a known speaker, with words, cut to size.
+fn clean_lines(lines: Vec<VoiceLine>) -> Vec<VoiceLine> {
+    lines
+        .into_iter()
+        .filter(|line| line.who == "you" || line.who == "assistant")
+        .filter_map(|line| {
+            let text: String = line.text.trim().chars().take(MAX_LINE_CHARS).collect();
+            (!text.is_empty()).then_some(VoiceLine { who: line.who, text })
+        })
+        .take(MAX_LINES)
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +249,12 @@ fn answer(status: &str, reply: &str) -> Response {
     (StatusCode::OK, Json(json!({ "status": status, "reply": reply }))).into_response()
 }
 
+/// An answer that names the reply row, so the device can put the end of the
+/// session's transcript under it.
+fn answer_about(status: &str, reply: &str, message_id: &str) -> Response {
+    (StatusCode::OK, Json(json!({ "status": status, "reply": reply, "message_id": message_id }))).into_response()
+}
+
 /// `POST /api/voice/ask`: run the request as a chat turn and answer within
 /// [`ASK_WAIT`].
 pub async fn ask_handler(
@@ -219,7 +264,7 @@ pub async fn ask_handler(
     State(live_turns): State<LiveTurns>,
     State(ghost): State<GhostPermissions>,
     _user: AuthUser,
-    Json(ask): Json<AskRequest>,
+    Json(mut ask): Json<AskRequest>,
 ) -> Response {
     let request = ask.request.trim();
     if request.is_empty() {
@@ -236,7 +281,9 @@ pub async fn ask_handler(
     // The reply is read by this id, so a later turn in the chat is never
     // taken for this request's answer.
     let assistant_message_id = format!("{}_{}", crate::ids::MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());
-    let mut chat_request = turn_request(&ask.chat_id, &user_message_id, request, ask.timezone);
+    let lines = clean_lines(std::mem::take(&mut ask.lines));
+    let mut chat_request =
+        turn_request(&ask.chat_id, &user_message_id, request, ask.words.as_deref(), lines, ask.timezone);
     chat_request.message_id = Some(assistant_message_id.clone());
     chat_request.active_page = ask.page.map(|page| crate::api::chat::ActivePageContext {
         page_id: Some(page.page_id),
@@ -278,7 +325,7 @@ pub async fn ask_handler(
         following.delivered.store(true, Ordering::SeqCst);
         return reply_or_failed(&pool, &ask.chat_id, &assistant_message_id).await;
     }
-    answer("working", STILL_WORKING)
+    answer_about("working", STILL_WORKING, &assistant_message_id)
 }
 
 /// `POST /api/voice/wait`: while the session is open, the device holds this
@@ -306,12 +353,29 @@ pub async fn wait_handler(
 
 /// The chat turn for one voice request: the request as the owner's message,
 /// in the ordinary chat mode, so the reply is what a typed message would get.
-fn turn_request(chat_id: &str, user_message_id: &str, request: &str, timezone: Option<String>) -> ChatRequest {
+///
+/// The row's text is the owner's own words when the device sent them, with
+/// the voice model's request beside them in a voice part; without them it is
+/// the request.
+fn turn_request(
+    chat_id: &str,
+    user_message_id: &str,
+    request: &str,
+    words: Option<&str>,
+    lines: Vec<VoiceLine>,
+    timezone: Option<String>,
+) -> ChatRequest {
+    let words = words.map(str::trim).filter(|w| !w.is_empty());
+    let text: String = words.unwrap_or(request).chars().take(MAX_REQUEST_CHARS).collect();
+    let mut parts = vec![UIPart::Text { text }];
+    if words.is_some() || !lines.is_empty() {
+        parts.push(UIPart::Voice { request: words.map(|_| request.to_string()), lines });
+    }
     ChatRequest {
         messages: vec![UIMessage {
             id: Some(user_message_id.to_string()),
             role: "user".to_string(),
-            parts: Some(vec![UIPart::Text { text: request.to_string() }]),
+            parts: Some(parts),
             content: None,
         }],
         chat_id: chat_id.to_string(),
@@ -436,7 +500,7 @@ async fn notice_if_unclaimed(pool: PgPool, chat_id: String, following: Arc<Follo
 
 async fn reply_or_failed(pool: &PgPool, chat_id: &str, assistant_message_id: &str) -> Response {
     match reply_to(pool, chat_id, assistant_message_id).await {
-        Ok(Some(reply)) => answer("done", &clip_reply(&reply)),
+        Ok(Some(reply)) => answer_about("done", &clip_reply(&reply), assistant_message_id),
         Ok(None) => answer("failed", NO_REPLY),
         Err(e) => {
             tracing::warn!(chat_id = %chat_id, "voice: could not read the reply: {e:#}");
@@ -498,6 +562,114 @@ fn steps_in(lines: &[String]) -> Vec<Value> {
         }
     }
     steps
+}
+
+/// `POST /api/voice/transcript`: when a session ends, the device sends what
+/// was said after its last request. The lines go under that request's reply
+/// row; a session that made no request gets a row of its own, and its chat
+/// is created if it has none. Answers 204.
+pub async fn transcript_handler(
+    State(pool): State<PgPool>,
+    State(live_turns): State<LiveTurns>,
+    _user: AuthUser,
+    Json(body): Json<TranscriptRequest>,
+) -> Response {
+    if !is_chat_id(&body.chat_id) {
+        return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, "That is not a voice session's chat.");
+    }
+    let lines = clean_lines(body.lines);
+    if lines.is_empty() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let chat_id = body.chat_id;
+    match body.after {
+        // The reply may still be written by its turn, which would overwrite
+        // the row's parts, so the lines wait for the turn to end.
+        Some(after) => {
+            let running = live_turns.get(&chat_id).filter(|turn| !turn.is_done());
+            tokio::spawn(async move {
+                if let Some(turn) = running {
+                    turn.ended(FOLLOW_LIMIT).await;
+                }
+                if let Err(e) = keep_transcript(&pool, &chat_id, Some(&after), lines).await {
+                    tracing::warn!(chat_id = %chat_id, "voice: could not keep the transcript: {e:#}");
+                }
+            });
+        }
+        None => {
+            if let Err(e) = keep_transcript(&pool, &chat_id, None, lines).await {
+                tracing::warn!(chat_id = %chat_id, "voice: could not keep the transcript: {e:#}");
+                return crate::api::stream_token::refuse(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Your server couldn't keep what was said.",
+                );
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Put `lines` under the reply row `after`, or in a row of their own when
+/// there is none to go under: no request in the session, a turn that wrote no
+/// reply, or a row stored before parts were kept.
+async fn keep_transcript(
+    pool: &PgPool,
+    chat_id: &str,
+    after: Option<&str>,
+    lines: Vec<VoiceLine>,
+) -> crate::error::Result<()> {
+    let part = UIPart::Voice { request: None, lines };
+    if let Some(after) = after {
+        let appended = sqlx::query(
+            "UPDATE app_chat_messages SET parts = parts || $3::jsonb
+             WHERE chat_id = $1 AND id = $2 AND role = 'assistant'
+               AND jsonb_typeof(parts) = 'array' AND jsonb_array_length(parts) > 0",
+        )
+        .bind(chat_id)
+        .bind(after)
+        .bind(crate::api::chat::parts_to_jsonb(std::slice::from_ref(&part)))
+        .execute(pool)
+        .await?;
+        if appended.rows_affected() > 0 {
+            return Ok(());
+        }
+    }
+    let UIPart::Voice { lines, .. } = &part else { unreachable!("built above") };
+    sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ($1, $2, 0) ON CONFLICT (id) DO NOTHING")
+        .bind(chat_id)
+        .bind(transcript_title(lines))
+        .execute(pool)
+        .await?;
+    let message = crate::api::chats::ChatMessage {
+        id: None,
+        role: "assistant".to_string(),
+        // Empty, so the chat model never reads the row: only the thread shows it.
+        content: String::new(),
+        timestamp: crate::types::Timestamp::now(),
+        model: None,
+        provider: None,
+        agent_id: None,
+        parts: Some(vec![part]),
+        tool_calls: None,
+        reasoning: None,
+        intent: None,
+        subject: None,
+        reasoning_details: None,
+    };
+    crate::api::chats::append_message(pool, chat_id.to_string(), message).await?;
+    Ok(())
+}
+
+/// A chat made by a session with no request takes its title from the first
+/// thing you said, as a typed chat does from its first message.
+fn transcript_title(lines: &[VoiceLine]) -> String {
+    let first = lines.iter().find(|line| line.who == "you").map(|line| line.text.as_str());
+    let Some(first) = first else { return "Voice conversation".to_string() };
+    if first.chars().count() > 50 {
+        format!("{}...", first.chars().take(47).collect::<String>())
+    } else {
+        first.to_string()
+    }
 }
 
 /// The final answer in the assistant row `assistant_message_id`, the id the
@@ -742,6 +914,106 @@ mod tests {
         }
     }
 
+    fn line(who: &str, text: &str) -> VoiceLine {
+        VoiceLine { who: who.to_string(), text: text.to_string() }
+    }
+
+    #[test]
+    fn the_owners_row_shows_their_words_and_keeps_the_request() {
+        let lines = vec![line("assistant", "Hi Nick."), line("you", "move the cake thing to friday")];
+        let request = turn_request(
+            "chat_w1",
+            "msg_u1",
+            "Move my task Order the cake to Friday",
+            Some(" move the cake thing to friday "),
+            lines.clone(),
+            None,
+        );
+        let parts = serde_json::to_value(request.messages[0].parts.clone().unwrap()).unwrap();
+        assert_eq!(
+            parts,
+            json!([
+                { "type": "text", "text": "move the cake thing to friday" },
+                {
+                    "type": "voice",
+                    "request": "Move my task Order the cake to Friday",
+                    "lines": [
+                        { "who": "assistant", "text": "Hi Nick." },
+                        { "who": "you", "text": "move the cake thing to friday" }
+                    ]
+                }
+            ])
+        );
+        let _ = lines;
+
+        // Without the words, the row shows the request, as before.
+        let request = turn_request("chat_w1", "msg_u2", "What's on tomorrow?", None, vec![], None);
+        let parts = serde_json::to_value(request.messages[0].parts.clone().unwrap()).unwrap();
+        assert_eq!(parts, json!([{ "type": "text", "text": "What's on tomorrow?" }]));
+    }
+
+    #[test]
+    fn lines_without_a_speaker_or_words_are_dropped() {
+        let kept = clean_lines(vec![line("you", "  "), line("someone", "hello"), line("assistant", " Sure. ")]);
+        assert_eq!(kept, vec![line("assistant", "Sure.")]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_transcript_goes_under_its_reply_or_in_a_row_of_its_own(pool: PgPool) {
+        use crate::api::chats::{append_message, ChatMessage};
+        chat_with(&pool, "chat_t1", &[("msg_tq", "user", "What's on tomorrow?")]).await;
+        let reply = ChatMessage {
+            id: Some("msg_ta".into()),
+            role: "assistant".into(),
+            content: "Nothing before noon.".into(),
+            timestamp: crate::types::Timestamp::now(),
+            model: None,
+            provider: None,
+            agent_id: None,
+            parts: Some(vec![UIPart::Text { text: "Nothing before noon.".into() }]),
+            tool_calls: None,
+            reasoning: None,
+            intent: None,
+            subject: None,
+            reasoning_details: None,
+        };
+        append_message(&pool, "chat_t1".into(), reply).await.unwrap();
+
+        keep_transcript(&pool, "chat_t1", Some("msg_ta"), vec![line("assistant", "Nothing before noon. Bye.")])
+            .await
+            .unwrap();
+        let (raw,): (Value,) = sqlx::query_as("SELECT parts FROM app_chat_messages WHERE id = 'msg_ta'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let parts = crate::api::chat::parts_from_jsonb(raw, "msg_ta").unwrap();
+        assert_eq!(
+            serde_json::to_value(&parts).unwrap(),
+            json!([
+                { "type": "text", "text": "Nothing before noon." },
+                { "type": "voice", "lines": [{ "who": "assistant", "text": "Nothing before noon. Bye." }] }
+            ])
+        );
+        // The reply the chat model reads is unchanged.
+        assert_eq!(reply_to(&pool, "chat_t1", "msg_ta").await.unwrap().as_deref(), Some("Nothing before noon."));
+
+        // A session with no request, in a chat that does not exist yet.
+        keep_transcript(&pool, "chat_t2", None, vec![line("you", "Just thinking out loud"), line("assistant", "Take your time.")])
+            .await
+            .unwrap();
+        let (title,): (String,) = sqlx::query_as("SELECT title FROM app_chats WHERE id = 'chat_t2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Just thinking out loud");
+        let (role, content): (String, String) =
+            sqlx::query_as("SELECT role, content FROM app_chat_messages WHERE chat_id = 'chat_t2'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((role.as_str(), content.as_str()), ("assistant", ""));
+    }
+
     #[test]
     fn only_one_ask_per_chat_starts_at_a_time() {
         let first = Starting::claim("chat_s1").expect("the first ask starts");
@@ -817,7 +1089,7 @@ mod tests {
     /// chat mode a typed message uses, stored like one.
     #[test]
     fn a_request_becomes_an_ordinary_turn() {
-        let request = turn_request("chat_abc", "msg_1", "Add oat milk to the shopping list", Some("America/Chicago".into()));
+        let request = turn_request("chat_abc", "msg_1", "Add oat milk to the shopping list", None, vec![], Some("America/Chicago".into()));
         assert_eq!(request.chat_id, "chat_abc");
         assert_eq!(request.agent_mode, "chat");
         assert!(!request.temporary);

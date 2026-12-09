@@ -87,6 +87,7 @@ class Voice {
 			ask: (body, signal) => post<VoiceReply>('/voice/ask', body, signal),
 			wait: (body, signal) => post<VoiceReply>('/voice/wait', body, signal),
 			steps: (body) => apiSend<{ steps: VoiceStep[]; done: boolean }>('POST', '/voice/steps', body),
+			transcript: (body) => apiSend('POST', '/voice/transcript', body),
 			transport: pickTransport,
 			onLevel: (mic, out) => {
 				levels.mic = mic;

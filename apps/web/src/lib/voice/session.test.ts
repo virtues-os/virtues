@@ -12,6 +12,7 @@ import {
 	createVoiceController,
 	finishCaption,
 	sentenceFor,
+	spokenContext,
 	type SessionDeps,
 	type VoiceReply,
 	type VoiceState,
@@ -153,7 +154,7 @@ describe('ask_virtues', () => {
 		expect(controller.state.phase).toBe('thinking');
 		await flush();
 		expect(deps.ask).toHaveBeenCalledWith(
-			{ chat_id: 'chat_abc123', request: 'Remind me at 5', timezone: 'UTC' },
+			{ chat_id: 'chat_abc123', request: 'Remind me at 5', timezone: 'UTC', lines: [] },
 			expect.any(AbortSignal),
 		);
 		expect(transport.results).toEqual([
@@ -411,6 +412,68 @@ describe('ending', () => {
 	});
 });
 
+describe('what the chat keeps', () => {
+	it('your last words are what you said after the assistant last spoke', () => {
+		expect(
+			spokenContext([
+				{ who: 'assistant', text: 'Hi Nick.' },
+				{ who: 'you', text: 'Move the cake thing' },
+				{ who: 'you', text: 'to Friday' },
+			]),
+		).toEqual({
+			words: 'Move the cake thing to Friday',
+			lines: [
+				{ who: 'assistant', text: 'Hi Nick.' },
+				{ who: 'you', text: 'Move the cake thing' },
+				{ who: 'you', text: 'to Friday' },
+			],
+		});
+		expect(spokenContext([{ who: 'assistant', text: 'On it.' }])).toEqual({ lines: [{ who: 'assistant', text: 'On it.' }] });
+	});
+
+	it('a request carries your words, and the end of the session goes under its reply', async () => {
+		const transcript = vi.fn(async () => undefined);
+		const { controller, transport, deps } = setup({
+			ask: vi.fn(async (): Promise<VoiceReply> => ({ status: 'done', reply: 'Moved.', message_id: 'msg_r1' })),
+			transcript,
+		});
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'said', text: 'Hi Nick.' });
+		transport.emit({ type: 'heard', text: 'Move the cake thing to Friday' });
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"Move my task Order the cake to Friday"}' });
+		await flush();
+		expect(deps.ask).toHaveBeenCalledWith(
+			expect.objectContaining({
+				request: 'Move my task Order the cake to Friday',
+				words: 'Move the cake thing to Friday',
+				lines: [
+					{ who: 'assistant', text: 'Hi Nick.' },
+					{ who: 'you', text: 'Move the cake thing to Friday' },
+				],
+			}),
+			expect.any(AbortSignal),
+		);
+		transport.emit({ type: 'said', text: 'Done, it is on Friday now.' });
+		controller.end();
+		expect(transcript).toHaveBeenCalledWith({
+			chat_id: 'chat_abc123',
+			lines: [{ who: 'assistant', text: 'Done, it is on Friday now.' }],
+			after: 'msg_r1',
+		});
+	});
+
+	it('a session where you said nothing leaves no chat behind', async () => {
+		const transcript = vi.fn(async () => undefined);
+		const { controller, transport } = setup({ transcript });
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'said', text: 'Hi Nick.' });
+		controller.end();
+		expect(transcript).not.toHaveBeenCalled();
+	});
+});
+
 describe('sentenceFor', () => {
 	it('reads a string rejection, an old server and an unknown failure', () => {
 		expect(sentenceFor('The microphone is in use.')).toBe('The microphone is in use.');
@@ -534,7 +597,7 @@ describe('looking at', () => {
 		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"Summarize this page"}' });
 		await flush();
 		expect(deps.ask).toHaveBeenCalledWith(
-			{ chat_id: 'chat_abc123', request: 'Summarize this page', timezone: 'UTC', page: PAGE.page },
+			{ chat_id: 'chat_abc123', request: 'Summarize this page', timezone: 'UTC', page: PAGE.page, lines: [] },
 			expect.any(AbortSignal),
 		);
 	});
