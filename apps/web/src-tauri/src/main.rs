@@ -2422,7 +2422,7 @@ fn main() {
 
 #[cfg(test)]
 mod notice_tests {
-    use super::{dechunk, fresh_notices, Notice};
+    use super::{fresh_notices, Notice};
 
     fn n(key: &str, kind: &str) -> Notice {
         Notice { key: key.into(), kind: kind.into(), title: String::new(), body: String::new() }
