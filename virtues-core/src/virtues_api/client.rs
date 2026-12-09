@@ -303,6 +303,9 @@ fn apply_byo_model(body: &Value, byo: &crate::api::settings_byo::ByoCredential) 
             // Voice is the same: the phone streams to the gateway on a token
             // (`api::voice`), so no body goes through a BYO endpoint.
             ModelSlot::Voice => None,
+            // Speech goes through `api.virtues.com`'s speech route
+            // (`api::voice_greetings`), never a BYO endpoint.
+            ModelSlot::Speech => None,
         },
     };
     if let Some(theirs) = theirs {

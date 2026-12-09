@@ -18,6 +18,7 @@ pub mod devices;
 pub mod dictation;
 pub mod stream_token;
 pub mod voice;
+pub mod voice_greetings;
 pub mod vendor_api;
 pub mod pair;
 pub mod passwords;

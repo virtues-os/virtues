@@ -11,6 +11,7 @@
 //! - /v1/ai/search       - Web search (gateway-executed)
 //! - /v1/dictation/token - A single-use token for live dictation (dictation.rs)
 //! - /v1/voice/token     - A single-use token for one voice agent session (voice.rs)
+//! - /v1/voice/speech    - One short line spoken, for the voice agent's greetings (speech.rs)
 //! - /v1/places/*        - Location autocomplete
 //! - /v1/unsplash/*      - Image search
 //! - /v1/services/plaid/* - Bank data (keeps the master Plaid secret off the box)
@@ -33,6 +34,7 @@ pub mod client_secret;
 pub mod connections;
 pub mod dictation;
 pub mod search;
+pub mod speech;
 pub mod vendor;
 pub mod voice;
 pub mod health;

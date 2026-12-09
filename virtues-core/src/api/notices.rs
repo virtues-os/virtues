@@ -5,7 +5,7 @@
 //! new message from the same person is a new notice, and a notice whose
 //! thing has settled drops off the list.
 //!
-//! Four kinds, and nothing else:
+//! Five kinds, and nothing else:
 //!
 //! - `attention`: your server needs a look to keep running (`api::attention`),
 //!   leaving out the kinds that only inform.
@@ -15,6 +15,8 @@
 //! - `invite`: an invite you have not answered, for today or tomorrow in
 //!   your home zone.
 //! - `reminder`: a reminder you set on an open task, come due in the last day.
+//! - `answer`: the reply to something you asked your assistant out loud that
+//!   finished after the conversation ended (`api::voice`), from the last day.
 //!
 //! Mail and insights wait for the Inbox. A notice never carries a count.
 //!
@@ -43,9 +45,10 @@ const BODY_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Notice {
-    /// Stable for one thing: `attention:…`, `message:…`, `invite:…`, `reminder:…`.
+    /// Stable for one thing: `attention:…`, `message:…`, `invite:…`,
+    /// `reminder:…`, `answer:…`.
     pub key: String,
-    /// `attention` | `message` | `invite` | `reminder`.
+    /// `attention` | `message` | `invite` | `reminder` | `answer`.
     pub kind: &'static str,
     pub title: String,
     pub body: String,
@@ -78,8 +81,26 @@ pub async fn notices(db: &Database) -> Result<Vec<Notice>> {
             pushed: false,
         })
         .collect();
-    out.extend(notices_at(db.pool(), Utc::now()).await?);
+    let now = Utc::now();
+    out.extend(notices_at(db.pool(), now).await?);
+    out.extend(answer_notices(now));
     Ok(out)
+}
+
+/// Replies to things asked out loud that finished after the conversation
+/// ended (`api::voice::answers_at`).
+fn answer_notices(now: DateTime<Utc>) -> Vec<Notice> {
+    crate::api::voice::answers_at(now)
+        .into_iter()
+        .map(|a| Notice {
+            key: format!("answer:{}", a.user_message_id),
+            kind: "answer",
+            title: "Your answer is ready".into(),
+            body: clip(&a.reply),
+            route: format!("/chat/{}", a.chat_id),
+            pushed: false,
+        })
+        .collect()
 }
 
 /// Messages, invites and reminders as of `now`.

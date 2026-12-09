@@ -235,6 +235,9 @@ pub struct GatewayPricing {
     /// counted as messages (measured 2026-12-09).
     #[serde(default)]
     pub realtime_client_message_cost: Option<String>,
+    /// USD per character of text, for a speech model.
+    #[serde(default)]
+    pub speech_input_character_cost: Option<String>,
 }
 
 impl GatewayPricing {
@@ -566,6 +569,7 @@ mod tests {
             transcription_duration_cost_per_second: None,
             realtime_session_duration_cost_per_second: None,
             realtime_client_message_cost: None,
+            speech_input_character_cost: None,
         };
         let (i, o) = p.per_1k().unwrap();
         assert!((i - 0.00007).abs() < 1e-12, "input per-1k: {i}");
@@ -581,6 +585,7 @@ mod tests {
             transcription_duration_cost_per_second: None,
             realtime_session_duration_cost_per_second: None,
             realtime_client_message_cost: None,
+            speech_input_character_cost: None,
         };
         assert!(p.per_1k().is_none());
     }
@@ -599,6 +604,7 @@ mod tests {
                 transcription_duration_cost_per_second: None,
                 realtime_session_duration_cost_per_second: None,
                 realtime_client_message_cost: None,
+                speech_input_character_cost: None,
             }),
             tags: tags.iter().map(|s| s.to_string()).collect(),
             modalities: Some(GatewayModalities {

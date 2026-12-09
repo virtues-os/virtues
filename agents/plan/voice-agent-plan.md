@@ -3,8 +3,9 @@
 **Status:** Proposed 2026-12-09. The owner has not decided anything in
 this plan yet. Slice 0 ran on a Mac and on the owner's iPhone on 2026-12-09
 (see "What slice 0 found"). Gaps 1 and 2 are answered, gap 3 is answered in
-part, and gaps 4 and 5 are answered in part. Slice 1 is built and
-uncommitted (see "What slice 1 built"): no app opens a voice session yet. The owner asked for three things: a live
+part, and gaps 4 and 5 are answered in part. Slices 1, 2, 5 and 7 are
+built, and slice 3's native transport is written but has not run on a
+phone (see "What slices 3, 5 and 7 built"). The owner asked for three things: a live
 voice agent in the chat on Grok Voice 3.0, a short spoken greeting after
 "Hey Virtues" on the iPhone that fits the assistant's personality, and a
 back-and-forth that can do what a chat can do ("add a task", "look this
@@ -322,6 +323,98 @@ The session was ready 1.0 to 1.6 seconds after the mint started. The legs
 through your server and `api.virtues.com` are not measured: the voice route
 on `api.virtues.com` is not deployed.
 
+## What slice 2 built
+
+Built on 2026-12-09, uncommitted. In `virtues-core/src/api/voice.rs` unless
+named.
+
+- `chat::start_turn`: the part of `POST /api/chat` that stores the message,
+  builds the request and starts the turn, split out so the browser and
+  `ask_virtues` start turns through the same code.
+- `POST /api/voice/ask` runs the request as a turn in the session's chat, in
+  the ordinary chat mode, and waits up to 20 seconds. It answers
+  `{ status, reply }`: `done` with the reply (cut at 4,000 characters, with
+  "The rest is in the chat."), `working` with "Still working on it. The
+  answer will be in the chat.", or `failed` with a sentence the model can
+  say, such as when a turn is already running in the chat.
+- A voice turn counts as watched until it ends (gap 7). The request holds a
+  watcher on the turn, so `UNATTENDED_CAP` does not stop it. The chat
+  agent's own step and spending limits still apply.
+- `POST /api/voice/wait`: after `working`, the device holds this while the
+  session is open. It answers `done` when the turn ends, or `working` after
+  25 seconds, and the device asks again.
+- When a turn ends with no wait held, and none arrives within 5 seconds, the
+  reply goes on the notice list as a new kind, `answer` ("Your answer is
+  ready", the start of the reply, opening the chat), for a day
+  (`api/notices.rs`). Phones get it through Apple push like any notice. The
+  list of answers is kept in memory: a restart also ends the turn that would
+  have made one. A turn still running after an hour makes no notice.
+- The owner's message in the chat is the voice model's request. The words
+  you said are not stored yet (gap 11): the phone has the model's input
+  transcription, and slice 3 decides how both appear.
+
+Measured on the dev server on 2026-12-09, with invented requests sent
+straight to the routes (gap 6): adding a reminder took 6.3 seconds, a task
+lookup 6.0 seconds, and web lookups 7 to 20 seconds, so most requests
+finish inside the 20-second wait. Two fixes came out of it:
+
+- A request written in the third person ("Remind Nick to buy oat milk")
+  made the chat agent treat Nick as someone else, and the reminder was
+  about them. The instructions now ask for the first person ("Remind me
+  to..."), and the probe's requests came back that way.
+- Replies carry markdown links, including the chat's internal tool links.
+  `ask_virtues` reduces each link to its text before the voice model gets
+  it.
+- A turn's stored text joins everything it wrote, including the lines it
+  writes between tool calls ("Let me pull the rest of the list"). The voice
+  model and the notice get only the text after the last tool call.
+
+A request that ran past 20 seconds answered "still working", and with no
+wait held its notice appeared about 10 seconds after the turn ended.
+
+## What slices 3, 5 and 7 built
+
+Built in parallel on 2026-12-09 against one contract,
+`apps/web/src/lib/voice/transport.ts`. `session.ts` asks your server for a
+session, sends the voice model's tool calls to `/api/voice/ask` and
+`/wait`, and keeps the state the composer shows. A transport moves the
+audio: `browser.ts` (Web Audio and a browser WebSocket) on the Mac and in a
+browser, `native.ts` and `VoiceSession.swift` on the iPhone. A session
+started from the composer talks in the open chat (`chat_id` on
+`POST /api/voice/session`).
+
+- **The composer.** The voice button sits where the mic does while the
+  field is empty and becomes a stop while a session runs. The field shows
+  "Connecting", "Listening", "Working on it", "Speaking" and the request
+  it heard. Silence ends a session after 8 seconds, except while a "still
+  working" reply is pending, and every session ends at 10 minutes. A reply
+  that lands after "still working" is spoken when it arrives.
+- **Speaking a late reply.** `tell()` sends one `response-create` whose
+  instructions carry the text. That frame worked live; a user-side item
+  was not tried.
+- **Checked live from the browser pane** with a silent microphone stream:
+  the session opened, `ask_virtues` ran a real turn on the dev server and
+  the model spoke its reply, and the 8-second limit closed the session.
+  Not checked: a real microphone, the Mac app's microphone permission, and
+  the 10-minute limit outside unit tests.
+- **The iPhone.** `VoiceSession.swift` reads the recorder's tap (or a small
+  engine of its own when the recorder is off), plays on the recorder's
+  engine, holds the mic back while the assistant speaks on the speaker,
+  and lets you talk over it on headphones. It builds for the simulator and
+  a device, and the shell's command surface is 27; it has not run yet. The
+  voice button shows only on an app with surface 27.
+- **Greetings.** `GET /api/voice/greetings?voice=Ara` writes about ten
+  lines with one Lite call from the assistant's name and style notes
+  (fixed lines if that fails), drops lines with digits or words tied to
+  time or a lapse ("back", "again", "missed", "streak"), renders each
+  through `POST /v1/voice/speech` on `api.virtues.com`, and keeps the clips
+  under `greetings/<voice>/` in the state root. The set's version is a hash
+  of the speech model, voice, name and style notes, and it is rewritten the
+  next time a phone asks after one changes. A new `Speech` slot names the
+  model. The gateway rendered a one-second MP3 in about half a second, and
+  refused `openai/tts-1` with zero retention pinned. The phone does not
+  download or play them yet; that is slice 4.
+
 ## Decisions needed
 
 Each has a proposed answer.
@@ -387,9 +480,9 @@ Each has a proposed answer.
    takes from `ask_virtues` to the reply text. Measure on a server. If it is
    too slow, the options are a faster slot for voice turns or a direct
    `create_task` tool.
-7. **Turns that outlive the session.** A voice turn counts as watched until
-   it finishes, and its reply becomes a notification when the session has
-   ended.
+7. **Turns that outlive the session.** Built in slice 2: a voice turn
+   counts as watched until it finishes, and its reply becomes an `answer`
+   notice when no session is waiting for it.
 8. **The same request twice.** The recorder keeps recording during a
    conversation, and the chunk then holds both sides of it. Mark the
    conversation's span on the chunk. `skills/spoken-requests` skips the
@@ -454,20 +547,24 @@ Each has a proposed answer.
    `api.virtues.com` with the shared mint helper (gap 12), and
    `POST /api/voice/session` on your server returning the token, URL,
    instructions, tools and chat id.
-2. **`ask_virtues` on your server.** `POST /api/voice/ask` runs a chat turn
+2. **`ask_virtues` on your server.** Built 2026-12-09 ("What slice 2
+   built"), except the transcript of what you said (gap 11), which moves to
+   slice 3. `POST /api/voice/ask` runs a chat turn
    in the session's chat through the live-turn machinery, waits up to the
    limit, and handles turns that outlive the session (gap 7). Transcript rows
    for each spoken turn.
-3. **Talk in the chat on the iPhone.** `VoiceSession.swift` in the audio
+3. **Talk in the chat on the iPhone.** Written 2026-12-09, not yet run on
+   a phone ("What slices 3, 5 and 7 built"). `VoiceSession.swift` in the audio
    plugin, reading the recorder's tap like dictation, the native call over
    reach (gap 10), the composer button and the status bar. In the
    foreground only.
 4. **Talk back after "Hey Virtues".** The wake flow above, the on-device
    check (gap 9), the span marked on the chunk and skipped by
    `spoken-requests` (gap 8), and the Settings switch.
-5. **Greetings.** Written and rendered on your server, downloaded to the
+5. **Greetings.** Built 2026-12-09 on your server and `api.virtues.com`;
+   the phone's download is slice 4. Written and rendered on your server, downloaded to the
    phone, and rewritten when the name, style notes or voice change.
 6. **Lock Screen and Dynamic Island** (gap 13).
-7. **Mac and browser**, over a browser WebSocket.
+7. **Mac and browser**, over a browser WebSocket. Built 2026-12-09.
 8. **Privacy boundary row** (gap 14) before slice 3 ships, and the manual
    page when it is released.

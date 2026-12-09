@@ -1671,6 +1671,28 @@ async fn chat_handler_inner(
     State(ghost_permissions): State<crate::api::chat_permissions::GhostPermissions>,
     Json(request): Json<ChatRequest>,
 ) -> Response {
+    match start_turn(pool, yjs_state, cancel_state, live_turns, ghost_permissions, request).await {
+        Ok(turn) => ui_stream_response(live_turn::watch(turn)),
+        Err(refusal) => refusal,
+    }
+}
+
+/// Start one chat turn and return it running. Stores the user's message,
+/// builds the request and spawns the driver, which writes the assistant row
+/// under `request.message_id` (a fresh id when absent). `Err` is the refusal
+/// to send: AI not connected, a turn already running in the chat, a model
+/// the box does not take, or a failed read.
+///
+/// The browser's `POST /api/chat` watches the turn it gets back; the voice
+/// agent's `ask_virtues` (`api::voice`) waits on it.
+pub(crate) async fn start_turn(
+    pool: PgPool,
+    yjs_state: YjsState,
+    cancel_state: ChatCancellationState,
+    live_turns: LiveTurns,
+    ghost_permissions: crate::api::chat_permissions::GhostPermissions,
+    request: ChatRequest,
+) -> Result<Arc<live_turn::LiveTurn>, Response> {
     // Where the time before the first model call goes, one log line per turn
     // ("turn prepared"). Everything here is paid before the first token.
     let started = std::time::Instant::now();
@@ -1679,7 +1701,7 @@ async fn chat_handler_inner(
     let turn_started_at = crate::types::Timestamp::now();
 
     if request.agent_mode == LOCAL_MODE {
-        return local_refused();
+        return Err(local_refused());
     }
 
     // The turn's mode, decided once. Some chats are a mode by id (the
@@ -1687,7 +1709,7 @@ async fn chat_handler_inner(
     let mode = ChatMode::resolve(&pool, &request.chat_id, &request.agent_mode).await;
 
     if let Some(refusal) = reject_if_unready(&pool, &request, &live_turns, &cancel_state).await {
-        return refusal;
+        return Err(refusal);
     }
     let t_ready = ms(started);
 
@@ -1711,18 +1733,18 @@ async fn chat_handler_inner(
                 agent_mode = %mode.wire_name(),
                 "rejected per-turn model"
             );
-            return (
+            return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ChatError {
                     error: "Invalid model".to_string(),
                     details: Some(detail),
                 }),
             )
-                .into_response();
+                .into_response());
         }
         Err(e) => {
             tracing::error!(error = %e, "failed to resolve the model for this turn");
-            return internal("Failed to resolve model");
+            return Err(internal("Failed to resolve model"));
         }
     };
     // Deliberately NOT written back onto `request`: the resolved address has
@@ -1752,10 +1774,7 @@ async fn chat_handler_inner(
     };
     let t_compacted = ms(started);
 
-    let history = match load_history(&pool, &request).await {
-        Ok(history) => history,
-        Err(response) => return response,
-    };
+    let history = load_history(&pool, &request).await?;
 
     // The system prompt, split at the cache breakpoint (`stable` gets the
     // marker; the per-turn tail stays outside it), and the conversation as it
@@ -1827,7 +1846,7 @@ async fn chat_handler_inner(
     );
     spawn_turn_driver(agent_stream, turn.clone(), turn_token, live_turns, cancel_state, chat_id_str);
 
-    ui_stream_response(live_turn::watch(turn))
+    Ok(turn)
 }
 
 /// A 500 whose cause the caller has already logged. The raw error does not
