@@ -15,13 +15,22 @@
 
 	let { lines, align = "start" }: { lines: Line[]; align?: "start" | "end" } = $props();
 
+	// On your row (`end`) the lines close with the words the row already
+	// shows, so those are left out: the toggle holds what led up to them.
+	const shown = $derived.by(() => {
+		if (align !== "end") return lines;
+		let last = lines.length;
+		while (last > 0 && lines[last - 1].who === "you") last--;
+		return lines.slice(0, last);
+	});
+
 	let open = $state(false);
 	$effect(() => {
 		if (open) void assistantName.load();
 	});
 </script>
 
-{#if lines.length > 0}
+{#if shown.length > 0}
 	<div class="voice-transcript" class:end={align === "end"}>
 		<button type="button" class="toggle" aria-expanded={open} onclick={() => (open = !open)}>
 			<VoiceMark size={13} />
@@ -29,7 +38,7 @@
 		</button>
 		{#if open}
 			<ol class="lines">
-				{#each lines as line, i (i)}
+				{#each shown as line, i (i)}
 					<li class="line" class:you={line.who === "you"}>
 						<span class="who">{line.who === "you" ? "You" : assistantName.name}</span>
 						<span class="text">{line.text}</span>
