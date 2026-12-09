@@ -1,7 +1,7 @@
 ---
 title: Set up a custom embedding server
 description: Optional - run search on your own embedding server instead of your server's CPU.
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 
 When you run the install command, the installer first asks in your terminal:
@@ -9,8 +9,9 @@ When you run the install command, the installer first asks in your terminal:
 
 - **On this computer's CPU** (recommended) is the standard setup: the
   installer sets up search for you. Skip this page and continue with
-  [Install script](/docs/setup/install).
-- **On my own server** connects Virtues to a custom embedding server that you
+  [Install Virtues on Linux](/docs/setup/install) or
+  [Install Virtues on a Mac mini](/docs/setup/install-mac-mini).
+- **On an embedding server I run** connects Virtues to an embedding server you
   host and maintain, on your server or on your network. Choose it to:
 
   - **Use your server's GPU or NPU.** Follow
@@ -23,10 +24,11 @@ When you run the install command, the installer first asks in your terminal:
   server on this machine, or `http://192.168.1.20:8080` for one on another
   computer.
 
-If the installer finds a GPU or NPU, the answers read **On this computer's
-CPU for now**, **On a server I've already set up**, and **Stop, so I can set
-up the server first**, which exits so you can set up your server and run the
-install command again.
+On Linux, if the installer finds a GPU or NPU, it adds a note above these two
+answers, linking to [GPU and NPU acceleration](/docs/setup/accelerators).
+Search and your first index run much faster on an embedding server on that
+hardware, and you can set one up now or later. To do it now, follow that guide, then choose
+**On an embedding server I run**.
 
 An embedding server runs the small model that turns everything in your record
 into vectors, which search uses to find things by meaning.
@@ -35,8 +37,8 @@ This page covers only the search model. A separate model writes your day
 pages and answers your questions. It runs in the cloud, through our gateway,
 which asks every model provider for zero data retention, except for models
 marked as not zero retention. If you bring your own AI key, your provider's
-own terms apply. In Settings, open your assistant's page and choose Compare
-all models to see each model's retention.
+own terms apply. To see each model's retention, open **Models and spending**
+in Settings and choose a kind of work.
 
 ## Step 1: Choose a model
 
@@ -96,8 +98,9 @@ use port `8080`, because the installer warns when `18181`, the port of its
 own CPU engine, is already taken.
 
 You do not need to build llama.cpp to try it: every Virtues release ships a
-portable **CPU-only** `llama-server` and puts it at
-`/usr/local/bin/llama-server`. For a GPU, use a build made for your hardware
+portable `llama-server` and puts it at `/usr/local/bin/llama-server`. The
+Linux build is CPU-only. The Mac build includes Metal, Apple's GPU interface,
+but Virtues runs it on the CPU. For a GPU, use a build made for your hardware
 ([GPU and NPU acceleration](/docs/setup/accelerators)).
 
 **The embedder**, on port 8080:
@@ -137,15 +140,19 @@ What the important flags do:
   the cache would only reserve RAM. With the context size, these keep the
   server at about 2 GB of memory while it indexes.
 
-If you want the server to survive a reboot, run it as a systemd unit. The
-one Virtues writes when search runs on the CPU, `virtues-embed.service` in
-`/etc/systemd/system/`, is a good template. It listens on loopback only,
-runs unprivileged with `ProtectSystem=strict`, and uses `Restart=on-failure`
-with a start limit, so a server that keeps crashing ends up marked `failed`
-instead of restarting forever. It also runs at a low CPU and disk priority,
-and its memory limit (`MemoryMax=3G`) is sized for EmbeddingGemma 2. For a
-larger model, raise `MemoryHigh` and `MemoryMax`, or the server is killed
-each time it loads.
+On Linux, if you want the server to survive a reboot, run it as a systemd
+unit. The one Virtues writes when search runs on the CPU,
+`virtues-embed.service` in `/etc/systemd/system/`, is a good template. It
+listens on loopback only, runs unprivileged with `ProtectSystem=strict`, and
+uses `Restart=on-failure` with a start limit, so a server that keeps crashing
+ends up marked `failed` instead of restarting forever. It also runs at a low
+CPU and disk priority, and its memory limit (`MemoryMax=3G`) is sized for
+EmbeddingGemma 2. For a larger model, raise `MemoryHigh` and `MemoryMax`, or
+the server is killed each time it loads.
+
+On a Mac, Virtues runs its CPU engine as a LaunchDaemon,
+`/Library/LaunchDaemons/com.virtues.embed.plist`. It listens on loopback
+only and restarts when it exits. It has no priority or memory limit.
 
 Other servers work too if they meet the
 [embedding server requirements](#embedding-server-requirements), for example
@@ -170,10 +177,10 @@ curl -sSL https://virtues.com/sh | sudo sh
 ```
 
 The first thing it asks - before it touches a package, a service, or a disk -
-is how search should run. Choose **On a server I've already set up** (or **On
-my own server**) and give it the URL (`http://localhost:8080` for the recipe
-above). If Virtues is already installed, point the running server at yours
-with `virtues configure-inference --embed-url <URL>` instead. The installer
+is how search should run. Choose **On an embedding server I run** and give it
+the URL (`http://localhost:8080` for the recipe above). If Virtues is already
+installed, point the running server at yours with
+`virtues configure-inference --embed-url <URL>` instead. The installer
 tests the URL and prints what it found: the vector width, a latency grade, and
 whether it has a `/health` route. `configure-inference` prints the width and
 whether the new server runs the same model as the current one.
@@ -183,7 +190,8 @@ Headless installs skip the question with `VIRTUES_INFERENCE=manual` (plus
 `VIRTUES_INFERENCE=bundled`.
 
 The results are saved in the server's environment file at
-`/var/lib/virtues/virtues.env`. Edit that file to change any of them later:
+`/var/lib/virtues/virtues.env` (`/usr/local/var/virtues/virtues.env` on a
+Mac). Edit that file to change any of them later:
 
 | Variable | Meaning |
 |---|---|
@@ -212,12 +220,16 @@ To move search from the CPU to your own server, start the server and run
 the new server runs the same model, and rebuilds it when the model differs.
 To come back, run `sudo virtues configure-inference --recommended`: Virtues
 starts its recommended model on the CPU, and search keeps using your server
-until the index is rebuilt for it. Virtues never switches back on its own,
-even when your server stops answering. The only part of this choice fixed at
+until the index is rebuilt for it. Coming back with `--recommended` is coming
+soon on a Mac. Virtues never switches back on its own, even when your server
+stops answering. Records that arrive while it doesn't answer are indexed on
+the next run after it answers again. The only part of this choice fixed at
 install time is which services the installer set up, and on the CPU path that
-is one ordinary systemd unit you can stop and disable.
+is one ordinary service you can stop and disable: a systemd unit on Linux, or
+a LaunchDaemon on a Mac.
 
-On the CPU path, Virtues changes models for you. An update that recommends a
+On a Linux server on the CPU path, Virtues changes models for you. This is
+coming soon on a Mac. An update that recommends a
 new model starts it beside the current one (`virtues-embed-next.service`,
 on port 18183), and the indexer builds the new index from the text already
 stored while search keeps answering from the old one. Settings → Search
@@ -286,10 +298,13 @@ connection.
 **`GET /v1/models`** is optional. When a server offers it, Virtues records
 what it says it is serving and stamps that on every indexed row.
 
-**The server must be on your own machine, your LAN, or your VPN.** The
-installer refuses a public address: loopback, RFC1918, link-local, CGNAT
-(Tailscale and friends), and IPv6 unique-local addresses pass; anything
-globally routable does not. Cloud embedding APIs are not supported, so
-nothing here asks you for an API key. `VIRTUES_ALLOW_REMOTE_INFERENCE=1`
-overrides the check and is logged when it does. With it set, inference
-traffic may leave your network.
+**The server should be on your own machine, your LAN, or your VPN.**
+Loopback, RFC1918, link-local, CGNAT (Tailscale and friends), and IPv6
+unique-local addresses pass. The installer and `configure-inference` accept a
+public address only over HTTPS, and only after you confirm its host at a
+terminal, because your server then sends it the text of everything it
+indexes. Settings → Search then says so on its **Runs on** row. Your server
+sends no API key, so a cloud embedding API that requires one refuses its
+requests. `VIRTUES_ALLOW_REMOTE_INFERENCE=1` skips the check, for scripts
+with no terminal to confirm on, and is logged when it does. With it set,
+inference traffic may leave your network.

@@ -1,7 +1,8 @@
 ---
 title: Mac
 description: Pair a Mac with your Virtues server, as your first device or a later one.
-updated: 2026-11-29
+updated: 2026-12-08
+reviewed: 2026-12-08
 ---
 
 The Virtues desktop app needs macOS 26.2 or later.
@@ -14,90 +15,55 @@ anywhere.
 
 > Not yet tested on real hardware.
 
-1. On your Mac, download the Virtues desktop app from
-   [virtues.com/downloads](https://virtues.com/downloads). In the window
-   that opens, drag Virtues to Applications, then open Virtues from your
-   Applications folder. Setup opens at **What brings you here?** If you like, pick one of the
-   five answers. It sets what you see first when Setup ends, at **Meet
-   yourself**. Choose **Begin onboarding**.
-2. At **Where Virtues runs**, choose where your server is:
-   - **A separate server**: the page shows the command that installs
-     Virtues on a computer that stays on. [Install
-     script](/docs/setup/install) explains it. Run it there, then choose
-     **I already have a server**. If your server is already set up, choose
-     **I already have a server** and go on to step 3.
-   - **This Mac, for now**, which isn't recommended for lasting use: the
-     app installs the server on this Mac. Choose
-     **Released** for a tested release or **Beta** for a build before it
-     is released, which can break. Then choose **Install on this Mac**.
-     macOS asks for your password once. The page lists every step of the
-     install and checks each one off as it runs, pairs your Mac with the server when it finishes, and goes
-     on to step 5. Keep your Mac awake until then. While your Mac sleeps,
-     your phone keeps what it collects and sends it later. If the page says
-     the released server doesn't run on a Mac yet, go back and choose
-     **Beta**.
-3. At **Find your server**, the app looks for your server on your network.
-   If it finds one, it opens **Connect to your server** with the address
-   already filled in. If it finds more than one, choose yours. If it finds
-   none, choose **Enter address and code**.
-4. Enter the pairing code the installer printed, then choose **Connect**.
-   You can also paste a whole address line from the installer's output into
-   **Address**, which fills in both fields. If the app says the code didn't
-   work, it may have expired: run `virtues pair` on your server for a new
-   one.
-5. When it connects, your server's name appears for a moment. At
-   **Introduce yourself**, name your assistant, say what it should call you,
-   and say where home is. You can also choose how Virtues looks: light, dark
-   or matching your Mac, and a background. From here on, the background you
-   pick shows behind Setup. Choose **Continue**.
-6. At **Connect your AI**, choose how your assistant thinks:
-   - **A Virtues subscription**: choose **Continue to checkout**, enter your
-     email, open the link we send, and choose **Attach box**. Checkout then
-     opens in your browser, where you confirm. If you already have an
-     account, choose **I already have an account**.
-   - **Your own AI**: enter its address and key, then choose **Connect my
-     AI**.
+1. **Install the app and begin Setup.** Download the Virtues desktop app from
+   [virtues.com/downloads](https://virtues.com/downloads), drag it to
+   Applications, and open it. Choose **Begin Setup**.
+2. **Choose where your server runs.** At **Where Virtues runs**, choose
+   **A separate server**, then **Continue**. Run the command it shows on your
+   server, then choose **Find my server**. To install the server, see
+   [Install Virtues on Linux](/docs/setup/install) or
+   [Install Virtues on a Mac mini](/docs/setup/install-mac-mini). To run the
+   server on this Mac instead, choose **This Mac, for now**, and see
+   [Install Virtues on a MacBook](/docs/setup/install-macbook).
+3. **Connect to your server.** At **Find your server**:
+   - Choose your server, enter the six-digit pairing code the installer
+     printed, and choose **Connect**. If it isn't listed, choose
+     **Enter address and code**.
+   - Check that the fingerprint matches the one beside your code, which
+     confirms it's your server, then choose **Continue**.
+   - If the code didn't work, run `virtues pair` in a terminal on your server
+     for a new one.
+4. **Set up your assistant.** At **Introduce yourself**, name your assistant,
+   say what it should call you, and say where home is. At **Connect your AI**,
+   choose **A Virtues subscription** or **Your own AI**. For your own AI, see
+   [Bring your own AI](/docs/understand/byo-ai).
+5. **Let Virtues collect from this Mac.** At **Connect this Mac**, choose
+   **Collect from this Mac**, then **Open Full Disk Access**. Drag
+   `virtues-collector` into the list that opens in System Settings, and enter
+   your Touch ID or password when asked. Your Mac then sends your messages,
+   the apps you use and the sites you visit to your server.
+6. **Pair your iPhone.** At **Connect your phone**, scan the QR code with the
+   iPhone app. For the steps, see
+   [Pair your iPhone from a paired computer](/docs/setup/devices/iphone#pair-your-iphone-from-a-paired-computer).
+7. **Import your AI chats.** Choose **Request export** for ChatGPT or Claude.
+   When the export arrives by email, sometimes days later, drop the zip on the
+   page.
+8. **Add other connections.** Connect any other account you use.
+9. **Meet yourself.** Read what your server has found so far, then choose **Open Virtues**.
 
-   [Bring your own AI](/docs/understand/byo-ai) explains your own AI. When
-   your AI is connected, choose **Continue**.
-7. At **Connect this Mac**, choose **Collect from this Mac**, then **Open
-   Full Disk Access**. System Settings opens with `virtues-collector` ready
-   to drag into the list. macOS asks for Touch ID or your password to add it.
-   Accessibility is optional. Your Mac starts sending your messages, the
-   apps you use and the sites you visit to your server. Choose **Continue**.
-8. At **Connect your phone**, your Mac shows a QR code for the iPhone app to
-   scan. [Pair your iPhone from a paired
-   computer](/docs/setup/devices/iphone#pair-your-iphone-from-a-paired-computer)
-   has the steps. To pair it later, choose **Skip for now**.
-9. At **Import your AI chats**, choose **Request export** for ChatGPT or
-   Claude. Each export arrives by email, sometimes days later: drop the zip
-   anywhere on the page, or choose it in the file field. If you use Hermes
-   Agent or OpenClaw, the same step brings in the chats they keep on this
-   Mac.
-10. At **Add other connections**, connect any other account you use, or
-    choose **Skip for now**. You can add more later in Sources.
-11. At **Meet yourself**, read what your server has found so far.
-    [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
-    **Open Virtues**.
-
-You can skip any step between **Connect your AI** and **Meet yourself** and
-do it later: your devices from Devices, and chats and accounts from Sources.
-
-Setup lists its steps at the top, starting with **Welcome**. Choose an
-earlier step to open it again. On a Mac that is already paired, **Server**
-opens **Where Virtues runs** with a line saying this Mac is paired, and
-**Continue** goes on.
-
-If you installed over SSH and your network stops devices from seeing each
-other, use the `ssh -L` command the installer printed.
+To do steps 5 to 8 later, choose **Skip for now** at each. You can finish them
+from Devices and Sources.
 
 ---
 
 ## Pair your Mac as a later device
 
-If your server already has a paired device, get a code first: run
-`virtues pair` on your server, or open Devices on a paired device and choose
-**Add a device**. Then pair the same way as above. If your server already has
-your names and AI connected, Setup opens only **Connect this Mac**, then
-**Open Virtues** takes you into the app. Otherwise Setup picks up at the
-first step still to do.
+Your server accepts only devices you've paired with it, and each pairing
+needs a six-digit code. To get one, open Devices in the Virtues app on a device that's already
+paired, and choose **Add a device**, then **A computer**. Or, in a terminal on
+your server, run `virtues pair`. Then install the app and pair as in steps 1
+to 3 above, entering that code.
+
+If you've already paired another device, and named your assistant and
+connected your AI there, Setup is shorter on this Mac: after you pair, it
+starts at **Connect this Mac**. When it ends, choose **Open Virtues**.

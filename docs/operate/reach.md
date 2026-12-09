@@ -1,13 +1,13 @@
 ---
 title: Reaching your server
 description: How your phone and laptop connect to your Virtues server at home and away - pairing devices, what the relay can and cannot see, and what to expect when the network changes.
-updated: 2026-11-15
+updated: 2026-12-08
 ---
 
 Your server sits at home behind a router that, by default, blocks incoming
 connections from the internet. You should be able to reach it the same way
 from your kitchen and from another continent, without opening a port on your
-home network. This page explains how that works.
+home network.
 
 ## How connections work
 
@@ -44,10 +44,13 @@ forwarding the server's console socket:
 ssh -L 8000:/run/virtues/console.sock you@your-server
 ```
 
-Then open `http://localhost:8000`. This works for the login that installed
-Virtues, and for root. Another login on
-the server is refused, and so is any program that connects to port 8000 from
-the server itself: the server treats it like an unpaired device.
+On a Mac server, the socket is `/usr/local/var/virtues/run/console.sock`.
+
+Then open `http://localhost:8000`. This works for root and for the login that
+installed Virtues. On Linux, it also works for any login that has since run
+`sudo virtues upgrade` or `sudo virtues migrate`. Another login on the server
+is refused, and so is any program that connects to port 8000 from the server
+itself: the server treats it like an unpaired device.
 
 On a computer where the desktop app is paired, the app serves your server on a
 local port, `127.0.0.1:7117`, and carries that traffic over its own key. Any
@@ -64,8 +67,7 @@ depends on where you are.
 
 **Your first device** pairs with the Virtues app and the six-digit code the
 installer prints.
-[Connecting your devices](/docs/setup/devices) has the steps for each
-device.
+For the steps, see [Mac](/docs/setup/devices/mac) or [iPhone](/docs/setup/devices/iphone).
 
 **Any later device** pairs with a code from the server:
 
@@ -76,6 +78,11 @@ virtues pair
 That prints a code to type into the app, then waits. On a server you've
 already claimed, each code is new and works once. If your phone is on the same
 network as the server, the app can scan a QR code instead.
+
+**Pairing over SSH.** If you installed or ran `virtues pair` over SSH and
+your network keeps devices apart, run the `ssh -L` command it printed. Then
+enter `http://localhost:8000` as the server's address in the app, with your
+code.
 
 **A phone joining from a different network** can get its identity from a
 laptop that's already paired, on the Devices screen. The phone scans one QR
@@ -126,9 +133,10 @@ switch. With the relay off, the server still works on your own network.
 virtues doctor
 ```
 
-Among other things, this prints a reach summary: whether the server has an
-identity, whether it knows a relay or is local-network-only, and how many
-devices are paired.
+Among other things, this prints a reach summary: the server's network
+addresses, whether it has an identity, which relay the running server uses
+and whether it's connected (or that the relay is off), and how many devices
+are paired.
 
 ## What to expect when the network changes
 

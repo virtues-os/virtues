@@ -1,7 +1,8 @@
 ---
 title: iPhone
 description: Pair an iPhone with your Virtues server, as your first device or from a computer you've already paired.
-updated: 2026-11-23
+updated: 2026-12-08
+reviewed: 2026-12-08
 ---
 
 The Virtues iPhone app needs iOS 26.2 or later.
@@ -10,72 +11,57 @@ The Virtues iPhone app needs iOS 26.2 or later.
 
 > Not yet tested on real hardware.
 
-1. Install the Virtues iPhone app from the App Store, and open it. Setup
-   opens at **What brings you here?** If you like, pick one of the five
-   answers. It sets what you see first when Setup ends, at **Meet
-   yourself**. Choose **Begin onboarding**.
-2. At **Where Virtues runs**, choose **Find my server** under **Already have
-   a server?**. Your server is a
-   computer that stays on, not your iPhone. If you don't have one yet,
-   [Install script](/docs/setup/install) explains how to set one up.
-3. At **Scan your server's code**, choose **Open the camera** and point it at
-   the QR code the installer printed. The app pairs from the code alone.
-4. If you can't scan it, choose **Find it on this network** or **Type the
-   address and code**, enter the six-digit code the installer printed, and
-   choose **Connect**.
-   If the app says the code didn't work, it may have expired: run
-   `virtues pair` on your server for a new one.
-5. At **Introduce yourself**, name your assistant, say what it should call
-   you, and say where home is. You can also choose how Virtues looks: light,
-   dark or matching your iPhone, and a background. Setup itself stays black and white. Choose
-   **Continue**.
-6. At **Connect your AI**, choose how your assistant thinks:
-   - **A Virtues subscription**: choose **Continue to checkout**, enter your
-     email, open the link we send, and choose **Attach box**. Checkout then
-     opens in your browser, where you confirm. If you already have an
-     account, choose **I already have an account**.
-   - **Your own AI**: enter its address and key, then choose **Connect my
-     AI**.
+1. **Install the app and begin Setup.** Install the Virtues iPhone app from the
+   App Store and open it. Choose **Begin Setup**.
+2. **Connect to your server.** At **Scan your server's code**:
+   - Choose **Open the camera** and point it at the QR code the installer
+     printed.
+   - If you can't scan it, choose **Find it on this network** or
+     **Type the address and code**, enter the six-digit pairing code the
+     installer printed, and choose **Connect**. Check that the fingerprint
+     matches the one beside your code, which confirms it's your server, then
+     choose **Continue**.
+   - If the code didn't work, run `virtues pair` in a terminal on your server
+     for a new one.
+   - If you don't have a server yet, choose **I don't have a server yet**. Your
+     iPhone can't be your server, which needs a computer that stays on. To set
+     one up, see
+     [Install Virtues on Linux](/docs/setup/install) or
+     [Install Virtues on a Mac mini](/docs/setup/install-mac-mini).
+3. **Set up your assistant.** At **Introduce yourself**, name your assistant,
+   say what it should call you, and say where home is. At **Connect your AI**,
+   choose **A Virtues subscription** or **Your own AI**. For your own AI, see
+   [Bring your own AI](/docs/understand/byo-ai).
+4. **Let Virtues collect from this iPhone.** At **Connect this iPhone**, choose
+   **Turn on** for each thing you want to share: Location, Health, Microphone,
+   Photos, Contacts and Calendar. Allow each one when iOS asks. Before the
+   microphone turns on, confirm what it records.
+5. **Pair your Mac.** At **Connect your Mac**, choose **Pair a Mac** to see the
+   address and code to type into the Mac app.
+6. **Import your AI chats.** Choose **Request export** for ChatGPT or Claude.
+   When the export arrives by email, choose **Choose a file** and pick the
+   zip. The ChatGPT export can take days.
+7. **Add other connections.** Connect any other account you use.
+8. **Meet yourself.** Read what your server has found so far, then choose **Open Virtues**.
 
-   [Bring your own AI](/docs/understand/byo-ai) explains your own AI. When
-   your AI is connected, choose **Continue**.
-7. At **Connect this iPhone**, choose **Turn on** for each thing you want it
-   to share: Location, Health, Microphone, Photos, Contacts and Calendar.
-   Allow each one when iOS asks. Before the microphone turns on, the step
-   says what it records and asks you to confirm. Choose **Continue**.
-8. At **Connect your Mac**, choose **Pair a Mac** to see the address and code
-   to type into the Mac app, or choose **Skip for now** to pair it later.
-9. At **Import your AI chats**, choose **Request export** for ChatGPT or
-   Claude. Each export arrives by email, sometimes days later. When it does,
-   choose the zip in the file field.
-10. At **Add other connections**, connect any other account you use, or
-    choose **Skip for now**. You can add more later in Sources.
-11. At **Meet yourself**, read what your server has found so far.
-    [Meet yourself](/docs/setup/meet-yourself) explains the page. Choose
-    **Open Virtues**.
-
-You can skip any step between **Connect your AI** and **Meet yourself** and
-do it later: your devices from Devices, and chats and accounts from Sources.
-
-Setup lists its steps at the top, starting with **Welcome**. Choose an
-earlier step to open it again. On an iPhone that is already paired,
-**Server** opens **Where Virtues runs** with a line saying this iPhone is
-paired, and **Continue** goes on.
+To do steps 4 to 7 later, choose **Skip for now** at each. You can finish them
+from Devices and Sources.
 
 ---
 
 ## Pair your iPhone from a paired computer
 
-On your Mac or PC, open Devices in the desktop app, choose **Add a device**,
-then **An iPhone**. During the Mac's own Setup, **Connect your phone** shows
-the same QR code. On your iPhone, open the app, choose **Begin onboarding**,
-then **I have a server**, then **Open the camera**, and scan the code. This works even
-when your iPhone and server are on different networks.
+To pair your iPhone from a Mac you've already paired, open Devices in the
+Virtues app on the Mac, choose **Add a device**, then **An iPhone**. Or, during
+the Mac's Setup, use **Connect your phone**. Either way, the Mac shows two
+codes: the first gets the app, and the second pairs it. On your iPhone, install
+the app, choose **Begin Setup**, then **Open the camera**, and scan the second
+code. From the Mac app, this works on any network.
 
-Anyone who photographs that QR code gets access to your server, so don't
-show it on a shared screen.
-[Reaching your server](/docs/operate/reach#pairing-a-device) explains more.
+Anyone who photographs the second code gets access to your server, so don't
+show it on a shared screen. For more, see
+[Reaching your server](/docs/operate/reach#pairing-a-device).
 
-After pairing, Setup opens **Connect this iPhone**. If your server already
-has your names and AI connected, that is the only step, and **Open Virtues**
-takes you into the app.
+If you've already paired another device, and named your assistant and
+connected your AI there, Setup is shorter on this iPhone: after you scan, it
+starts at **Connect this iPhone**. When it ends, choose **Open Virtues**.
