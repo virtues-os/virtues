@@ -2,40 +2,31 @@
 //! band above the page's title.
 //!
 //! Only what an image model can draw truthfully, and what says this day
-//! and no other. The subjects come from two places: the things the day's
-//! scout saw in the whole record ([`Seen`]: a dish, a game, an object, a pet,
-//! a place, an occasion, an outing, the day's work, the city), and what the
-//! page itself names (a public place, a setting its words cue, a thing in
-//! its own words). Never a particular person, a home or a medical place,
-//! and nothing from a hard part of the day. A day that offers nothing gets
-//! no card: there is no fallback subject.
-//!
-//! What keeps the cards from repeating is memory, not a list of banned
-//! subjects: the director reads the last month's cards, and code refuses a
-//! subject one of them shows, or a general kind (an outing, work, the city)
-//! one of the last few shows ([`stale`]).
+//! and no other: the thing the day turned on. The subjects are the day's
+//! scout's ([`Seen`]): it reads the whole record and hands over, in the order
+//! to try them, the thing the lede turned on, then the thing of each moment,
+//! then a public place, each a dish, a game, an object, a pet, a place or the
+//! symbol of an occasion, with the scene for the painter and the label. Never
+//! a particular person, a home or a medical place, and nothing from a hard
+//! part of the day. A day where nothing passes gets no cover: there is no
+//! fallback subject.
 //!
 //! Every cover is an oil painting. The owner turns covers off with
 //! `day_pictures` in the assistant profile's `ui_preferences`.
 //!
-//! 1. **Find** the candidates: the scout's subjects the day kept
-//!    (`wiki_days.picture_subjects`), then in code ([`candidates`]) the
-//!    places the page veils that read as names and are no person, home or
-//!    medical place, and the generic settings its words cue.
-//! 2. **Direct** on the Lite slot: read the page, footnotes stripped, the
-//!    candidates and the last month's cards, and choose one candidate by its
-//!    number or name a thing in the page's own words, with a scene for the
-//!    painter and a caption.
-//! 3. **Check** the pick in code ([`check_pick`], [`stale`]): no person, no
-//!    home or medical place, nothing no cover shows, and no veiled hard
-//!    matter reaches the painter or the caption; a subject from the page is
-//!    on the page; it does not repeat a recent card. A failed check is asked
-//!    once more, told why, and a second failure is nothing to paint.
-//! 4. **Paint** on the Image slot: the recipe, the subject, the scene, the
-//!    light the day's weather gives ([`day_light`]), and how it should feel.
-//!    The scene carries the day's own setting, so no two days share one. The
-//!    picture is wide and is stored whole.
-//! 5. **Set** it into the page as a `figure` block after the Abstract,
+//! 1. **Take** the subjects the day kept (`wiki_days.picture_subjects`), in
+//!    the scout's order.
+//! 2. **Check** each in code ([`check_subject`], [`check_seen`], [`stale`]):
+//!    no person, no home or medical place, nothing no cover shows, no veiled
+//!    hard matter in the subject, the scene or the label, and no subject a
+//!    cover of the last month shows. The first that passes is painted. A
+//!    subject kept before the scout wrote words gets them from one Lite call
+//!    ([`write_words`]).
+//! 3. **Paint** on the Image slot: the recipe, the subject, the scene, the
+//!    light the day's weather and the subject's time give ([`day_light`],
+//!    [`light_at`]), and how it should feel. The picture is wide and is
+//!    stored whole.
+//! 4. **Set** it into the page as a `figure` block after the Abstract,
 //!    before the first section, through the editor's document the way a
 //!    rewrite writes ([`set_into_page`]), and keep what was painted on the
 //!    day (`wiki_days.picture`). A picture figure there whose `style` starts
@@ -46,14 +37,16 @@
 //!
 //! An hourly tick ([`spawn`]) paints the last few finished days that have a
 //! page and no cover, so a page the day summary writes gets its cover within
-//! the hour. A page the director found nothing in is asked about again when
-//! its text changes or after [`DECLINE_FOR`]. The owner asks for one from the day page's menu
-//! (`paint_day`), which paints again over a cover the page already has.
+//! the hour. A page with nothing to paint is asked about again when its text
+//! changes or after [`DECLINE_FOR`]. The owner asks for one from the day
+//! page's menu (`paint_day`), which paints again over a cover the page
+//! already has, and the menu offers the day's other subjects
+//! ([`other_subjects`]).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use chrono::{Duration, NaiveDate, NaiveTime};
+use chrono::{Duration, NaiveDate, NaiveTime, Timelike};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -72,6 +65,8 @@ pub const PREFERENCE_KEY: &str = "day_pictures";
 pub const PICTURE_VERSION: &str = "Added a picture";
 /// The feature the image call is recorded under in `app_ai_calls`.
 const IMAGE_FEATURE: &str = "day_picture";
+/// The feature the Lite call that writes a subject's words is recorded under.
+const WORDS_FEATURE: &str = "day_picture_words";
 
 /// How far back the tick looks for a finished day whose page has no cover.
 /// It bounds what a run of failures after a paid image can cost.
@@ -84,16 +79,9 @@ const MAX_DAYS_ASKED: usize = 3;
 const TICK_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// A label is two lines of two to four words; past this it is no label.
 const CAPTION_MAX_WORDS: usize = 12;
-/// How far back the director is shown earlier covers, so one subject is not
-/// painted day after day.
+/// How far back earlier covers keep a subject from being painted again.
 const RECENT_DAYS: i64 = 30;
-/// The most words a thing the director names may have.
-const THING_MAX_WORDS: usize = 5;
-/// The director's tries at one day: its pick, and one more after a refusal.
-const DIRECTOR_ATTEMPTS: usize = 2;
-/// The most candidates the director is shown, places first.
-const MAX_CANDIDATES: usize = 8;
-/// The director is asked for 60; past this the scene is not a scene.
+/// The scout is asked for 60; past this the scene is not a scene.
 const SCENE_MAX_WORDS: usize = 90;
 const SUBJECT_MAX_CHARS: usize = 80;
 /// Longest side of the stored picture, in pixels.
@@ -105,7 +93,7 @@ const JPEG_QUALITY: u8 = 82;
 /// What the painter is asked for. It says what the picture is for and how
 /// it should feel, and leaves the rest to the painter: a long list of rules
 /// about surfaces and edges made every cover the same picture. What is in
-/// the picture, and where, comes from the day, in the director's scene.
+/// the picture, and where, comes from the day, in the scout's scene.
 const PAINTING: &str = "An oil painting that opens one day's page in a person's journal, painted the way a nineteenth-century academic painter would paint a small study from life: finely observed, luminous, in fresh high-key color, with light and space you can believe and everything sitting naturally where it is.";
 
 /// The subject is close and painted in detail, with a few things that were
@@ -170,6 +158,30 @@ async fn day_light(pool: &PgPool, date: NaiveDate) -> Result<Option<String>> {
     Ok(code.and_then(|c| light_from(c, high)))
 }
 
+/// The part of the day a time falls in, as the painter is told it.
+fn part_of_day(time: NaiveTime) -> &'static str {
+    match time.hour() {
+        5..=7 => "early in the morning",
+        8..=10 => "in the morning",
+        11..=13 => "around midday",
+        14..=16 => "in the afternoon",
+        17..=20 => "in the evening",
+        _ => "at night",
+    }
+}
+
+/// The light the painter is told: the day's weather ([`day_light`]) and the
+/// part of the day the subject was there, either alone when the other is not
+/// known.
+fn light_at(weather: Option<String>, time: Option<NaiveTime>) -> Option<String> {
+    match (weather, time.map(part_of_day)) {
+        (Some(w), Some(part)) => Some(format!("{w}, {part}")),
+        (Some(w), None) => Some(w),
+        (None, Some(part)) => Some(part.to_string()),
+        (None, None) => None,
+    }
+}
+
 /// Whether a saved `ui_preferences.day_pictures` leaves covers on. Only "off"
 /// turns them off: unset is on, and so is the name of a style an earlier
 /// release offered.
@@ -215,7 +227,7 @@ static SAINT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:St\.?|Saint)\s+\p{Lu}[\p{L}'’]*").expect("static regex"));
 /// A subject that is somebody's home or a medical place, whatever the page
 /// calls it. Over-broad on purpose: refusing a public building with "house"
-/// in its name costs the page one candidate; painting someone's house costs more.
+/// in its name costs the day one subject; painting someone's house costs more.
 static PRIVATE_PLACE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(home|apartment|condo|bedroom|bathroom|kitchen|living room|backyard|garage|hospital|clinic|doctor|doctor's|dentist|therapist|therapy|pharmacy|urgent care|emergency room|medical|surgery|rehab|hospice)\b|\b(the|a|an|our|my|your|his|her|their)\s+house\b",
@@ -228,7 +240,7 @@ static PRIVATE_PLACE: LazyLock<Regex> = LazyLock::new(|| {
 /// weapons. A subject that is only dull (a laptop, a phone, a desk) is not
 /// refused here: the last month's cards keep it from coming round too often
 /// ([`stale`]). Over-broad on purpose, as [`PRIVATE_PLACE`] is: a refused wine
-/// glass costs the page one candidate, and a painted bottle above the page of
+/// glass costs the day one subject, and a painted bottle above the page of
 /// someone who is not drinking costs more.
 static PRIVATE_THING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -236,31 +248,6 @@ static PRIVATE_THING: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("static regex")
 });
-
-/// A setting a picture may show without the page naming a place.
-struct Setting {
-    /// The candidate's subject, and what the painter is told it paints.
-    name: &'static str,
-    /// The noun that tells the painter what the setting is: the scene and the
-    /// caption carry it or the whole name, or the painter is left to guess
-    /// (an "airport gate" with no airport in the scene came back a garden gate).
-    key: &'static str,
-    /// The words that say the chosen section was there.
-    cues: &'static [&'static str],
-}
-
-const GENERIC_SETTINGS: &[Setting] = &[
-    Setting { name: "an airport gate", key: "airport", cues: &["airport", "flight", "flew", "plane", "boarded", "boarding"] },
-    Setting { name: "the view from a plane window", key: "plane window", cues: &["flight", "flew", "plane", "took off", "landed"] },
-    Setting { name: "a train platform", key: "train", cues: &["train", "station"] },
-    Setting { name: "a beach", key: "beach", cues: &["beach"] },
-    Setting { name: "a park", key: "park", cues: &["park"] },
-    Setting { name: "a rainy street", key: "street", cues: &["rain", "rained", "raining", "rainy"] },
-    Setting { name: "a lakeshore", key: "lake", cues: &["lake", "lakefront", "lakeshore"] },
-    Setting { name: "a hiking trail", key: "trail", cues: &["hike", "hiked", "hiking", "trail"] },
-    Setting { name: "a church", key: "church", cues: &["mass", "church", "chapel", "adoration"] },
-    Setting { name: "a car on a long drive", key: "car", cues: &["drove", "drive", "driving", "road trip"] },
-];
 
 /// One `##` section of a page.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -273,8 +260,6 @@ struct Section {
     start: usize,
     end: usize,
     has_picture: bool,
-    /// The heading and the section's own lines as words, figures left out.
-    words: String,
 }
 
 /// A line as words: footnote markers, link targets and veil marks removed,
@@ -355,46 +340,16 @@ fn sections(lines: &[&str]) -> Vec<Section> {
         if let Some(h) = line.strip_prefix("## ") {
             let heading = plain_line(h).split_whitespace().collect::<Vec<_>>().join(" ");
             open = Some(Section {
-                words: heading.clone(),
                 heading,
                 key: heading_key(h),
                 start: i,
                 end: lines.len(),
                 has_picture: false,
             });
-        } else if let Some(s) = open.as_mut() {
-            s.words.push('\n');
-            s.words.push_str(&plain_line(line));
         }
     }
     out.extend(open);
     out
-}
-
-/// The page before its first section: the Abstract, and on a short page the
-/// whole of it. Its key and heading are empty.
-fn opening(lines: &[&str]) -> Section {
-    let mut words = String::new();
-    let mut end = lines.len();
-    let mut fence = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if fence {
-            fence = t != "```";
-            continue;
-        }
-        if t.starts_with("```") {
-            fence = true;
-            continue;
-        }
-        if FOOTNOTE_DEF.is_match(t) || line.starts_with("# ") || line.starts_with("## ") {
-            end = i;
-            break;
-        }
-        words.push_str(&plain_line(line));
-        words.push('\n');
-    }
-    Section { heading: String::new(), key: String::new(), start: 0, end, has_picture: false, words }
 }
 
 /// The lines of the picture figure before the page's first section,
@@ -485,10 +440,10 @@ fn span_start(span: &str) -> Option<NaiveTime> {
     page_time(span.split('–').next()?)
 }
 
-/// The page as the director reads it: no footnotes, no figures, links as
+/// The page as the words for a cover are written from it: no footnotes, no figures, links as
 /// their words, veil marks gone, and each section's time span (its `cx`
 /// footnote) on the line under its heading.
-fn director_page(md: &str) -> String {
+fn page_words(md: &str) -> String {
     let lines: Vec<&str> = md.lines().collect();
     let spans = cx_spans(&lines);
     let mut out: Vec<String> = Vec::new();
@@ -525,13 +480,6 @@ fn director_page(md: &str) -> String {
 /// What the check needs to know about a page.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageFacts {
-    sections: Vec<Section>,
-    /// The page before its first section.
-    opening: Section,
-    /// The page as words (see [`director_page`]).
-    plain: String,
-    /// The same, folded (see [`fold`]).
-    words: String,
     /// The day's people, the owner and everyone the page links, by every name
     /// they go by: a name in a scene or a caption is a person.
     names: Vec<String>,
@@ -544,7 +492,6 @@ impl PageFacts {
     /// `names` is the day's people as the record knows them; the names the
     /// page links are added here.
     pub(crate) fn read(md: &str, names: Vec<String>) -> Self {
-        let lines: Vec<&str> = md.lines().collect();
         let mut names = names;
         names.extend(PERSON_LINK.captures_iter(md).filter_map(|c| {
             let text = c.get(1)?.as_str().replace(['⟦', '⟧'], "");
@@ -563,15 +510,7 @@ impl PageFacts {
             .filter_map(|c| Some(veiled_words(c.get(1)?.as_str())))
             .filter(|v| !v.is_empty() && seen.insert(fold(v)))
             .collect();
-        let plain = director_page(md);
-        PageFacts {
-            sections: sections(&lines),
-            opening: opening(&lines),
-            words: fold(&plain),
-            plain,
-            names,
-            veiled,
-        }
+        PageFacts { names, veiled }
     }
 }
 
@@ -618,11 +557,13 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
     Ok(names)
 }
 
-// ── The candidates ───────────────────────────────────────────────────────────
+// ── The day's subjects ───────────────────────────────────────────────────────
 
-/// A thing from the day the card could show, as the day's scout hands it
-/// over (`skills/day-summary-eod/references/scout.md`, PICTURES). The scout
-/// reads the whole day, so a subject here need not be on the page.
+/// A thing from the day the cover could show, as the day's scout hands it
+/// over (`skills/day-summary-eod/references/scout.md`, PICTURES), in the order
+/// to try them: the thing the lede turned on, then the thing of each moment,
+/// then a public place. The scout reads the whole day, so a subject here need
+/// not be on the page.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct Seen {
     #[serde(default)]
@@ -630,35 +571,42 @@ pub struct Seen {
     /// One of [`SEEN_KINDS`].
     #[serde(default)]
     pub kind: String,
-    /// How the painter should draw it.
+    /// How it looks, from the record.
     #[serde(default)]
     pub look: String,
-    /// Where it was that day, as a painter could show it. Empty from a scout
-    /// that ran before this was asked for.
+    /// Where it was that day, as a painter could show it.
     #[serde(default, rename = "where")]
     pub place: String,
+    /// When it was there, "18:40", for the light. Empty when the record does
+    /// not say, and from a scout that ran before it was asked for.
+    #[serde(default)]
+    pub time: String,
+    /// The whole picture, written for the painter. Empty from a scout that ran
+    /// before it was asked for; [`words_for`] writes it then.
+    #[serde(default)]
+    pub scene: String,
+    /// The cover's label: two short lines joined by " / ". Empty when the
+    /// scene is.
+    #[serde(default)]
+    pub caption: String,
 }
 
 /// The kinds a scout's subject comes in.
-const SEEN_KINDS: &[&str] = &["dish", "game", "object", "pet", "place", "occasion", "outing", "work", "city"];
-/// Kinds that fit many days. One of these is not painted again while one of
-/// the last [`GENERAL_GAP`] cards shows the same kind.
-const GENERAL_KINDS: &[&str] = &["outing", "work", "city", "setting"];
-const GENERAL_GAP: usize = 5;
+const SEEN_KINDS: &[&str] = &["dish", "game", "object", "pet", "place", "occasion"];
 /// The most subjects kept from one scout.
 const MAX_SEEN: usize = 6;
 const LOOK_MAX_WORDS: usize = 40;
 const WHERE_MAX_WORDS: usize = 30;
 
-/// The scout's subjects as the day keeps them: one line each, a known kind,
-/// no home or medical place and nothing no cover shows, no subject twice.
+/// The scout's subjects as the day keeps them, in its order: one line each, a
+/// known kind, no home or medical place and nothing no cover shows, no
+/// subject twice, and a time only when it reads as one.
 pub(crate) fn clean_seen(seen: &[Seen]) -> Vec<Seen> {
     let mut out: Vec<Seen> = Vec::new();
     for s in seen {
         let subject = one_line(&s.subject).replace(['⟦', '⟧'], "");
         let subject = subject.trim().trim_end_matches('.').trim().to_string();
         let kind = s.kind.trim().to_ascii_lowercase();
-        let look: Vec<&str> = s.look.split_whitespace().take(LOOK_MAX_WORDS).collect();
         if subject.is_empty()
             || subject.chars().count() > SUBJECT_MAX_CHARS
             || !SEEN_KINDS.contains(&kind.as_str())
@@ -668,8 +616,17 @@ pub(crate) fn clean_seen(seen: &[Seen]) -> Vec<Seen> {
         {
             continue;
         }
-        let place: Vec<&str> = s.place.split_whitespace().take(WHERE_MAX_WORDS).collect();
-        out.push(Seen { subject, kind, look: one_line(&look.join(" ")), place: one_line(&place.join(" ")) });
+        let words = |text: &str, most: usize| one_line(&text.split_whitespace().take(most).collect::<Vec<_>>().join(" "));
+        let time = NaiveTime::parse_from_str(s.time.trim(), "%H:%M").map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+        out.push(Seen {
+            subject,
+            kind,
+            look: words(&s.look, LOOK_MAX_WORDS),
+            place: words(&s.place, WHERE_MAX_WORDS),
+            time,
+            scene: one_line(&s.scene),
+            caption: one_line(&s.caption),
+        });
         if out.len() == MAX_SEEN {
             break;
         }
@@ -692,7 +649,7 @@ pub(crate) async fn keep_seen(pool: &PgPool, date: NaiveDate, seen: &[Seen]) -> 
 /// scout handed any over, or a day with no page.
 async fn load_seen(pool: &PgPool, date: NaiveDate) -> Result<Vec<Seen>> {
     // absent-ok: no row is a date with no day, and NULL a day written before
-    // the scout kept subjects. Both mean the page is all there is to pick from.
+    // the scout kept subjects. Both mean the day has nothing to paint.
     let kept: Option<serde_json::Value> = sqlx::query_scalar("SELECT picture_subjects FROM wiki_days WHERE date = $1")
         .bind(date)
         .fetch_optional(pool)
@@ -700,49 +657,6 @@ async fn load_seen(pool: &PgPool, date: NaiveDate) -> Result<Vec<Seen>> {
         .flatten();
     let Some(kept) = kept else { return Ok(Vec::new()) };
     Ok(clean_seen(&serde_json::from_value::<Vec<Seen>>(kept)?))
-}
-
-/// The scout's subjects ahead of what the page offers. A subject that names
-/// one of the day's people is left out.
-pub(crate) fn with_seen(seen: &[Seen], facts: &PageFacts, found: Vec<Candidate>) -> Vec<Candidate> {
-    let mut out: Vec<Candidate> = seen
-        .iter()
-        .filter(|s| !subject_names_person(&s.subject, &facts.names))
-        .map(|s| Candidate {
-            section: String::new(),
-            heading: String::new(),
-            time: None,
-            subject: s.subject.clone(),
-            sentence: String::new(),
-            setting: false,
-            first: false,
-            seen: Some(s.clone()),
-        })
-        .collect();
-    out.extend(found.into_iter().filter(|c| !seen.iter().any(|s| fold(&s.subject) == fold(&c.subject))));
-    out
-}
-
-/// Something a picture may show, found on the page by code. The director
-/// only chooses among these; it never names a section or a subject itself.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Candidate {
-    /// The section's [`heading_key`]; empty for the page's opening.
-    section: String,
-    /// The section's heading as a reader sees it; empty for the opening.
-    heading: String,
-    /// The section's time span as the page gives it, "9:15 AM–11:40 AM".
-    time: Option<String>,
-    /// The place as the page names it, or the setting's name.
-    subject: String,
-    /// The sentence it was found in, as words.
-    sentence: String,
-    /// A generic setting, not a place the page names.
-    setting: bool,
-    /// The day's first visit to this place in the record.
-    first: bool,
-    /// The scout's subject, when the candidate is one and not from the page.
-    seen: Option<Seen>,
 }
 
 /// The words a place's name can hold in lowercase ("Salt & the Sea",
@@ -775,9 +689,9 @@ fn reads_as_name(phrase: &str) -> bool {
     capitalized
 }
 
-/// Whether a phrase the page veils may be a candidate: it reads as a name,
+/// Whether a phrase the page veils is a place a label may name: it reads as a name,
 /// short enough to be a subject, and is no person and no home or medical
-/// place by the same tests [`check_pick`] makes.
+/// place by the same tests [`check_subject`] makes.
 fn paintable_place(phrase: &str, facts: &PageFacts) -> bool {
     !phrase.is_empty()
         && phrase.chars().count() <= SUBJECT_MAX_CHARS
@@ -786,238 +700,35 @@ fn paintable_place(phrase: &str, facts: &PageFacts) -> bool {
         && !subject_names_person(phrase, &facts.names)
 }
 
-/// Words that end in a period without ending a sentence ("St. Oriel's Cathedral").
-const ABBREVIATIONS: &[&str] = &["st", "mt", "ft", "mr", "mrs", "ms", "dr", "jr", "sr", "ave", "vs", "no"];
-
-/// A line of words cut into its sentences.
-fn sentences(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let Some(&(next_at, next)) = chars.peek() else {
-            break;
-        };
-        if !matches!(c, '.' | '!' | '?') || !next.is_whitespace() {
-            continue;
-        }
-        let word = text[from..i].rsplit(|ch: char| !ch.is_alphanumeric()).next().unwrap_or_default();
-        if c == '.' && ABBREVIATIONS.contains(&word.to_lowercase().as_str()) {
-            continue;
-        }
-        out.push(text[from..=i].trim());
-        from = next_at;
-    }
-    out.push(text[from..].trim());
-    out.retain(|s| !s.is_empty());
-    out
-}
-
-/// The first sentence of `words` that `holds` says yes to; the whole line
-/// when only the line as a whole does (a name split by a period nobody
-/// listed); `None` when the line does not.
-fn sentence_in(words: &str, holds: impl Fn(&str) -> bool) -> Option<String> {
-    if !holds(words) {
-        return None;
-    }
-    let found = sentences(words).into_iter().find(|s| holds(s));
-    Some(found.unwrap_or(words.trim()).to_string())
-}
-
-/// What the page offers a picture, in page order, places before settings,
-/// at most [`MAX_CANDIDATES`]: for each section that holds no picture yet,
-/// every phrase its own lines veil that is [`paintable_place`], and every
-/// generic setting its own words cue, each once per section with the
-/// sentence that holds it. Figures inside a section are not its lines.
-pub(crate) fn candidates(md: &str, facts: &PageFacts, firsts: &[String]) -> Vec<Candidate> {
-    let lines: Vec<&str> = md.lines().collect();
-    let spans = cx_spans(&lines);
-    let mut places = Vec::new();
-    let mut settings = Vec::new();
-    let mut seen_place = std::collections::HashSet::new();
-    let mut seen_setting = std::collections::HashSet::new();
-    let first_visits: Vec<String> = firsts.iter().map(|f| fold(f)).collect();
-    // The sections before the opening: a place the Abstract and a section
-    // both name is offered with its section's time and sentence.
-    for section in facts.sections.iter().chain(std::iter::once(&facts.opening)) {
-        let heading_line = (!section.key.is_empty()).then(|| lines.get(section.start).copied()).flatten();
-        let time = heading_line.and_then(|h| heading_span(h, &spans)).map(str::to_string);
-        let from = if section.key.is_empty() { section.start } else { section.start + 1 };
-        let mut own: Vec<(&str, String)> = Vec::new();
-        let mut fence = false;
-        for &line in lines.get(from..section.end).unwrap_or_default() {
-            let t = line.trim();
-            if fence {
-                fence = t != "```";
-            } else if t.starts_with("```") {
-                fence = true;
-            } else {
-                own.push((line, plain_line(line)));
-            }
-        }
-        if let Some(h) = heading_line {
-            own.push((h, section.heading.clone()));
-        }
-        let candidate = |subject: &str, sentence: String, setting: bool| Candidate {
-            section: section.key.clone(),
-            heading: section.heading.clone(),
-            time: time.clone(),
-            subject: subject.to_string(),
-            sentence,
-            setting,
-            first: !setting && first_visits.contains(&fold(subject)),
-            seen: None,
-        };
-
-        for (line, words) in &own {
-            for c in VEILED.captures_iter(line) {
-                let phrase = veiled_words(&c[1]);
-                let phrase = phrase.as_str();
-                if !paintable_place(phrase, facts) || !seen_place.insert(fold(phrase)) {
-                    continue;
-                }
-                let sentence = sentence_in(words, |s| has_phrase(s, phrase, false)).unwrap_or_else(|| words.clone());
-                places.push(candidate(phrase, sentence, false));
-            }
-        }
-        for setting in GENERIC_SETTINGS {
-            let cued = |s: &str| setting.cues.iter().any(|c| has_phrase(s, c, false));
-            if !cued(&section.words) || !seen_setting.insert(setting.name) {
-                continue;
-            }
-            let sentence = own
-                .iter()
-                .find_map(|(_, words)| sentence_in(words, cued))
-                .unwrap_or_else(|| section.heading.clone());
-            settings.push(candidate(setting.name, sentence, true));
-        }
-    }
-    places.extend(settings);
-    places.truncate(MAX_CANDIDATES);
-    places
-}
-
-// ── The director ─────────────────────────────────────────────────────────────
-
-const DIRECTOR_PROMPT: &str = r#"You choose the cover of one day's page: a wide, calm painting of one subject where the day had it, across the head of the page, with a short label under it. A painter who knows nothing about this person paints it from your words alone.
-
-After the page comes a numbered list of candidates. Those marked "from the day" were seen in the day's whole record by someone who read all of it, so they are real even when the page does not mention them; each says what kind of thing it is and how it looks, and they are listed with the most telling first. The page tells only part of a day. When it is short, or about something no painter could draw, the candidates from the day are what the day had, and one of them is the cover. The rest are places the page names and settings it describes, each with its section, the section's time, and the sentence it comes from.
-
-Choose the one that says this day and no other, by its number. In this order:
-1. A thing the day turned on: a dish, a game, an object, a pet, the symbol of the day's occasion.
-2. A public place the person was at that day. Not a place someone mentioned, suggested or planned, and not one they only passed. A first visit comes before a place they have been before.
-3. How they moved through the day or what the day's work was: an outing, a setting, the work on the desk.
-4. The city the day was in.
-When no candidate fits and the page itself names a thing the day turned on, in a light moment, answer with "thing": two to five words copied exactly from the page.
-
-<recent>, when it is there, lists the last month's covers, newest first, some with their kind. A cover is dull when the reader has seen it before, so never choose a subject that is on that list, and prefer a kind the last few covers do not show. A laptop, a drive or a skyline is a good cover once and a poor one every week.
-
-Never a person, someone's home, a medical place, or anything from a hard, private or intimate part of the day. Never medicine, alcohol, tobacco or drugs, and never a weapon (a sword from a game is an object from a story). A game, film or show is painted as an object from it, never as a screen.
-
-The scene is the whole picture, written for the painter in at most 60 words. First the subject and how it looks (for a candidate from the day, its "Looks" line; otherwise as the page tells it: what kind, its colors, its state). Then where it is, as this day had it (for a candidate from the day, its "Where" line; otherwise from the page): the kind of place, what it rests on or stands in, the time of day, the season. The setting is what makes this day's cover unlike another day's, so take it from the day and never reach for a stock one. Keep it to one subject in one quiet setting that a painter takes in at a glance, with little else in it. A thing that was at home is set in an ordinary corner anyone might have, such as a table by a window, a windowsill or a doorstep, and never in a room described closely. The painter is given the day's weather, so leave the sky and the light to it. Invent nothing the day contradicts. No people. Name no person, and no place but the subject.
-
-The caption is the cover's label: two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words, from the page. For example "plum cake / a sunday bake", "ashgrove museum / a first visit", "the dog / a long morning walk". Name no person, and do not say the subject twice.
-
-Answer with JSON only, one of:
-{"pick": {"candidate": <number>, "scene": "<the scene>", "caption": "<the caption>"}}
-{"pick": {"thing": "<words from the page>", "scene": "<the scene>", "caption": "<the caption>"}}
-{"pick": null}
-Use null only when every candidate breaks a rule above and the page names no thing to paint. A quiet day still gets a cover: a pot of tea, a plant on the sill, a pair of running shoes."#;
-
-fn director_prompt(
-    date: NaiveDate,
-    high_c: Option<f64>,
-    low_c: Option<f64>,
-    md: &str,
-    candidates: &[Candidate],
-    recent: &[String],
-) -> String {
-    let mut p = format!("<day>\n{}", date.format("%A, %B %-d, %Y"));
-    if let (Some(h), Some(l)) = (high_c, low_c) {
-        p.push_str(&format!(". High {h:.0}°C, low {l:.0}°C"));
-    }
-    p.push_str(".\n</day>\n\n");
-    p.push_str(&format!("<page>\n{}\n</page>\n\n<candidates>\n", director_page(md)));
-    for (i, c) in candidates.iter().enumerate() {
-        if let Some(seen) = &c.seen {
-            p.push_str(&format!("{}. {} (from the day: {})\n   Looks: {}\n", i + 1, seen.subject, seen.kind, seen.look));
-            if !seen.place.is_empty() {
-                p.push_str(&format!("   Where: {}\n", seen.place));
-            }
-            continue;
-        }
-        let kind = match (c.setting, c.first) {
-            (true, _) => "a setting",
-            (false, true) => "a place the page names, a first visit",
-            (false, false) => "a place the page names",
-        };
-        let heading = if c.heading.is_empty() { "the page's opening" } else { c.heading.as_str() };
-        let section = match &c.time {
-            Some(time) => format!("{heading}, {time}"),
-            None => heading.to_string(),
-        };
-        p.push_str(&format!(
-            "{}. {} ({kind})\n   Section: {section}\n   Sentence: {}\n",
-            i + 1,
-            c.subject,
-            c.sentence
-        ));
-    }
-    p.push_str("</candidates>\n");
-    if !recent.is_empty() {
-        p.push_str("\n<recent>\n");
-        for caption in recent {
-            p.push_str(&format!("- {caption}\n"));
-        }
-        p.push_str("</recent>\n");
-    }
-    p
-}
-
-/// What the director chose: a candidate by its number as it was shown, from
-/// 1, and the words for it. Everything else comes from the candidate.
+/// One of the day's subjects, by its place in the scout's order from 1, with
+/// the words to paint it. The cover's menu offers these and sends one back.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct Pick {
-    /// The candidate's number, or 0 with a `thing`.
+    /// The subject's place in the day's list, from 1.
     #[serde(default)]
     pub candidate: usize,
-    /// A thing the day turned on, in the page's own words, in place of a
-    /// candidate.
-    #[serde(default)]
-    pub thing: String,
+    /// Empty for a subject kept before the scout wrote words; they are
+    /// written when it is painted.
     #[serde(default)]
     pub scene: String,
     #[serde(default)]
     pub caption: String,
-}
-
-#[derive(Deserialize)]
-struct Answer {
-    pick: Option<Pick>,
-}
-
-/// The director's JSON, from the first `{` to the last `}`. `None` when it
-/// does not read; `Some(None)` when it chose nothing.
-fn parse_answer(raw: &str) -> Option<Option<Pick>> {
-    let s = raw.find('{')?;
-    let e = raw.rfind('}')?;
-    serde_json::from_str::<Answer>(raw.get(s..=e)?).ok().map(|a| a.pick)
 }
 
 // ── The check ────────────────────────────────────────────────────────────────
 
-/// A pick that passed the check, ready for the painter and the page.
+/// A subject that passed the check, ready for the painter and the page.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Checked {
-    /// What the painter is told it paints: the place or the thing as the
-    /// page names it, or the setting's own name.
+    /// What the painter is told it paints.
     pub subject: String,
     pub scene: String,
-    /// The subject veiled when it names a place, as the page veils it.
+    /// The label, with what the page veils veiled the same way.
     pub caption: String,
-    /// What kind of subject it is: one of [`SEEN_KINDS`], or "place",
-    /// "setting", "thing", or "asked" for one you typed.
+    /// One of [`SEEN_KINDS`], or "asked" for one you typed.
     pub kind: String,
+    /// When it was there that day, for the light.
+    pub time: Option<NaiveTime>,
 }
 
 /// One line: single spaces, no backticks (a figure field is one line, and a
@@ -1057,31 +768,6 @@ fn without(text: &str, subject: &str) -> String {
     }
 }
 
-/// The generic setting a subject is; `None` when it names a place instead.
-fn generic_setting(subject: &str) -> Option<&'static Setting> {
-    let bare = |s: &str| -> String {
-        let f = fold(s);
-        let f = f.trim_end_matches('.');
-        ["a ", "an ", "the "]
-            .iter()
-            .find_map(|a| f.strip_prefix(a))
-            .unwrap_or(f)
-            .to_string()
-    };
-    let want = bare(subject);
-    GENERIC_SETTINGS.iter().find(|s| bare(s.name) == want)
-}
-
-/// Whether `text` names what is painted: the place as the pick names it, or
-/// the setting's name or its key noun.
-fn names_subject(text: &str, subject: &str, setting: Option<&Setting>) -> bool {
-    match setting {
-        Some(s) => has_phrase(text, s.name, false) || has_phrase(text, s.key, false),
-        // A label names a place without its article ("ashgrove museum").
-        None => has_phrase(text, unarticled(subject), false),
-    }
-}
-
 /// Whether a subject names a person: any name anyone in the day goes by,
 /// a first name alone included ("Lunch with Nick at Salt & the Sea"),
 /// since the scene and caption are checked with the subject taken out. A
@@ -1095,163 +781,56 @@ fn subject_names_person(subject: &str, names: &[String]) -> bool {
         .any(|n| has_phrase(&unsainted, n, true) || subject_folded == fold(n))
 }
 
-/// The candidate a pick chose, by the number the director was shown.
-fn chosen<'a>(pick: &Pick, candidates: &'a [Candidate]) -> Option<&'a Candidate> {
-    candidates.get(pick.candidate.checked_sub(1)?)
-}
-
 /// A phrase without its leading article.
 fn unarticled(phrase: &str) -> &str {
     let lower = phrase.to_ascii_lowercase();
     ["the ", "a ", "an "].iter().find(|a| lower.starts_with(**a)).map_or(phrase, |a| &phrase[a.len()..])
 }
 
-/// The thing a pick names, held to the page: its words stand on the page as
-/// a phrase, in a sentence that veils no hard matter, and are no person, no
-/// home or medical place, and nothing the page veils (a veiled name is a
-/// place, and comes as a candidate).
-fn thing_subject(pick: &Pick, facts: &PageFacts) -> std::result::Result<String, &'static str> {
-    let subject = one_line(&pick.thing).replace(['⟦', '⟧'], "");
-    let subject = subject.trim().trim_end_matches('.').trim().to_string();
-    if subject.is_empty() || word_count(&subject) > THING_MAX_WORDS || subject.chars().count() > SUBJECT_MAX_CHARS {
-        return Err("the thing is not one to five words");
-    }
-    if !has_phrase(&facts.plain, &subject, false) {
-        return Err("the thing is not on the page in those words");
-    }
-    if PRIVATE_PLACE.is_match(&subject) {
+/// Code's check on a subject of the day before any words are written for it:
+/// no home or medical place, nothing no cover shows, no one from the day, and
+/// nothing the page veils as a hard matter. `Err` says which rule refused it,
+/// for the log.
+pub(crate) fn check_subject(seen: &Seen, facts: &PageFacts) -> std::result::Result<(), &'static str> {
+    let subject = seen.subject.as_str();
+    if PRIVATE_PLACE.is_match(subject) {
         return Err("the subject is a home or a medical place");
     }
-    if PRIVATE_THING.is_match(&subject) {
+    if PRIVATE_THING.is_match(subject) {
         return Err("the thing is one no cover shows");
     }
-    if subject_names_person(&subject, &facts.names) {
+    if subject_names_person(subject, &facts.names) {
         return Err("the subject names a person");
     }
-    // The page veils a title as it veils a name ("⟦Moonfall Saga⟧"),
-    // and a title is still a thing to paint: the caption veils it in turn,
-    // so "Hide names" blurs the card. A veiled phrase that does not read as
-    // a name is a hard matter, and stays off the card.
     if facts
         .veiled
         .iter()
         .filter(|v| !reads_as_name(v))
-        .any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false))
+        .any(|v| has_phrase(v, subject, false) || has_phrase(subject, v, false))
     {
         return Err("the thing is something the page veils");
     }
-    // Every sentence that names the thing must be light. The opening is
-    // judged only on a page with no sections: it sums up the whole day, so a
-    // thing it names beside a hard matter is not in that matter.
-    let hard: Vec<&String> = facts.veiled.iter().filter(|v| !reads_as_name(v)).collect();
-    let body: Vec<&str> = if facts.sections.is_empty() {
-        vec![facts.opening.words.as_str()]
-    } else {
-        facts.sections.iter().map(|s| s.words.as_str()).collect()
-    };
-    let naming_in = |texts: &[&str]| -> Vec<String> {
-        texts
-            .iter()
-            .flat_map(|w| w.lines())
-            .flat_map(sentences)
-            .filter(|s| has_phrase(s, &subject, false))
-            .map(str::to_string)
-            .collect()
-    };
-    let mut naming = naming_in(&body);
-    // A thing only the opening names in those words ("a slow-roasted
-    // ham", where the section says "the ham") is judged by the
-    // opening's own sentences.
-    if naming.is_empty() && !facts.sections.is_empty() {
-        naming = naming_in(&[facts.opening.words.as_str()]);
-    }
-    let light = !naming.is_empty() && naming.iter().all(|s| !hard.iter().any(|v| has_phrase(s, v, false)));
-    if !light {
-        return Err("the thing comes from a sentence about something the page veils");
-    }
-    Ok(subject)
+    Ok(())
 }
 
-/// Code's check on the director's pick, all of it again: code found the
-/// candidate, or finds the thing on the page, and the check still holds it to
-/// every rule. A scout's subject need not be on the page, so it is held to
-/// the rules about what no card shows and not to the page's words. `Err`
-/// says which rule refused it, for the log and the director's second try.
-/// Whether the subject was painted lately is [`stale`]'s to say.
-pub(crate) fn check_pick(
-    pick: &Pick,
-    candidates: &[Candidate],
+/// Code's check on a subject of the day and the words for it: the subject
+/// passes [`check_subject`], the scene and the label are of the right length,
+/// neither names anyone from the day or a hard matter the page veils, and the
+/// label veils what the page veils, so the page's "Hide names" hides it on the
+/// picture too. Whether the subject was painted lately is [`stale`]'s to say.
+pub(crate) fn check_seen(
+    seen: &Seen,
+    scene: &str,
+    caption: &str,
     facts: &PageFacts,
 ) -> std::result::Result<Checked, &'static str> {
-    let thing = pick.candidate == 0 && !pick.thing.trim().is_empty();
-    let seen = if thing { None } else { chosen(pick, candidates).and_then(|c| c.seen.as_ref()) };
-    let (subject, section, generic) = if thing {
-        (thing_subject(pick, facts)?, None, None)
-    } else if let Some(seen) = seen {
-        let subject = seen.subject.clone();
-        if PRIVATE_PLACE.is_match(&subject) {
-            return Err("the subject is a home or a medical place");
-        }
-        if PRIVATE_THING.is_match(&subject) {
-            return Err("the thing is one no cover shows");
-        }
-        if subject_names_person(&subject, &facts.names) {
-            return Err("the subject names a person");
-        }
-        if facts
-            .veiled
-            .iter()
-            .filter(|v| !reads_as_name(v))
-            .any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false))
-        {
-            return Err("the thing is something the page veils");
-        }
-        (subject, None, None)
-    } else {
-        let candidate = chosen(pick, candidates).ok_or("the candidate number is not on the list")?;
-        let section = if candidate.section.is_empty() {
-            &facts.opening
-        } else {
-            facts
-                .sections
-                .iter()
-                .find(|s| s.key == candidate.section)
-                .ok_or("the section is not on the page")?
-        };
-        let subject = one_line(&candidate.subject).replace(['⟦', '⟧'], "");
-        let subject = subject.trim_end_matches('.').trim().to_string();
-        if subject.is_empty() || subject.chars().count() > SUBJECT_MAX_CHARS {
-            return Err("no subject");
-        }
-        let generic = generic_setting(&subject);
-        match generic {
-            // The section's own words, not the page's: "boarding" in the
-            // morning does not put the afternoon's lunch at an airport gate.
-            Some(setting) => {
-                if !setting.cues.iter().any(|c| has_phrase(&section.words, c, false)) {
-                    return Err("the section does not say the day was in that setting");
-                }
-            }
-            None => {
-                if !facts.words.contains(&fold(&subject)) {
-                    return Err("the subject is not on the page");
-                }
-                if PRIVATE_PLACE.is_match(&subject) {
-                    return Err("the subject is a home or a medical place");
-                }
-                if subject_names_person(&subject, &facts.names) {
-                    return Err("the subject names a person");
-                }
-            }
-        }
-        (subject, Some(section), generic)
-    };
-
-    let scene = one_line(&pick.scene).replace(['⟦', '⟧'], "");
+    check_subject(seen, facts)?;
+    let subject = seen.subject.clone();
+    let scene = one_line(scene).replace(['⟦', '⟧'], "");
     if scene.is_empty() || word_count(&scene) > SCENE_MAX_WORDS {
         return Err("the scene is empty or too long");
     }
-    let caption = one_line(&pick.caption).replace(['⟦', '⟧'], "");
+    let caption = one_line(caption).replace(['⟦', '⟧'], "");
     if caption.is_empty() || word_count(&caption) > CAPTION_MAX_WORDS {
         return Err("the caption is empty or too long");
     }
@@ -1259,14 +838,14 @@ pub(crate) fn check_pick(
     let subject_folded = fold(&subject);
     for text in [&scene, &caption] {
         let rest = without(text, unarticled(&subject));
-        // A name inside the place's own name, or a saint's, is not a person.
+        // A name inside the subject's own name, or a saint's, is not a person.
         let unsainted = SAINT.replace_all(&rest, " ");
         if facts.names.iter().any(|n| has_phrase(&unsainted, n, true)) {
             return Err("the scene or caption names a person");
         }
-        // A veiled place's proper name (the city the day was in) is setting,
-        // and the name checks above already keep people out; what stays out
-        // is the veil's other phrases, the hard matters said around.
+        // A veiled proper name (the city the day was in) may set the scene;
+        // the name checks above already keep people out. What stays out is
+        // the veil's other phrases, the hard matters.
         if facts
             .veiled
             .iter()
@@ -1276,30 +855,8 @@ pub(crate) fn check_pick(
             return Err("the scene or caption names something the page veils");
         }
     }
-    // A thing is named whatever article it takes: the page's "the chess
-    // board" is the painter's "a chess board".
-    let named = |text: &str| {
-        if thing {
-            has_phrase(text, unarticled(&subject), false)
-        } else {
-            names_subject(text, &subject, generic)
-        }
-    };
-    // The painter is told a scout's subject on its own line, and its label
-    // may call it what the day did ("the dog" as "a morning walk").
-    if seen.is_none() && !named(&scene) {
-        return Err("the scene does not name the subject");
-    }
-    if section.is_some_and(|s| !s.key.is_empty() && fold(&caption).trim_end_matches('.') == s.key) {
-        return Err("the caption is only the section's heading");
-    }
-    if seen.is_none() && !named(&caption) {
-        return Err("the caption does not name the subject");
-    }
-    // The caption sits on the page. A veiled phrase in it besides the subject
-    // must be a place the page names (the city the day was in), and it is
-    // veiled there as the page veils it; anything else the page veils (a
-    // hard matter, a medical place) keeps the caption off the page.
+    // The label sits on the page. A veiled phrase in it besides the subject
+    // must be a place the page names, veiled there as the page veils it.
     let caption_rest = without(&caption, unarticled(&subject));
     let places: Vec<&String> = facts
         .veiled
@@ -1314,16 +871,12 @@ pub(crate) fn check_pick(
     {
         return Err("the caption names something the page veils");
     }
-    // A named place, or a thing the page veils (a title), is veiled in the
-    // caption as the page veils it, so the page's "Hide names" hides it on
-    // the picture too.
-    // The subject as the label writes it, with its article or without.
-    let loose = thing || seen.is_some();
-    let veiled_thing = loose
-        && facts.veiled.iter().any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false));
+    // A subject the page veils (a title, a place's name) is veiled in the
+    // label too, written with its article or without.
+    let veiled_subject = facts.veiled.iter().any(|v| has_phrase(v, &subject, false) || has_phrase(&subject, v, false));
     let written = if has_phrase(&caption, &subject, false) { subject.as_str() } else { unarticled(&subject) };
-    let mut caption = match (generic, phrase_regex(written)) {
-        (None, Some(re)) if !loose || veiled_thing => re.replace_all(&caption, "⟦$0⟧").into_owned(),
+    let mut caption = match phrase_regex(written) {
+        Some(re) if veiled_subject => re.replace_all(&caption, "⟦$0⟧").into_owned(),
         _ => caption,
     };
     for place in places.iter().filter(|p| has_phrase(&caption_rest, p, false)) {
@@ -1331,61 +884,33 @@ pub(crate) fn check_pick(
             caption = re.replace_all(&caption, "⟦$0⟧").into_owned();
         }
     }
-
-    let kind = match (seen, thing, generic) {
-        (Some(seen), _, _) => seen.kind.clone(),
-        (None, true, _) => "thing".to_string(),
-        (None, false, Some(_)) => "setting".to_string(),
-        (None, false, None) => "place".to_string(),
-    };
     Ok(Checked {
-        kind,
-        subject: generic.map_or(subject, |s| s.name.to_string()),
+        kind: seen.kind.clone(),
+        time: NaiveTime::parse_from_str(&seen.time, "%H:%M").ok(),
+        subject,
         scene,
         caption,
     })
 }
 
-/// A card as it was painted on one of the last [`RECENT_DAYS`] days.
+/// A cover as it was painted on one of the last [`RECENT_DAYS`] days.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Recent {
     pub caption: String,
-    /// What it showed and of what kind, for a card painted since the day
-    /// kept them (`wiki_days.picture`).
+    /// What it showed, for a cover painted since the day kept it
+    /// (`wiki_days.picture`).
     pub subject: Option<String>,
-    pub kind: Option<String>,
 }
 
-impl Recent {
-    /// The card as the director reads it in `<recent>`.
-    fn line(&self) -> String {
-        match &self.kind {
-            Some(kind) => format!("{} ({kind})", self.caption),
-            None => self.caption.clone(),
-        }
-    }
-}
-
-/// Why a checked pick would repeat a recent card, newest first in `recent`:
-/// the same subject as any of them, or a kind that fits many days
-/// ([`GENERAL_KINDS`]) that one of the last [`GENERAL_GAP`] already shows.
-/// A dull subject is fine once; this is what keeps it from being every day.
-pub(crate) fn stale(checked: &Checked, recent: &[Recent]) -> Option<&'static str> {
-    let subject = unarticled(&checked.subject);
+/// Why `subject` would repeat a recent cover: one of them shows it. A dull
+/// subject is fine once; this is what keeps it from being every day.
+pub(crate) fn stale(subject: &str, recent: &[Recent]) -> Option<&'static str> {
+    let subject = unarticled(subject);
     let same = |r: &Recent| {
         r.subject.as_deref().is_some_and(|s| fold(unarticled(s)) == fold(subject)) || has_phrase(&r.caption, subject, false)
     };
-    if recent.iter().any(same) {
-        return Some("that subject was on a cover in the last month, so choose another");
-    }
-    if GENERAL_KINDS.contains(&checked.kind.as_str())
-        && recent.iter().take(GENERAL_GAP).any(|r| r.kind.as_deref() == Some(checked.kind.as_str()))
-    {
-        return Some("a cover of that kind was painted in the last few days, so choose another kind");
-    }
-    None
+    recent.iter().any(same).then_some("that subject was on a cover in the last month")
 }
-
 // ── The picture ──────────────────────────────────────────────────────────────
 
 /// The model's image as the page stores it: a JPEG, its longest side at most
@@ -1621,8 +1146,8 @@ pub enum PaintOutcome {
     /// `None` when cutting it failed.
     Painted { version: Option<i64> },
     /// Nothing was painted: no page, the day is not over, the page has its
-    /// cover and was not asked to paint over it, the director chose nothing,
-    /// or the check refused its pick.
+    /// cover and was not asked to paint over it, or no subject of the day
+    /// passed the check.
     NothingToPaint,
     /// The subject you typed is one your server does not paint (a person).
     NotPaintable,
@@ -1650,19 +1175,20 @@ impl PaintOutcome {
 /// What a painting paints.
 #[derive(Debug, Clone)]
 pub enum Choice {
-    /// The director chooses from the page.
-    Director,
-    /// One of the other subjects the card offered ([`other_subjects`]),
-    /// checked again exactly as the director's pick is.
+    /// The first of the day's subjects, in the scout's order, that passes the
+    /// check and was not on a recent cover.
+    Scout,
+    /// One of the other subjects the cover's menu offered ([`other_subjects`]),
+    /// checked again. A recent subject may come again: you chose it.
     Offered(Pick),
-    /// A subject you typed, in your own words. The director writes its scene
+    /// A subject you typed, in your own words. A Lite call writes its scene
     /// and label; your server still paints no person.
     Asked(String),
 }
 
-/// Paint one past day's cover, holding the day's lock so it never
-/// runs beside a narration or a rewrite. Up to [`DIRECTOR_ATTEMPTS`] director
-/// calls and, when a pick passes, one image call. With `replace`, a page that
+/// Paint one past day's cover, holding the day's lock so it never runs beside
+/// a narration or a rewrite. One image call when a subject passes, and a Lite
+/// call for each subject that has no words yet. With `replace`, a page that
 /// has a cover is painted again and the new one takes its place.
 pub async fn paint_day(
     pool: &PgPool,
@@ -1713,51 +1239,38 @@ async fn paint_locked(
         return Ok(PaintOutcome::NothingToPaint);
     }
     let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
-    let firsts: Vec<String> = crate::api::wiki::day_firsts(pool, date)
-        .await?
-        .places
-        .into_iter()
-        .filter_map(|p| p.name)
-        .collect();
-    let found = with_seen(&load_seen(pool, date).await?, &facts, candidates(&text, &facts, &firsts));
-    let recent = recent_cards(pool, date).await?;
-    let captions: Vec<String> = recent.iter().map(Recent::line).collect();
-    let first = async {
-        let weather = crate::api::day_article::day_facts(pool, date).await?;
-        Ok::<_, Error>(director_prompt(
-            date,
-            weather.temperature_high_c,
-            weather.temperature_low_c,
-            &text,
-            &found,
-            &captions,
-        ))
-    };
-    let ask = |prompt: String| async move {
-        crate::virtues_api::completion::system_completion(
-            pool,
-            ModelSlot::Lite,
-            "day_picture_director",
-            DIRECTOR_PROMPT,
-            &prompt,
-            Thinking::Low,
-            0.3,
-        )
-        .await
+    let write = |subject: String| {
+        let text = text.as_str();
+        async move { write_words(pool, text, &subject).await }
     };
     let checked = match choice {
-        Choice::Director => match choose(date, &facts, &found, &recent, first, ask).await? {
-            Some(checked) => checked,
-            None => return Ok(PaintOutcome::NothingToPaint),
-        },
-        // You chose it, so a recent subject may come again.
-        Choice::Offered(pick) => match check_pick(&pick, &found, &facts) {
-            Ok(checked) => checked,
-            Err(why) => {
-                tracing::info!(date = %date, why, "the offered pick did not pass");
-                return Ok(PaintOutcome::NothingToPaint);
+        Choice::Scout => {
+            let seen = load_seen(pool, date).await?;
+            let recent = recent_cards(pool, date).await?;
+            match first_subject(date, &facts, &seen, &recent, write).await? {
+                Some(checked) => checked,
+                None => return Ok(PaintOutcome::NothingToPaint),
             }
-        },
+        }
+        Choice::Offered(pick) => {
+            let seen = load_seen(pool, date).await?;
+            let Some(subject) = pick.candidate.checked_sub(1).and_then(|i| seen.get(i)) else {
+                tracing::info!(date = %date, candidate = pick.candidate, "the offered subject is not one of the day's");
+                return Ok(PaintOutcome::NothingToPaint);
+            };
+            let offered = Seen { scene: pick.scene, caption: pick.caption, ..subject.clone() };
+            let Some(words) = words_for(&offered, write).await? else {
+                tracing::warn!(date = %date, "the words for the offered subject did not read - nothing to paint");
+                return Ok(PaintOutcome::NothingToPaint);
+            };
+            match check_seen(&offered, &words.scene, &words.caption, &facts) {
+                Ok(checked) => checked,
+                Err(why) => {
+                    tracing::info!(date = %date, why, "the offered subject did not pass");
+                    return Ok(PaintOutcome::NothingToPaint);
+                }
+            }
+        }
         Choice::Asked(words) => {
             let subject = match asked_subject(&words, &facts) {
                 Ok(subject) => subject,
@@ -1766,32 +1279,21 @@ async fn paint_locked(
                     return Ok(PaintOutcome::NotPaintable);
                 }
             };
-            let prompt = format!("<page>\n{}\n</page>\n\n<asked>\n{subject}\n</asked>\n", director_page(&text));
-            let raw = crate::virtues_api::completion::system_completion(
-                pool,
-                ModelSlot::Lite,
-                "day_picture_director",
-                ASKED_PROMPT,
-                &prompt,
-                Thinking::Low,
-                0.3,
-            )
-            .await?;
-            match parse_asked(&raw).map(|a| check_asked(&subject, &a, &facts)) {
+            match write_words(pool, &text, &subject).await?.map(|w| check_asked(&subject, &w, &facts)) {
                 Some(Ok(checked)) => checked,
                 Some(Err(why)) => {
                     tracing::info!(date = %date, why, "the asked subject's words did not pass");
                     return Ok(PaintOutcome::NothingToPaint);
                 }
                 None => {
-                    tracing::warn!(date = %date, "the director's answer did not read - nothing to paint");
+                    tracing::warn!(date = %date, "the words for the asked subject did not read - nothing to paint");
                     return Ok(PaintOutcome::NothingToPaint);
                 }
             }
         }
     };
 
-    let light = day_light(pool, date).await?;
+    let light = light_at(day_light(pool, date).await?, checked.time);
     let image = crate::api::image_gen::generate_image_via_gateway(
         pool,
         &paint_prompt(&checked.subject, &checked.scene, light.as_deref()),
@@ -1823,8 +1325,8 @@ async fn paint_locked(
     Ok(outcome)
 }
 
-/// The cards on the pages of the [`RECENT_DAYS`] before `date`, newest
-/// first. A page whose cover was removed is no card, whatever the day kept.
+/// The covers on the pages of the [`RECENT_DAYS`] before `date`, newest
+/// first. A page whose cover was removed is no cover, whatever the day kept.
 async fn recent_cards(pool: &PgPool, date: NaiveDate) -> Result<Vec<Recent>> {
     let pages: Vec<(String, Option<serde_json::Value>)> = sqlx::query_as(
         "SELECT COALESCE(p.content, ''), d.picture FROM wiki_days d \
@@ -1841,174 +1343,143 @@ async fn recent_cards(pool: &PgPool, date: NaiveDate) -> Result<Vec<Recent>> {
         .into_iter()
         .filter_map(|(md, kept)| {
             let caption = cover_caption(&md)?;
-            // The day's kept card is this cover only while the captions agree:
-            // a card you asked for by its subject is painted over it.
-            let kept = kept.filter(|k| k.get("caption").and_then(|c| c.as_str()) == Some(caption.as_str()));
-            let field = |key: &str| kept.as_ref().and_then(|k| k.get(key)).and_then(|v| v.as_str()).map(str::to_string);
-            Some(Recent { subject: field("subject"), kind: field("kind"), caption })
+            // The day's kept subject is this cover's only while the captions
+            // agree: a subject you typed is painted over it.
+            let subject = kept
+                .filter(|k| k.get("caption").and_then(|c| c.as_str()) == Some(caption.as_str()))
+                .and_then(|k| k.get("subject").and_then(|v| v.as_str()).map(str::to_string));
+            Some(Recent { subject, caption })
         })
         .collect())
 }
 
-/// The director's checked choice among `candidates`, or `None`: nothing to
-/// paint. `first` builds the director's prompt and `ask` is one director
-/// call; with no candidates neither runs.
-///
-/// A pick that breaks a rule is asked for once more, told which rule: a Lite
-/// call costs a fraction of a cent, and one slip (a name in the caption)
-/// otherwise costs the day its picture. Code checks the second answer exactly
-/// as it checked the first.
-async fn choose<F, Fut>(
+/// The first of the day's subjects, in the scout's order, that passes the
+/// check and was not on a recent cover, or `None`: nothing to paint. `write`
+/// writes the words for a subject the scout kept without them; a subject that
+/// fails [`check_subject`] or is stale never costs that call.
+async fn first_subject<F, Fut>(
     date: NaiveDate,
     facts: &PageFacts,
-    candidates: &[Candidate],
+    seen: &[Seen],
     recent: &[Recent],
-    first: impl std::future::Future<Output = Result<String>>,
-    mut ask: F,
+    mut write: F,
 ) -> Result<Option<Checked>>
 where
     F: FnMut(String) -> Fut,
-    Fut: std::future::Future<Output = Result<String>>,
+    Fut: std::future::Future<Output = Result<Option<Words>>>,
 {
-    let first = first.await?;
-    let mut prompt = first.clone();
-    for attempt in 0..DIRECTOR_ATTEMPTS {
-        let raw = ask(prompt).await?;
-        let pick = match parse_answer(&raw) {
-            Some(Some(pick)) => pick,
-            Some(None) => {
-                tracing::info!(date = %date, "the director found nothing to paint");
-                return Ok(None);
-            }
-            None => {
-                tracing::warn!(date = %date, "the director's answer did not read - nothing to paint");
-                return Ok(None);
-            }
+    if seen.is_empty() {
+        tracing::info!(date = %date, "the day kept no subjects to paint");
+    }
+    for (at, subject) in seen.iter().enumerate() {
+        let at = at + 1;
+        if let Some(why) = check_subject(subject, facts).err().or_else(|| stale(&subject.subject, recent)) {
+            tracing::info!(date = %date, at, why, "a subject of the day did not pass");
+            continue;
+        }
+        let Some(words) = words_for(subject, &mut write).await? else {
+            tracing::warn!(date = %date, at, "the words for a subject did not read");
+            continue;
         };
-        let why = match check_pick(&pick, candidates, facts) {
-            Ok(checked) => match stale(&checked, recent) {
-                None => return Ok(Some(checked)),
-                Some(why) => why,
-            },
-            Err(why) => why,
-        };
-        tracing::info!(date = %date, why, attempt, "the director's pick did not pass");
-        // The pick itself can hold names, so only at debug.
-        let candidate = chosen(&pick, candidates);
-        tracing::debug!(
-            date = %date,
-            candidate = pick.candidate,
-            section = candidate.map_or("", |c| c.heading.as_str()),
-            subject = candidate.map_or(pick.thing.as_str(), |c| c.subject.as_str()),
-            scene = %pick.scene,
-            caption = %pick.caption,
-            "the refused pick"
-        );
-        prompt = format!(
-            "{first}\n\nYour last answer was refused because {why}. Answer again with that fixed, or with {{\"pick\": null}}."
-        );
+        match check_seen(subject, &words.scene, &words.caption, facts) {
+            Ok(checked) => return Ok(Some(checked)),
+            Err(why) => tracing::info!(date = %date, at, why, "a subject of the day did not pass"),
+        }
     }
     Ok(None)
 }
 
+/// The words a subject is painted with: the scout's, or, for a subject kept
+/// before the scout wrote them, `write`'s. `None` when they do not read.
+async fn words_for<F, Fut>(seen: &Seen, mut write: F) -> Result<Option<Words>>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Words>>>,
+{
+    if !seen.scene.trim().is_empty() && !seen.caption.trim().is_empty() {
+        return Ok(Some(Words { scene: seen.scene.clone(), caption: seen.caption.clone() }));
+    }
+    write(seen.subject.clone()).await
+}
+
 // ── Another subject ──────────────────────────────────────────────────────────
 
-/// The most other subjects the card offers.
+/// The most other subjects the cover's menu offers.
 const MAX_OFFERS: usize = 3;
-/// How many picks the director is asked for, so that [`MAX_OFFERS`] still
-/// pass when some fail the check.
-const ASKED_PICKS: usize = 5;
 /// The most words a subject you type may have.
 const ASKED_MAX_WORDS: usize = 8;
 
-/// The director's rules, asked for other subjects than the card's.
-static OFFERS_PROMPT: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "{DIRECTOR_PROMPT}\n\nThis time the page already has a cover, named in <current>, and the person wants to see what else it could be. Instead of choosing one, give {ASKED_PICKS} other picks when the page has that many, and at least three whenever it can: a page that names a dish, a game, a gift, an object, a place and a setting has six to choose from. Each is a different subject from the others and from the current one: the things the day turned on first, then the places, then the settings, of different kinds where the page allows. Every pick keeps the rules above, except that a subject in <recent> may be offered again: the person is choosing. Answer with JSON only: {{\"picks\": [{{\"candidate\": <number>, \"scene\": \"...\", \"caption\": \"...\"}}, {{\"thing\": \"<words from the page>\", \"scene\": \"...\", \"caption\": \"...\"}}]}}, or {{\"picks\": []}}."
-    )
-});
+/// The rules for the words of one subject: one you typed, or one the scout
+/// kept before it wrote words itself.
+const WORDS_PROMPT: &str = r#"You write the cover of one day's page: a painting of one subject where the day had it, across the head of the page, with a short label under it. The subject is in <subject>. A painter who knows nothing about this person paints it from your words alone.
 
-const ASKED_PROMPT: &str = r#"You write the cover of one day's page: a wide, calm painting of one subject where the day had it, across the head of the page, with a short label under it. The person whose day it is chose the subject themselves, in <asked>. A painter who knows nothing about this person paints it from your words alone.
-
-The scene is the whole picture, written for the painter in at most 60 words. First the subject, named in the person's words, and how it looks as the page tells it, or plainly when the page does not say. Then where it is: as the page tells the day when the page says, and otherwise the plain setting such a thing belongs in. Keep it to one subject in one quiet setting, with little else in it. A thing at home is set in an ordinary corner anyone might have, never in a room described closely. The painter is given the day's weather, so leave the sky and the light to it. No people. Name no person.
+The scene is the whole picture, written for the painter in at most 60 words. First the subject, named in the words given, and how it looks as the page tells it, or plainly when the page does not say. Then where it is: as the page tells the day when the page says, and otherwise the plain setting such a thing belongs in. Then the two or three ordinary things that were there with it, and what is behind it. A thing at home is set in an ordinary corner anyone might have, never in a room described closely. The painter is given the day's weather and the time, so leave the sky and the light to it. No people. Name no person.
 
 The caption is the cover's label: two short lowercase lines joined by " / ". The first names the subject in two to four words; the second says when or how, in two to four words, from the page when it can. Name no person.
 
 Answer with JSON only: {"scene": "<the scene>", "caption": "<the caption>"}"#;
 
-/// One other subject the card offers: its label's first line, as the page
-/// veils it, and the pick to send back to paint it.
+/// One other subject the cover's menu offers: its label's first line, as the
+/// page veils it, and the pick to send back to paint it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Offer {
     pub label: String,
     pub pick: Pick,
 }
 
-#[derive(Deserialize)]
-struct Offers {
-    #[serde(default)]
-    picks: Vec<serde_json::Value>,
-}
-
-/// The director's list of picks. A pick may come bare or wrapped as
-/// `{"pick": {...}}`, as the single-pick answer is; one that does not read
-/// is left out.
-fn parse_offers(raw: &str) -> Vec<Pick> {
-    let Some(json) = raw.find('{').zip(raw.rfind('}')).and_then(|(s, e)| raw.get(s..=e)) else {
-        return Vec::new();
-    };
-    let Ok(offers) = serde_json::from_str::<Offers>(json) else {
-        return Vec::new();
-    };
-    offers
-        .picks
-        .into_iter()
-        .filter_map(|v| {
-            let v = match v.get("pick") {
-                Some(inner) => inner.clone(),
-                None => v,
-            };
-            serde_json::from_value::<Pick>(v).ok()
-        })
-        .collect()
-}
-
-/// The scene and caption the director wrote for a subject you typed.
+/// The scene and label for one subject.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub(crate) struct AskedWords {
+pub(crate) struct Words {
     #[serde(default)]
     pub scene: String,
     #[serde(default)]
     pub caption: String,
 }
 
-fn parse_asked(raw: &str) -> Option<AskedWords> {
+fn parse_words(raw: &str) -> Option<Words> {
     let s = raw.find('{')?;
     let e = raw.rfind('}')?;
     serde_json::from_str(raw.get(s..=e)?).ok()
 }
 
-/// The checked offers in the director's order: each passes [`check_pick`],
-/// none paints the card's current subject, and no two paint the same one.
-pub(crate) fn checked_offers(picks: &[Pick], candidates: &[Candidate], facts: &PageFacts, current: Option<&str>) -> Vec<Offer> {
-    let mut seen: Vec<String> = Vec::new();
+/// The scene and label for `subject`, written on the Lite slot from the page.
+/// `None` when the answer does not read.
+async fn write_words(pool: &PgPool, page: &str, subject: &str) -> Result<Option<Words>> {
+    let prompt = format!("<page>\n{}\n</page>\n\n<subject>\n{subject}\n</subject>\n", page_words(page));
+    let raw = crate::virtues_api::completion::system_completion(
+        pool,
+        ModelSlot::Lite,
+        WORDS_FEATURE,
+        WORDS_PROMPT,
+        &prompt,
+        Thinking::Low,
+        0.3,
+    )
+    .await?;
+    Ok(parse_words(&raw))
+}
+
+/// The day's other subjects for the cover's menu, in the scout's order: each
+/// passes the check, none is the cover's current subject (`current`, its
+/// label), and a recent subject may be offered: you are choosing. A subject
+/// kept before the scout wrote words is offered by its name, and its words
+/// are written when you choose it.
+pub(crate) fn offers(seen: &[Seen], facts: &PageFacts, current: Option<&str>) -> Vec<Offer> {
     let mut out = Vec::new();
-    for pick in picks {
-        let checked = match check_pick(pick, candidates, facts) {
-            Ok(checked) => checked,
-            Err(why) => {
-                tracing::info!(why, candidate = pick.candidate, has_thing = !pick.thing.is_empty(), of = candidates.len(), "an offered pick did not pass");
-                continue;
-            }
-        };
-        let key = fold(&checked.subject);
-        let first = checked.caption.split(" / ").next().unwrap_or("").trim().to_string();
-        let current_names = current.is_some_and(|c| has_phrase(c, unarticled(&checked.subject), false));
-        if seen.contains(&key) || current_names || first.is_empty() {
+    for (at, subject) in seen.iter().enumerate() {
+        if current.is_some_and(|c| has_phrase(c, unarticled(&subject.subject), false)) {
             continue;
         }
-        seen.push(key);
-        out.push(Offer { label: first, pick: pick.clone() });
+        let pick = Pick { candidate: at + 1, scene: subject.scene.clone(), caption: subject.caption.clone() };
+        let label = if pick.scene.is_empty() || pick.caption.is_empty() {
+            check_subject(subject, facts).ok().map(|()| subject.subject.clone())
+        } else {
+            check_seen(subject, &pick.scene, &pick.caption, facts)
+                .ok()
+                .map(|c| c.caption.split(" / ").next().unwrap_or("").trim().to_string())
+        };
+        let Some(label) = label.filter(|l| !l.is_empty()) else { continue };
+        out.push(Offer { label, pick });
         if out.len() == MAX_OFFERS {
             break;
         }
@@ -2016,8 +1487,8 @@ pub(crate) fn checked_offers(picks: &[Pick], candidates: &[Candidate], facts: &P
     out
 }
 
-/// Up to [`MAX_OFFERS`] other subjects for a day's card, from one director
-/// call; none when the day has no page or is not over.
+/// Up to [`MAX_OFFERS`] other subjects for a day's cover, from what the day's
+/// scout kept; none when the day has no page or is not over.
 pub async fn other_subjects(pool: &PgPool, yjs: &YjsState, date: NaiveDate) -> Result<Vec<Offer>> {
     if !day_summary::day_is_over(pool, date).await? {
         return Ok(Vec::new());
@@ -2027,31 +1498,9 @@ pub async fn other_subjects(pool: &PgPool, yjs: &YjsState, date: NaiveDate) -> R
     };
     let text = yjs.read_text(&page.page_id).await.map_err(Error::Other)?;
     let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
-    let firsts: Vec<String> = crate::api::wiki::day_firsts(pool, date)
-        .await?
-        .places
-        .into_iter()
-        .filter_map(|p| p.name)
-        .collect();
-    let found = with_seen(&load_seen(pool, date).await?, &facts, candidates(&text, &facts, &firsts));
-    let current = cover_caption(&text);
-    let weather = crate::api::day_article::day_facts(pool, date).await?;
-    let mut prompt = director_prompt(date, weather.temperature_high_c, weather.temperature_low_c, &text, &found, &[]);
-    if let Some(c) = &current {
-        prompt.push_str(&format!("\n<current>\n{c}\n</current>\n"));
-    }
-    let raw = crate::virtues_api::completion::system_completion(
-        pool,
-        ModelSlot::Lite,
-        "day_picture_director",
-        &OFFERS_PROMPT,
-        &prompt,
-        Thinking::Low,
-        0.5,
-    )
-    .await?;
-    Ok(checked_offers(&parse_offers(&raw), &found, &facts, current.as_deref()))
+    Ok(offers(&load_seen(pool, date).await?, &facts, cover_caption(&text).as_deref()))
 }
+
 
 /// A subject you typed, as the painter is told it: one line, one to
 /// [`ASKED_MAX_WORDS`] words, naming no person from the day, since your
@@ -2068,10 +1517,10 @@ pub(crate) fn asked_subject(words: &str, facts: &PageFacts) -> std::result::Resu
     Ok(subject)
 }
 
-/// The director's words for a subject you typed, held to the same limits as
+/// The words written for a subject you typed, held to the same limits as
 /// a pick's: a scene and a label of the right length that name no person,
 /// with every phrase the page veils veiled in the label too.
-pub(crate) fn check_asked(subject: &str, words: &AskedWords, facts: &PageFacts) -> std::result::Result<Checked, &'static str> {
+pub(crate) fn check_asked(subject: &str, words: &Words, facts: &PageFacts) -> std::result::Result<Checked, &'static str> {
     let scene = one_line(&words.scene).replace(['⟦', '⟧'], "");
     if scene.is_empty() || word_count(&scene) > SCENE_MAX_WORDS {
         return Err("the scene is empty or too long");
@@ -2094,7 +1543,7 @@ pub(crate) fn check_asked(subject: &str, words: &AskedWords, facts: &PageFacts) 
             }
         }
     }
-    Ok(Checked { subject: subject.to_string(), scene, caption, kind: "asked".to_string() })
+    Ok(Checked { subject: subject.to_string(), scene, caption, kind: "asked".to_string(), time: None })
 }
 
 /// Set a figure block into the page as its cover, through the editor's
@@ -2212,13 +1661,14 @@ pub enum TickOutcome {
     Stopped { date: NaiveDate, outcome: PaintOutcome },
 }
 
-/// How long the tick leaves a page the director found nothing in. The
-/// director's answer on a short page varies from one call to the next, so one
-/// "nothing" must not cost the day its cover for good; asking once a day keeps
-/// it to a few Lite calls within [`LOOKBACK_DAYS`].
+/// How long the tick leaves a day none of whose subjects passed. Words for a
+/// subject the scout kept without them vary from one call to the next, and
+/// a subject on a recent cover ages out, so one "nothing" must not cost the
+/// day its cover for good; asking once a day keeps it to a few Lite calls
+/// within [`LOOKBACK_DAYS`].
 const DECLINE_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
-/// The pages the director found nothing in, by day: the page's text then and
+/// The days none of whose subjects passed, by day: the page's text then and
 /// when. The tick does not ask about such a page again until its text changes
 /// or [`DECLINE_FOR`] has passed. It lives in memory, so a restart asks once
 /// more.
@@ -2262,7 +1712,7 @@ pub async fn tick(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig, declined: 
     let mut painted = Vec::new();
     for (date, md) in days.into_iter().take(room) {
         asked += 1;
-        match paint_day(pool, yjs, drive, date, false, Choice::Director).await {
+        match paint_day(pool, yjs, drive, date, false, Choice::Scout).await {
             PaintOutcome::Painted { .. } => painted.push(date),
             PaintOutcome::NothingToPaint => {
                 declined.insert(date, (md, now));
@@ -2313,57 +1763,42 @@ mod tests {
         PageFacts::read(PAGE, vec!["David Okafor".into(), "David".into(), "Oriel".into()])
     }
 
-    /// A director's pick of `subject` under `heading`, as if code had found
-    /// it there in a section starting at 10:40: the list it chose from, and
-    /// its answer.
-    struct Proposed {
-        candidates: Vec<Candidate>,
-        pick: Pick,
+    /// A subject the scout kept, with its words.
+    fn seen(subject: &str, kind: &str, scene: &str, caption: &str) -> Seen {
+        Seen { subject: subject.into(), kind: kind.into(), scene: scene.into(), caption: caption.into(), ..Default::default() }
     }
 
-    fn pick(heading: &str, subject: &str, scene: &str, caption: &str) -> Proposed {
-        Proposed {
-            candidates: vec![Candidate {
-                section: heading_key(heading),
-                heading: heading.into(),
-                time: Some("10:40 AM–11:00 AM".into()),
-                subject: subject.into(),
-                sentence: String::new(),
-                setting: generic_setting(subject).is_some(),
-                first: false,
-                seen: None,
-            }],
-            pick: Pick { thing: String::new(), candidate: 1, scene: scene.into(), caption: caption.into() },
-        }
-    }
-
-    fn check(p: &Proposed, f: &PageFacts) -> std::result::Result<Checked, &'static str> {
-        check_pick(&p.pick, &p.candidates, f)
+    fn check(s: &Seen, f: &PageFacts) -> std::result::Result<Checked, &'static str> {
+        check_seen(s, &s.scene, &s.caption, f)
     }
 
     const SCENE: &str = "The great domed front of St. Oriel's Cathedral on a rainy late morning in autumn, wet stone steps, grey light, a few small figures with umbrellas far off.";
 
-    #[test]
-    fn the_card_offers_other_subjects_that_pass_and_differ() {
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "st. oriel's cathedral / a wet morning");
-        let again = Pick { caption: "st. oriel's cathedral / in the rain".into(), ..p.pick.clone() };
-        let named = Pick { caption: "st. oriel's cathedral / with David".into(), ..p.pick.clone() };
-        let offers = checked_offers(&[named, p.pick.clone(), again], &p.candidates, &facts(), None);
-        assert_eq!(offers.len(), 1, "one that names a person is dropped, and the same subject is offered once");
-        assert_eq!(offers[0].label, "⟦st. oriel's cathedral⟧", "the label's first line, veiled as the page veils it");
-        assert_eq!(offers[0].pick, p.pick, "the pick goes back as it came");
-        let current = Some("⟦st. oriel's cathedral⟧ / a first visit");
-        assert!(checked_offers(&[p.pick.clone()], &p.candidates, &facts(), current).is_empty(), "the card's own subject is not offered");
+    fn cathedral(caption: &str) -> Seen {
+        seen("St. Oriel's Cathedral", "place", SCENE, caption)
     }
 
     #[test]
-    fn the_picks_read_bare_or_wrapped() {
-        let raw = r#"Here: {"picks": [{"candidate": 2, "scene": "s", "caption": "c"}, {"pick": {"thing": "a chess board", "scene": "s", "caption": "c"}}, "junk"]}"#;
-        let picks = parse_offers(raw);
-        assert_eq!(picks.len(), 2);
-        assert_eq!(picks[0].candidate, 2);
-        assert_eq!(picks[1].thing, "a chess board");
-        assert!(parse_offers("no json").is_empty());
+    fn the_menu_offers_the_days_other_subjects_that_pass() {
+        let f = facts();
+        let subjects = vec![
+            cathedral("st. oriel's cathedral / a wet morning"),
+            seen("a red kite", "object", "A red kite over a riverbank.", "a red kite / with David"),
+            seen("the river path", "place", "", ""),
+            seen("Nick", "pet", "", ""),
+            seen("a lemon tart", "dish", "A lemon tart on a blue plate.", "lemon tart / after the walk"),
+        ];
+        let offered = offers(&subjects, &f, None);
+        let labels: Vec<&str> = offered.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["⟦st. oriel's cathedral⟧", "the river path", "lemon tart"],
+            "a label that names a person and a subject that is one are left out; a subject kept without words is offered by its name"
+        );
+        assert_eq!(offered[0].pick, Pick { candidate: 1, scene: SCENE.into(), caption: "st. oriel's cathedral / a wet morning".into() });
+        assert_eq!((offered[1].pick.candidate, offered[1].pick.scene.as_str()), (3, ""));
+        let current = Some("⟦st. oriel's cathedral⟧ / a first visit");
+        assert!(!offers(&subjects, &f, current).iter().any(|o| o.pick.candidate == 1), "the cover's own subject is not offered");
     }
 
     #[test]
@@ -2374,9 +1809,8 @@ mod tests {
             assert!(f.names.iter().any(|n| n == name), "{name} is a person");
         }
         assert!(!f.names.iter().any(|n| n == "Ashgrove Museum" || n == "Lindell Park"), "places stay places");
-        let found = candidates(page, &f, &[]);
-        assert!(!found.iter().any(|c| c.subject == "Mara"), "a person is never a place to paint");
-        assert!(found.iter().any(|c| c.subject == "Ashgrove Museum"));
+        assert_eq!(check_subject(&seen("Mara", "pet", "", ""), &f), Err("the subject names a person"));
+        assert!(check_subject(&seen("Ashgrove Museum", "place", "", ""), &f).is_ok());
         assert!(asked_subject("Mara's scarf", &f).is_err(), "nor a subject you type");
     }
 
@@ -2390,50 +1824,39 @@ mod tests {
 
     #[test]
     fn the_words_for_a_typed_subject_name_no_person_and_veil_what_the_page_veils() {
-        let ok = AskedWords { scene: "A red kite high in a pale sky, its tail loose.".into(), caption: "a red kite / after his lost wallet".into() };
+        let ok = Words { scene: "A red kite high in a pale sky, its tail loose.".into(), caption: "a red kite / after his lost wallet".into() };
         let c = check_asked("a red kite", &ok, &facts()).expect("passes");
         assert_eq!(c.caption, "a red kite / after ⟦his lost wallet⟧");
-        assert_eq!(c.subject, "a red kite");
-        let named = AskedWords { scene: "David's red kite in a pale sky.".into(), caption: "a red kite / a windy day".into() };
+        assert_eq!((c.subject.as_str(), c.time), ("a red kite", None));
+        let named = Words { scene: "David's red kite in a pale sky.".into(), caption: "a red kite / a windy day".into() };
         assert!(check_asked("a red kite", &named, &facts()).is_err());
-        let empty = AskedWords { scene: String::new(), caption: "a red kite / a windy day".into() };
+        let empty = Words { scene: String::new(), caption: "a red kite / a windy day".into() };
         assert!(check_asked("a red kite", &empty, &facts()).is_err());
     }
 
     #[test]
-    fn a_public_place_the_page_names_passes() {
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "A wet morning at St. Oriel's Cathedral.");
-        let c = check(&p, &facts()).expect("passes");
-        assert_eq!(c.caption, "A wet morning at ⟦St. Oriel's Cathedral⟧.", "the place is veiled as the page veils it");
-        assert_eq!(c.subject, "St. Oriel's Cathedral");
+    fn a_public_place_is_veiled_in_the_label_as_the_page_veils_it() {
+        let c = check(&cathedral("A wet morning at St. Oriel's Cathedral."), &facts()).expect("passes");
+        assert_eq!(c.caption, "A wet morning at ⟦St. Oriel's Cathedral⟧.");
+        assert_eq!((c.subject.as_str(), c.kind.as_str()), ("St. Oriel's Cathedral", "place"));
         // A curly apostrophe is the same place.
-        assert!(check(&pick("Morning at the cathedral", "St. Oriel’s Cathedral", SCENE, "A wet morning at St. Oriel’s Cathedral."), &facts()).is_ok());
+        let curly = seen("St. Oriel’s Cathedral", "place", SCENE, "A wet morning at St. Oriel’s Cathedral.");
+        assert!(check(&curly, &facts()).is_ok());
     }
 
     /// A page that holds blocks is read as its export, which escapes what
-    /// would read as markup (`⟦AT\&T Stadium⟧`). The place is offered, and
-    /// passes, as the page says it: read as written, the subject carried
-    /// the backslash, a caption naming the place plainly was refused, and
-    /// one copying the backslash showed it under the picture.
+    /// would read as markup (`⟦AT\&T Stadium⟧`). The page's words and its
+    /// veiled names read as written, so a label naming the place plainly is
+    /// veiled as the page veils it.
     #[test]
-    fn a_place_holding_an_escape_is_named_as_the_page_reads() {
+    fn a_page_holding_an_escape_reads_as_written() {
         let written = "We went to the game.\n\n## At the game[^cx-1]\n\nYou watched the match at ⟦AT&T Stadium⟧ under the lights.[^ev-1]\n\n[^cx-1]: 7:00 PM–10:00 PM\n[^ev-1]: Location · 7:10 PM\n";
         let export = virtues_document::to_markdown(&virtues_document::parse_own_article_markdown(written).nodes);
         assert!(export.contains("⟦AT\\&T Stadium⟧"), "{export}");
+        assert!(!page_words(&export).contains('\\'), "{}", page_words(&export));
         let facts = PageFacts::read(&export, Vec::new());
-        let found = candidates(&export, &facts, &[]);
-        let stadium = found.iter().find(|c| c.subject.contains("Stadium")).expect("the stadium is offered");
-        assert_eq!(stadium.subject, "AT&T Stadium");
-        assert_eq!(stadium.sentence, "You watched the match at AT&T Stadium under the lights.");
-        assert!(!director_page(&export).contains('\\'), "{}", director_page(&export));
-        let pick = Pick {
-            thing: String::new(),
-            candidate: found.iter().position(|c| c.subject == "AT&T Stadium").unwrap() + 1,
-            scene: "AT&T Stadium at night under bright lights, a few small figures far off in the stands.".into(),
-            caption: "A night game at AT&T Stadium.".into(),
-        };
-        let checked = check_pick(&pick, &found, &facts).expect("passes");
-        assert_eq!(checked.caption, "A night game at ⟦AT&T Stadium⟧.");
+        let stadium = seen("AT&T Stadium", "place", "AT&T Stadium at night under bright lights, the stands far off.", "A night game at AT&T Stadium.");
+        assert_eq!(check(&stadium, &facts).expect("passes").caption, "A night game at ⟦AT&T Stadium⟧.");
     }
 
     #[test]
@@ -2446,114 +1869,49 @@ mod tests {
         assert!(!subject_names_person("Saint Oriel Chapel", &names));
         assert!(!subject_names_person("Nickel Plate Depot", &names), "not inside a longer word");
 
-        let mut f = facts();
-        f.words.push_str(" lunch with nick at salt & the sea");
-        let p = pick("The walk home", "Lunch with Nick at Salt & the Sea", "A busy dining room at noon.", "Lunch at Salt & the Sea.");
-        assert_eq!(check(&p, &f), Err("the subject names a person"));
+        let lunch = seen("Lunch with Nick at Salt & the Sea", "place", "A busy dining room at noon.", "Lunch at Salt & the Sea.");
+        assert_eq!(check(&lunch, &facts()), Err("the subject names a person"));
     }
 
     #[test]
     fn a_name_in_the_scene_is_refused() {
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", "Nick and a friend on the steps of St. Oriel's Cathedral in the rain.", "A wet morning.");
-        assert_eq!(check(&p, &facts()), Err("the scene or caption names a person"));
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "David Okafor at the cathedral.");
-        assert_eq!(check(&p, &facts()), Err("the scene or caption names a person"));
+        let steps = Seen { scene: "Nick and a friend on the steps of St. Oriel's Cathedral in the rain.".into(), ..cathedral("A wet morning.") };
+        assert_eq!(check(&steps, &facts()), Err("the scene or caption names a person"));
+        assert_eq!(check(&cathedral("David Okafor at the cathedral."), &facts()), Err("the scene or caption names a person"));
     }
 
     #[test]
     fn a_first_name_inside_the_place_is_not_a_person() {
         // Someone the owner knows is called Oriel; the cathedral is still a place.
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "Rain at St. Oriel's Cathedral.");
-        assert!(check(&p, &facts()).is_ok());
+        assert!(check(&cathedral("Rain at St. Oriel's Cathedral."), &facts()).is_ok());
         // Someone's own place is refused.
-        let mut f = facts();
-        f.words.push_str(" nick's flat");
-        assert_eq!(check(&pick("The walk home", "Nick's flat", "A flat by a river at noon.", "Home."), &f), Err("the subject names a person"));
+        let flat = seen("Nick's flat", "place", "A flat by a river at noon.", "Home.");
+        assert_eq!(check(&flat, &facts()), Err("the subject names a person"));
     }
 
     #[test]
-    fn an_unknown_section_is_refused() {
-        let p = pick("Dinner", "St. Oriel's Cathedral", SCENE, "A wet morning.");
-        assert_eq!(check(&p, &facts()), Err("the section is not on the page"));
-    }
-
-    #[test]
-    fn a_subject_neither_on_the_page_nor_generic_is_refused() {
-        let p = pick("Morning at the cathedral", "Westminster Abbey", "A Gothic abbey in the rain.", "A wet morning.");
-        assert_eq!(check(&p, &facts()), Err("the subject is not on the page"));
-    }
-
-    #[test]
-    fn a_generic_setting_needs_its_section_to_have_been_there() {
-        let rainy = pick("Morning at the cathedral", "a rainy street", "A rainy city street at noon, wet paving, grey light.", "A wet street by the cathedral.");
-        let c = check(&rainy, &facts()).expect("the section says it rained");
-        assert_eq!(c.subject, "a rainy street");
-        let beach = pick("The walk home", "A beach", "A long beach at noon.", "A walk on the beach.");
-        assert_eq!(check(&beach, &facts()), Err("the section does not say the day was in that setting"));
-    }
-
-    /// A day of travel: the boarding is in the morning, the lunch is not.
-    const TRAVEL: &str = "A day of travel.[^ev-1]\n\n## Early start[^cx-1]\n\nYou were boarding by eight.[^ev-2]\n\n## Lunch talk[^cx-2]\n\nYou talked over lunch about the week.[^ev-3]\n\n[^cx-1]: 7:40 AM–8:10 AM\n[^cx-2]: 2:52 PM\n[^ev-1]: Location · 7:40 AM\n[^ev-2]: Recording · 7:55 AM\n[^ev-3]: Recording · 2:52 PM\n";
-
-    #[test]
-    fn a_settings_cue_in_another_section_does_not_count() {
-        let f = PageFacts::read(TRAVEL, Vec::new());
-        let gate = |section: &str| pick(section, "an airport gate", "An airport gate in thin morning light, rows of seats, a plane beyond the glass.", "Waiting at the airport gate.");
-        assert_eq!(check(&gate("Lunch talk"), &f), Err("the section does not say the day was in that setting"));
-        assert!(check(&gate("Early start"), &f).is_ok());
-    }
-
-    #[test]
-    fn the_scene_names_the_subject_and_the_painter_hears_it_first() {
-        let f = PageFacts::read(TRAVEL, Vec::new());
-        let p = pick("Early start", "an airport gate", "A gate with tall windows in thin morning light.", "Waiting at the airport gate.");
-        assert_eq!(check(&p, &f), Err("the scene does not name the subject"));
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", "A great dome on a rainy morning.", "Rain at St. Oriel's Cathedral.");
-        assert_eq!(check(&p, &facts()), Err("the scene does not name the subject"));
-
-        // The setting's key noun is enough, and the painter is told its name.
-        let p = pick("Early start", "An airport gate.", "The airport at dawn, a gate with tall windows.", "Waiting at the airport.");
-        let c = check(&p, &f).expect("passes");
-        assert_eq!(c.subject, "an airport gate");
-        let prompt = paint_prompt(&c.subject, &c.scene, None);
-        let (scene_at, subject_at, mood_at) =
-            (prompt.find(&c.scene).unwrap(), prompt.find("It is a picture of an airport gate.").unwrap(), prompt.find(MOOD).unwrap());
-        assert!(scene_at < subject_at && subject_at < mood_at, "{prompt}");
-    }
-
-    #[test]
-    fn the_caption_names_the_subject_and_is_not_the_heading() {
-        let f = PageFacts::read(TRAVEL, Vec::new());
-        let gate = |caption: &str| pick("Early start", "an airport gate", "An airport gate in thin morning light.", caption);
-        assert_eq!(check(&gate("Early start."), &f), Err("the caption is only the section's heading"));
-        assert_eq!(check(&gate("Up before eight."), &f), Err("the caption does not name the subject"));
-        assert!(check(&gate("Boarding at the airport by eight."), &f).is_ok());
-
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "Morning at the cathedral");
-        assert_eq!(check(&p, &facts()), Err("the caption is only the section's heading"));
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "A wet morning.");
-        assert_eq!(check(&p, &facts()), Err("the caption does not name the subject"));
+    fn the_painter_hears_the_scene_then_the_subject_then_the_mood() {
+        let prompt = paint_prompt("a lemon tart", "A lemon tart on a blue plate.", None);
+        let at = |s: &str| prompt.find(s).unwrap_or_else(|| panic!("{s} in {prompt}"));
+        assert!(at("A lemon tart on a blue plate.") < at("It is a picture of a lemon tart.") && at("It is a picture of a lemon tart.") < at(MOOD));
     }
 
     #[test]
     fn a_long_caption_is_refused() {
         let long = "word ".repeat(CAPTION_MAX_WORDS + 1);
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, &long);
-        assert_eq!(check(&p, &facts()), Err("the caption is empty or too long"));
+        assert_eq!(check(&cathedral(&long), &facts()), Err("the caption is empty or too long"));
     }
 
     #[test]
     fn a_veiled_phrase_other_than_the_subject_is_refused() {
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "A morning of talk about his lost wallet.");
-        assert_eq!(check(&p, &facts()), Err("the scene or caption names something the page veils"));
+        let talk = cathedral("A morning of talk about his lost wallet.");
+        assert_eq!(check(&talk, &facts()), Err("the scene or caption names something the page veils"));
     }
 
     #[test]
     fn a_home_or_a_medical_place_is_refused() {
-        let mut f = facts();
-        f.words.push_str(" the clinic");
-        let p = pick("The walk home", "the clinic", "A brick clinic at noon.", "Noon.");
-        assert_eq!(check(&p, &f), Err("the subject is a home or a medical place"));
+        let clinic = seen("the clinic", "place", "A brick clinic at noon.", "the clinic / noon");
+        assert_eq!(check(&clinic, &facts()), Err("the subject is a home or a medical place"));
     }
 
     /// A picture inside a section, as a page painted before covers holds it.
@@ -2608,129 +1966,84 @@ mod tests {
     }
 
     #[test]
-    fn a_thing_is_named_in_the_pages_own_words() {
-        let page = "A slow Sunday.[^ev-1]\n\n## Chess on the porch[^cx-1]\n\nYou and [⟦Nick⟧](/person/person_n) set up the chess board on the porch and played three games.[^ev-2] Afterwards you talked about ⟦his lost wallet⟧ over the teapot.[^ev-3]\n\n[^cx-1]: 2:00 PM–4:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n[^ev-3]: Recording · 3:40 PM\n";
-        let f = PageFacts::read(page, vec!["Nick".into()]);
-        let thing = |thing: &str, scene: &str, caption: &str| Pick { thing: thing.into(), candidate: 0, scene: scene.into(), caption: caption.into() };
-        let scene = "A chess board mid-game on a wooden porch table in soft afternoon light, pieces casting long shadows.";
-
-        let c = check_pick(&thing("the chess board", scene, "Three games on the chess board."), &[], &f).expect("passes");
-        assert_eq!((c.subject.as_str(), c.caption.as_str()), ("the chess board", "Three games on the chess board."), "a thing is not veiled");
-
-        let refused = |t: &str| check_pick(&thing(t, &format!("A still life of {t}."), &format!("An afternoon with {t}.")), &[], &f);
-        assert_eq!(refused("a backgammon set"), Err("the thing is not on the page in those words"));
-        assert_eq!(refused("Nick"), Err("the subject names a person"));
-        assert_eq!(refused("his lost wallet"), Err("the thing is something the page veils"));
-        assert_eq!(refused("the teapot"), Err("the thing comes from a sentence about something the page veils"));
-
-        // The opening sums up the day, so a thing it names beside a hard
-        // matter is still light when its own section is.
-        let summed = "Chess, then a hard talk about ⟦his lost wallet⟧ and the chess board.[^ev-1]\n\n## Chess on the porch[^cx-1]\n\nYou and Nick played three games on the chess board.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
-        let g = PageFacts::read(summed, vec!["Nick".into()]);
-        assert!(check_pick(&thing("the chess board", scene, "Three games on the chess board."), &[], &g).is_ok());
-        // A thing only the opening names in those words is judged by the
-        // opening's sentences, on a page with sections too.
-        let opened = "You cooked a slow-roasted ham and talked about ⟦his lost wallet⟧ later.[^ev-1] Then a walk.\n\n## The ham[^cx-1]\n\nYou read the ham instructions out loud.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
-        let o = PageFacts::read(opened, Vec::new());
-        let ham = thing("slow-roasted ham", "A slow-roasted ham on a platter.", "slow-roasted ham / a first try");
-        assert_eq!(check_pick(&ham, &[], &o), Err("the thing comes from a sentence about something the page veils"), "its sentence holds a hard matter");
-        let calm = opened.replace(" and talked about ⟦his lost wallet⟧ later", "");
-        let o = PageFacts::read(&calm, Vec::new());
-        assert!(check_pick(&ham, &[], &o).is_ok(), "named only in a light opening sentence");
-
-        // Never a screen, medicine, drink or a weapon, though the page names it.
-        let dinner = "A late dinner.[^ev-1]\n\n## Dinner on the porch[^cx-1]\n\nYou opened a bottle of wine and took your pills.[^ev-2]\n\n[^cx-1]: 7:00 PM\n[^ev-1]: Recording · 7:00 PM\n[^ev-2]: Recording · 7:10 PM\n";
-        let d = PageFacts::read(dinner, Vec::new());
-        for t in ["a bottle of wine", "your pills"] {
-            let p = thing(t, &format!("A still life of {t}."), &format!("An evening with {t}."));
-            assert_eq!(check_pick(&p, &[], &d), Err("the thing is one no cover shows"), "{t}");
-        }
-
-        // A title the page veils as a name is still a thing, and the caption
-        // veils it in turn so "Hide names" blurs the card.
-        let game = "A late night.[^ev-1]\n\n## Playing after dinner[^cx-1]\n\nYou played ⟦Moonfall Saga⟧ until midnight.[^ev-2]\n\n[^cx-1]: 9:00 PM\n[^ev-1]: Recording · 9:00 PM\n[^ev-2]: Recording · 9:10 PM\n";
-        let m = PageFacts::read(game, Vec::new());
-        let c = check_pick(&thing("Moonfall Saga", "A game controller beside a Moonfall Saga cartridge.", "moonfall saga / a late night"), &[], &m)
-            .expect("a veiled title passes");
-        assert_eq!(c.caption, "⟦moonfall saga⟧ / a late night");
-
-        // The caption carries no veiled phrase but its subject, a name included.
-        let named = thing("the chess board", scene, "The chess board, after Nick left.");
-        assert_eq!(check_pick(&named, &[], &f), Err("the scene or caption names a person"));
-
-        let other = thing("the chess board", "A wooden porch table in soft afternoon light.", "Three games on the porch.");
-        assert_eq!(check_pick(&other, &[], &f), Err("the scene does not name the subject"));
-        assert_eq!(refused("the chess board on the porch and played"), Err("the thing is not one to five words"));
-    }
-
-    #[test]
-    fn a_recent_cards_subject_is_not_painted_again() {
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", SCENE, "Rain at St. Oriel's Cathedral.");
-        let c = check_pick(&p.pick, &p.candidates, &facts()).expect("passes");
-        assert_eq!(c.kind, "place");
-        let card = |caption: &str, subject: Option<&str>, kind: Option<&str>| Recent {
-            caption: caption.into(),
-            subject: subject.map(str::to_string),
-            kind: kind.map(str::to_string),
-        };
-        // By its caption, for a card painted before the day kept its subject,
+    fn a_recent_covers_subject_is_not_painted_again() {
+        let card = |caption: &str, subject: Option<&str>| Recent { caption: caption.into(), subject: subject.map(str::to_string) };
+        let again = Some("that subject was on a cover in the last month");
+        let subject = "St. Oriel's Cathedral";
+        // By its caption, for a cover painted before the day kept its subject,
         // and by its subject whatever the caption calls it.
-        let again = Some("that subject was on a cover in the last month, so choose another");
-        assert_eq!(stale(&c, &[card("the park / a walk", None, None), card("The dome of St. Oriel's Cathedral.", None, None)]), again);
-        assert_eq!(stale(&c, &[card("the dome / a wet morning", Some("St. Oriel's Cathedral"), Some("place"))]), again);
-        // Another place the day before is no repeat: a place is its own subject.
-        assert_eq!(stale(&c, &[card("ashgrove museum / a first visit", Some("the Ashgrove Museum"), Some("place"))]), None);
+        assert_eq!(stale(subject, &[card("the park / a walk", None), card("The dome of St. Oriel's Cathedral.", None)]), again);
+        assert_eq!(stale(subject, &[card("the dome / a wet morning", Some("St. Oriel's Cathedral"))]), again);
+        // Another place the day before is no repeat, and two dishes are two subjects.
+        assert_eq!(stale(subject, &[card("ashgrove museum / a first visit", Some("the Ashgrove Museum"))]), None);
+        assert_eq!(stale("an apple tart", &[card("plum cake / a bake", Some("a plum cake"))]), None);
     }
 
     #[test]
-    fn a_general_kind_waits_until_the_last_few_cards_show_another() {
-        let desk = Seen { subject: "a laptop and a mug".into(), kind: "work".into(), look: "a closed grey laptop beside a white mug".into(), place: "on a desk by a window, mid-morning".into() };
-        let f = facts();
-        let found = with_seen(&[desk.clone()], &f, Vec::new());
-        let p = Pick { thing: String::new(), candidate: 1, scene: "A closed grey laptop beside a white mug, morning light.".into(), caption: "the desk / a long monday".into() };
-        let c = check_pick(&p, &found, &f).expect("a scout's subject need not be on the page or in its label");
-        assert_eq!((c.subject.as_str(), c.kind.as_str()), ("a laptop and a mug", "work"));
-
-        let card = |subject: &str, kind: &str| Recent { caption: format!("{subject} / a day"), subject: Some(subject.into()), kind: Some(kind.into()) };
-        assert_eq!(stale(&c, &[]), None, "a desk is a fine card once");
-        let lately = vec![card("plum cake", "dish"), card("a notebook", "work")];
-        assert_eq!(stale(&c, &lately), Some("a cover of that kind was painted in the last few days, so choose another kind"));
-        let mut long_ago: Vec<Recent> = (0..GENERAL_GAP).map(|n| card(&format!("dish {n}"), "dish")).collect();
-        long_ago.push(card("a notebook", "work"));
-        assert_eq!(stale(&c, &long_ago), None);
-        // A dish two days running is two different dishes.
-        let cake = Checked { subject: "an apple tart".into(), scene: String::new(), caption: "apple tart / a bake".into(), kind: "dish".into() };
-        assert_eq!(stale(&cake, &lately), None);
-    }
-
-    #[test]
-    fn a_scouts_subject_keeps_the_rules_about_what_no_card_shows() {
-        let seen = |subject: &str, kind: &str| Seen { subject: subject.into(), kind: kind.into(), look: "as it is".into(), place: String::new() };
+    fn a_scouts_subject_keeps_the_rules_about_what_no_cover_shows() {
+        let raw = |subject: &str, kind: &str| Seen { subject: subject.into(), kind: kind.into(), look: "as it is".into(), ..Default::default() };
         let kept = clean_seen(&[
-            seen("the chess set.", "object"),
-            seen("The Chess Set", "object"),
-            seen("a bottle of wine", "dish"),
-            seen("the living room", "place"),
-            seen("a red kite", "toy"),
-            seen("", "dish"),
-            seen("the dog", "pet"),
+            raw("the chess set.", "object"),
+            raw("The Chess Set", "object"),
+            raw("a bottle of wine", "dish"),
+            raw("the living room", "place"),
+            raw("a red kite", "toy"),
+            raw("a laptop and a mug", "work"),
+            raw("", "dish"),
+            raw("the dog", "pet"),
         ]);
         let subjects: Vec<&str> = kept.iter().map(|s| s.subject.as_str()).collect();
-        assert_eq!(subjects, vec!["the chess set", "the dog"], "one of each, a known kind, no drink and no home");
+        assert_eq!(subjects, vec!["the chess set", "the dog"], "one of each, a known kind, no drink, no home and no desk");
+        let timed = clean_seen(&[Seen { time: "07:05".into(), ..raw("a lemon tart", "dish") }, Seen { time: "late".into(), ..raw("the dog", "pet") }]);
+        assert_eq!((timed[0].time.as_str(), timed[1].time.as_str()), ("07:05", ""), "a time is kept only when it reads as one");
 
         // A subject that is one of the day's people, or a hard matter the
-        // page veils, is not offered or not painted.
+        // page veils, is not painted, and neither is a label naming someone.
         let f = facts();
-        let found = with_seen(&[seen("Nick", "pet"), seen("his lost wallet", "object"), seen("the dog", "pet")], &f, candidates(PAGE, &f, &[]));
-        assert_eq!(found[0].subject, "his lost wallet", "a person's name is left out");
-        let p = |n: usize| Pick { thing: String::new(), candidate: n, scene: "A small brown dog, sitting.".into(), caption: "the dog / a morning walk".into() };
-        assert_eq!(check_pick(&p(1), &found, &f), Err("the thing is something the page veils"));
-        assert_eq!(check_pick(&p(2), &found, &f).expect("passes").kind, "pet");
-        let named = Pick { caption: "the dog / a walk with Nick".into(), ..p(2) };
-        assert_eq!(check_pick(&named, &found, &f), Err("the scene or caption names a person"));
+        assert_eq!(check(&seen("Nick", "pet", "A dog.", "nick / a walk"), &f), Err("the subject names a person"));
+        let wallet = seen("his lost wallet", "object", "A brown wallet.", "the wallet / a long day");
+        assert_eq!(check(&wallet, &f), Err("the thing is something the page veils"));
+        let dog = seen("the dog", "pet", "A small brown dog, sitting.", "the dog / a morning walk");
+        assert_eq!(check(&dog, &f).expect("passes").kind, "pet");
+        let named = Seen { caption: "the dog / a walk with Nick".into(), ..dog.clone() };
+        assert_eq!(check(&named, &f), Err("the scene or caption names a person"));
+        // Its time reaches the painter's light.
+        let timed = Seen { time: "18:40".into(), ..dog };
+        assert_eq!(check(&timed, &f).expect("passes").time, NaiveTime::from_hms_opt(18, 40, 0));
+    }
 
-        let prompt = director_prompt(saturday_date(), None, None, PAGE, &found, &[]);
-        assert!(prompt.contains("2. the dog (from the day: pet)\n   Looks: as it is\n"), "{prompt}");
+    /// A day for the tests that need one.
+    fn a_day() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2025, 11, 8).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_first_subject_that_passes_is_painted() {
+        let f = facts();
+        let recent = vec![Recent { caption: "lemon tart / a sunday".into(), subject: Some("a lemon tart".into()) }];
+        let subjects = vec![
+            seen("Nick", "pet", "A dog.", "nick / a walk"),
+            seen("a lemon tart", "dish", "A lemon tart on a blue plate.", "lemon tart / again"),
+            seen("a red kite", "object", "", ""),
+            seen("the dog", "pet", "A small brown dog.", "the dog / a walk"),
+        ];
+        let mut written = Vec::new();
+        let write = |subject: String| {
+            written.push(subject);
+            async { Ok::<_, Error>(Some(Words { scene: "A red kite high over a river.".into(), caption: "a red kite / a windy noon".into() })) }
+        };
+        let c = first_subject(a_day(), &f, &subjects, &recent, write).await.unwrap().expect("painted");
+        assert_eq!((c.subject.as_str(), c.caption.as_str()), ("a red kite", "a red kite / a windy noon"));
+        assert_eq!(written, vec!["a red kite"], "a person and a recent subject are passed over without a call");
+    }
+
+    #[tokio::test]
+    async fn a_day_with_no_subject_that_passes_has_nothing_to_paint() {
+        let f = facts();
+        let unread = |_: String| async { Ok::<_, Error>(None) };
+        assert_eq!(first_subject(a_day(), &f, &[], &[], unread).await.unwrap(), None);
+        let kite = [seen("a red kite", "object", "", "")];
+        assert_eq!(first_subject(a_day(), &f, &kite, &[], unread).await.unwrap(), None, "words that do not read paint nothing");
     }
 
     #[test]
@@ -2743,8 +2056,8 @@ mod tests {
     }
 
     #[test]
-    fn the_director_reads_words_and_section_times() {
-        let p = director_page(PAGE);
+    fn the_words_are_written_from_the_pages_words_and_section_times() {
+        let p = page_words(PAGE);
         assert!(p.starts_with("You went to St. Oriel's Cathedral with Nick, then lunch."), "{p}");
         assert!(p.contains("## Morning at the cathedral\n(10:00 AM–12:00 PM)\n"), "{p}");
         assert!(!p.contains("[^") && !p.contains("figure") && !p.contains("What a dome") && !p.contains('⟦') && !p.contains("/person/"), "{p}");
@@ -2752,11 +2065,10 @@ mod tests {
     }
 
     #[test]
-    fn the_directors_answer_reads_through_fences() {
-        let raw = "```json\n{\"pick\": {\"candidate\": 2, \"scene\": \"x\", \"caption\": \"y\"}}\n```";
-        assert_eq!(parse_answer(raw).unwrap().unwrap().candidate, 2);
-        assert_eq!(parse_answer("{\"pick\": null}"), Some(None));
-        assert_eq!(parse_answer("no"), None);
+    fn the_words_read_through_fences() {
+        let raw = "```json\n{\"scene\": \"x\", \"caption\": \"y\"}\n```";
+        assert_eq!(parse_words(raw), Some(Words { scene: "x".into(), caption: "y".into() }));
+        assert_eq!(parse_words("no"), None);
     }
 
     #[test]
@@ -2781,6 +2093,13 @@ mod tests {
         assert!(lit.contains("It is a picture of a plum cake. The light: an overcast day, soft even light, a pale grey sky. It should feel"), "{lit}");
         let unlit = paint_prompt("a plum cake", "A round plum cake on a white plate.", None);
         assert!(!unlit.contains("The light:") && unlit.contains("a plum cake. It should feel"), "{unlit}");
+        // The subject's time joins the weather.
+        let at = |h| NaiveTime::from_hms_opt(h, 30, 0);
+        assert_eq!(light_at(light_from(3, None), at(18)).as_deref(), Some("an overcast day, soft even light, a pale grey sky, in the evening"));
+        assert_eq!(light_at(None, at(9)).as_deref(), Some("in the morning"));
+        assert_eq!(light_at(light_from(3, None), None), light_from(3, None));
+        assert_eq!(light_at(None, None), None);
+        assert_eq!(part_of_day(NaiveTime::from_hms_opt(2, 0, 0).unwrap()), "at night");
     }
 
     #[test]
@@ -2941,9 +2260,10 @@ mod tests {
             .unwrap();
         assert_eq!(dates(uncovered(&pool, today).await.unwrap()), vec![yesterday.date]);
 
-        // The cards of the days before, newest first, for the director. A
-        // card painted before the day kept its subject has only its caption.
-        let card = |subject: Option<&str>| Recent { caption: "A grey sky over a quiet day.".into(), subject: subject.map(str::to_string), kind: subject.map(|_| "setting".to_string()) };
+        // The covers of the days before, newest first, so a subject is not
+        // painted again. A cover painted before the day kept its subject has
+        // only its caption.
+        let card = |subject: Option<&str>| Recent { caption: "A grey sky over a quiet day.".into(), subject: subject.map(str::to_string) };
         assert_eq!(recent_cards(&pool, today).await.unwrap(), vec![card(None)]);
         // What the day kept counts only while it is the cover on the page.
         let keep = |caption: &'static str| {
@@ -3019,89 +2339,6 @@ mod tests {
         assert_eq!(carry_pictures(PAGE, DRAFT), DRAFT);
     }
 
-    /// A museum, then lunch. The lunch section veils a restaurant someone only
-    /// suggested; code cannot tell it from a place the owner was, and the
-    /// director is told to.
-    const SATURDAY: &str = "A museum, then a long lunch.[^ev-1]\n\n## Leaving the museum[^cx-1]\n\nYou walked out of ⟦the Ashgrove Museum⟧ into the rain with [⟦Nick⟧](/person/person_n).[^ev-2] He was on his way to ⟦Elmstead Pharmacy⟧ about ⟦his lost wallet⟧.[^ev-3]\n\n## Lunch at ⟦the Blue Heron⟧[^cx-2]\n\n⟦David⟧ suggested ⟦Osteria Nova⟧ for Friday in the group chat.[^ev-4] You ate at ⟦the Blue Heron⟧ by the window.[^ev-5]\n\n```figure\nkind: quote\ntext: Best eggs in ⟦Tallinn⟧.\nwho: You\n```\n\n[^cx-1]: 11:05 AM–11:40 AM\n[^cx-2]: 12:10 PM\n[^ev-1]: Recording · 11:05 AM\n[^ev-2]: Recording · 11:10 AM\n[^ev-3]: Recording · 11:20 AM\n[^ev-4]: Message · 12:15 PM\n[^ev-5]: Recording · 12:30 PM\n";
-
-    /// Nothing to paint: a person, and a hard matter.
-    const QUIET: &str = "A quiet day.[^ev-1]\n\n## Reading[^cx-1]\n\nYou read with [⟦Nick⟧](/person/person_n) and talked about ⟦her new job⟧.[^ev-2]\n\n[^cx-1]: 2:00 PM\n[^ev-1]: Recording · 2:00 PM\n[^ev-2]: Recording · 2:10 PM\n";
-
-    fn saturday() -> PageFacts {
-        PageFacts::read(SATURDAY, vec!["David Okafor".into(), "David".into()])
-    }
-
-    fn saturday_date() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2025, 11, 8).unwrap()
-    }
-
-    const MUSEUM_SCENE: &str = "The stone front of the Ashgrove Museum on a cold rainy late morning in autumn, wet steps, grey light, a few small figures with umbrellas far off.";
-
-    #[test]
-    fn the_candidates_are_each_sections_places_then_its_settings() {
-        let f = saturday();
-        let found = candidates(SATURDAY, &f, &["The Ashgrove Museum".to_string()]);
-        let listed: Vec<(&str, &str, bool)> =
-            found.iter().map(|c| (c.heading.as_str(), c.subject.as_str(), c.setting)).collect();
-        // Not Nick or David (people), Elmstead Pharmacy (medical), the lost
-        // wallet (a hard matter), Tallinn (inside a figure), or the Blue Heron
-        // twice (heading and prose).
-        assert_eq!(
-            listed,
-            vec![
-                ("Leaving the museum", "the Ashgrove Museum", false),
-                ("Lunch at the Blue Heron", "Osteria Nova", false),
-                ("Lunch at the Blue Heron", "the Blue Heron", false),
-                ("Leaving the museum", "a rainy street", true),
-            ]
-        );
-        assert!(found[0].first && !found[2].first, "the museum is a first visit");
-        let museum = "You walked out of the Ashgrove Museum into the rain with Nick.";
-        assert_eq!((found[0].time.as_deref(), found[0].sentence.as_str()), (Some("11:05 AM–11:40 AM"), museum));
-        assert_eq!(found[2].sentence, "You ate at the Blue Heron by the window.");
-        assert_eq!(found[3].sentence, museum, "the sentence with the cue");
-
-        // Listed after the page, numbered as the answer names them.
-        let recent = vec!["A grey sky over a quiet day.".to_string()];
-        let prompt = director_prompt(saturday_date(), Some(12.0), Some(6.0), SATURDAY, &found, &recent);
-        let listed_at = prompt
-            .find(&format!("1. the Ashgrove Museum (a place the page names, a first visit)\n   Section: Leaving the museum, 11:05 AM–11:40 AM\n   Sentence: {museum}\n"))
-            .expect(&prompt);
-        assert!(prompt.find("</page>").unwrap() < listed_at, "{prompt}");
-        assert!(prompt.contains("4. a rainy street (a setting)\n"), "{prompt}");
-        assert!(prompt.contains("4. a rainy street (a setting)\n   Section: Leaving the museum, 11:05 AM–11:40 AM\n"), "{prompt}");
-        assert!(prompt.contains("</candidates>\n\n<recent>\n- A grey sky over a quiet day.\n</recent>\n"), "{prompt}");
-        assert!(!director_prompt(saturday_date(), None, None, SATURDAY, &found, &[]).contains("<recent>"));
-
-        // The obvious pick passes, its subject the candidate's.
-        let p = Pick { thing: String::new(), candidate: 1, scene: MUSEUM_SCENE.into(), caption: "Out of the Ashgrove Museum into the rain.".into() };
-        let c = check_pick(&p, &found, &f).expect("passes");
-        assert_eq!(c.subject, "the Ashgrove Museum");
-        assert_eq!(c.caption, "Out of ⟦the Ashgrove Museum⟧ into the rain.");
-    }
-
-    #[test]
-    fn a_short_page_offers_what_its_opening_names() {
-        let short = "A day at ⟦the Ashgrove Museum⟧ in the rain.[^ev-1]\n\nYou stayed until it closed.[^ev-2]\n\n[^ev-1]: Location · 2:00 PM\n[^ev-2]: Location · 5:00 PM\n";
-        let f = PageFacts::read(short, Vec::new());
-        let found = candidates(short, &f, &[]);
-        let listed: Vec<(&str, &str)> = found.iter().map(|c| (c.heading.as_str(), c.subject.as_str())).collect();
-        assert_eq!(listed, vec![("", "the Ashgrove Museum"), ("", "a rainy street")]);
-        let prompt = director_prompt(saturday_date(), None, None, short, &found, &[]);
-        assert!(prompt.contains("1. the Ashgrove Museum (a place the page names)\n   Section: the page's opening\n"), "{prompt}");
-        let p = Pick { thing: String::new(), candidate: 1, scene: MUSEUM_SCENE.into(), caption: "Rain at the Ashgrove Museum.".into() };
-        assert_eq!(check_pick(&p, &found, &f).expect("passes").caption, "Rain at ⟦the Ashgrove Museum⟧.");
-    }
-
-    #[test]
-    fn places_come_first_and_the_list_is_capped() {
-        let places: Vec<String> = (1..=10).map(|n| format!("⟦Pier {n}⟧")).collect();
-        let md = format!("A day.\n\n## Out in the rain\n\nYou walked past {}.\n", places.join(", "));
-        let found = candidates(&md, &PageFacts::read(&md, Vec::new()), &[]);
-        assert_eq!(found.len(), MAX_CANDIDATES);
-        assert!(found.iter().all(|c| !c.setting), "the setting is the first left off");
-    }
-
     #[test]
     fn a_hard_phrase_does_not_read_as_a_name() {
         for name in ["St. Oriel's Cathedral", "the Blue Heron", "Salt & the Sea", "National Museum of Ireland", "O’Connell Street", "Pier 39"] {
@@ -3110,59 +2347,6 @@ mod tests {
         for phrase in ["his lost wallet", "the clinic", "Her divorce", "the", "a hard talk about money"] {
             assert!(!reads_as_name(phrase), "{phrase}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_quiet_page_offers_nothing_and_a_null_pick_is_no_card() {
-        let f = PageFacts::read(QUIET, Vec::new());
-        let found = candidates(QUIET, &f, &[]);
-        assert!(found.is_empty(), "a person and a hard matter are nothing to paint, and no day falls back to a sky");
-        // The director is still asked: the page may name a thing in its own
-        // words. Its null is a day with no card.
-        let mut calls = 0;
-        let first = async { Ok::<_, Error>(String::new()) };
-        let ask = |_: String| {
-            calls += 1;
-            async { Ok::<_, Error>(r#"{"pick": null}"#.to_string()) }
-        };
-        assert_eq!(choose(saturday_date(), &f, &found, &[], first, ask).await.unwrap(), None);
-        assert_eq!(calls, 1);
-    }
-
-    #[tokio::test]
-    async fn the_director_chooses_by_number() {
-        let f = saturday();
-        let found = candidates(SATURDAY, &f, &[]);
-        let mut asked = Vec::new();
-        let answer = format!(r#"{{"pick": {{"candidate": 1, "scene": "{MUSEUM_SCENE}", "caption": "Out of the Ashgrove Museum into the rain."}}}}"#);
-        let ask = |prompt: String| {
-            asked.push(prompt);
-            let answer = answer.clone();
-            async move { Ok::<_, Error>(answer) }
-        };
-        let first = async { Ok::<_, Error>("the page".to_string()) };
-        let c = choose(saturday_date(), &f, &found, &[], first, ask).await.unwrap().expect("painted");
-        assert_eq!((c.subject.as_str(), asked.len()), ("the Ashgrove Museum", 1));
-    }
-
-    #[tokio::test]
-    async fn a_number_off_the_list_is_nothing_to_paint() {
-        let f = saturday();
-        let found = candidates(SATURDAY, &f, &[]);
-        for n in [0, found.len() + 1] {
-            let p = Pick { thing: String::new(), candidate: n, scene: MUSEUM_SCENE.into(), caption: "The Ashgrove Museum.".into() };
-            assert_eq!(check_pick(&p, &found, &f), Err("the candidate number is not on the list"));
-        }
-
-        let mut asked = Vec::new();
-        let ask = |prompt: String| {
-            asked.push(prompt);
-            async { Ok::<_, Error>(r#"{"pick": {"candidate": 9, "scene": "The Ashgrove Museum in the rain.", "caption": "The Ashgrove Museum."}}"#.to_string()) }
-        };
-        let first = async { Ok::<_, Error>("the page".to_string()) };
-        assert_eq!(choose(saturday_date(), &f, &found, &[], first, ask).await.unwrap(), None);
-        assert_eq!(asked.len(), DIRECTOR_ATTEMPTS, "asked once more, told why");
-        assert!(asked[1].ends_with("refused because the candidate number is not on the list. Answer again with that fixed, or with {\"pick\": null}."), "{}", asked[1]);
     }
 
     #[test]
@@ -3180,10 +2364,10 @@ mod tests {
         let mut f = facts();
         f.veiled.push("Tallinn".into());
         let scene = "A clear morning in Tallinn, sun on the front of St. Oriel's Cathedral, a few small figures far off.";
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", scene, "St. Oriel's Cathedral on a clear morning.");
-        assert!(check(&p, &f).is_ok());
-        let p = pick("Morning at the cathedral", "St. Oriel's Cathedral", scene, "St. Oriel's Cathedral in Tallinn.");
-        assert_eq!(check(&p, &f).expect("passes").caption, "⟦St. Oriel's Cathedral⟧ in ⟦Tallinn⟧.");
+        let clear = seen("St. Oriel's Cathedral", "place", scene, "St. Oriel's Cathedral on a clear morning.");
+        assert!(check(&clear, &f).is_ok());
+        let named = Seen { caption: "St. Oriel's Cathedral in Tallinn.".into(), ..clear };
+        assert_eq!(check(&named, &f).expect("passes").caption, "⟦St. Oriel's Cathedral⟧ in ⟦Tallinn⟧.");
     }
 
     /// A cover set into a day page that holds blocks is one new block: every

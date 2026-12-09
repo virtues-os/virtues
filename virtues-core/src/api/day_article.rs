@@ -746,8 +746,9 @@ pub(crate) struct Brief {
     pub lede: String,
     #[serde(default)]
     pub moments: Vec<Moment>,
-    /// Things from the day the card's painter could show, for
-    /// `day_picture`. Kept on the day (`wiki_days.picture_subjects`).
+    /// Things from the day the cover could show, in the order to try them,
+    /// each with its scene and label, for `day_picture`. Kept on the day
+    /// (`wiki_days.picture_subjects`).
     #[serde(default)]
     pub pictures: Vec<crate::api::day_picture::Seen>,
 }

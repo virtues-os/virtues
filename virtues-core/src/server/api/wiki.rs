@@ -1027,7 +1027,8 @@ pub async fn wiki_rewrite_day_handler(
 ///
 /// `pick` paints one of
 /// the subjects `GET .../picture/subjects` offered, and `ask` a subject the
-/// owner typed; without either the director chooses. Answers when it is done,
+/// owner typed; without either, your server paints the first of the day's
+/// subjects that passes its checks. Answers when it is done,
 /// which takes about twenty seconds: `{painted: true}`, or `{painted: false,
 /// reason}` with `nothing_to_paint`, `not_paintable` (an asked subject names
 /// a person), `busy` (another writer holds the day), `billing` or `failed`. The painting runs in a task of its own, so a client
@@ -1055,7 +1056,7 @@ pub async fn wiki_paint_day_handler(
             None => return error_response(Error::InvalidInput("ask is empty".into())),
         }
     } else {
-        Choice::Director
+        Choice::Scout
     };
     let yjs = state.yjs_state.clone();
     let drive = state.drive_config.clone();
@@ -1069,9 +1070,10 @@ pub async fn wiki_paint_day_handler(
     .into_response()
 }
 
-/// Other subjects the day's card could be painted as: up to three, each with
-/// the first line of its label (`⟦veiled⟧` as the page veils it) and the pick
-/// to send back as `pick` to paint it. One director call, a fraction of a cent.
+/// Other subjects the day's cover could be painted as: up to three of the
+/// subjects the day's scout kept, each with the first line of its label
+/// (`⟦veiled⟧` as the page veils it) and the pick to send back as `pick` to
+/// paint it. No model call.
 pub async fn wiki_day_picture_subjects_handler(State(state): State<AppState>, Path(date): Path<String>) -> Response {
     let Ok(date) = date.parse::<chrono::NaiveDate>() else {
         return error_response(Error::InvalidInput(format!("Invalid date format: {date}")));
