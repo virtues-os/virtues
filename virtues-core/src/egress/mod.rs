@@ -81,7 +81,15 @@ pub struct Grant {
     /// The address check. [`policy::check_address`] against the box's own
     /// addresses in production.
     pub check_address: Arc<dyn Fn(IpAddr) -> Result<(), String> + Send + Sync>,
+    /// The websites the client may reach now, when something limits it: a
+    /// skill's `websites:` while it drives the server's browser
+    /// ([`policy::website_allowed`]). `None` inside, or no lock at all, is
+    /// any public host.
+    pub websites: Option<Websites>,
 }
+
+/// A websites list its owner can change while the proxy runs.
+pub type Websites = Arc<std::sync::RwLock<Option<Vec<String>>>>;
 
 impl Grant {
     /// The system resolver, with the box's own addresses refused.
@@ -93,6 +101,7 @@ impl Grant {
         Self {
             resolver: Resolver::System,
             check_address: Arc::new(move |ip| policy::check_address(ip, &own)),
+            websites: None,
         }
     }
 }
@@ -104,6 +113,8 @@ pub struct Proxy {
     log: Arc<Mutex<Vec<Request>>>,
     /// Connections being served, so [`Proxy::finish`] can wait for them.
     open: Arc<std::sync::atomic::AtomicUsize>,
+    /// Bumped by [`Proxy::close_open`]; every tunnel open at the time closes.
+    stop: tokio::sync::watch::Sender<u64>,
     task: JoinHandle<()>,
 }
 
@@ -120,15 +131,19 @@ impl Proxy {
         let log: Arc<Mutex<Vec<Request>>> = Arc::default();
         let open: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
         let grant = Arc::new(grant);
+        let (stop, _) = tokio::sync::watch::channel(0u64);
         let task = {
-            let (log, open) = (log.clone(), open.clone());
+            let (log, open, stop) = (log.clone(), open.clone(), stop.clone());
             tokio::spawn(async move {
                 loop {
                     let Ok((stream, _)) = listener.accept().await else { break };
                     let (grant, log, open) = (grant.clone(), log.clone(), open.clone());
+                    // Subscribed before the request is read, so a close that
+                    // comes while it is checked still reaches it.
+                    let stopped = stop.subscribe();
                     open.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     tokio::spawn(async move {
-                        let request = serve(stream, &grant).await;
+                        let request = serve(stream, &grant, stopped).await;
                         if let Some(r) = request {
                             log.lock().expect("egress log poisoned").push(r);
                         }
@@ -137,7 +152,20 @@ impl Proxy {
                 }
             })
         };
-        Ok(Self { path: path.to_path_buf(), log, open, task })
+        Ok(Self { path: path.to_path_buf(), log, open, stop, task })
+    }
+
+    /// Close every tunnel open now, and give them up to `grace` to be
+    /// recorded. A client that keeps connections (the server's browser)
+    /// reuses one without asking the proxy again, so a narrower
+    /// [`Grant::websites`] holds only for connections opened after this; and
+    /// a connection is recorded, with its bytes, only once it closes.
+    pub async fn close_open(&self, grace: Duration) {
+        self.stop.send_modify(|g| *g += 1);
+        let deadline = tokio::time::Instant::now() + grace;
+        while self.open.load(std::sync::atomic::Ordering::SeqCst) > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -147,6 +175,12 @@ impl Proxy {
     /// Every request so far, in the order each finished.
     pub fn requests(&self) -> Vec<Request> {
         self.log.lock().expect("egress log poisoned").clone()
+    }
+
+    /// Every request since the last call, which a proxy that serves one
+    /// long-lived client (the server's browser) calls so its log stays small.
+    pub fn take_requests(&self) -> Vec<Request> {
+        std::mem::take(&mut *self.log.lock().expect("egress log poisoned"))
     }
 
     /// Stop taking connections, give the open ones up to `grace` to close,
@@ -172,7 +206,7 @@ impl Drop for Proxy {
 /// Serve one client connection: read the request head, decide, and either
 /// refuse or relay until either side closes. `None` when the client sent no
 /// request at all.
-async fn serve(mut client: UnixStream, grant: &Grant) -> Option<Request> {
+async fn serve(mut client: UnixStream, grant: &Grant, stop: tokio::sync::watch::Receiver<u64>) -> Option<Request> {
     let mut head = Vec::with_capacity(1024);
     let end = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut head)).await {
         Ok(Ok(Some(end))) => end,
@@ -222,6 +256,11 @@ async fn serve(mut client: UnixStream, grant: &Grant) -> Option<Request> {
         Ok(h) => h,
         Err(why) => return Some(refused(&mut client, &host, &method, &why).await),
     };
+    let listed = grant.websites.as_ref().and_then(|w| w.read().ok().and_then(|l| l.clone()));
+    if let Some(list) = listed.filter(|l| !policy::website_allowed(&host, l)) {
+        let why = format!("{host} is not one of the websites this task may use ({}).", list.join(", "));
+        return Some(refused(&mut client, &host, &method, &why).await);
+    }
     let addrs = match grant.resolver.resolve(&host, port).await {
         Ok(a) if !a.is_empty() => a,
         _ => {
@@ -269,7 +308,7 @@ async fn serve(mut client: UnixStream, grant: &Grant) -> Option<Request> {
             }
         }
     };
-    let (sent, received) = relay(client, upstream, &first).await;
+    let (sent, received) = relay(client, upstream, &first, stop).await;
     Some(Request { host, method, bytes_sent: sent, bytes_received: received, refused: None })
 }
 
@@ -374,17 +413,50 @@ fn origin_form(parsed: &httparse::Request, method: &str, host: &str, path: &str)
     out
 }
 
-/// Send `first` upstream, then copy both ways until either side closes.
-/// Returns bytes sent upstream and bytes received from it.
-async fn relay(mut client: UnixStream, mut upstream: TcpStream, first: &[u8]) -> (u64, u64) {
+/// Send `first` upstream, then copy both ways until both sides close or
+/// [`Proxy::close_open`] closes the tunnel. Returns bytes sent upstream and
+/// bytes received from it, counted as they pass so a closed tunnel still
+/// reports them.
+async fn relay(
+    mut client: UnixStream,
+    mut upstream: TcpStream,
+    first: &[u8],
+    mut stop: tokio::sync::watch::Receiver<u64>,
+) -> (u64, u64) {
+    use std::sync::atomic::{AtomicU64, Ordering};
     if upstream.write_all(first).await.is_err() {
         return (0, 0);
     }
-    let sent = first.len() as u64;
-    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((up, down)) => (sent + up, down),
-        Err(_) => (sent, 0),
+    let up = AtomicU64::new(first.len() as u64);
+    let down = AtomicU64::new(0);
+    let (cr, cw) = client.split();
+    let (ur, uw) = upstream.split();
+    tokio::select! {
+        _ = async { tokio::join!(pump(cr, uw, &up), pump(ur, cw, &down)) } => {}
+        _ = stop.changed() => {}
     }
+    (up.load(Ordering::Relaxed), down.load(Ordering::Relaxed))
+}
+
+/// Copy one direction until it ends, counting into `n`, then close the
+/// writing side so the other end sees the end.
+async fn pump<R, W>(mut from: R, mut to: W, n: &std::sync::atomic::AtomicU64)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let k = match from.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(k) => k,
+        };
+        if to.write_all(&buf[..k]).await.is_err() {
+            break;
+        }
+        n.fetch_add(k as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    let _ = to.shutdown().await;
 }
 
 async fn refuse(client: &mut UnixStream, status: u16, why: &str) -> std::io::Result<()> {
@@ -452,7 +524,55 @@ mod tests {
             } else {
                 Arc::new(|ip| policy::check_address(ip, &[]))
             },
+            websites: None,
         }
+    }
+
+    #[tokio::test]
+    async fn close_open_ends_a_kept_tunnel_and_records_its_bytes() {
+        // An upstream that answers and then keeps the connection.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let (_dir, path) = socket();
+        let proxy = Proxy::start(&path, grant(&[("api.example.com", vec![server])], true)).unwrap();
+        let mut c = UnixStream::connect(proxy.path()).await.unwrap();
+        c.write_all(b"GET http://api.example.com/ HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await.unwrap();
+        let mut got = [0u8; 64];
+        let n = c.read(&mut got).await.unwrap();
+        assert!(String::from_utf8_lossy(&got[..n]).ends_with("ok"));
+        assert!(proxy.requests().is_empty(), "a kept connection is not recorded yet");
+
+        proxy.close_open(Duration::from_secs(2)).await;
+        let log = proxy.requests();
+        assert_eq!(log.len(), 1);
+        assert!(log[0].bytes_sent > 0 && log[0].bytes_received > 0, "{log:?}");
+        assert_eq!(c.read(&mut got).await.unwrap(), 0, "the client sees the tunnel close");
+    }
+
+    #[tokio::test]
+    async fn a_websites_list_refuses_every_other_host_and_can_change() {
+        let (server, _seen) = upstream(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+        let (_dir, path) = socket();
+        let list: Websites = Arc::new(std::sync::RwLock::new(Some(vec!["other.example.net".to_string()])));
+        let mut g = grant(&[("api.example.com", vec![server])], true);
+        g.websites = Some(list.clone());
+        let proxy = Proxy::start(&path, g).unwrap();
+
+        let reply = ask(&proxy, "GET http://api.example.com/ HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+        let log = settled(&proxy, 1).await;
+        assert!(log[0].refused.as_deref().unwrap().contains("not one of the websites"), "{log:?}");
+
+        *list.write().unwrap() = Some(vec!["example.com".to_string()]);
+        let reply = ask(&proxy, "GET http://api.example.com/ HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await;
+        assert!(reply.ends_with("ok"), "a subdomain of a listed website: {reply}");
     }
 
     fn socket() -> (tempfile::TempDir, PathBuf) {

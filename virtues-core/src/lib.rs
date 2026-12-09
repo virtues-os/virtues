@@ -38,6 +38,7 @@ pub mod bookmark_facts;
 pub mod bookmark_media;
 pub mod browse;
 pub mod browser;
+pub mod chromium;
 pub use virtues_helpers::box_env;
 pub mod box_files;
 pub mod net_check;

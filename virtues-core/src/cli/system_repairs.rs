@@ -752,6 +752,7 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
     ("retired-npu", retired_npu),
     ("console-socket", console_socket),
     ("sidecar-limits", sidecar_limits),
+    ("browser-packages", browser_packages),
 ];
 
 /// The tmpfiles rule that makes the console socket's folder at every boot.
@@ -998,6 +999,115 @@ fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
         let _ = Command::new("systemctl").args(["try-restart", &format!("{unit}.service")]).status();
     }
     Outcome::Repaired(format!("set CPU, I/O and memory limits on {}", changed.join(", ")))
+}
+
+/// The packages the assistant's browser on the server needs (`crate::chromium`)
+/// are installed: Xvfb for its virtual display, the libraries Chrome links,
+/// and one font family, without which every page draws as boxes. Run at
+/// install and on every upgrade, so a box installed before the browser
+/// existed gets them too.
+///
+/// Debian 13 and Ubuntu 24.04 renamed three of the libraries with a `t64`
+/// suffix, and apt refuses the old names there, so the names follow the
+/// release ([`browser_apt_packages`]).
+///
+/// TODO(2026-12-08): the same for Fedora and Arch boxes. Without these
+/// packages `chromium::can_run` is false there, and the assistant has no
+/// browser on such a server.
+#[cfg(target_os = "linux")]
+fn browser_packages(_data_dir: &std::path::Path) -> Outcome {
+    use std::process::Command;
+    if crate::chromium::install::dir().is_none() || !std::path::Path::new("/usr/bin/apt-get").is_file() {
+        return Outcome::Converged;
+    }
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let wanted = browser_apt_packages(&os_release);
+    let missing: Vec<&str> = wanted
+        .iter()
+        .copied()
+        .filter(|pkg| {
+            let status = Command::new("dpkg-query").args(["-W", "-f=${Status}", pkg]).output();
+            !status.is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("install ok installed"))
+        })
+        .collect();
+    if missing.is_empty() {
+        return Outcome::Converged;
+    }
+    let out = Command::new("apt-get")
+        .args(["install", "-y", "-qq", "--no-install-recommends"])
+        .args(&missing)
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .output();
+    match out {
+        Ok(o) if o.status.success() => Outcome::Repaired(format!("installed {} for the browser", missing.join(", "))),
+        Ok(o) => Outcome::Failed(format!(
+            "apt-get could not install {}: {}",
+            missing.join(", "),
+            String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("no message")
+        )),
+        Err(e) => Outcome::Failed(format!("could not run apt-get: {e}")),
+    }
+}
+
+/// The browser's apt packages for the release `/etc/os-release` names.
+#[cfg(any(target_os = "linux", test))]
+fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
+    let field = |key: &str| {
+        os_release
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let version: f32 = field("VERSION_ID").parse().unwrap_or(0.0);
+    let base = field("ID");
+    let like = field("ID_LIKE");
+    let ubuntu = base == "ubuntu" || like.split(' ').any(|l| l == "ubuntu");
+    // Mint and Pop!_OS report their own versions; their base is in ID_LIKE,
+    // and only Ubuntu's own numbering is known here, so they take the
+    // renamed packages when their Ubuntu base is 24.04 or newer, which
+    // UBUNTU_CODENAME says.
+    let codename = field("UBUNTU_CODENAME");
+    // Debian's side: LMDE names its Debian base in DEBIAN_CODENAME, Devuan
+    // its own release in VERSION_CODENAME, and testing and sid carry no
+    // VERSION_ID at all, so the codename decides when there is one. The
+    // releases from before the rename are the closed list.
+    let debian_codename = Some(field("DEBIAN_CODENAME")).filter(|c| !c.is_empty()).unwrap_or_else(|| field("VERSION_CODENAME"));
+    let t64 = if ubuntu {
+        if base == "ubuntu" { version >= 24.04 } else { !matches!(codename.as_str(), "focal" | "jammy" | "") }
+    } else if !debian_codename.is_empty() {
+        !matches!(debian_codename.as_str(), "buster" | "bullseye" | "bookworm" | "beowulf" | "chimaera" | "daedalus")
+    } else {
+        version == 0.0 || version >= 13.0
+    };
+    let mut pkgs = vec![
+        "xvfb",
+        // Latin metric fonts, and one font that covers Arabic, Hebrew,
+        // Greek and Cyrillic, so a page in those scripts shows letters in
+        // the live view and screenshots instead of empty boxes.
+        "fonts-liberation",
+        "fonts-dejavu-core",
+        "libnss3",
+        "libatk-bridge2.0-0",
+        "libdrm2",
+        "libxkbcommon0",
+        "libxcomposite1",
+        "libxdamage1",
+        "libxfixes3",
+        "libxrandr2",
+        "libgbm1",
+        "libpango-1.0-0",
+        "libcairo2",
+    ];
+    if t64 {
+        pkgs.extend(["libasound2t64", "libatk1.0-0t64", "libcups2t64"]);
+        // Renamed with its sibling above.
+        pkgs.retain(|p| *p != "libatk-bridge2.0-0");
+        pkgs.push("libatk-bridge2.0-0t64");
+    } else {
+        pkgs.extend(["libasound2", "libatk1.0-0", "libcups2"]);
+    }
+    pkgs
 }
 
 /// The two low-privilege Postgres roles can log in, with the passwords the
@@ -1399,6 +1509,38 @@ mod tests {
         assert!(point_link(&link, &b).unwrap());
         assert_eq!(std::fs::read_link(&link).unwrap(), b);
         assert!(!point_link(&a, &b).unwrap(), "a real folder stays");
+    }
+
+    #[test]
+    fn the_browser_packages_follow_the_t64_rename() {
+        let noble = "ID=ubuntu\nVERSION_ID=\"24.04\"\nUBUNTU_CODENAME=noble\n";
+        let jammy = "ID=ubuntu\nVERSION_ID=\"22.04\"\nUBUNTU_CODENAME=jammy\n";
+        let bookworm = "ID=debian\nVERSION_ID=\"12\"\n";
+        let trixie = "ID=debian\nVERSION_ID=\"13\"\n";
+        let mint = "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"22\"\nUBUNTU_CODENAME=noble\n";
+        let sid = "ID=debian\nVERSION_CODENAME=forky\n";
+        let lmde6 = "ID=linuxmint\nID_LIKE=debian\nVERSION_ID=\"6\"\nDEBIAN_CODENAME=bookworm\n";
+        let lmde7 = "ID=linuxmint\nID_LIKE=debian\nVERSION_ID=\"7\"\nDEBIAN_CODENAME=trixie\n";
+        let devuan6 = "ID=devuan\nID_LIKE=debian\nVERSION_ID=\"6\"\nVERSION_CODENAME=excalibur\n";
+        let devuan5 = "ID=devuan\nID_LIKE=debian\nVERSION_ID=\"5\"\nVERSION_CODENAME=daedalus\n";
+        let cases = [
+            (noble, true),
+            (jammy, false),
+            (bookworm, false),
+            (trixie, true),
+            (mint, true),
+            (sid, true),
+            (lmde6, false),
+            (lmde7, true),
+            (devuan6, true),
+            (devuan5, false),
+        ];
+        for (release, t64) in cases {
+            let pkgs = browser_apt_packages(release);
+            assert_eq!(pkgs.contains(&"libasound2t64"), t64, "{release}");
+            assert_eq!(pkgs.contains(&"libasound2"), !t64, "{release}");
+            assert!(pkgs.contains(&"xvfb"));
+        }
     }
 
     /// The lines name the roles `database::restricted` connects as.

@@ -12,6 +12,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.get(1).map(String::as_str) == Some("sandbox-bridge") {
         std::process::exit(virtues::sandbox::bridge::main(&args[2..]));
     }
+    // Development only: drive the server's browser once, with no server.
+    #[cfg(debug_assertions)]
+    if args.get(1).map(String::as_str) == Some("browser-check") {
+        let url = args.get(2).cloned().unwrap_or_else(|| "https://example.com/".into());
+        std::process::exit(virtues::chromium::dev_check(&url).await);
+    }
 
     // Trivial subcommands (--version, --help) skip the heavy startup path:
     // no tracing init, no observability, no .env loading, no rustls provider.

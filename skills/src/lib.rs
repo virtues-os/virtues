@@ -18,6 +18,9 @@ pub mod import;
 /// Spotify plays: the key and the writer the import and the sync share.
 pub mod listening;
 
+/// The server's browser, for a skill whose file names `websites`.
+pub mod browser;
+
 /// Calls through virtues-api's service proxy, which only the Plaid skills use.
 /// It is the one part of this library that needs the box's model client.
 pub mod proxy;

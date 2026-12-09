@@ -42,7 +42,7 @@ use tracing::Instrument;
 
 pub mod limits;
 mod run_sql;
-mod sandboxed;
+pub(crate) mod sandboxed;
 
 
 use crate::error::{Error, Result};
@@ -1497,6 +1497,17 @@ async fn input_config(db: &PgPool, action: &Skill) -> Result<serde_json::Value> 
     Ok(merge_config(state, &action.config))
 }
 
+/// The skill's `websites:` from its config, when it lists any.
+fn listed_websites(config: &serde_json::Value) -> Option<Vec<String>> {
+    let list: Vec<String> = config
+        .get("websites")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
+
 fn merge_config(state: serde_json::Value, config: &serde_json::Value) -> serde_json::Value {
     let mut merged = match state {
         serde_json::Value::Object(m) => m,
@@ -1564,7 +1575,16 @@ async fn run_subprocess(
     // The run's way out: any public host, through the box's proxy, which
     // records every request on the run. Dropping it stops the proxy and
     // removes the socket.
-    let proxy = if sandbox { Some(sandboxed::start_proxy(run_id)?) } else { None };
+    let proxy = if sandbox { Some(sandboxed::start_proxy(run_id, crate::egress::Grant::new())?) } else { None };
+    // A shipped program whose file names `websites` may ask the server's
+    // browser for pages on them (`chromium::run_socket`).
+    let browser = match listed_websites(&action.config) {
+        Some(list) if shipped && crate::chromium::can_run() => Some(
+            crate::chromium::run_socket::RunSocket::start(list, credentials.clone())
+                .map_err(|e| Error::Other(format!("could not open the browser's socket for the run: {e}")))?,
+        ),
+        _ => None,
+    };
     // `_run_files` live until the run ends; dropping them removes the files.
     let (mut cmd, _run_files) = if sandbox {
         let env = sandboxed::env(run_id, declared);
@@ -1579,6 +1599,9 @@ async fn run_subprocess(
         )?
     } else {
         let mut env = env_pairs(&action.id, shipped);
+        if let Some(b) = &browser {
+            env.push((crate::chromium::run_socket::ENV.to_string(), b.path().to_string_lossy().into_owned()));
+        }
         // The run the subprocess's AI calls are recorded against, so this
         // skill's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
         env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
@@ -1638,8 +1661,14 @@ async fn run_subprocess(
             tracing::error!(skill_id = %action.id, error = %e, "could not index the skill's lake folder");
         }
     }
+    let mut requests = Vec::new();
     if let Some(proxy) = proxy {
-        let requests = proxy.finish(std::time::Duration::from_secs(2)).await;
+        requests.extend(proxy.finish(std::time::Duration::from_secs(2)).await);
+    }
+    if let Some(b) = browser {
+        requests.extend(b.finish().await);
+    }
+    if !requests.is_empty() {
         if let Err(e) = sandboxed::record_requests(db, run_id, &requests).await {
             tracing::error!(skill_id = %action.id, error = %e, "could not record the run's network requests");
         }

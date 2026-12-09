@@ -6,12 +6,11 @@
 //! runs; a `browser_*` tool call here becomes one request on that socket, and
 //! the app performs it in the window and answers.
 //!
-//! Why the browser is not on the box: a streamed view of a box browser was
-//! measured and rejected (2 fps, blurry over a relay). Why WebKit can be driven
-//! at all with no DevTools protocol: Playwright's accessibility snapshot runs
-//! unchanged in an isolated content world, and real AppKit events sent straight
-//! to the webview arrive trusted, even with the window in the background. Both
-//! are in agents/record/browser-spike.md and agents/record/webkit-agent-spike.md.
+//! Why WebKit can be driven at all with no DevTools protocol: Playwright's
+//! accessibility snapshot runs unchanged in an isolated content world, and real
+//! AppKit events sent straight to the webview arrive trusted, even with the
+//! window in the background. Both are in agents/record/browser-spike.md and
+//! agents/record/webkit-agent-spike.md.
 //!
 //! The app names the ops it handles beyond the browser in the socket URL
 //! (`/ws/browser?ops=imessage_send`). An app that names none is one released
@@ -19,6 +18,17 @@
 //!
 //! One host at a time. A second app connecting replaces the first, which is the
 //! right answer for "the Mac I just opened" and harmless otherwise.
+//!
+//! The server has a browser of its own as well (`crate::chromium`), which
+//! works while the Mac is closed. A `browser_*` call goes to the Mac's pane
+//! while an app is connected, because only there can the owner see the page
+//! and take a step in it (`browser_handoff`), and to the server's browser
+//! otherwise.
+//!
+//! TODO(2026-12-08): route every call to the server's browser once its live
+//! view lets the owner watch and take over (slice 2 of
+//! agents/plan/box-browser-plan.md), and keep this socket for the Mac-only
+//! ops.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +46,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::tools::{ToolAttachment, ToolResult};
 
 /// The tools this module answers, as the model sees them. Offered only while a
-/// browser is connected (`ChatMode::tools`).
+/// browser is available (`ChatMode::tools`).
 pub const TOOLS: &[&str] = &[
     "browser_open",
     "browser_snapshot",
@@ -48,8 +58,8 @@ pub const TOOLS: &[&str] = &[
     "browser_handoff",
 ];
 
-pub(crate) const NOT_OPEN: &str = "No browser is connected. The browser lives in the Virtues app on a Mac, \
-                        and the app has to be open for the assistant to use it.";
+pub(crate) const NOT_OPEN: &str = "No browser is available. This server cannot run one, and the Virtues app \
+                        on a Mac, which has one, is not open.";
 
 /// How long `browser_handoff` waits for the owner to press Done.
 pub const HANDOFF_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -73,6 +83,70 @@ fn host() -> &'static Mutex<Option<Host>> {
 pub fn connected() -> bool {
     host().lock().map(|h| h.is_some()).unwrap_or(false)
 }
+
+/// Whether the assistant has a browser right now: the Mac app's, or the
+/// server's own.
+pub fn available() -> bool {
+    connected() || crate::chromium::can_run()
+}
+
+/// Which browser a call goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The pane in the connected Mac app.
+    Mac,
+    /// The browser on this server (`crate::chromium`).
+    Server,
+}
+
+/// Where a call would go now: the Mac's pane while an app is connected,
+/// because only there can the owner see the page and take a handoff.
+fn route_now() -> Option<Route> {
+    if connected() {
+        Some(Route::Mac)
+    } else if crate::chromium::can_run() {
+        Some(Route::Server)
+    } else {
+        None
+    }
+}
+
+fn pinned() -> &'static Mutex<Option<Route>> {
+    static PINNED: Mutex<Option<Route>> = Mutex::new(None);
+    &PINNED
+}
+
+/// Held for one browse task, so every step of it goes to the browser it
+/// started in. Without it the Mac app opening or closing mid-task sends the
+/// next step to the other browser, on another page.
+pub struct Pin(());
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        if let Ok(mut p) = pinned().lock() {
+            *p = None;
+        }
+    }
+}
+
+/// Fix the route for the task the caller is running. One task drives the
+/// browser at a time (`browse::run`), so one pin is held at a time.
+pub fn pin() -> Pin {
+    pin_to(route_now())
+}
+
+/// [`pin`] to a browser the caller chose: a skill's run browses on the
+/// server, where its websites list is enforced, whether or not the Mac app
+/// is open.
+pub fn pin_to(route: Option<Route>) -> Pin {
+    if let Ok(mut p) = pinned().lock() {
+        *p = route;
+    }
+    Pin(())
+}
+
+const MAC_GONE: &str = "The Virtues app on the Mac closed during this task, and the browser this task was \
+     using went with it. Stop here and tell the owner what is left to do.";
 
 /// Whether the connected app handles `op`. False with no app connected, and
 /// for every op an older app, which names none, would refuse as unknown.
@@ -128,7 +202,17 @@ pub async fn run_tool(name: &str, args: Value) -> ToolResult {
         "handoff" => HANDOFF_WAIT,
         _ => Duration::from_secs(25),
     };
-    let mut answer = match call(op, args, wait).await {
+    let route = pinned().lock().ok().and_then(|p| *p).or_else(route_now);
+    let answered = match route {
+        Some(Route::Mac) if connected() => call(op, args, wait).await,
+        Some(Route::Mac) => Err(MAC_GONE.into()),
+        Some(Route::Server) => match tokio::time::timeout(wait, crate::chromium::run_op(op, &args)).await {
+            Ok(answer) => answer,
+            Err(_) => Err(format!("The browser did not answer within {} seconds.", wait.as_secs())),
+        },
+        None => Err(NOT_OPEN.into()),
+    };
+    let mut answer = match answered {
         Ok(v) => v,
         Err(e) => return ToolResult::error(e),
     };
