@@ -176,8 +176,19 @@ async fn article_handover(pool: &sqlx::PgPool, article: &DueArticle, why: &str, 
          leave every sentence that is still true exactly as it is."
     };
 
+    // The marker the first write's dossier carries; the entity brief says
+    // how an animal's article differs.
+    let animal = article.subject_type == "person"
+        && sqlx::query_scalar::<_, bool>("SELECT is_animal FROM wiki_people WHERE id = $1")
+            .bind(&article.subject_id)
+            .fetch_optional(pool)
+            .await?
+            // absent-ok: a subject with no person row is not an animal.
+            .unwrap_or(false);
+    let facts = if animal { "FACTS: An animal, not a person.\n\n" } else { "" };
+
     let run = format!(
-        "{task}\n\nsubject_type={} subject_id={}\n\n\
+        "{task}\n\nsubject_type={} subject_id={}\n\n{facts}\
          WHY YOU WERE WOKEN: {why}\n\n\
          WHAT THE RECORD HAS:\n{changed}\n\n\
          THE PAGE AS IT STANDS — pass the whole finished text to \

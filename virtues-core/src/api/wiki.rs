@@ -59,6 +59,9 @@ pub struct WikiPerson {
     /// owner's verbatim, never inferred. Recency says who is around; only
     /// this says who matters. Rendered above every observed stat.
     pub bond: Option<String>,
+    /// An animal, not a human: a pet is a row here too. The day cover may
+    /// paint it, and the wiki editor writes its article as an animal's.
+    pub is_animal: bool,
     // `notes` retired to wiki_notes (migration 0082). The column still exists —
     // drops trail by a release — but nothing reads or writes it from here, which
     // is what lets the next migration drop it safely.
@@ -188,6 +191,8 @@ pub struct UpdateWikiPersonRequest {
     pub relationship_category: Option<String>,
     /// One sentence, theirs verbatim — see WikiPerson::bond.
     pub bond: Option<String>,
+    /// See WikiPerson::is_animal. None leaves it alone.
+    pub is_animal: Option<bool>,
     // `notes` retired to wiki_notes (migration 0082). The column still exists —
     // drops trail by a release — but nothing reads or writes it from here, which
     // is what lets the next migration drop it safely.
@@ -257,6 +262,10 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
     let (article, article_updated_at, maintained) =
         overlay_article(pool, "person", &row.id).await;
     let aliases = crate::api::aliases::everywhere(&mut *pool.acquire().await?, &row.id).await?;
+    // Read apart from the checked query above, whose offline cache predates
+    // the column.
+    let is_animal: bool =
+        sqlx::query_scalar("SELECT is_animal FROM wiki_people WHERE id = $1").bind(&row.id).fetch_one(pool).await?;
 
     Ok(WikiPerson {
         id: row.id,
@@ -279,6 +288,7 @@ pub async fn get_person(pool: &PgPool, id: String) -> Result<WikiPerson> {
         x: row.x,
         relationship_category: row.relationship_category,
         bond: row.bond,
+        is_animal,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
@@ -650,6 +660,13 @@ pub async fn update_person(
     .execute(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to update person: {}", e)))?;
+    if let Some(is_animal) = req.is_animal {
+        sqlx::query("UPDATE wiki_people SET is_animal = $2, updated_at = now() WHERE id = $1")
+            .bind(&id)
+            .bind(is_animal)
+            .execute(pool)
+            .await?;
+    }
     if let Some(list) = &req.aliases {
         let name: String = sqlx::query_scalar("SELECT name FROM wiki_people WHERE id = $1").bind(&id).fetch_one(pool).await?;
         crate::api::aliases::set_everywhere(&mut *pool.acquire().await?, "person", &id, &name, list).await?;
@@ -1356,6 +1373,21 @@ mod tests {
         assert_eq!(p.picture.as_deref(), Some("/api/drive/files/f1/download"));
         let q = person_gloss(&pool, "person_q", date).await.unwrap();
         assert_eq!(q.picture, None);
+    }
+
+    /// Marking a row an animal sticks, and an edit that leaves the field out
+    /// leaves it alone.
+    #[sqlx::test]
+    async fn a_person_row_can_be_marked_an_animal(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_r', 'Rufus')").execute(&pool).await.unwrap();
+        let req = |v: serde_json::Value| -> UpdateWikiPersonRequest { serde_json::from_value(v).unwrap() };
+        assert!(!get_person(&pool, "person_r".into()).await.unwrap().is_animal, "a row is a person until marked");
+        let p = update_person(&pool, "person_r".into(), req(serde_json::json!({"is_animal": true}))).await.unwrap();
+        assert!(p.is_animal);
+        let p = update_person(&pool, "person_r".into(), req(serde_json::json!({"bond": "Our dog"}))).await.unwrap();
+        assert!(p.is_animal, "an edit without the field leaves it");
+        let p = update_person(&pool, "person_r".into(), req(serde_json::json!({"is_animal": false}))).await.unwrap();
+        assert!(!p.is_animal);
     }
 
     /// A picture set by hand is marked the owner's, which is what keeps the

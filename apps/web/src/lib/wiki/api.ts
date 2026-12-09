@@ -28,6 +28,8 @@ export interface WikiPersonApi {
 	died_precision: string | null;
 	/** The authored line about what this person means — one sentence, verbatim. */
 	bond: string | null;
+	/** An animal, not a human: a pet is a person's row too. A server older than this field leaves it out. */
+	is_animal?: boolean;
 	instagram: string | null;
 	facebook: string | null;
 	linkedin: string | null;

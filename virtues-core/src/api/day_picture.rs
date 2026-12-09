@@ -68,6 +68,10 @@ const IMAGE_FEATURE: &str = "day_picture";
 /// The feature the Lite call that writes a subject's words is recorded under.
 const WORDS_FEATURE: &str = "day_picture_words";
 
+/// The feature the Lite call that reads an animal's likeness from its
+/// article is recorded under.
+const LIKENESS_FEATURE: &str = "day_picture_likeness";
+
 /// How far back the tick looks for a finished day whose page has no cover.
 /// It bounds what a run of failures after a paid image can cost.
 const LOOKBACK_DAYS: i64 = 3;
@@ -112,10 +116,12 @@ const NEVER: &str = "No people, no lettering, and no alcohol, tobacco or medicin
 /// The scene first, then the subject named on its own, so the painter never
 /// has to infer what the picture is about from the scene's words (an
 /// "airport gate" with no airport in the scene came back a garden gate), then
-/// the day's light when the weather is known.
-fn paint_prompt(subject: &str, scene: &str, light: Option<&str>) -> String {
+/// how an animal looks when its article says ([`likeness`]: the painter has
+/// never seen it), then the day's light when the weather is known.
+fn paint_prompt(subject: &str, scene: &str, looks: Option<&str>, light: Option<&str>) -> String {
+    let looks = looks.map(|l| format!(" How it looks: {l}.")).unwrap_or_default();
     let light = light.map(|l| format!(" The light: {l}.")).unwrap_or_default();
-    format!("{PAINTING} The picture: {scene} It is a picture of {subject}.{light} {MOOD} {FORMAT} {NEVER}")
+    format!("{PAINTING} The picture: {scene} It is a picture of {subject}.{looks}{light} {MOOD} {FORMAT} {NEVER}")
 }
 
 /// The light a kind of weather gives a cover, by the WMO weather code the
@@ -514,6 +520,17 @@ impl PageFacts {
     }
 }
 
+impl PageFacts {
+    /// The facts with every name that is an animal's left out: the page
+    /// links and veils a pet as it does a person, so [`PageFacts::read`]
+    /// took its name for one. A name a human of the day also goes by
+    /// (`people`) stays.
+    pub(crate) fn without_animals(mut self, animals: &[Animal], people: &[String]) -> Self {
+        self.names.retain(|n| people.contains(n) || !animals.iter().any(|a| a.names.contains(n)));
+        self
+    }
+}
+
 /// A name's first word, when it can stand for the person: senders the record
 /// keeps as people include "The Acme Team" and "My Bank", and "The" or "My"
 /// would read as a name in every scene.
@@ -525,9 +542,19 @@ fn first_name(full: &str) -> Option<String> {
         .then(|| first.to_string())
 }
 
+/// What the check knows about a day's page, and the animals that may be
+/// painted.
+async fn day_facts(pool: &PgPool, date: NaiveDate, md: &str) -> Result<(PageFacts, Vec<Animal>)> {
+    let people = day_names(pool, date, md).await?;
+    let animals = animals(pool).await?;
+    let facts = PageFacts::read(md, people.clone()).without_animals(&animals, &people);
+    Ok((facts, animals))
+}
+
 /// Every name the day's people and the owner go by: each name in full, its
-/// first word and aliases. A deny list: a common word that is
-/// also someone's name costs a picture, never a leak.
+/// first word and aliases. Animals are left out: the cover may paint them.
+/// A deny list: a common word that is also someone's name costs a picture,
+/// never a leak.
 async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<String>> {
     let linked: Vec<String> = PERSON_LINK
         .captures_iter(md)
@@ -536,10 +563,10 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
     let (start, end) = crate::timezone::day_window(pool, date).await?;
     let rows: Vec<(String, Vec<String>)> = sqlx::query_as(&format!(
         "SELECT p.name, {} FROM wiki_people p \
-         WHERE p.id = ANY($1) \
+         WHERE NOT p.is_animal AND (p.id = ANY($1) \
             OR p.id = (SELECT self_person_id FROM app_user_profile LIMIT 1) \
             OR p.id IN (SELECT entity_id FROM wiki_refs \
-                        WHERE entity_type = 'person' AND occurred_at >= $2 AND occurred_at < $3)",
+                        WHERE entity_type = 'person' AND occurred_at >= $2 AND occurred_at < $3))",
         crate::api::aliases::list_sql("p.id")
     ))
     .bind(&linked)
@@ -555,6 +582,92 @@ async fn day_names(pool: &PgPool, date: NaiveDate, md: &str) -> Result<Vec<Strin
         names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
     }
     Ok(names)
+}
+
+// ── Animals ──────────────────────────────────────────────────────────────────
+
+/// An animal in your life (`wiki_people.is_animal`): a pet is a person's row,
+/// and the cover may paint it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Animal {
+    id: String,
+    /// Its name and every alias, as the page would write them.
+    names: Vec<String>,
+}
+
+/// Every animal row, with the names it goes by.
+async fn animals(pool: &PgPool) -> Result<Vec<Animal>> {
+    let rows: Vec<(String, String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT p.id, p.name, {} FROM wiki_people p WHERE p.is_animal",
+        crate::api::aliases::list_sql("p.id")
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, aliases)| {
+            let mut names = vec![crate::api::day_article::clean_name(&name)];
+            names.extend(aliases.iter().map(|a| crate::api::day_article::clean_name(a)));
+            names.retain(|n| n.chars().filter(|c| c.is_alphabetic()).count() >= 2);
+            Animal { id, names }
+        })
+        .collect())
+}
+
+/// The animal a subject names, by any of its names: "Rufus", "Rufus on the
+/// porch".
+fn animal_in<'a>(subject: &str, animals: &'a [Animal]) -> Option<&'a Animal> {
+    animals.iter().find(|a| a.names.iter().any(|n| has_phrase(subject, n, false)))
+}
+
+/// What the painter is told about reading an animal's likeness.
+const LIKENESS_PROMPT: &str = "You are given the opening of a wiki article about an animal in someone's life. Copy how the animal looks, as the article says it, in one line of at most 25 words: what kind of animal it is, its breed, its coat or color, its size, a mark anyone would notice. Do not name the animal or anyone else, and add nothing the article does not say. If the article does not say how it looks, answer with the single word none.";
+
+/// How `animal` looks, read from its article's opening on the Lite slot:
+/// written once on its page and read by every cover that shows it. `None`
+/// when it has no article, the article does not say, or the answer names
+/// someone from the day.
+async fn likeness(pool: &PgPool, animal: &Animal, facts: &PageFacts) -> Result<Option<String>> {
+    let article: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT left(pg.content, 1500) FROM wiki_articles a JOIN app_pages pg ON pg.id = a.page_id \
+         WHERE a.subject_type = 'person' AND a.subject_id = $1 AND pg.deleted_at IS NULL",
+    )
+    .bind(&animal.id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(article) = article.flatten().filter(|a| !a.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let raw = crate::virtues_api::completion::system_completion(
+        pool,
+        ModelSlot::Lite,
+        LIKENESS_FEATURE,
+        LIKENESS_PROMPT,
+        &format!("<article>\n{}\n</article>\n", page_words(&article)),
+        Thinking::Low,
+        0.2,
+    )
+    .await?;
+    Ok(read_likeness(&raw, animal, facts))
+}
+
+/// The likeness as the painter gets it: one line of at most
+/// [`LOOK_MAX_WORDS`] words, with the animal's own names taken out, or
+/// nothing when the answer is "none", too long, or names a person.
+fn read_likeness(raw: &str, animal: &Animal, facts: &PageFacts) -> Option<String> {
+    let mut line = one_line(raw).replace(['⟦', '⟧'], "").trim().trim_end_matches('.').trim().to_string();
+    if line.is_empty() || line.eq_ignore_ascii_case("none") || word_count(&line) > LOOK_MAX_WORDS {
+        return None;
+    }
+    for name in &animal.names {
+        if let Some(re) = phrase_regex(name) {
+            line = re.replace_all(&line, "it").into_owned();
+        }
+    }
+    if facts.names.iter().any(|n| has_phrase(&line, n, true)) {
+        return None;
+    }
+    Some(line)
 }
 
 // ── The day's subjects ───────────────────────────────────────────────────────
@@ -1238,7 +1351,7 @@ async fn paint_locked(
     if !replace && holds_cover(&text) {
         return Ok(PaintOutcome::NothingToPaint);
     }
-    let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
+    let (facts, animals) = day_facts(pool, date, &text).await?;
     let write = |subject: String| {
         let text = text.as_str();
         async move { write_words(pool, text, &subject).await }
@@ -1294,9 +1407,13 @@ async fn paint_locked(
     };
 
     let light = light_at(day_light(pool, date).await?, checked.time);
+    let looks = match animal_in(&checked.subject, &animals) {
+        Some(animal) => likeness(pool, animal, &facts).await?,
+        None => None,
+    };
     let image = crate::api::image_gen::generate_image_via_gateway(
         pool,
-        &paint_prompt(&checked.subject, &checked.scene, light.as_deref()),
+        &paint_prompt(&checked.subject, &checked.scene, looks.as_deref(), light.as_deref()),
         crate::api::image_gen::ImageSize::Wide,
         IMAGE_FEATURE,
         Purpose::System,
@@ -1497,7 +1614,7 @@ pub async fn other_subjects(pool: &PgPool, yjs: &YjsState, date: NaiveDate) -> R
         return Ok(Vec::new());
     };
     let text = yjs.read_text(&page.page_id).await.map_err(Error::Other)?;
-    let facts = PageFacts::read(&text, day_names(pool, date, &text).await?);
+    let (facts, _) = day_facts(pool, date, &text).await?;
     Ok(offers(&load_seen(pool, date).await?, &facts, cover_caption(&text).as_deref()))
 }
 
@@ -1891,7 +2008,7 @@ mod tests {
 
     #[test]
     fn the_painter_hears_the_scene_then_the_subject_then_the_mood() {
-        let prompt = paint_prompt("a lemon tart", "A lemon tart on a blue plate.", None);
+        let prompt = paint_prompt("a lemon tart", "A lemon tart on a blue plate.", None, None);
         let at = |s: &str| prompt.find(s).unwrap_or_else(|| panic!("{s} in {prompt}"));
         assert!(at("A lemon tart on a blue plate.") < at("It is a picture of a lemon tart.") && at("It is a picture of a lemon tart.") < at(MOOD));
     }
@@ -2012,6 +2129,69 @@ mod tests {
         assert_eq!(check(&timed, &f).expect("passes").time, NaiveTime::from_hms_opt(18, 40, 0));
     }
 
+    fn rufus() -> Animal {
+        Animal { id: "person_r".into(), names: vec!["Rufus".into()] }
+    }
+
+    #[test]
+    fn an_animal_the_page_links_like_a_person_may_be_painted() {
+        let page = "You walked [⟦Rufus⟧](/person/person_r) with [⟦Nick⟧](/person/person_n) along the river.";
+        let people = vec!["Nick".to_string()];
+        let f = PageFacts::read(page, people.clone());
+        assert!(f.names.iter().any(|n| n == "Rufus"), "the page links an animal as it links a person");
+        let dog = seen("Rufus", "pet", "Rufus, a dog, lying on a wooden porch beside a water bowl.", "rufus / a long walk");
+        assert_eq!(check(&dog, &f), Err("the subject names a person"));
+
+        let f = f.without_animals(&[rufus()], &people);
+        assert!(!f.names.iter().any(|n| n == "Rufus") && f.names.iter().any(|n| n == "Nick"));
+        let c = check(&dog, &f).expect("an animal passes");
+        assert!(c.caption.contains("⟦rufus⟧"), "veiled as the page veils it: {}", c.caption);
+        let named = Seen { caption: "rufus / a walk with Nick".into(), ..dog };
+        assert_eq!(check(&named, &f), Err("the scene or caption names a person"), "the people with it are still people");
+
+        // A person of the day who shares the name stays a person.
+        let both = vec!["Nick".to_string(), "Rufus".to_string()];
+        assert!(PageFacts::read(page, both.clone()).without_animals(&[rufus()], &both).names.iter().any(|n| n == "Rufus"));
+    }
+
+    #[test]
+    fn an_animal_is_found_by_its_name_in_the_subject() {
+        let animals = [rufus()];
+        assert_eq!(animal_in("Rufus on the porch", &animals), Some(&animals[0]));
+        assert_eq!(animal_in("rufus", &animals), Some(&animals[0]));
+        assert_eq!(animal_in("a rufous fox", &animals), None, "not inside a longer word");
+        assert_eq!(animal_in("the dog", &animals), None);
+    }
+
+    #[test]
+    fn the_likeness_is_one_line_naming_no_one() {
+        let f = facts();
+        assert_eq!(read_likeness("A cream goldendoodle with a curly coat.", &rufus(), &f).as_deref(), Some("A cream goldendoodle with a curly coat"));
+        assert_eq!(read_likeness("Rufus is a cream goldendoodle.", &rufus(), &f).as_deref(), Some("it is a cream goldendoodle"), "the painter is not told its name");
+        assert_eq!(read_likeness(" none ", &rufus(), &f), None);
+        assert_eq!(read_likeness("A cream goldendoodle that sleeps on Nick's bed.", &rufus(), &f), None, "a person's name never reaches the painter");
+        assert_eq!(read_likeness(&"curly ".repeat(LOOK_MAX_WORDS + 1), &rufus(), &f), None);
+
+        let prompt = paint_prompt("Rufus", "Rufus lying on a wooden porch.", Some("a cream goldendoodle with a curly coat"), Some("in the morning"));
+        assert!(prompt.contains("It is a picture of Rufus. How it looks: a cream goldendoodle with a curly coat. The light: in the morning."), "{prompt}");
+    }
+
+    /// The day's names leave out its animals, which the cover reads apart.
+    #[sqlx::test]
+    async fn the_days_names_leave_its_animals_out(pool: PgPool) {
+        sqlx::query("INSERT INTO wiki_people (id, name, is_animal) VALUES ('person_r', 'Rufus', true), ('person_n', 'Nick Halden', false)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let md = "You walked [⟦Rufus⟧](/person/person_r) with [⟦Nick⟧](/person/person_n).";
+        let names = day_names(&pool, a_day(), md).await.unwrap();
+        assert!(names.contains(&"Nick Halden".to_string()) && names.contains(&"Nick".to_string()), "{names:?}");
+        assert!(!names.contains(&"Rufus".to_string()), "{names:?}");
+        assert_eq!(animals(&pool).await.unwrap(), vec![rufus()]);
+        let (facts, _) = day_facts(&pool, a_day(), md).await.unwrap();
+        assert!(!facts.names.contains(&"Rufus".to_string()) && facts.names.contains(&"Nick".to_string()), "{:?}", facts.names);
+    }
+
     /// A day for the tests that need one.
     fn a_day() -> NaiveDate {
         NaiveDate::from_ymd_opt(2025, 11, 8).unwrap()
@@ -2089,9 +2269,9 @@ mod tests {
         assert!(light_from(73, None).unwrap().starts_with("a snowy day"));
         assert_eq!(light_from(4, None), None, "a code the weather source does not use");
 
-        let lit = paint_prompt("a plum cake", "A round plum cake on a white plate.", light_from(3, None).as_deref());
+        let lit = paint_prompt("a plum cake", "A round plum cake on a white plate.", None, light_from(3, None).as_deref());
         assert!(lit.contains("It is a picture of a plum cake. The light: an overcast day, soft even light, a pale grey sky. It should feel"), "{lit}");
-        let unlit = paint_prompt("a plum cake", "A round plum cake on a white plate.", None);
+        let unlit = paint_prompt("a plum cake", "A round plum cake on a white plate.", None, None);
         assert!(!unlit.contains("The light:") && unlit.contains("a plum cake. It should feel"), "{unlit}");
         // The subject's time joins the weather.
         let at = |h| NaiveTime::from_hms_opt(h, 30, 0);

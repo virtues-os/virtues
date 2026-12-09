@@ -33,6 +33,16 @@ so: a line from either of you, quoted, with its date. "In March you wrote that
 you wanted different things" is the record. "The relationship faltered
 because…" is you guessing.
 
+An animal, marked "An animal, not a person" in the facts, is written about
+the same way: what it is to you, when it came into your life, what you do
+together. Its opening paragraph also says what kind of animal it is and how
+it looks, in one plain sentence, as the record says: the species, the breed,
+the coat or color, the size, a mark anyone would notice. "Rufus is a cream
+goldendoodle with a curly coat." Your server paints it from that sentence,
+so name only what the record says, and leave out a breed or color it does
+not give. On a revision, keep the sentence and add to it only what new
+records say.
+
 The structured facts are the owner's own word on who this is. If they say
 "ex", "brother" or "business partner", that is the first fact of the article,
 and it outranks anything the messages suggest. If there are none, say what the
