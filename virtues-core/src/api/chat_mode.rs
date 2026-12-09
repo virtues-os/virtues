@@ -447,8 +447,10 @@ pub(crate) mod tests {
             // recurrence: three parameters on each tool, and the sentence in
             // each description that says what they do. Rose 50 on
             // 2026-11-28 with the tools' own growth and `due` saying a day is
-            // the deadline and a time the plan.
-            ("tasks", &["create_task", "update_task"], 2_000),
+            // the deadline and a time the plan. Raised 150 on 2026-12-09
+            // for a task's priority: one parameter on each tool, and the
+            // words saying when to set it and how to clear it.
+            ("tasks", &["create_task", "update_task"], 2_150),
             ("sql_write", &["sql_write"], 600),
             // Proposes a deletion of ingested records. How to scope one is in
             // the delete-data skill, which the model loads first; this is
