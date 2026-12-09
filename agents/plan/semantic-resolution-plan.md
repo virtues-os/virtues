@@ -983,8 +983,13 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    choose, a test with synthetic stand-in voices found five takes lifted
    recall at a strict setting from about 70% to about 95%, and for the
    hardest voice from about 10% to 75%, with false wakes unchanged; three
-   takes helped less. So the app asks for five. Real recordings across a
-   day may show less gain, and are the next test.
+   takes helped less. So the app asks for five. On one person's real
+   recording through an iPhone, the base model already heard 72-80% of
+   takes at that setting, and five takes added about 8-10 points. Mixing
+   each take in about 60 times kept false wakes flat; 150 times raised them
+   by half. After enrollment the bare name also woke it, which matters for
+   a name you also use for a person. More people, on more days, are still
+   needed.
 13. **Training on a box.** With names in the first version, every box that
    changes its name trains a model. The spike's recipe peaks at about 4.5 GB
    of memory and, with the second speech engine, an estimated one to two
