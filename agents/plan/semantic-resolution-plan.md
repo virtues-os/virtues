@@ -393,7 +393,8 @@ Where the model is trained is open (open item 8).
 
 ### Saying the name a few times
 
-When you choose a name, the phone asks you to say it a few times, so the
+When you choose a name, the phone asks you to say it five times (open
+item 12), so the
 model learns your voice as well as synthetic ones (decision 38). The
 recordings are taken the way the phone will hear you in a day: a few aloud
 with the phone in your hand, a couple with the phone in your pocket, and
@@ -979,8 +980,11 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    synthetic-speech models hear only about 60-70% of voices from an engine
    they were not trained on. Recordings of real people saying "Hey Virtues"
    are needed for the shipped model, kept off every repo. For names you
-   choose, the open questions are how many takes are enough and how much
-   they lift recall for you and for others.
+   choose, a test with synthetic stand-in voices found five takes lifted
+   recall at a strict setting from about 70% to about 95%, and for the
+   hardest voice from about 10% to 75%, with false wakes unchanged; three
+   takes helped less. So the app asks for five. Real recordings across a
+   day may show less gain, and are the next test.
 13. **Training on a box.** With names in the first version, every box that
    changes its name trains a model. The spike's recipe peaks at about 4.5 GB
    of memory and, with the second speech engine, an estimated one to two
