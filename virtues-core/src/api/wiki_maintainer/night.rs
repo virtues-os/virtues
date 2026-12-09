@@ -246,7 +246,9 @@ struct NomineeRow {
 }
 
 /// Every subject with no article that clears its bar, or that a burst or a
-/// trip brings up (agents/plan/wiki-maintainer-plan.md, section 4).
+/// trip brings up (agents/plan/wiki-maintainer-plan.md, section 4). You are
+/// never one: neither the person row your profile points at, nor a row with
+/// your profile's name, since a contact card or a sender can carry it too.
 ///
 /// A subject the judge has looked at before comes back only when its count
 /// has doubled since, or when a trigger fires and its last look is a week
@@ -310,7 +312,10 @@ pub async fn nominees(pool: &PgPool) -> Result<Vec<Candidate>> {
                    coalesce(c.days, 0) AS measure, NULL::text AS relationship,
                    coalesce(c.days, 0) >= $1 AS clears
               FROM wiki_people p LEFT JOIN counts c ON c.entity_type = 'person' AND c.entity_id = p.id
-             WHERE p.id IS DISTINCT FROM (SELECT self_person_id FROM app_user_profile LIMIT 1)
+             WHERE NOT EXISTS (
+                     SELECT 1 FROM app_user_profile u
+                      WHERE u.self_person_id = p.id
+                         OR lower(btrim(p.name)) IN (lower(btrim(u.full_name)), lower(btrim(u.preferred_name))))
             UNION ALL
             SELECT 'place', pl.id, pl.name, coalesce(c.visit_days, 0), NULL,
                    coalesce(c.visit_days, 0) >= $2
@@ -947,7 +952,11 @@ mod tests {
     /// Each kind is nominated by its own bar, and a subject below it is not.
     #[sqlx::test]
     async fn each_kind_is_nominated_by_its_bar(pool: PgPool) {
-        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor'), ('person_blank', ' ')").await;
+        exec(&pool, "INSERT INTO wiki_people (id, name) VALUES ('person_nick', 'Nick'), ('person_david', 'David Okafor'), ('person_blank', ' '), \
+                     ('person_me', 'Nora Quill'), ('person_me_too', 'nora quill ')").await;
+        exec(&pool, "UPDATE app_user_profile SET self_person_id = 'person_me', full_name = 'Nora Quill'").await;
+        refs(&pool, "person", "person_me", "data_communication_email", "sender", 1, 30).await;
+        refs(&pool, "person", "person_me_too", "data_communication_email", "sender", 1, 30).await;
         refs(&pool, "person", "person_nick", "data_communication_email", "sender", 1, 8).await;
         refs(&pool, "person", "person_david", "data_communication_email", "sender", 1, 7).await;
         refs(&pool, "person", "person_blank", "data_communication_email", "sender", 1, 30).await;

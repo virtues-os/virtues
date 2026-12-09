@@ -479,8 +479,11 @@ server with real records:
   when a burst or trip fires again and its last look is a week old.
   A nominee the judge picked records its look when a run hands it over,
   so a pick the cap had no room for is judged again.
-- Until subject cleanup is built, the bars count raw rows: the row that
-  is you and rows with no name are left out, duplicates are not merged.
+- Until subject cleanup is built, the bars count raw rows: duplicates
+  are not merged. Rows with no name are left out, and so are you: the
+  person your profile points at and any person with your profile's name.
+  A real server's first run queued the owner, whose profile pointed at no
+  person while several rows carried their name.
 - On the server measured, the first night fits in a few judge calls, and
   most nights after it add a handful of nominees. The cap stays 10, with
   3 for first articles.
