@@ -346,12 +346,11 @@ export function getSubjectBacklinks(subjectType: string, subjectId: string): Pro
 }
 
 /**
- * Write a subject's first article, now.
- *
- * Synchronous by design — one model call the user is waiting on. Returns the
- * created article; the caller should re-fetch the entity to pick up the prose.
+ * Ask for a subject's first article. The server keeps the request and starts
+ * its wiki maintainer, which writes the article in about a minute. The caller
+ * asks for the article (`getArticle`) until it exists.
  */
-export function writeArticle(subjectType: string, subjectId: string): Promise<{ id: string; page_id: string }> {
+export function writeArticle(subjectType: string, subjectId: string): Promise<{ requested: boolean }> {
 	return send('POST', `/wiki/articles/${subjectType}/${subjectId}`, undefined, 'Could not write the article', {
 		serverMessage: true
 	});

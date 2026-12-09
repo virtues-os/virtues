@@ -119,7 +119,7 @@ that describes a customer gets a row here in the same change.
 
 | Where | What | What it is not |
 |---|---|---|
-| Billing | email, Stripe customer, subscription status, `account_id`; the one word an owner chose for what brings them to Virtues; preorder and shipping details for someone who preordered; install and crash reports per server, with the crash lines `report_crash.rs` filters | no usage, no content |
+| Billing | email, Stripe customer, subscription status, `account_id`; the one word an owner chose for what brings them to Virtues; install and crash reports per server, with the crash lines `report_crash.rs` filters | no usage, no content |
 | The API | `account_id`; each server key's hash and label, until that server links again; the wallet (balance, the part that is top-up credit, expiry) and its ledger rows (`amount`, `kind`, `timestamp`, real cost), deleted 7 days after the wallet lapses unless it still has top-up credit, which is kept until it is spent; per connected Google or Outlook account, the connector vendor's account id; per linked bank, a SHA-256 of Plaid's item id; a random push id per account and pending calendar channel ids | no prompts, no completions, no files, **not even which model you used**: an AI charge writes no reference to the call. No record of when a key was used. No mail, calendar or bank body |
 | The relay | which two endpoint keys are connected, the addresses they connect from, and how many bytes pass when | it has no key to decrypt with. It is **not** "no logs": nothing enforces or attests that, and by design it sees volume and timing |
 | Your server | everything | — |

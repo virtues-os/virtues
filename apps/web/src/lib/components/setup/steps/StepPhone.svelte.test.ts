@@ -174,7 +174,7 @@ describe('Connect this iPhone', () => {
 			'Location',
 			'Health',
 			'Microphone',
-			'Photo favorites',
+			'Photos',
 			'Contacts',
 			'Calendar',
 		]);
@@ -183,7 +183,7 @@ describe('Connect this iPhone', () => {
 		expect(row('Location').textContent).toContain('Open Settings');
 		expect(row('Health').textContent).toContain('Turn on');
 		// What happens to a photo, without naming where it goes (the manual does).
-		expect(row('Photo favorites').textContent).toContain('Virtues describes each one so you can search them.');
+		expect(row('Photos').textContent).toContain('Virtues describes your favorites so you can search them.');
 		expect(target.textContent).not.toMatch(/model provider/i);
 
 		button('Skip for now')!.click();
@@ -264,12 +264,12 @@ describe('Connect this iPhone', () => {
 		await open();
 
 		perms.sheetStatus.mockImplementation(async (s: string) => ({ authorized: s === 'photos' }));
-		button('Turn on', row('Photo favorites'))!.click();
+		button('Turn on', row('Photos'))!.click();
 		await settle();
 
 		expect(perms.enableSheet).toHaveBeenCalledWith('photos');
 		expect(perms.collectSheet).toHaveBeenCalledWith('photos');
-		expect(state('Photo favorites')).toBe('On');
+		expect(state('Photos')).toBe('On');
 	});
 
 	it('sends a refused sheet to Settings, and says how when Settings will not open', async () => {

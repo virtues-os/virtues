@@ -16,6 +16,7 @@
 		574BE315127299405A74B326 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DEC11D0FF8BE044042ACD272 /* Security.framework */; };
 		95B098B0C17E3B5B3CF49407 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C8D3D8272B9E0B6D38937F8 /* QuartzCore.framework */; };
 		9AA16E953BD3393B190879D0 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6B50ADF7C6549DBC9293808 /* SystemConfiguration.framework */; };
+		44A0A86785DCD11C29A50A0B /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = F126EBBA78B575F184AFD7A0 /* libresolv.tbd */; };
 		BDDB0EBECBBA159376A9D937 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 90F9E496F1D661DF04B98A5A /* main.mm */; };
 		BE75E5B8A24F289273D108A8 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 920EAAB99475A11FBF56ADE7 /* Metal.framework */; };
 		E20FA273402C28549C13373B /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 08DB34A78AE65ACD8E0D5C86 /* WebKit.framework */; };
@@ -66,6 +67,7 @@
 		90F9E496F1D661DF04B98A5A /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		920EAAB99475A11FBF56ADE7 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		C6B50ADF7C6549DBC9293808 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
+		F126EBBA78B575F184AFD7A0 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		D2D2FDD7BB044A8A4221D60B /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		D301E13EAFC9F109EC031E66 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		DEC11D0FF8BE044042ACD272 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
@@ -94,6 +96,7 @@
 				95B098B0C17E3B5B3CF49407 /* QuartzCore.framework in Frameworks */,
 				574BE315127299405A74B326 /* Security.framework in Frameworks */,
 				9AA16E953BD3393B190879D0 /* SystemConfiguration.framework in Frameworks */,
+				44A0A86785DCD11C29A50A0B /* libresolv.tbd in Frameworks */,
 				126A0A756BB702906E1D9737 /* UIKit.framework in Frameworks */,
 				E20FA273402C28549C13373B /* WebKit.framework in Frameworks */,
 			);
@@ -154,6 +157,7 @@
 				8C8D3D8272B9E0B6D38937F8 /* QuartzCore.framework */,
 				DEC11D0FF8BE044042ACD272 /* Security.framework */,
 				C6B50ADF7C6549DBC9293808 /* SystemConfiguration.framework */,
+				F126EBBA78B575F184AFD7A0 /* libresolv.tbd */,
 				F44CA4173529BEC7ADB870F1 /* UIKit.framework */,
 				08DB34A78AE65ACD8E0D5C86 /* WebKit.framework */,
 			);

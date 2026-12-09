@@ -72,18 +72,6 @@ pub fn router() -> Router<AppState> {
         // The same sign-in page as `/init`, kept addressable because boxes
         // and old emails link to it.
         .route("/init/signin", get(signin))
-        // The app's inline sign-in: a session-authed approve of the box's
-        // in-flight link, keyed on the USER code. Same attach as a clicked
-        // magic link; only the proof of identity differs. Called from the
-        // airlock webview, hence the CORS layer — the browser pages above
-        // need none.
-        .route("/init/approve", post(approve).layer(crate::routes::app_cors()))
-        // THE KEYSTONE (one-wire-plan Phase 2): a signed-in app
-        // asks for a pre-approved device_code and writes it to the box over
-        // BLE (0x82); the box redeems it through its ordinary /init/poll the
-        // moment it is online. Attach happens AT REDEMPTION, when the box can
-        // say which endpoint it is. Airlock-called, hence CORS.
-        .route("/init/grant", post(grant).layer(crate::routes::app_cors()))
 }
 
 // ─── POST /init/start ───────────────────────────────────────────────────────
@@ -212,8 +200,7 @@ async fn poll(State(state): State<AppState>, Json(body): Json<PollBody>) -> axum
 
     // An approved link is redeemed by this poll: the key is created, registered
     // and returned here, so it is never stored. Every door that approves a
-    // link (the emailed confirm page, `/init/approve`, `/init/grant`) leaves
-    // the row 'granted' for this.
+    // link (the emailed confirm page) leaves the row 'granted' for this.
     if status == "granted" || status == "linking" {
         return match redeem_detached(&state.pool, &state.virtues_api, &hash, body.endpoint_id).await {
             Redeemed::Ready(api_key) => Json(json!({ "status": "ready", "api_key": api_key })).into_response(),
@@ -571,212 +558,6 @@ async fn login_web(
             &format!("We couldn't send that email. You can {back}."),
         ),
     }
-}
-
-// ─── POST /init/approve (the app's inline sign-in) ──────────────────────────
-
-#[derive(Debug, Deserialize)]
-struct ApproveBody {
-    user_code: String,
-}
-
-/// Session-authed approve of an in-flight link, keyed on the short user code.
-///
-/// The airlock signs in with the existing `/account/login` + `/verify` (email
-/// OTP), then calls this with the code it read off the box over BLE (0x84).
-/// From atlas's side it is `login_verify` with a different proof: an OTP
-/// session instead of a clicked magic link. The approval itself is the shared
-/// `attach_link_to_account`, so the two doors cannot drift.
-///
-/// Error codes are part of the airlock contract (linking-plan.md):
-/// `link_not_found` / `link_expired` tell it to re-fetch the code and retry —
-/// the session stays good, so neither costs a second email round-trip.
-/// (`no_subscription` left the contract with 0017: linking is identity, not
-/// billing — see agents/record/open-relay.md.)
-/// Approve calls per account per hour. Generous for a legitimate owner (one
-/// approve, maybe a couple of retries after a code rotation); tight enough that
-/// the endpoint cannot be ground as an enumeration oracle.
-const MAX_APPROVE_ATTEMPTS_PER_HOUR: i64 = 10;
-
-async fn approve(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<ApproveBody>,
-) -> axum::response::Response {
-    let Some(sess) = super::account::authed(&state, &headers).await else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "sign in again");
-    };
-    // No entitlement gate (0017): linking is identity, not billing. An unpaid
-    // account's api_key funds nothing — the wallet is empty and virtues-api
-    // refuses spend — so the key is safe to mint; what it buys is reachability
-    // and ownership, which are not for sale. The account row is ensured here
-    // because the session may predate the accounts table.
-    let account_id = match super::account::ensure_account(&state.pool, &sess.email).await {
-        Ok(id) => id,
-        Err(e) => {
-            tracing::warn!("approve ensure_account failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't resolve the account");
-        }
-    };
-
-    // Attempt budget, keyed on the authenticated account's email — bounds an
-    // entitled session's guess rate regardless of which codes it tries, and
-    // makes a guessing campaign both capped and (via the miss log below)
-    // visible. A DB error here is fail-CLOSED (deny), the opposite of the
-    // login-send counter's fail-open bug: refusing a legitimate retry is
-    // recoverable; silently lifting the guard on the attach door is not.
-    let recent: i64 = match sqlx::query_scalar(
-        "SELECT count(*) FROM approve_attempt WHERE email = $1 AND created_at > now() - interval '1 hour'",
-    )
-    .bind(&sess.email)
-    .fetch_one(&state.pool)
-    .await
-    {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::warn!("approve rate-limit read failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't verify the request");
-        }
-    };
-    if recent >= MAX_APPROVE_ATTEMPTS_PER_HOUR {
-        tracing::warn!(email = %sess.email, "approve rate limit hit — possible code guessing");
-        return err(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "too many link attempts — wait a few minutes and try again",
-        );
-    }
-    // Record this attempt before doing the work, so a burst in flight still
-    // counts against the cap. Best-effort: a failed insert must not block a
-    // legitimate approve, and the count query above is the real guard.
-    let _ = sqlx::query("INSERT INTO approve_attempt (email) VALUES ($1)")
-        .bind(&sess.email)
-        .execute(&state.pool)
-        .await;
-
-    let code = body.user_code.trim().to_uppercase();
-    if code.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "bad_code", "missing user_code");
-    }
-    // Do NOT swallow this query error (CLAUDE.md): a broken query answered as
-    // link_not_found tells the airlock the code rotated, so it re-fetches and
-    // retries a DB outage forever with nothing in the logs. Absent row → the
-    // code really is gone (invalid/used/replaced); Err → surface it.
-    let row: Option<(Vec<u8>,)> = match sqlx::query_as(
-        "SELECT device_code_hash FROM device_link \
-         WHERE user_code = $1 AND status = 'pending' AND expires_at > now()",
-    )
-    .bind(&code)
-    .fetch_optional(&state.pool)
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("approve device_link lookup failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't look up the link");
-        }
-    };
-    let Some((device_code_hash,)) = row else {
-        // A genuine miss. Logged at info (not warn) so the rate-limit warn
-        // above is the signal that stands out; a lone miss is ordinary (a
-        // rotated code the app hasn't re-fetched yet).
-        tracing::info!(email = %sess.email, "approve: no pending link for code");
-        return err(
-            StatusCode::NOT_FOUND,
-            "link_not_found",
-            "that code is invalid, used, or replaced — fetch a fresh one and retry",
-        );
-    };
-
-    match attach_link_to_account(&state.pool, &device_code_hash, &account_id).await {
-        AttachOutcome::Attached => {
-            (StatusCode::OK, Json(json!({ "approved": true }))).into_response()
-        }
-        AttachOutcome::LinkGone => err(
-            StatusCode::GONE,
-            "link_expired",
-            "your server has moved on to a fresh code — fetch it and retry",
-        ),
-        AttachOutcome::Failed => {
-            err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't attach the box")
-        }
-    }
-}
-
-// ─── POST /init/grant (the 0x82 keystone) ───────────────────────────────────
-
-/// How long a grant stays redeemable. Generous on purpose: the box may sit
-/// offline while the owner finishes setup, and the grant is pre-authorized to
-/// one account and delivered over a proven line-of-sight channel — the real
-/// guard is single-use claiming, not this clock.
-const GRANT_TTL_HOURS: i64 = 24;
-
-async fn grant(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-) -> axum::response::Response {
-    let Some(sess) = super::account::authed(&state, &headers).await else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "sign in again");
-    };
-    // No entitlement gate (0017) — same reasoning as approve: the key an
-    // unpaid account earns funds nothing, and linking is not for sale.
-    let account_id = match super::account::ensure_account(&state.pool, &sess.email).await {
-        Ok(id) => id,
-        Err(e) => {
-            tracing::warn!("grant ensure_account failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't resolve the account");
-        }
-    };
-    // Same attempt budget as approve — one shared table, one shared story
-    // about how fast a session may mint box-shaped things. Fail closed.
-    let recent: i64 = match sqlx::query_scalar(
-        "SELECT count(*) FROM approve_attempt WHERE email = $1 AND created_at > now() - interval '1 hour'",
-    )
-    .bind(&sess.email)
-    .fetch_one(&state.pool)
-    .await
-    {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::warn!("grant rate-limit read failed: {e:#}");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "couldn't verify the request");
-        }
-    };
-    if recent >= MAX_APPROVE_ATTEMPTS_PER_HOUR {
-        tracing::warn!(email = %sess.email, "grant rate limit hit");
-        return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "too many link attempts — wait a few minutes and try again");
-    }
-    let _ = sqlx::query("INSERT INTO approve_attempt (email) VALUES ($1)")
-        .bind(&sess.email)
-        .execute(&state.pool)
-        .await;
-
-    let device_code = random_hex(32);
-    let user_code = gen_user_code();
-    let device_code_hash = sha256(device_code.as_bytes());
-    let expires_at = Utc::now() + Duration::hours(GRANT_TTL_HOURS);
-    if let Err(e) = sqlx::query(
-        r#"
-        INSERT INTO device_link (device_code_hash, user_code, status, expires_at, account_id, stripe_customer_id)
-        VALUES ($1, $2, 'granted', $3, $4, $5)
-        "#,
-    )
-    .bind(&device_code_hash[..])
-    .bind(&user_code)
-    .bind(expires_at)
-    .bind(&account_id)
-    .bind(sess.customer_id.as_deref())
-    .execute(&state.pool)
-    .await
-    {
-        tracing::warn!("grant insert failed: {e:#}");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not mint a grant");
-    }
-    (
-        StatusCode::OK,
-        Json(json!({ "grant": device_code, "expires_in": GRANT_TTL_HOURS * 3600 })),
-    )
-        .into_response()
 }
 
 /// What a poll on an approved link gets.
@@ -1183,8 +964,7 @@ async fn begin_login(
     };
 
     // Account-first (0017): an unknown email is someone signing UP, not an
-    // error — send the link, exactly as the app's /account/login door already
-    // does for any address. The account is minted at VERIFY, not here: the
+    // error — send the link. The account is minted at VERIFY, not here: the
     // click is the proof of the address, and minting at send would let anyone
     // holding one device_code create a permanent accounts row for every email
     // they can type (the per-email send cap bounds mail rate, not distinct
@@ -1437,9 +1217,12 @@ async fn attached_page(state: &AppState, account_id: &str) -> axum::response::Re
     }
 }
 
-/// What `attach_link_to_account` decided — shared by the magic-link click and
-/// the app's `/init/approve`, so the two proofs of identity can never drift
-/// into different attach rules.
+/// How long an approved link stays redeemable. Generous, because the box may
+/// sit offline while the owner finishes setup; the real guard is that a link
+/// is redeemed once.
+const GRANT_TTL_HOURS: i64 = 24;
+
+/// What `attach_link_to_account` decided for the magic-link confirm page.
 enum AttachOutcome {
     Attached,
     /// The device_link lapsed or was already taken; the box has moved on to a

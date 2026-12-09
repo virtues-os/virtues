@@ -956,12 +956,26 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
 ///
 /// A changed unit that is running is restarted, because `Nice=` takes effect
 /// only when the process starts. During an upgrade that replaces the sidecars
-/// they are already stopped here, and the restart is skipped. A unit without a
-/// `RestartSec=` line is not one Virtues wrote and is left alone. Converged on
-/// a box whose search runs on its owner's own server.
+/// they are already stopped here, and the restart is skipped.
+///
+/// The repair waits while the server runs. An upgrade's preflight runs it
+/// (under `migrate --check`) before the server stops, and a restart then would
+/// fail the indexer's in-flight batch. The chunks it then skips stay missing
+/// when they are not a record's first, because the indexer checks a record's
+/// freshness on chunk 0 alone. The same upgrade runs the repair again under
+/// `migrate`, after the server has stopped.
+///
+/// A unit without a `RestartSec=` line is not one Virtues wrote and is left
+/// alone. A box set up on its owner's own server has none of these units. One
+/// that moved there later keeps a disabled `virtues-embed`, which gets the
+/// lines and stays stopped.
 #[cfg(target_os = "linux")]
 fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
     use std::process::Command;
+    if crate::service::is_active("virtues") != Some(false) {
+        // Nothing to report yet: the run after the server stops does the work.
+        return Outcome::Converged;
+    }
     let mut changed: Vec<&str> = Vec::new();
     for unit in ["virtues-embed", "virtues-embed-next", "virtues-rerank"] {
         let path = std::path::PathBuf::from(format!("/etc/systemd/system/{unit}.service"));

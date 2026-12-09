@@ -3,11 +3,39 @@
 	import type { Tab } from "$lib/tabs/types";
 	import Icon from "$lib/components/Icon.svelte";
 	import { getRecord, type TypedRecord } from "$lib/api/client";
-	import { formatRecordDate, recordFields, recordTitle, renderValue } from "$lib/utils/recordFields";
+	import { formatRecordDate, HIDDEN_FIELD, recordTitle } from "$lib/utils/recordFields";
 	import { CONVERSATION_MEMBERS, conversationRoute, getConversationOf } from "$lib/conversations/api";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import Segmented from "$lib/components/Segmented.svelte";
+	import { recordView, viewTitle } from "$lib/components/records";
 
 	let { tab }: { tab: Tab } = $props();
+
+	// Record shows the record as a person reads it (lib/components/records), and
+	// Data shows its raw columns. The choice is the person's, kept across
+	// records and visits.
+	type Mode = "record" | "data";
+	const MODE_KEY = "virtues:record-view";
+	const MODES = [
+		{ value: "record", label: "Record" },
+		{ value: "data", label: "Data" },
+	] as const;
+	let mode = $state<Mode>(readMode());
+	function readMode(): Mode {
+		try {
+			return localStorage.getItem(MODE_KEY) === "data" ? "data" : "record";
+		} catch {
+			return "record";
+		}
+	}
+	function pickMode(m: Mode) {
+		mode = m;
+		try {
+			localStorage.setItem(MODE_KEY, m);
+		} catch {
+			// Private windows refuse storage; the choice lasts for this page.
+		}
+	}
 
 	const width = usePageWidth(() => "reading");
 
@@ -46,7 +74,8 @@
 
 	const row = $derived(record?.row ?? {});
 
-	const title = $derived(recordTitle(row, record?.display_name ?? "Record"));
+	const table = $derived(record ? record.table_name || record.ontology : "");
+	const title = $derived(viewTitle(table, row) ?? recordTitle(row, record?.display_name ?? "Record"));
 
 	// The lead timestamp (from the record type's declared timestamp column).
 	const timestamp = $derived.by(() => {
@@ -54,7 +83,31 @@
 		return typeof v === "string" || typeof v === "number" ? formatRecordDate(v) : null;
 	});
 
-	const fields = $derived(record ? recordFields(record, title) : []);
+	const View = $derived(recordView(table));
+
+	// The tab opens named after the table, from the route alone; once the row is
+	// here it takes the record's own title, as a conversation's tab does.
+	$effect(() => {
+		if (record) windowShellStore.updateTab(tab.id, { label: title });
+	});
+
+	// Every column as stored, but the search plumbing: an embedding is a wall of
+	// numbers nobody reads.
+	const columns = $derived(Object.entries(row).filter(([k]) => !HIDDEN_FIELD.test(k)));
+	function raw(v: unknown): string {
+		return typeof v === "string" ? v : JSON.stringify(v, null, 2);
+	}
+
+	let copied = $state(false);
+	async function copyJson() {
+		try {
+			await navigator.clipboard.writeText(JSON.stringify(Object.fromEntries(columns), null, 2));
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			copied = false;
+		}
+	}
 
 	// A message, an email or an AI chat turn names the conversation it is part
 	// of. The records API takes a table name in place of a record type name, so
@@ -87,9 +140,12 @@
 			</div>
 		{:else if record}
 			<header class="head">
-				<div class="eyebrow">
-					<Icon icon="mynaui:database" width="12" />
-					<span>{record.display_name}</span>
+				<div class="eyebrow-row">
+					<div class="eyebrow">
+						<Icon icon="mynaui:database" width="12" />
+						<span>{record.display_name}</span>
+					</div>
+					<Segmented label="Show this record as" value={mode} options={MODES} onchange={pickMode} />
 				</div>
 				<h1 class="title" data-page-heading>{title}</h1>
 				{#if timestamp}
@@ -103,29 +159,24 @@
 				{/if}
 			</header>
 
-			<dl class="fields">
-				{#each fields as f (f.key)}
-					{@const r = renderValue(f.value)}
-					<div class="field">
-						<dt>{f.label}</dt>
-						<dd class:mono={r.kind === "json"} class:muted={r.kind === "date"}>
-							{#if r.kind === "json"}
-								<pre>{r.text}</pre>
-							{:else if r.kind === "link"}
-								<a href={r.text} target="_blank" rel="noopener noreferrer">
-									{r.text}
-									<Icon icon="mynaui:external-link" width="12" />
-								</a>
-							{:else}
-								{r.text}
-							{/if}
-						</dd>
-					</div>
-				{/each}
-			</dl>
+			{#if mode === "record"}
+				<View {record} />
+			{:else}
+				<dl class="columns">
+					{#each columns as [key, value] (key)}
+						<div class="column">
+							<dt>{key}</dt>
+							<dd class:null={value === null}>{raw(value)}</dd>
+						</div>
+					{/each}
+				</dl>
+			{/if}
 
 			<footer class="foot">
 				<span class="id-chip">{record.ontology} · {record.record_id}</span>
+				{#if mode === "data"}
+					<button type="button" class="copy" onclick={copyJson}>{copied ? "Copied" : "Copy JSON"}</button>
+				{/if}
 			</footer>
 		{/if}
 	</div>
@@ -156,6 +207,16 @@
 
 	.head {
 		margin-bottom: 2.5rem;
+	}
+	.eyebrow-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.75rem;
+	}
+	.eyebrow-row .eyebrow {
+		margin-bottom: 0;
 	}
 	.eyebrow {
 		display: inline-flex;
@@ -193,66 +254,57 @@
 		color: var(--color-primary);
 	}
 
-	.fields {
+	.columns {
 		margin: 0;
 		border-top: 1px solid var(--color-border);
 	}
-	.field dd a {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		color: var(--color-primary);
-		text-decoration: none;
-		word-break: break-all;
-	}
-
-	.field dd a:hover {
-		text-decoration: underline;
-	}
-
-	.field {
+	.column {
 		display: grid;
 		grid-template-columns: 180px 1fr;
 		gap: 1.5rem;
-		padding: 0.85rem 0;
+		padding: 0.7rem 0;
 		border-bottom: 1px solid var(--color-border);
 	}
-	dt {
-		font-size: 0.8rem;
+	.column dt {
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
 		color: var(--color-foreground-subtle);
 		padding-top: 0.1rem;
+		overflow-wrap: anywhere;
 	}
-	dd {
+	/* Values wrap rather than scroll sideways, keeping a JSON value's own
+	   indentation; a URL is one unbreakable token, so it breaks anywhere. */
+	.column dd {
 		margin: 0;
-		font-size: 0.9rem;
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
 		line-height: 1.55;
 		color: var(--color-foreground);
 		white-space: pre-wrap;
-		word-break: break-word;
-	}
-	dd.muted {
-		color: var(--color-foreground-muted, var(--color-foreground-subtle));
-	}
-	/* JSON blobs wrap rather than scroll sideways.
-	   `white-space: pre` kept the record's own indentation but turned every
-	   long value — an extraction record's likely_queries, a signed image URL —
-	   into a horizontal scroll the reader had to find and drag. `pre-wrap`
-	   keeps the indentation and lets lines fold; `overflow-wrap: anywhere`
-	   handles the unbreakable case, a single token longer than the column,
-	   which is exactly what a URL is. */
-	dd.mono pre {
-		font-family: var(--font-mono);
-		font-size: 0.8rem;
-		margin: 0;
-		padding: 0.75rem;
-		background: var(--color-surface-elevated);
-		border-radius: var(--radius-md);
-		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.column dd.null {
+		color: var(--color-foreground-subtle);
 	}
 
 	.foot {
 		margin-top: 2.5rem;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+	.copy {
+		background: none;
+		border: 0;
+		padding: 0.3rem 0;
+		font: inherit;
+		font-size: 0.8rem;
+		color: var(--color-primary);
+		cursor: pointer;
+	}
+	.copy:hover {
+		text-decoration: underline;
 	}
 	.id-chip {
 		font-family: var(--font-mono);
@@ -265,7 +317,7 @@
 		.inner {
 			padding: 2rem 1.25rem 4rem;
 		}
-		.field {
+		.column {
 			grid-template-columns: 1fr;
 			gap: 0.25rem;
 		}

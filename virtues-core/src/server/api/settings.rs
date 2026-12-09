@@ -130,6 +130,8 @@ pub fn routes() -> Router<AppState> {
         // The servers on this account, and removing one (owner-proven).
         .route("/api/billing/servers", get(billing_servers_handler))
         .route("/api/billing/servers/remove", post(remove_billing_server_handler))
+        // Delete the Virtues account this server is linked to (owner-proven).
+        .route("/api/account/delete", post(delete_account_handler))
         // Wallet balance + recent ledger (proxied from virtues-api /v1/usage).
         .route("/api/billing/usage", get(billing_usage_handler))
         // Box-local AI spend breakdown (app_ai_calls) for the Usage tab.
@@ -686,6 +688,59 @@ pub async fn remove_billing_server_handler(
         Err(e) => {
             tracing::warn!("remove server [atlas_unreachable]: {e}");
             refuse("atlas_unreachable", "Couldn't reach the Virtues billing service. Try again.")
+        }
+    }
+}
+
+/// POST /api/account/delete — delete the Virtues account this server is
+/// linked to (`virtues_api::delete_account`). Owner-proven: it cancels the
+/// subscription and cannot be undone. Same 200-with-`{error, code}` contract
+/// as the billing doors.
+#[derive(serde::Deserialize, Default)]
+pub struct DeleteAccountBody {
+    /// The owner chose to delete although banks are connected elsewhere.
+    #[serde(default)]
+    pub allow_banks: bool,
+}
+
+pub async fn delete_account_handler(
+    State(state): State<AppState>,
+    crate::api::owner_proof::OwnerProven(user): crate::api::owner_proof::OwnerProven,
+    body: Option<Json<DeleteAccountBody>>,
+) -> Response {
+    let allow_banks = body.map(|Json(b)| b.allow_banks).unwrap_or_default();
+    use crate::virtues_api::delete_account::{delete, Outcome};
+    let pool = state.db.pool();
+    let refuse = |code: &str, message: &str| {
+        (StatusCode::OK, Json(serde_json::json!({ "error": message, "code": code }))).into_response()
+    };
+    match delete(pool, allow_banks).await {
+        Ok(Outcome::Deleted) => {
+            crate::api::audit::record(pool, Some(&user.device_id), "account_deleted", serde_json::json!({}), None, None).await;
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+        }
+        Ok(Outcome::NotLinked) => refuse("not_linked", "This server isn't connected to a Virtues account."),
+        Ok(Outcome::BanksKept) => refuse(
+            "banks_kept",
+            "A bank couldn't be removed yet, so your account wasn't deleted. Try again in a few minutes.",
+        ),
+        // The app asks whether to delete anyway, naming the count.
+        Ok(Outcome::BanksElsewhere(banks)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "error": "Banks are still connected on another server, so your account wasn't deleted.",
+                "code": "banks_elsewhere",
+                "banks": banks,
+            })),
+        )
+            .into_response(),
+        Ok(Outcome::Failed(code)) if code == "atlas_unreachable" => {
+            refuse(&code, "Couldn't reach the Virtues billing service. Try again.")
+        }
+        Ok(Outcome::Failed(code)) => refuse(&code, "Couldn't delete your account. Try again."),
+        Err(e) => {
+            tracing::warn!("account deletion failed: {e:#}");
+            refuse("internal", "Couldn't delete your account. Try again.")
         }
     }
 }

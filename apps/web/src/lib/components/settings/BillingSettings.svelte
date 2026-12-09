@@ -10,7 +10,9 @@
 	 * Linked with no subscription: Subscribe, never Connect, because
 	 * connecting again would make a second account. Standing unknown (the
 	 * billing service unreachable, nothing cached): say so rather than offer a
-	 * subscription to someone who may have one. Not linked: the connect flow.
+	 * subscription to someone who may have one. Not linked: the connect flow,
+	 * which also covers a key the billing service refused (the account was
+	 * deleted, or this server was removed from it), with a line saying so.
 	 *
 	 * Payments are Stripe's invoices, opened from here. The ledger this server
 	 * can read is the last few dozen rows, mostly per-call charges, and a
@@ -37,7 +39,7 @@
 		getBillingUsage,
 		ApiError,
 	} from '$lib/api/client';
-	import { listAccountServers, removeAccountServer, type AccountServer } from '$lib/api/servers';
+	import { deleteAccount, listAccountServers, removeAccountServer, type AccountServer } from '$lib/api/servers';
 	import { confirmAction } from '$lib/stores/dialog.svelte';
 	import { toast } from 'svelte-sonner';
 	import { reloadApp } from '$lib/reload';
@@ -254,6 +256,59 @@
 		}
 	}
 
+	// ─── Delete the account ────────────────────────────────────────────────
+	// The confirm says what goes with it: the subscription, any credit left,
+	// and the connections made through Virtues. The data on this server stays.
+	let deleting = $state(false);
+
+	async function confirmDeleteAccount() {
+		const lines = [
+			isSubscribed ? 'Your subscription is cancelled today, with no refund.' : '',
+			usage && usage.balance_micros > 0 ? `Your ${formatMicrosUSD(usage.balance_micros)} of credit will be lost.` : '',
+			'Banks, and Google or Outlook accounts connected through Virtues, are disconnected.',
+			'Your data on this server stays. This can\'t be undone.',
+		];
+		const ok = await confirmAction({
+			title: 'Delete your Virtues account?',
+			body: lines.filter(Boolean).join(' '),
+			confirmLabel: 'Delete account',
+			danger: true,
+		});
+		if (!ok) return;
+		deleting = true;
+		try {
+			let r = await deleteAccount();
+			// Banks on another server, or on one you no longer have: nothing has
+			// changed yet, and going ahead is your choice.
+			if (r.code === 'banks_elsewhere' && (await confirmBanksElsewhere(r.banks ?? 1))) {
+				r = await deleteAccount(true);
+			} else if (r.code === 'banks_elsewhere') {
+				return;
+			}
+			if (r.ok) {
+				toast.success('Your Virtues account is deleted.');
+				setTimeout(() => reloadApp(), 1200);
+			} else {
+				toast.error(r.error ?? "Couldn't delete your account. Try again.");
+			}
+		} catch (e) {
+			toast.error(e instanceof ApiError ? e.message : "Couldn't delete your account. Try again.");
+		} finally {
+			deleting = false;
+		}
+	}
+
+	function confirmBanksElsewhere(banks: number) {
+		const which = banks === 1 ? 'A bank is' : `${banks} banks are`;
+		const them = banks === 1 ? 'it' : 'them';
+		return confirmAction({
+			title: 'Banks on another server',
+			body: `${which} connected on another of your servers, or on one you no longer have. Virtues can't remove ${them} without that server, so ${them} stay connected at Plaid. If you still have it, remove ${them} there first.`,
+			confirmLabel: 'Delete anyway',
+			danger: true,
+		});
+	}
+
 	// ─── Auto top-up ───────────────────────────────────────────────────────
 	type AutoTopupState = { enabled: boolean; failures_24h: number; disabled_at: string | null };
 	type LocalState = {
@@ -437,6 +492,12 @@
 			help="Sign in with your email. A new address creates your account, and you can subscribe once your server is connected. Your server never sees a payment key."
 			block
 		>
+			{#if subscriptionStore.keyRefused && !linkDone}
+				<p class="note note-info">
+					This server isn't connected to a Virtues account anymore. The account was deleted, or this server was removed
+					from it. Connect again to use Virtues AI.
+				</p>
+			{/if}
 			{#if linkError}
 				<p class="note note-error">{linkError}</p>
 			{/if}
@@ -518,6 +579,16 @@
 	{#if isSubscribed}
 		<SettingRow id="invoices" label="Payments" help="Your monthly charges and top-ups, each with its receipt.">
 			<Button variant="secondary" onclick={openBillingPortal} loading={portalLoading}>See payments in Stripe</Button>
+		</SettingRow>
+	{/if}
+
+	{#if subscriptionStore.linked}
+		<SettingRow
+			id="delete-account"
+			label="Delete account"
+			help="Deletes your Virtues account, its subscription and its credit. Your data on this server stays."
+		>
+			<Button variant="danger" onclick={() => void confirmDeleteAccount()} loading={deleting}>Delete account</Button>
 		</SettingRow>
 	{/if}
 </section>

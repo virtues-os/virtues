@@ -20,8 +20,8 @@
 //!     30 days are purged through `api::drive::purge_old_trash`, blobs and
 //!     all.
 //!
-//!   - `app_visits` rows past `VISIT_RETENTION_DAYS` are pruned; frecency
-//!     never reads further back than that anyway.
+//!   - `app_visits` and `app_search_picks` rows past `VISIT_RETENTION_DAYS`
+//!     are pruned; frecency and picks never read further back than that.
 //!
 //!   - Audio past the owner's Keep recordings choice is deleted once it is
 //!     transcribed (`api::recordings::delete_expired_audio`); off by default.

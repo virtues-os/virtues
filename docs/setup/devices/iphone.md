@@ -40,7 +40,7 @@ The Virtues iPhone app needs iOS 26.2 or later.
    [Bring your own AI](/docs/understand/byo-ai) explains your own AI. When
    your AI is connected, choose **Continue**.
 7. At **Connect this iPhone**, choose **Turn on** for each thing you want it
-   to share: Location, Health, Microphone, Photo favorites, Contacts and Calendar.
+   to share: Location, Health, Microphone, Photos, Contacts and Calendar.
    Allow each one when iOS asks. Before the microphone turns on, the step
    says what it records and asks you to confirm. Choose **Continue**.
 8. At **Connect your Mac**, choose **Pair a Mac** to see the address and code

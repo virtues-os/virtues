@@ -61,6 +61,7 @@
 	import { flip, fly } from '$lib/utils/transitions';
 	import { cubicOut } from 'svelte/easing';
 	import Icon from '$lib/components/Icon.svelte';
+	import Bone from '$lib/components/Bone.svelte';
 	import SearchField from '$lib/components/SearchField.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
@@ -1144,11 +1145,11 @@
 		     lands, which is the difference between "loading" and "jumping". -->
 		<div class="skeleton" role="status" aria-live="polite" aria-label={loadingMessage}>
 			{#each Array(6) as _, i}
-				<div class="sk-row" style:--sk-delay="{i * 60}ms">
-					{#if hasLeadCol}<span class="sk-box"></span>{/if}
-					<span class="sk-bar" style:width="{58 - ((i * 7) % 22)}%"></span>
-					<span class="sk-bar sk-narrow"></span>
-					<span class="sk-bar sk-narrow"></span>
+				<div class="sk-row">
+					{#if hasLeadCol}<Bone width="14px" height="14px" delay={i * 60} />{/if}
+					<Bone width="{58 - ((i * 7) % 22)}%" delay={i * 60} />
+					<Bone width="68px" delay={i * 60} />
+					<Bone width="68px" delay={i * 60} />
 				</div>
 			{/each}
 		</div>
@@ -2042,29 +2043,6 @@
 		gap: 14px;
 		padding: 0.62rem 0.75rem 0.62rem 0;
 		border-bottom: 1px solid var(--color-border);
-	}
-	.sk-box, .sk-bar {
-		display: block;
-		height: 9px;
-		border-radius: var(--radius-sm);
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-elevated) 0%,
-			color-mix(in srgb, var(--color-foreground) 8%, var(--color-surface-elevated)) 50%,
-			var(--color-surface-elevated) 100%
-		);
-		background-size: 200% 100%;
-		animation: sk-sweep 1.4s ease-in-out infinite;
-		animation-delay: var(--sk-delay, 0ms);
-	}
-	.sk-box { width: 14px; height: 14px; border-radius: var(--radius-sm); flex: none; }
-	.sk-narrow { width: 68px; flex: none; }
-	@keyframes sk-sweep {
-		from { background-position: 200% 0; }
-		to { background-position: -200% 0; }
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.sk-box, .sk-bar { animation: none; }
 	}
 
 	/* ============================================

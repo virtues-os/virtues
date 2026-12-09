@@ -5,7 +5,7 @@ separate stores of prose about a subject became one — an article is a page —
 and what that decision cost and what we learned from it. Supersedes `agents/plan/wiki-plan.md`
 (deleted). What remains open from that plan (the note writer, merge) is in
 [wiki-notes-plan.md](../plan/wiki-notes-plan.md); the standing rules it
-produced are in [wiki-editor.md](../build/wiki-editor.md).
+produced are in [wiki-maintainer.md](../build/wiki-maintainer.md).
 
 ---
 
@@ -142,7 +142,7 @@ old binary before it migrates. Rollback is the real reason.
   `auto`/`never`, since `'always'` behaved identically.
 - **The one-pen rule** — the first human edit claimed an article and froze it.
   Replaced by the same document: ownership never flips, and the server refuses
-  a machine edit that loses the person's sentences (`api/wiki_editor.rs`).
+  a machine edit that loses the person's sentences (`api/wiki_maintainer.rs`).
   `auto_update` and `wiki_days.last_edited_by` were dropped.
 - **Narrative identity** as its own table. `wiki_narrative_identity` was
   dropped in 0024; the life document is an article whose subject has no brief,

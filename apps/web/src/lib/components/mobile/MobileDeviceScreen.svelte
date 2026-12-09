@@ -715,12 +715,12 @@
 		},
 		{
 			key: "photos",
-			title: "Photo favorites",
+			title: "Photos",
 			icon: "mynaui:image",
-			what: "The photos you favorite, to search and look back on",
+			what: "When and where you take photos, and a copy of your favorites",
 			description:
-				"When you favorite a photo or video, your phone sends your server a copy, with when and where you took it. A model provider describes each one, so you can search your photos by what's in them.",
-			note: "iOS asks for your whole library. Only favorites are read, and never your Hidden album. Unfavorite a photo to remove its copy.",
+				"Your phone sends your server when and where you took each photo or video. For each favorite it also sends a copy. A model provider describes each copy, so you can search your favorites by what's in them.",
+			note: "Your Hidden album is never read. Unfavorite a photo to remove its copy. Delete or hide it, and its copy and place leave your server.",
 		},
 		{
 			key: "finance",

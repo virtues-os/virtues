@@ -57,7 +57,7 @@
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Virtues copies the photos you favorite to your own server, with when and where you took them. It also uses photos you attach in chat.</string>
+	<string>Virtues sends when and where you took each photo to your own server, and a copy of each photo you favorite. It also uses photos you attach in chat.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>

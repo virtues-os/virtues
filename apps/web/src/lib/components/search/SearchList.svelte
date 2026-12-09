@@ -18,6 +18,7 @@
 	import { loadRecentSources } from "$lib/sidebar/recents.svelte";
 	import { searchLocal, type LocalSearchHit } from "$lib/api/client";
 	import { entities } from "$lib/search/entities.svelte";
+	import { entityTypeIcon } from "$lib/utils/refRoutes";
 	import { handOff } from "$lib/search/handoff";
 	import { openWebLink } from "$lib/utils/webLinks";
 	import { newTabMenuItems } from "$lib/utils/newActions";
@@ -35,6 +36,7 @@
 		contentGlyph,
 		contentTarget,
 		parseQuery,
+		rowVisit,
 		previewOf,
 		rowNoun,
 		rowRoute,
@@ -233,6 +235,9 @@
 	});
 
 	function run(row: SearchRow) {
+		// What you typed and what you chose for it, so the same letters find it first next time.
+		const picked = rowVisit(row);
+		if (picked) visits.choose(parsed.text, picked.kind, picked.id);
 		switch (row.kind) {
 			case "open":
 				void openWebLink(row.url);
@@ -241,6 +246,7 @@
 				askVirtues(row.query);
 				break;
 			case "command":
+				visits.pick("command", row.command.id);
 				void row.command.run();
 				if (row.command.keepOpen) return;
 				break;
@@ -258,6 +264,7 @@
 			case "bookmark":
 				return handOff(() => windowShellStore.openTabFromRoute(rowRoute(row)!, { label: row.bookmark.crumb, focusExisting: true }));
 			case "setting":
+				visits.pick("setting", row.setting.id);
 				// Two settings work right here; the rest open on their page.
 				if (row.setting.id === "theme") return enterThemeMode();
 				if (row.setting.id === "reduce-motion") {
@@ -343,7 +350,7 @@
 			<span class="row-label">{titleOf(item.setting.title, assistantName)}<span class="muted">&ensp;{settingPlace(item.setting, assistantName)}</span></span>
 			{#if settingNote(item.setting.id)}<span class="row-note">{settingNote(item.setting.id)}</span>{/if}
 		{:else if item.kind === "entity"}
-			<Icon icon={item.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin"} width="16" class="row-icon" />
+			<Icon icon={entityTypeIcon(item.entity.kind)} width="16" class="row-icon" />
 			<span class="row-label">{item.entity.name}</span>
 		{:else if item.kind === "bookmark"}
 			{@const tags = item.bookmark.tags ?? []}
@@ -477,11 +484,9 @@
 	.row-preview {
 		font-size: 12px;
 		color: var(--color-foreground-subtle);
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
+		white-space: nowrap;
 		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	/* What the row is, at the right edge so the nouns line up down the list. */

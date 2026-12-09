@@ -3,10 +3,8 @@
 //!     renews_at: timestamp | null }`.
 //!
 //! atlas has always known this — `is_entitled` is exact and `key_owner` already
-//! separates "valid key, never paid" from "unknown key". What was missing was a
-//! door the BOX could knock on: every existing answer was either session-authed
-//! (`/account/session`, for the app's email OTP) or a side effect away
-//! (minting a Stripe portal session to discover you have no subscription).
+//! separates "valid key, never paid" from "unknown key". This is the door the
+//! box asks it through.
 //!
 //! Without it the box inferred entitlement from the one bit it had — "do I hold
 //! an api_key" — which stopped meaning "subscribed" on 2026-08-31 when linking

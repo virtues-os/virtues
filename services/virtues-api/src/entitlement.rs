@@ -174,6 +174,61 @@ pub async fn revoke_device(pool: &PgPool, account_id: &str, api_key_hash: &[u8])
     Ok(r.rows_affected())
 }
 
+/// What [`delete_account`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccountDeletion {
+    Deleted,
+    /// Banks are still recorded for the account and the caller did not allow
+    /// them. Plaid bills for each until it is removed, and only the server
+    /// holding a bank's token can remove it, so nothing was deleted.
+    BanksLinked(i64),
+}
+
+/// Delete everything virtues-api keeps for an account: its keys, its wallet
+/// and ledger, its push id, and its rows for Truto connections. The
+/// connections themselves must already be removed at Truto
+/// (`routes::vendor::remove_all`). Deleting an account that has nothing here
+/// succeeds, so atlas can retry.
+///
+/// With `allow_banks`, recorded banks do not stop it. The owner chose this
+/// after being told a server they no longer have, or another of their
+/// servers, still holds those banks. Their rows go, and the count is logged,
+/// because those banks stay connected at Plaid with nobody left to remove
+/// them.
+pub async fn delete_account(pool: &PgPool, account_id: &str, allow_banks: bool) -> Result<AccountDeletion> {
+    let mut tx = pool.begin().await?;
+    let banks = linked_bank_count(&mut *tx, account_id).await?;
+    if banks > 0 && !allow_banks {
+        return Ok(AccountDeletion::BanksLinked(banks));
+    }
+    if banks > 0 {
+        tracing::warn!(banks, "an account was deleted with banks still connected at Plaid");
+    }
+    for sql in [
+        "DELETE FROM linked_banks WHERE account_id = $1",
+        "DELETE FROM oauth_ticket WHERE key_hash IN (SELECT api_key_hash FROM device_keys WHERE account_id = $1)",
+        "DELETE FROM device_keys WHERE account_id = $1",
+        "DELETE FROM push_ids WHERE account_id = $1",
+        "DELETE FROM google_connections WHERE account_id = $1",
+        "DELETE FROM outlook_connections WHERE account_id = $1",
+        // The ledger goes with the wallet (ON DELETE CASCADE).
+        "DELETE FROM wallets WHERE account_id = $1",
+    ] {
+        sqlx::query(sql).bind(account_id).execute(&mut *tx).await.with_context(|| sql.to_string())?;
+    }
+    tx.commit().await?;
+    Ok(AccountDeletion::Deleted)
+}
+
+/// How many banks are recorded for an account.
+pub async fn linked_bank_count<'e, E: sqlx::PgExecutor<'e>>(db: E, account_id: &str) -> Result<i64> {
+    sqlx::query_scalar("SELECT count(*) FROM linked_banks WHERE account_id = $1")
+        .bind(account_id)
+        .fetch_one(db)
+        .await
+        .context("count linked banks")
+}
+
 /// Register (or rotate) a device api key for an account. It creates no wallet:
 /// a key needs only the account, and a wallet comes from a credit. The balance
 /// is never touched, so re-linking re-points access without moving money.
@@ -723,5 +778,64 @@ mod tests {
 
         q("DELETE FROM accounts WHERE expires_at < now() - interval '7 days'")
             .execute(&pool).await.expect("old sweep");
+    }
+
+    /// Deleting an account takes its keys, wallet, ledger, push id and
+    /// connection rows, and leaves another account's alone.
+    #[sqlx::test]
+    async fn deleting_an_account_leaves_nothing_of_it(pool: PgPool) {
+        for a in ["acct-gone", "acct-kept"] {
+            credit(&pool, a, 20_000_000, CreditMode::Set, None).await.unwrap();
+            register_device(&pool, a.as_bytes(), a, None).await.unwrap();
+            sqlx::query("INSERT INTO push_ids (account_id, push_id) VALUES ($1, $1)").bind(a).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO push_pending (push_id, channel_id) VALUES ($1, 'c')").bind(a).execute(&pool).await.unwrap();
+            for table in ["google_connections", "outlook_connections"] {
+                sqlx::query(&format!("INSERT INTO {table} (id, account_id, truto_account_id) VALUES ($1, $2, $1)"))
+                    .bind(format!("{table}-{a}"))
+                    .bind(a)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        assert_eq!(delete_account(&pool, "acct-gone", false).await.unwrap(), AccountDeletion::Deleted);
+
+        for table in ["wallets", "ledger", "device_keys", "push_ids", "google_connections", "outlook_connections"] {
+            let left = |a: &'static str| {
+                let pool = pool.clone();
+                async move {
+                    sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table} WHERE account_id = $1"))
+                        .bind(a)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap()
+                }
+            };
+            assert_eq!(left("acct-gone").await, 0, "{table} kept the deleted account's rows");
+            assert!(left("acct-kept").await > 0, "{table} lost the other account's rows");
+        }
+        let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM push_pending").fetch_one(&pool).await.unwrap();
+        assert_eq!(pending, 1);
+        // A second delete finds nothing and still succeeds.
+        assert_eq!(delete_account(&pool, "acct-gone", false).await.unwrap(), AccountDeletion::Deleted);
+    }
+
+    /// A recorded bank stops the deletion before anything is deleted.
+    #[sqlx::test]
+    async fn an_account_with_a_bank_is_not_deleted(pool: PgPool) {
+        credit(&pool, "acct-bank", 20_000_000, CreditMode::Set, None).await.unwrap();
+        sqlx::query("INSERT INTO linked_banks (account_id, item_hash) VALUES ('acct-bank', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(delete_account(&pool, "acct-bank", false).await.unwrap(), AccountDeletion::BanksLinked(1));
+        assert!(get_wallet(&pool, "acct-bank").await.unwrap().is_some());
+        assert_eq!(linked_bank_count(&pool, "acct-bank").await.unwrap(), 1);
+
+        // Allowed, the account and its bank rows go.
+        assert_eq!(delete_account(&pool, "acct-bank", true).await.unwrap(), AccountDeletion::Deleted);
+        assert!(get_wallet(&pool, "acct-bank").await.unwrap().is_none());
+        assert_eq!(linked_bank_count(&pool, "acct-bank").await.unwrap(), 0);
     }
 }

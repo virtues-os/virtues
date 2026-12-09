@@ -22,6 +22,7 @@ mod config;
 mod db;
 mod dev_seed;
 mod entitlement;
+mod hourly_limit;
 mod providers;
 mod proxy;
 mod routes;
@@ -194,6 +195,8 @@ async fn main() -> Result<()> {
         .merge(routes::plaid::router())
         // Calendar change signals: Google calls in, the box pulls them.
         .merge(routes::push::router())
+        // Apple push for a box's phones: signed here, where the key stays.
+        .merge(routes::apns::router())
         // Gmail and Calendar for accounts connected through Truto's
         // verified Google app: the box calls here, this calls Truto.
         .merge(routes::vendor::router())

@@ -58,9 +58,7 @@ async fn resolve_account(
     }
 }
 
-/// The `{error:{code,message}}` envelope every atlas route speaks (and the
-/// airlock's `atlasPost` flattens) — same 3-line helper as the sibling route
-/// modules, so the shape can't drift per construction site.
+/// The `{error:{code,message}}` envelope every atlas route speaks.
 fn err(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }

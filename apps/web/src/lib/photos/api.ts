@@ -31,7 +31,10 @@ export interface PhotoRecord extends ExtractionRecord {
 }
 
 export interface PhotoDetailApi extends PhotoApi {
-	/** Set once the photo is no longer a favorite on the phone. */
+	/** False once the photo is no longer a favorite on the phone. Only a
+	 *  favorite has a picture. An older server leaves this out. */
+	is_favorite?: boolean;
+	/** Set once the photo was deleted or hidden on the phone. */
 	deleted_at_source: string | null;
 	extraction: PhotoRecord | null;
 	enrichment_model: string | null;

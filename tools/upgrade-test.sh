@@ -74,6 +74,18 @@ healthy() {
   fail "no answer from http://127.0.0.1:8000/health after 3 minutes"
 }
 
+# The upgrade restarts the embedding sidecar, which answers 503 until its
+# model has loaded, and `virtues doctor` counts that as an issue. Wait for any
+# other answer: some llama-server builds have no /health route and answer 404.
+embed_loaded() {
+  local _ code
+  for _ in $(seq 1 90); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18181/health || true)
+    case "$code" in 000|503) sleep 2 ;; *) return 0 ;; esac
+  done
+  fail "the embedding sidecar on :18181 still had no model loaded after 3 minutes"
+}
+
 # The version `current` points at, from the BUILD.json the release carries.
 running() { as_root jq -r '.version // empty' "$share/current/BUILD.json" 2>/dev/null || true; }
 
@@ -111,6 +123,7 @@ as_root test -x /usr/local/libexec/virtues/weather_sync \
   || fail "/usr/local/libexec/virtues/weather_sync is missing or can't run (VIR-444)"
 echo "✓ skills/ and skills-bin/ are in place"
 healthy
+embed_loaded
 as_root "$bin" doctor
 # A server with no location yet ends the run at once ("no known location
 # yet"), so this needs no network and proves only that the program started

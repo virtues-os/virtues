@@ -26,6 +26,14 @@ use crate::secrets::{self, Kind};
 
 const PREFIX: &str = "pending_release:";
 
+/// The proxy's refusal for a bank recorded under another Virtues account.
+const NOT_YOURS: &str = "bank_not_yours";
+
+/// The metadata mark on a kept grant the proxy refused as another
+/// account's. It is still tried daily, and released once the server is
+/// linked to that account again.
+const ANOTHER_ACCOUNT: &str = "another_account";
+
 /// Whether a source's grant has to be released at the proxy.
 pub fn needs_release(source_id: &str) -> bool {
     crate::skill_templates::lookup_source(source_id).is_some_and(|s| s.release_on_lapse)
@@ -57,15 +65,29 @@ pub async fn release(db: &PgPool, key: &str) -> Result<()> {
     release_with(db, key, through_proxy).await
 }
 
+/// How many grants are kept for this server's account and not released yet.
+/// A grant the proxy refused as another account's is not counted: this
+/// account cannot release it.
+pub async fn kept_count(db: &PgPool) -> Result<usize> {
+    let kept = secrets::list(db, Kind::Box).await.map_err(other)?;
+    Ok(kept
+        .iter()
+        .filter(|n| n.key.starts_with(PREFIX) && n.metadata[ANOTHER_ACCOUNT] != Value::Bool(true))
+        .count())
+}
+
 /// Try every kept grant again. One that fails is kept for the next day.
 pub async fn release_all(db: &PgPool) -> Result<()> {
     release_all_with(db, through_proxy).await
 }
 
 async fn through_proxy(source_id: String, grant: Value, api_key: String) -> std::result::Result<(), String> {
-    virtues_helpers::auth::proxy_revoke(&source_id, &grant, Some(&api_key))
-        .await
-        .map_err(|e| e.to_string())
+    virtues_helpers::auth::proxy_revoke(&source_id, &grant, Some(&api_key)).await.map_err(|e| {
+        match virtues_helpers::auth::proxy_error_code(&e).as_deref() {
+            Some(NOT_YOURS) => NOT_YOURS.to_string(),
+            _ => e.to_string(),
+        }
+    })
 }
 
 async fn release_all_with<F, Fut>(db: &PgPool, ask: F) -> Result<()>
@@ -116,9 +138,26 @@ where
         }
         Err(e) => {
             tracing::warn!(source_id, credential_id, error = %e, "the OAuth proxy did not release a grant; kept for another try");
+            if e.contains(NOT_YOURS) {
+                mark_another_account(db, key).await?;
+            }
             Ok(())
         }
     }
+}
+
+/// Note on a kept grant that the proxy refused it as another account's.
+async fn mark_another_account(db: &PgPool, key: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE credentials SET metadata = metadata || jsonb_build_object($3::text, true) \
+         WHERE kind = $1 AND key = $2",
+    )
+    .bind("box")
+    .bind(key)
+    .bind(ANOTHER_ACCOUNT)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Whether an active credential still holds this grant.
@@ -209,6 +248,22 @@ mod tests {
         let (_, accept) = proxy(Ok(()));
         release_all_with(&pool, accept).await.unwrap();
         assert_eq!(kept(&pool).await, 0);
+    }
+
+    /// A grant refused as another account's is still kept, but it does not
+    /// count as this account's. One refused for any other reason does.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_grant_refused_as_another_accounts_is_not_counted(pool: PgPool) {
+        ensure_test_key();
+        link_box(&pool).await;
+        let theirs = keep(&pool, "cred_old", "plaid", &bank("at-theirs")).await.unwrap();
+        let ours = keep(&pool, "cred_new", "plaid", &bank("at-ours")).await.unwrap();
+        let (_, not_yours) = proxy(Err("upstream 403: bank_not_yours".into()));
+        release_with(&pool, &theirs, &not_yours).await.unwrap();
+        let (_, unreachable) = proxy(Err("connection refused".into()));
+        release_with(&pool, &ours, &unreachable).await.unwrap();
+        assert_eq!(kept(&pool).await, 2);
+        assert_eq!(kept_count(&pool).await.unwrap(), 1);
     }
 
     #[sqlx::test(migrations = "./migrations")]

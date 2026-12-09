@@ -1,10 +1,12 @@
-//! Native photo favorites collector plugin.
+//! Native photos collector plugin.
 //!
-//! On iOS it sends one record per favorite photo or video into the shared
-//! outbox via `virtues_enqueue` (stream `photos`, `local_id` = PhotoKit's local
-//! identifier, so a photo sent again updates its row on the server), with a
-//! picture at most 2048 pixels on its longest side. A photo that stops being a
-//! favorite is sent as removed. The Rust side is thin; collection is Swift.
+//! On iOS it sends one record per photo or video into the shared outbox via
+//! `virtues_enqueue` (stream `photos`, `local_id` = PhotoKit's local
+//! identifier, so a photo sent again updates its row on the server): when and
+//! where it was taken, its kind and size, and whether it is a favorite. A
+//! favorite's record also carries a picture at most 2048 pixels on its longest
+//! side. A photo deleted or hidden on the phone is sent as removed. The Rust
+//! side is thin; collection is Swift.
 
 use tauri::{
   plugin::{Builder, TauriPlugin},

@@ -248,6 +248,28 @@ pub trait Embedder: Send + Sync {
     fn dimension(&self) -> usize;
 }
 
+/// An embedding request that failed for a reason unrelated to its input: the
+/// server didn't answer, was still loading its model (llama-server answers 503
+/// then), or sent back something unreadable or from a different model. The
+/// same input may well work on the next try, so indexing leaves it for the
+/// next run instead of skipping it for good. Any other failure is the server
+/// turning down that input.
+#[derive(Debug)]
+pub(crate) struct Unavailable(pub(crate) String);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// Whether `e` is an [`Unavailable`] failure.
+pub(crate) fn is_unavailable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Unavailable>().is_some()
+}
+
 #[derive(Deserialize)]
 struct EmbeddingsResponse {
     data: Vec<EmbeddingRow>,
@@ -491,6 +513,10 @@ impl HttpEmbedder {
     /// POST to `/v1/embeddings` and return NATIVE (untruncated, unvalidated)
     /// vectors in input order. The fingerprint check hashes these raw; the
     /// search path goes through `request` below.
+    ///
+    /// A failure that says nothing about the input (no answer, a server still
+    /// loading its model, a broken response) is [`Unavailable`]. Any other
+    /// error status is the server turning down this input.
     async fn request_native(&self, input: Vec<String>) -> Result<Vec<Vec<f32>>> {
         let n = input.len();
         let resp = self
@@ -499,12 +525,17 @@ impl HttpEmbedder {
             .json(&serde_json::json!({ "input": input, "model": self.model }))
             .send()
             .await
-            .map_err(|e| anyhow!("embed request failed: {e}"))?
-            .error_for_status()
-            .map_err(|e| anyhow!("embed request failed: {e}"))?;
+            .map_err(|e| Unavailable(format!("embed request failed: {e}")))?;
+        let status = resp.status();
+        if matches!(status.as_u16(), 502..=504) {
+            return Err(Unavailable(format!("embed request failed: the server answered {status}")).into());
+        }
+        let resp = resp.error_for_status().map_err(|e| anyhow!("embed request failed: {e}"))?;
 
-        let body: EmbeddingsResponse =
-            resp.json().await.context("parsing /v1/embeddings response")?;
+        let body: EmbeddingsResponse = resp
+            .json()
+            .await
+            .map_err(|e| Unavailable(format!("parsing /v1/embeddings response: {e}")))?;
         if body.data.len() != n {
             return Err(anyhow!(
                 "embedding sidecar returned {} vectors for {n} inputs",
@@ -528,14 +559,14 @@ impl HttpEmbedder {
             // mid-run has been swapped underneath us, and its vectors do not
             // belong in this index.
             if v.len() != self.native_dim {
-                return Err(anyhow!(
+                return Err(anyhow::Error::new(Unavailable(format!(
                     "embedding endpoint returned {}-d vectors but emitted {}-d at startup \
                      — the model behind {} changed. Its vectors live in a different \
                      geometry than everything already indexed; run `virtues reindex`.",
                     v.len(),
                     self.native_dim,
                     self.base_url
-                ));
+                ))));
             }
             // Truncate only when asked to. Matryoshka is a property of the model,
             // not of the box, and lopping dimensions off a model that was not
@@ -575,19 +606,27 @@ impl HttpEmbedder {
 
 /// The longest one document request should take.
 ///
-/// A search embeds its query on the same server, which answers requests in
-/// order, so a search waits behind the document request in flight. Measured on
-/// a Radxa Dragon Q6A at two CPU threads, a 32-chunk request took about 37 s,
-/// and so did every search sent meanwhile; a second server slot didn't help,
-/// because one request queues all its inputs at once.
-const TARGET_REQUEST: std::time::Duration = std::time::Duration::from_secs(3);
+/// A search embeds its query on the same server, which answers in order, so a
+/// search waits for the rest of the document request in flight. The sidecar
+/// runs one slot and embeds a request's inputs one after another, so splitting
+/// documents into small requests costs no throughput: measured with
+/// EmbeddingGemma at two threads, 1 and 32 inputs per request both embedded
+/// about 7.3 chunks a second. Dropping a request doesn't cancel it in
+/// llama-server, and a second slot doesn't help, because one request queues
+/// all its inputs ahead of the query. So requests are kept short: in that
+/// measurement a search waited about 2 s (up to 10 s) behind 3 s requests,
+/// and about 0.2 s behind 0.5 s ones.
+///
+/// The indexer runs in its own process, so it can't see a search coming and
+/// step aside; a short request is what bounds the wait.
+const TARGET_REQUEST: std::time::Duration = std::time::Duration::from_millis(500);
 /// The most inputs one request carries, however fast the server is.
 const MAX_REQUEST_INPUTS: usize = 32;
 /// Characters in a process's first request. The indexer runs as a new process
-/// every 15 minutes, so this is where every run starts: small enough to be
-/// about 3 s on a Dragon, and a fast machine doubles past it within a few
-/// requests.
-const FIRST_REQUEST_CHARS: usize = 1024;
+/// every 15 minutes, so this is where every run starts: the smallest budget, so
+/// the first request is short on a slow board, and a fast machine doubles past
+/// it within a few requests.
+const FIRST_REQUEST_CHARS: usize = MIN_REQUEST_CHARS;
 const MIN_REQUEST_CHARS: usize = 256;
 const MAX_REQUEST_CHARS: usize = MAX_REQUEST_INPUTS * 2048;
 
@@ -951,8 +990,11 @@ mod pacing_tests {
 
     #[test]
     fn the_budget_follows_the_pace_and_grows_at_most_double() {
-        // A Dragon at two threads: about 300 chars a second.
-        assert_eq!(next_request_chars(1024, 900, Duration::from_secs(3)), 900);
+        // A Dragon at two threads: about 300 chars a second, so a request of
+        // TARGET_REQUEST carries 150 characters, and the floor raises that.
+        assert_eq!(next_request_chars(1024, 900, TARGET_REQUEST * 6), MIN_REQUEST_CHARS);
+        // A board three times faster: 900 chars a second.
+        assert_eq!(next_request_chars(1024, 900, TARGET_REQUEST * 2), 450);
         // A fast machine doubles each request rather than leaping.
         assert_eq!(next_request_chars(1024, 1000, Duration::from_millis(20)), 2048);
         assert_eq!(next_request_chars(MAX_REQUEST_CHARS, 1000, Duration::from_millis(1)), MAX_REQUEST_CHARS);

@@ -60,10 +60,17 @@ enum Band {
 /// record types go in [`INDEXED_FIRST`] order.
 const PASSES: [&[Band]; 2] = [&[Band::Recent, Band::Undated], &[Band::Older]];
 
+/// How much text is embedded before its vectors are written. A run can be
+/// killed at any point (the skill's time limit, a restart), and everything not
+/// yet written is embedded again by the next one. A slice has to be small
+/// enough to finish inside the gap between [`MAX_DRAIN_DURATION`] and that
+/// limit on a CPU-only server: this is about 100 chunks.
+const SLICE_CHARS: usize = 60_000;
+
 /// Wall-clock ceiling for one invocation in drain mode. A fresh corpus drains
 /// in one long run (~200 windows/sec sustained), but a wedged state — embedder
 /// returning instantly-failing results, a table that never shrinks — must not
-/// run forever. Checked between batches, so one batch may overshoot slightly.
+/// run forever. Checked between slices, so one slice may overshoot it.
 const MAX_DRAIN_DURATION: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// Advisory lock key for the single-flight guard (arbitrary but stable —
@@ -345,26 +352,32 @@ async fn drain_with(
                 let mut after: Option<Cursor> = None;
                 let mut batches_run = 0u64;
                 loop {
-                    if started.elapsed() >= MAX_DRAIN_DURATION {
-                        tracing::warn!(
-                            record_type = record_type.name,
-                            band = ?band,
-                            records = records_this_run,
-                            "Embedding indexer: {}s drain ceiling reached; stopping — the \
-                             remaining backlog resumes on the next cron tick",
-                            MAX_DRAIN_DURATION.as_secs(),
-                        );
-                        break 'passes;
-                    }
-
                     let rows =
                         fetch_backlog(pool, record_type, band, cutoff, after.as_ref(), batch_size)
                             .await?;
                     let Some(last) = rows.last() else { break };
                     after = Some(Cursor { ts: last.ts, id: last.id.clone() });
-                    total_embedded +=
-                        embed_rows(pool, embedder, record_type.name, record_type.table_name, &rows)
-                            .await?;
+                    for slice in slices(&rows) {
+                        if started.elapsed() >= MAX_DRAIN_DURATION {
+                            tracing::warn!(
+                                record_type = record_type.name,
+                                band = ?band,
+                                records = records_this_run,
+                                "Embedding indexer: {}s drain ceiling reached; stopping — the \
+                                 remaining backlog resumes on the next cron tick",
+                                MAX_DRAIN_DURATION.as_secs(),
+                            );
+                            break 'passes;
+                        }
+                        total_embedded += embed_rows(
+                            pool,
+                            embedder,
+                            record_type.name,
+                            record_type.table_name,
+                            slice,
+                        )
+                        .await?;
+                    }
                     records_this_run += rows.len() as u64;
                     batches_run += 1;
 
@@ -397,6 +410,27 @@ async fn drain_with(
     }
 
     Ok(total_embedded)
+}
+
+/// Cut a batch, in order, into runs of about [`SLICE_CHARS`] of text. A record
+/// longer than that gets a slice to itself.
+fn slices(mut rows: &[BacklogRow]) -> impl Iterator<Item = &[BacklogRow]> {
+    std::iter::from_fn(move || {
+        if rows.is_empty() {
+            return None;
+        }
+        let mut chars = 0;
+        let end = rows
+            .iter()
+            .position(|row| {
+                chars += row.embed_text.as_deref().map_or(0, str::len);
+                chars > SLICE_CHARS
+            })
+            .map_or(rows.len(), |over| over.max(1));
+        let (slice, rest) = rows.split_at(end);
+        rows = rest;
+        Some(slice)
+    })
 }
 
 /// The searchable record types with [`INDEXED_FIRST`] at the front, in that
@@ -646,50 +680,71 @@ async fn evict_out_of_scope(
 /// split a group into smaller requests on a slow machine.
 const EMBED_BATCH: usize = 32;
 
+/// What [`embed_all`] got for one chunk.
+#[derive(Debug)]
+pub(super) enum Embedded {
+    Vector(Vec<f32>),
+    /// The server turned this input down. The caller skips the chunk for good.
+    Refused,
+    /// The server stopped answering before this chunk was embedded
+    /// ([`super::embedder::Unavailable`]). The caller writes nothing for it, so
+    /// the next run tries it again.
+    Unavailable,
+}
+
 /// Embed every chunk, in groups, preserving order.
 ///
-/// `None` marks a chunk the embedder refused — the caller skips it, which is the
-/// behaviour the one-at-a-time loop had. The subtlety batching introduces: a
-/// single bad input would otherwise fail its 31 innocent neighbours, so a failed
-/// group is retried one at a time. The slow path costs latency exactly where
-/// something is already wrong, and nowhere else.
+/// A single bad input would otherwise fail its 31 innocent neighbours, so a
+/// failed group is retried one at a time, and a chunk that still fails is
+/// [`Embedded::Refused`]. The slow path costs latency exactly where something
+/// is already wrong, and nowhere else.
+///
+/// A failure that says nothing about the input (the server restarting, killed
+/// at its memory ceiling, or still loading its model) stops the call instead:
+/// that chunk and every one after it come back [`Embedded::Unavailable`], and
+/// the server is not asked again in this call. `embed_rows` then ends the run.
 pub(super) async fn embed_all(
     embedder: &std::sync::Arc<super::embedder::LocalEmbedder>,
     texts: Vec<String>,
-) -> Vec<Option<Vec<f32>>> {
-    let mut out: Vec<Option<Vec<f32>>> = Vec::with_capacity(texts.len());
+) -> Vec<Embedded> {
+    use super::embedder::is_unavailable;
+    let mut out: Vec<Embedded> = Vec::with_capacity(texts.len());
 
-    for group in texts.chunks(EMBED_BATCH) {
+    'groups: for group in texts.chunks(EMBED_BATCH) {
         match embedder.embed_batch_async(group.to_vec()).await {
-            Ok(vs) if vs.len() == group.len() => out.extend(vs.into_iter().map(Some)),
+            Ok(vs) if vs.len() == group.len() => {
+                out.extend(vs.into_iter().map(Embedded::Vector));
+                continue;
+            }
             // A short/long response means the endpoint is not honouring input
             // order or count. Trust nothing about the mapping; redo it singly.
-            Ok(vs) => {
-                tracing::warn!(
-                    expected = group.len(),
-                    got = vs.len(),
-                    "embedder returned the wrong number of vectors — retrying the group singly"
-                );
-                for t in group {
-                    out.push(embedder.embed_async(t).await.ok());
-                }
+            Ok(vs) => tracing::warn!(
+                expected = group.len(),
+                got = vs.len(),
+                "embedder returned the wrong number of vectors — retrying the group singly"
+            ),
+            Err(e) if is_unavailable(&e) => {
+                tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                break 'groups;
             }
-            Err(e) => {
-                tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly");
-                for t in group {
-                    match embedder.embed_async(t).await {
-                        Ok(v) => out.push(Some(v)),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "chunk could not be embedded; skipping");
-                            out.push(None);
-                        }
-                    }
+            Err(e) => tracing::warn!(error = %e, n = group.len(), "batch embed failed — retrying singly"),
+        }
+        for t in group {
+            match embedder.embed_async(t).await {
+                Ok(v) => out.push(Embedded::Vector(v)),
+                Err(e) if is_unavailable(&e) => {
+                    tracing::warn!(error = %e, "embedding server unavailable; the rest waits for the next run");
+                    break 'groups;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "chunk could not be embedded; skipping");
+                    out.push(Embedded::Refused);
                 }
             }
         }
     }
 
-    debug_assert_eq!(out.len(), texts.len(), "embed_all must preserve length");
+    out.resize_with(texts.len(), || Embedded::Unavailable);
     out
 }
 
@@ -828,10 +883,21 @@ async fn embed_rows(
     let flat: Vec<String> = docs.iter().flat_map(|d| d.chunks.iter().cloned()).collect();
     let mut vectors = embed_all(embedder, flat).await;
     let mut next = 0usize;
+    let mut left_for_next_run = 0usize;
 
     // ---- Phase 3: write ----------------------------------------------------
     for doc in &docs {
         let Doc { record_id, title, preview, author, doc_hash, ts: ts_parsed, chunks } = doc;
+        let first = next;
+        next += chunks.len();
+        // A chunk the server never got to: write nothing for this record, so
+        // it stays stale and the next run indexes all of it. Writing the other
+        // chunks would mark it fresh, because freshness is read off chunk 0
+        // alone, and the missing chunk would never be retried.
+        if vectors[first..next].iter().any(|v| matches!(v, Embedded::Unavailable)) {
+            left_for_next_run += 1;
+            continue;
+        }
         let mut tx = pool.begin().await?;
 
         // A re-indexed document may be SHORTER than it was — an edited page, a
@@ -869,12 +935,11 @@ async fn embed_rows(
             .await?;
         }
         for (ci, chunk) in chunks.iter().enumerate() {
-            // Phase 2 embedded these in order; `next` walks the flat list in
-            // lockstep with the nested one. A `None` is a chunk the embedder
-            // refused — warned about there, skipped here, exactly as before.
-            let slot = next;
-            next += 1;
-            let Some(embedding) = vectors[slot].take() else {
+            // Phase 2 embedded the flat list in order, so this chunk's slot is
+            // the record's first plus its index. A refused chunk was warned
+            // about there and is skipped here.
+            let Embedded::Vector(embedding) = std::mem::replace(&mut vectors[first + ci], Embedded::Refused)
+            else {
                 tracing::warn!("skipping unembeddable chunk {}/{} #{}", ont_name, record_id, ci);
                 continue;
             };
@@ -997,6 +1062,16 @@ async fn embed_rows(
         // counter beside it had no reader. The log line below is what anyone
         // actually used to follow a reindex.
         tracing::info!("Embedded {} records from {}", batch_count, ont_name);
+    }
+
+    // The server stopped answering: end the run here instead of asking it once
+    // per remaining batch. These records are still stale, so the next run
+    // starts with them.
+    if left_for_next_run > 0 {
+        return Err(super::embedder::Unavailable(format!(
+            "the embedding server stopped answering; {left_for_next_run} {ont_name} records wait for the next run"
+        ))
+        .into());
     }
 
     Ok(batch_count)
@@ -1482,6 +1557,161 @@ mod order_tests {
         assert_eq!(ordered[..INDEXED_FIRST.len()], INDEXED_FIRST);
         assert_eq!(ordered.len(), searchable.len(), "no record type is dropped");
     }
+
+    /// A stand-in endpoint that answers like llama-server while it restarts
+    /// (503) for any input with `while_down` in it until `down` is cleared,
+    /// always turns down (400) any input with `refused` in it, and never
+    /// answers an input with `neveranswers` in it.
+    async fn flaky_endpoint(
+        down: Arc<std::sync::atomic::AtomicBool>,
+        while_down: &'static str,
+        refused: &'static str,
+    ) -> Arc<LocalEmbedder> {
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(|| async { "ok" }))
+            .route(
+                "/v1/models",
+                axum::routing::get(|| async { axum::Json(json!({ "data": [{ "id": "stand-in" }] })) }),
+            )
+            .route(
+                "/v1/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    let down = down.clone();
+                    async move {
+                        let inputs: Vec<String> = body["input"]
+                            .as_array()
+                            .expect("input is a list")
+                            .iter()
+                            .map(|v| v.as_str().expect("inputs are text").to_string())
+                            .collect();
+                        use axum::http::StatusCode;
+                        use std::sync::atomic::Ordering;
+                        if inputs.iter().any(|t| t.contains("neveranswers")) {
+                            std::future::pending::<()>().await;
+                        }
+                        if down.load(Ordering::SeqCst) && inputs.iter().any(|t| t.contains(while_down)) {
+                            return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": "Loading model" })));
+                        }
+                        if inputs.iter().any(|t| t.contains(refused)) {
+                            return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "bad input" })));
+                        }
+                        let data: Vec<Value> = (0..inputs.len())
+                            .map(|i| json!({ "index": i, "embedding": [1.0, 0.5, 0.25, 0.125] }))
+                            .collect();
+                        (StatusCode::OK, axum::Json(json!({ "data": data })))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let embedder = LocalEmbedder::connect(EndpointConfig {
+            base_url: format!("http://{addr}"),
+            model: "default".into(),
+            fingerprint: None,
+            query_prompt: String::new(),
+            doc_prompt: String::new(),
+            dims: None,
+        })
+        .await
+        .expect("the stand-in endpoint answers the width probe");
+        Arc::new(embedder)
+    }
+
+    /// The chunk indexes `record_id` has rows for.
+    async fn chunks_of(pool: &PgPool, record_id: &str) -> Vec<i32> {
+        sqlx::query_scalar(
+            "SELECT chunk_index FROM search_embeddings WHERE record_id = $1 ORDER BY chunk_index",
+        )
+        .bind(record_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A page long enough for three chunks, with `last` only in the last one.
+    fn long_page(first: &str, last: &str) -> String {
+        let mut words: Vec<String> = (0..2 * WINDOW_WORDS).map(|i| format!("{first}{i:04}")).collect();
+        words.push(last.to_string());
+        words.join(" ")
+    }
+
+    /// A sidecar that stops answering partway through a record (restarted, or
+    /// killed at its memory ceiling) leaves the whole record for the next run.
+    /// Writing the chunks it did embed would let chunk 0 mark the record fresh,
+    /// and the rest would never be embedded. A chunk the server turns down is
+    /// skipped for good.
+    #[sqlx::test]
+    async fn a_record_the_server_stopped_answering_for_is_indexed_on_the_next_run(pool: PgPool) {
+        let page = |id: &'static str, content: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("INSERT INTO app_pages (id, title, kind, content, updated_at) VALUES ($1, $1, 'page', $2, now())")
+                    .bind(id)
+                    .bind(content)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let embedder = flaky_endpoint(down.clone(), "lighthouse", "static").await;
+
+        // Turned down: every other chunk is written, and the record is done.
+        let refused = long_page("orchard", "static");
+        let refused_chunks = chunk_text(&refused).len();
+        assert!(refused_chunks >= 3, "the fixture page is long enough to split");
+        page("page-refused", refused).await;
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        let kept = chunks_of(&pool, "page-refused").await;
+        assert_eq!(kept, (0..refused_chunks as i32 - 1).collect::<Vec<_>>(), "only the refused chunk is missing");
+
+        // Stopped answering after chunk 0: nothing is written.
+        let stopped = long_page("meadow", "lighthouse");
+        let stopped_chunks = chunk_text(&stopped).len();
+        page("page-stopped", stopped).await;
+        let err = drain_with(&pool, &embedder, 10).await.expect_err("the run ends when the server stops answering");
+        assert!(crate::search::embedder::is_unavailable(&err), "{err:#}");
+        assert_eq!(chunks_of(&pool, "page-stopped").await, Vec::<i32>::new(), "nothing is written for it");
+
+        // Answering again: the next run indexes all of it, and doesn't retry
+        // the refused chunk.
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        drain_with(&pool, &embedder, 10).await.unwrap();
+        assert_eq!(chunks_of(&pool, "page-stopped").await, (0..stopped_chunks as i32).collect::<Vec<_>>());
+        assert_eq!(chunks_of(&pool, "page-refused").await, kept, "a refused chunk is not tried again");
+    }
+
+    /// A run killed partway keeps what it had embedded. A batch that takes
+    /// longer than the skill's time limit would otherwise save nothing and
+    /// start over on every run.
+    #[sqlx::test]
+    async fn a_run_killed_partway_through_a_batch_keeps_its_finished_slices(pool: PgPool) {
+        // The newer page fills a slice by itself, so it is written before the
+        // older one is asked for.
+        let first = "orchard ".repeat(SLICE_CHARS / "orchard ".len() + 1);
+        for (id, content, age_days) in [("page-first", first.as_str(), 1), ("page-stuck", "neveranswers", 2)] {
+            sqlx::query(
+                "INSERT INTO app_pages (id, title, kind, content, updated_at) \
+                 VALUES ($1, $1, 'page', $2, now() - make_interval(days => $3))",
+            )
+            .bind(id)
+            .bind(content)
+            .bind(age_days)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let embedder = flaky_endpoint(down, "unused", "static").await;
+
+        let run = drain_with(&pool, &embedder, 10);
+        let killed = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+
+        assert!(killed.is_err(), "the run was still waiting on the second page");
+        assert!(!chunks_of(&pool, "page-first").await.is_empty(), "the first page was saved");
+        assert!(chunks_of(&pool, "page-stuck").await.is_empty());
+    }
 }
 
 /// The backfill runs each record type's `timestamp_sql` against its own table, so
@@ -1625,6 +1855,7 @@ mod date_tests {
             "Messages with David Okafor, Tuesday, March 3, 2026\nPlanning dinner\nYou and David Okafor planned dinner.\nDavid Okafor: Dinner?\nYou: Sure",
         );
     }
+
 }
 
 /// The index's geometry, against the real schema the migrations leave behind.

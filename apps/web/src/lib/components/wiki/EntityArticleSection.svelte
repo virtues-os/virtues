@@ -4,18 +4,18 @@
 	The wikipedia-style article at the top of an entity page, rendered in the
 	same linked-prose register as the day narration (Markdown, quiet refs).
 
-	Articles are OPT-IN. Nothing is written until someone asks, and nothing is
-	maintained until they say so — two decisions, two switches.
-	So the empty state is an OFFER, not a warning: the record below is the
-	product, and prose is an addition to it. An earlier version promised "one
-	will be written once the record holds enough", which is now simply untrue —
-	nobody is waiting on a threshold, they are waiting on you.
+	A person, place or organization gets an article when someone asks. Write
+	asks the server's wiki maintainer, which writes the article in about a
+	minute, through the same door as every revision, and keeps it current
+	unless you switch that off. So the empty state is an offer, not a warning:
+	the record below is the product, and prose is an addition to it.
 -->
 
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import Markdown from '$lib/components/Markdown.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
-	import { writeArticle, setArticleMaintenance } from '$lib/wiki/api';
+	import { getArticle, writeArticle, setArticleMaintenance } from '$lib/wiki/api';
 
 	interface Props {
 		// `| null` because these come straight off the wire now, where an
@@ -44,8 +44,18 @@
 		onChanged
 	}: Props = $props();
 
-	let writing = $state(false);
+	let asking = $state(false);
+	/** Asked, and waiting for the article to exist. */
+	let waiting = $state(false);
+	/** The wait ended with no article. */
+	let notYet = $state(false);
 	let failed = $state<string | null>(null);
+	let poll: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(poll));
+
+	/** How often, and for how long, the page asks for the article. */
+	const POLL_MS = 5000;
+	const POLL_TRIES = 60;
 	let maintained = $state(maintainedProp);
 	$effect(() => {
 		maintained = maintainedProp;
@@ -55,16 +65,35 @@
 
 	async function write() {
 		if (!subjectType || !subjectId) return;
-		writing = true;
+		asking = true;
 		failed = null;
+		notYet = false;
 		try {
 			await writeArticle(subjectType, subjectId);
-			onChanged?.();
+			waiting = true;
+			wait(subjectType, subjectId, POLL_TRIES);
 		} catch (e) {
 			failed = e instanceof Error ? e.message : 'Could not write the article';
 		} finally {
-			writing = false;
+			asking = false;
 		}
+	}
+
+	/** Ask for the article until it exists, then show it. */
+	function wait(type: string, id: string, triesLeft: number) {
+		clearTimeout(poll);
+		poll = setTimeout(async () => {
+			const written = await getArticle(type, id).catch(() => null);
+			if (written) {
+				waiting = false;
+				onChanged?.();
+			} else if (triesLeft > 1) {
+				wait(type, id, triesLeft - 1);
+			} else {
+				waiting = false;
+				notYet = true;
+			}
+		}, POLL_MS);
 	}
 
 	// `auto`, not `always`, when switching back on: `always` exists for an
@@ -132,9 +161,13 @@
 	</div>
 {:else}
 	<p class="stub">
-		{#if canWrite}
-			No article yet.
-			<TextAction inline loading={writing} loadingLabel="Writing…" onclick={write}>
+		{#if waiting}
+			Your server is writing this article. It takes about a minute.
+		{:else if canWrite}
+			{notYet
+				? 'Nothing is written yet. Your server may still be working on it, so check back in a few minutes.'
+				: 'No article yet.'}
+			<TextAction inline loading={asking} loadingLabel="Asking…" onclick={write}>
 				Write the article
 			</TextAction>
 		{:else}

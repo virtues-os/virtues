@@ -50,12 +50,13 @@ written account of what happened, generated overnight from everything the
 server collected.
 
 **Article** - the page the wiki writes about one subject: a day, a year, a
-chapter, a person, a place, an organization or a thing. Your server writes each
-day's article overnight. For a person, place, organization or year, choose
-Write the article on its page. If you turn on the Wiki Editor, your
-server also writes the articles for your chapters and things, and keeps every
-article current as new records arrive. Any sentence you write stays as you
-wrote it.
+chapter, a person, a place, an organization, a thing or a project. Your server
+writes each day's article overnight. Each night it also reads what changed
+beneath your other articles, and writes or updates up to ten of them where the
+change would alter what they say. For a person, place or organization, choose
+Write the article on its page to have it written now. A project's article is
+its story, and More on the project has Write its story. Any sentence you write
+stays as you wrote it.
 
 **Note** - a smaller observation attached to a subject: a correction, an
 assessment, something worth remembering about it.

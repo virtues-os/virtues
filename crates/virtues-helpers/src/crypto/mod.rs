@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use thiserror::Error;
 
+pub mod apns;
 pub mod sigv4;
 
 const NONCE_LENGTH: usize = 12;

@@ -1,7 +1,7 @@
 ---
 title: Set up a custom embedding server
 description: Optional - run search on your own embedding server instead of your server's CPU.
-updated: 2026-11-15
+updated: 2026-12-07
 ---
 
 When you run the install command, the installer first asks in your terminal:
@@ -134,15 +134,18 @@ What the important flags do:
   half a gigabyte more for buffers.
 - **`-np 1` and `--cache-ram 0`** set one request slot instead of the
   default four, and turn off the prompt cache. Every input here is unique, so
-  the cache would only reserve RAM. Together with the context size, these
-  cut the server's resident memory from roughly 2.5 GB to about 1 GB.
+  the cache would only reserve RAM. With the context size, these keep the
+  server at about 2 GB of memory while it indexes.
 
 If you want the server to survive a reboot, run it as a systemd unit. The
 one Virtues writes when search runs on the CPU, `virtues-embed.service` in
 `/etc/systemd/system/`, is a good template. It listens on loopback only,
 runs unprivileged with `ProtectSystem=strict`, and uses `Restart=on-failure`
 with a start limit, so a server that keeps crashing ends up marked `failed`
-instead of restarting forever.
+instead of restarting forever. It also runs at a low CPU and disk priority,
+and its memory limit (`MemoryMax=3G`) is sized for EmbeddingGemma 2. For a
+larger model, raise `MemoryHigh` and `MemoryMax`, or the server is killed
+each time it loads.
 
 Other servers work too if they meet the
 [embedding server requirements](#embedding-server-requirements), for example

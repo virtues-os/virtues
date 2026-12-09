@@ -88,34 +88,6 @@ impl StripeClient {
             .context("parse checkout session")
     }
 
-    /// Retrieve a Checkout Session as raw JSON. Used by the success-page lookup,
-    /// which only needs a few display fields (amount, currency, email) plus the
-    /// `preorder_deposit` metadata gate — no typed struct worth maintaining.
-    pub async fn retrieve_checkout_session_raw(
-        &self,
-        session_id: &str,
-    ) -> Result<serde_json::Value> {
-        let resp = self
-            .http
-            .get(format!("{}/checkout/sessions/{}", STRIPE_API, session_id))
-            .basic_auth(&self.secret_key, Some(""))
-            .send()
-            .await
-            .context("GET checkout session (raw)")?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!(
-                "stripe checkout session retrieval failed: {status} — {body}"
-            ));
-        }
-
-        resp.json::<serde_json::Value>()
-            .await
-            .context("parse checkout session json")
-    }
-
     /// Create a subscription Checkout Session for an account the caller has
     /// already authenticated (a signed-in session or a box key). Returns the
     /// hosted Checkout URL.
@@ -183,87 +155,6 @@ impl StripeClient {
         resp.json::<CreatedCheckoutSession>()
             .await
             .context("parse created checkout session")
-    }
-
-    /// Create a one-time `mode=payment` Checkout Session for a pre-order
-    /// deposit and return the hosted URL. Either references a configured
-    /// `price_id` or defines the amount inline (when `price_id` is empty) so no
-    /// dashboard Price is required. The session is stamped with
-    /// `metadata[type] = "preorder_deposit"` (on both the session and the
-    /// PaymentIntent) so the webhook can route the completion to `preorders`.
-    ///
-    /// A payment-mode session can never satisfy `verify_and_claim_session` (which
-    /// requires `mode == "subscription"`), so a deposit can never be replayed
-    /// into a subscription.
-    pub async fn create_deposit_checkout_session(
-        &self,
-        price_id: &str,
-        amount_cents: i64,
-        currency: &str,
-        product_name: &str,
-        product_image: &str,
-        success_url: &str,
-        cancel_url: &str,
-        allowed_countries: &[String],
-    ) -> Result<CreatedCheckoutSession> {
-        let amount = amount_cents.to_string();
-        let mut params: Vec<(&str, &str)> = vec![
-            ("mode", "payment"),
-            ("submit_type", "pay"),
-            ("line_items[0][quantity]", "1"),
-            ("success_url", success_url),
-            ("cancel_url", cancel_url),
-            ("metadata[type]", "preorder_deposit"),
-            ("payment_intent_data[metadata][type]", "preorder_deposit"),
-            // Card only. Naming a payment method type disables automatic methods,
-            // so no Klarna / Afterpay / other BNPL on a refundable deposit. Card
-            // wallets (Apple Pay / Google Pay) still ride in under "card".
-            ("payment_method_types[0]", "card"),
-        ];
-
-        // Collect a shipping address and restrict the country dropdown to the
-        // configured set (US-only for the first batch). This both gives
-        // fulfillment an address AND hard-blocks out-of-region checkouts —
-        // Stripe won't let a customer complete from an unlisted country.
-        // The keys are dynamic (`...[allowed_countries][N]`), so the formatted
-        // key strings are held in `country_keys` to outlive the `&str` params.
-        let country_keys: Vec<String> = (0..allowed_countries.len())
-            .map(|i| format!("shipping_address_collection[allowed_countries][{i}]"))
-            .collect();
-        for (i, code) in allowed_countries.iter().enumerate() {
-            params.push((country_keys[i].as_str(), code.as_str()));
-        }
-
-        if !price_id.is_empty() {
-            params.push(("line_items[0][price]", price_id));
-        } else {
-            params.push(("line_items[0][price_data][currency]", currency));
-            params.push(("line_items[0][price_data][unit_amount]", amount.as_str()));
-            params.push(("line_items[0][price_data][product_data][name]", product_name));
-            if !product_image.is_empty() {
-                params.push(("line_items[0][price_data][product_data][images][0]", product_image));
-            }
-        }
-
-        let resp = self
-            .http
-            .post(format!("{}/checkout/sessions", STRIPE_API))
-            .basic_auth(&self.secret_key, Some(""))
-            .form(&params)
-            .send()
-            .await
-            .context("POST create deposit checkout session")?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            tracing::warn!("stripe deposit checkout create failed: {status} — {body}");
-            return Err(anyhow!("{}", stripe_error_message(&body)));
-        }
-
-        resp.json::<CreatedCheckoutSession>()
-            .await
-            .context("parse created deposit checkout session")
     }
 
     /// Create a Stripe-hosted Customer Portal session and return its URL.
@@ -482,6 +373,26 @@ impl StripeClient {
             code: "no_payment_method".to_string(),
             message: "customer has no default payment method on file".to_string(),
         })
+    }
+
+    /// Delete a customer. Stripe cancels the customer's subscriptions at once,
+    /// with no refund, and removes its saved payment methods; it keeps the
+    /// payment records it is required to keep. A customer Stripe no longer
+    /// has counts as deleted, so a retried account deletion succeeds.
+    pub async fn delete_customer(&self, customer_id: &str) -> Result<()> {
+        let resp = self
+            .http
+            .delete(format!("{}/customers/{}", STRIPE_API, customer_id))
+            .basic_auth(&self.secret_key, Some(""))
+            .send()
+            .await
+            .context("DELETE customer")?;
+        let status = resp.status();
+        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        let body = resp.text().await.unwrap_or_default();
+        Err(anyhow!("stripe customer deletion failed: {status} — {}", stripe_error_message(&body)))
     }
 
     /// Retrieve a subscription by ID. Used by `invoice.paid` to compute

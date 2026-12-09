@@ -858,6 +858,7 @@ gap is open work.
 | List row | One row in a list. | `.row` written about 188 times; `SettingRow`, `LinkRow`. `UniversalDataGrid` for list pages (19 files). | One row primitive; the grid stays for list pages. |
 | Section label | The heading of a group of rows. | `Section` in 4 files; `.eyebrow`, `.group-label`, `.section-title`, `.kicker` in 26. | One label. |
 | `EmptyState`, `LoadingState`, `ErrorState` | What a page shows when there is nothing yet. | Built on `StateBlock`; used in 1, 3 and 3 files, beside 26 hand-made empty states and the spinner icon placed by hand in 31. | Kept, and used. |
+| `Bone` | A placeholder bar for content that has not arrived, laid out in the shape of that content. A highlight passes across it and rests; under reduced motion it pulses. | `lib/components/Bone.svelte`; used by `UniversalDataGrid`'s loading rows. | Kept; any new skeleton is built from it. |
 | `Page` | The page frame and its width. | About 20 files. | Kept. |
 
 ### What they look like
@@ -893,6 +894,9 @@ gap is open work.
 ```
 
 ```specimen StateBlock
+```
+
+```specimen Bone
 ```
 
 ```specimen TooltipLayer

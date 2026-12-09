@@ -75,6 +75,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/visits", post(record_visit_handler))
         .route("/api/visits/frecency", get(frecency_handler))
         .route("/api/visits/recent", get(recent_visits_handler))
+        .route("/api/visits/picks", get(picks_handler).post(record_pick_handler))
         // What the owner has shared through the door (`api::publications`).
         .route(
             "/api/publications",
@@ -417,20 +418,35 @@ pub async fn get_project_handler(State(state): State<AppState>, Path(id): Path<S
     api_response(crate::api::projects::get_project(state.db.pool(), &id).await)
 }
 
-/// GET /api/projects/:id/story - The project's story, or null when it has none
+/// GET /api/projects/:id/story - The project's story, or null when it has
+/// none, and whether a request for it is still being worked on (`asking`).
 pub async fn project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(
-        crate::api::wiki_editor::project_story::read(state.db.pool(), &id)
-            .await
-            .map(|story| serde_json::json!({ "story": story })),
-    )
+    use crate::api::wiki_maintainer::project_story;
+    let pool = state.db.pool();
+    let read = async {
+        let story = project_story::read(pool, &id).await?;
+        let asking = project_story::is_asking(pool, &id).await?;
+        Ok::<_, crate::error::Error>(serde_json::json!({ "story": story, "asking": asking }))
+    };
+    api_response(read.await)
 }
 
-/// POST /api/projects/:id/story - Write the project's story now, or revise
-/// the one it has. It answers when the editor has finished, which takes as
-/// long as a model call.
+/// POST /api/projects/:id/story - Ask the wiki maintainer for the project's
+/// story: its first, or a revision from what came in since it last looked.
+///
+/// The request is kept (`project_story::request_story`) and the skill
+/// starts at once, as the Write button on a person's page does
+/// (`wiki::write_article_handler`). The page asks for the story until the
+/// request is done.
 pub async fn write_project_story_handler(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    api_response(crate::api::wiki_editor::project_story::write_now(state.db.pool(), &state.yjs_state, &id).await)
+    let pool = state.db.pool();
+    if let Err(e) = crate::api::wiki_maintainer::project_story::request_story(pool, &id).await {
+        return error_response(e);
+    }
+    match super::wiki::start_maintainer(&state).await {
+        Ok(()) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "requested": true }))).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// POST /api/projects - Create a project
@@ -573,8 +589,8 @@ pub async fn inbox_waiting_handler(State(state): State<AppState>) -> Response {
 }
 
 /// GET /api/inbox/notices - What is worth a notification on your Mac and phone
-pub async fn inbox_notices_handler(State(state): State<AppState>) -> Response {
-    api_response(crate::api::notices::notices(&state.db).await)
+pub async fn inbox_notices_handler(State(state): State<AppState>, user: crate::middleware::auth::AuthUser) -> Response {
+    api_response(crate::api::notices::for_device(&state.db, &user.device_id).await)
 }
 
 /// POST /api/inbox/waiting/:key/done - You answered it where your server cannot see
@@ -746,7 +762,7 @@ pub async fn empty_trash_handler(State(state): State<AppState>) -> Response {
 // Visits — the frecency log behind ⌘K (`api::visits`)
 // ============================================================================
 
-/// POST /api/visits — the owner opened a chat, page, project or skill themselves.
+/// POST /api/visits — the owner opened something ⌘K finds themselves.
 pub async fn record_visit_handler(
     State(state): State<AppState>,
     Json(req): Json<crate::api::visits::RecordVisitRequest>,
@@ -765,6 +781,22 @@ pub async fn recent_visits_handler(State(state): State<AppState>) -> Response {
 /// GET /api/visits/frecency — every visited record's score, highest first.
 pub async fn frecency_handler(State(state): State<AppState>) -> Response {
     api_response(crate::api::visits::frecency(state.db.pool()).await)
+}
+
+/// POST /api/visits/picks — the owner chose a row in ⌘K after typing `query`.
+pub async fn record_pick_handler(
+    State(state): State<AppState>,
+    Json(req): Json<crate::api::visits::RecordPickRequest>,
+) -> Response {
+    match crate::api::visits::record_pick(state.db.pool(), req).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// GET /api/visits/picks — every typed text and choice, scored, highest first.
+pub async fn picks_handler(State(state): State<AppState>) -> Response {
+    api_response(crate::api::visits::picks(state.db.pool()).await)
 }
 
 // ============================================================================

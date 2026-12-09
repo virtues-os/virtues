@@ -277,13 +277,13 @@ fn plain_line(line: &str) -> String {
     let line = if trailing % 2 == 1 { &line[..line.len() - 1] } else { line };
     let s = FOOTNOTE_MARK.replace_all(line, "");
     let s = LINK.replace_all(&s, "$1");
-    crate::api::wiki_editor::unescape(&s).replace(['⟦', '⟧'], "")
+    crate::api::wiki_maintainer::unescape(&s).replace(['⟦', '⟧'], "")
 }
 
 /// A veiled phrase as words: its escapes read, as [`plain_line`] reads the
 /// sentence around it, so the subject a pick names is the one the page says.
 fn veiled_words(raw: &str) -> String {
-    crate::api::wiki_editor::unescape(raw.trim()).trim().to_string()
+    crate::api::wiki_maintainer::unescape(raw.trim()).trim().to_string()
 }
 
 /// Text as it is compared: lowercase, straight quotes, single spaces.
@@ -2157,7 +2157,7 @@ pub(crate) async fn set_into_page(
     let version =
         crate::api::pages::cut_version(pool, &page.page_id, &written, "ai", Some(PICTURE_VERSION)).await;
     if follows {
-        if let Err(e) = crate::api::wiki_editor::record_edition(pool, &page.article_id, &written.text).await {
+        if let Err(e) = crate::api::wiki_maintainer::record_edition(pool, &page.article_id, &written.text).await {
             tracing::error!(date = %page.date, error = %e, "the picture is on the page, but the edition was not updated");
         }
     }
@@ -2780,7 +2780,7 @@ mod tests {
         let article = crate::api::wiki_articles::create_article(pool, "day", &day.id, "A day", content)
             .await
             .unwrap();
-        crate::api::wiki_editor::record_edition(pool, &article.id, content).await.unwrap();
+        crate::api::wiki_maintainer::record_edition(pool, &article.id, content).await.unwrap();
         day_summary::day_page(pool, date).await.unwrap().expect("the day has its page")
     }
 

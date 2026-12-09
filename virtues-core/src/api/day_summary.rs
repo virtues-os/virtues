@@ -1029,7 +1029,7 @@ async fn save_day_article(
         let created =
             crate::api::wiki_articles::create_article_in(&mut tx, "day", day_id, &title, prose)
                 .await?;
-        crate::api::wiki_editor::record_edition(&mut *tx, &created.id, prose).await?;
+        crate::api::wiki_maintainer::record_edition(&mut *tx, &created.id, prose).await?;
         stamp_narrated(&mut *tx, date).await?;
         tx.commit().await?;
         return Ok(SaveOutcome::Created);
@@ -1062,7 +1062,7 @@ async fn save_day_article(
         );
         return Ok(SaveOutcome::KeptOpened);
     }
-    crate::api::wiki_editor::record_edition(&mut *tx, &article.id, prose).await?;
+    crate::api::wiki_maintainer::record_edition(&mut *tx, &article.id, prose).await?;
     stamp_narrated(&mut *tx, date).await?;
     tx.commit().await?;
     Ok(SaveOutcome::Replaced)
@@ -1443,7 +1443,7 @@ async fn draft_within(
 fn rewrite_description(before: &str, after: &str) -> String {
     format!(
         "rewrote the day's page at your request — {}",
-        crate::api::wiki_editor::change_line(before, after)
+        crate::api::wiki_maintainer::change_line(before, after)
     )
 }
 
@@ -1580,7 +1580,7 @@ pub async fn apply_day_rewrite(
 }
 
 /// A rewrite's bookkeeping, in one transaction with no network wait inside:
-/// the edition (what `wiki_editor::record_edition` records), the owner's edit
+/// the edition (what `wiki_maintainer::record_edition` records), the owner's edit
 /// stamp cleared unless an edit landed after `applied_at`, and the day
 /// restamped.
 async fn record_rewrite(
@@ -1591,7 +1591,7 @@ async fn record_rewrite(
     applied_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
-    crate::api::wiki_editor::record_edition(&mut *tx, &page.article_id, applied).await?;
+    crate::api::wiki_maintainer::record_edition(&mut *tx, &page.article_id, applied).await?;
     sqlx::query(
         "UPDATE wiki_articles SET last_human_edit_at = NULL \
          WHERE id = $1 AND (last_human_edit_at IS NULL OR last_human_edit_at <= $2)",
@@ -4329,11 +4329,11 @@ mod dossier_tests {
         // Putting the restore point back undoes the rewrite, and the page then
         // holds the owner's choice: the next rewrite asks first.
         let reverted =
-            crate::api::wiki_editor::revert_article(&pool, &yjs, "day", &page.day_id, before_version)
+            crate::api::wiki_maintainer::revert_article(&pool, &yjs, "day", &page.day_id, before_version)
                 .await
                 .unwrap();
         assert!(
-            matches!(reverted, crate::api::wiki_editor::RevertOutcome::Changed { saved: true, .. }),
+            matches!(reverted, crate::api::wiki_maintainer::RevertOutcome::Changed { saved: true, .. }),
             "the page says something else now: {reverted:?}"
         );
         assert_eq!(yjs.read_text(&page.page_id).await.unwrap(), OLD_PAGE);

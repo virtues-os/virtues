@@ -1,8 +1,9 @@
 //! Photo favorites: the photos the owner favorited on their iPhone.
 //!
-//! The rows are `data_content_photo` (written by `ios_ingest`), the pictures
-//! are files in Drive, and what is in each picture is described by
-//! `photo_enrichment`. A photo that is no longer a favorite is not listed.
+//! The rows are `data_content_photo` (written by `ios_ingest`), which has a
+//! row for every photo on the phone. Only favorites have a picture, a file in
+//! Drive, and what is in each picture is described by `photo_enrichment`.
+//! Only favorites are listed here.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,6 +104,7 @@ pub struct PhotoDetail {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub photo: PhotoListItem,
+    pub is_favorite: bool,
     pub deleted_at_source: Option<crate::types::Timestamp>,
     pub extraction: Option<Value>,
     pub enrichment_model: Option<String>,
@@ -125,7 +127,7 @@ pub struct PhotoDetail {
 /// link to it finds the owner's note; its picture is gone.
 pub async fn get_photo(db: &PgPool, id: &str) -> Result<PhotoDetail> {
     let mut detail = sqlx::query_as::<_, PhotoDetail>(&format!(
-        "SELECT {LIST_COLUMNS}, deleted_at_source, extraction, enrichment_model, enriched_at,
+        "SELECT {LIST_COLUMNS}, is_favorite, deleted_at_source, extraction, enrichment_model, enriched_at,
                 latitude, longitude,
                 CASE WHEN enrichment_status = 'done' THEN 'described'
                      WHEN enrichment_status IN ('failed', 'skipped') THEN 'not_described'

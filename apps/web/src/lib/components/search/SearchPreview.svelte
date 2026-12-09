@@ -14,7 +14,8 @@
 	 */
 	import Icon from "$lib/components/Icon.svelte";
 	import { getChat, getPageMarkdown, getSkyDay } from "$lib/api/client";
-	import { getPersonById, getPlaceById, listDays } from "$lib/wiki/api";
+	import { getOrganizationById, getPersonById, getPlaceById, getThing, listDays } from "$lib/wiki/api";
+	import { entityTypeIcon } from "$lib/utils/refRoutes";
 	import { markdownWords } from "$lib/wiki/inlineMarkdown";
 	import { projectStore } from "$lib/stores/project.svelte";
 	import { recentRows } from "$lib/sidebar/recents.svelte";
@@ -194,6 +195,20 @@
 					about: opening(p?.article ?? p?.content ?? p?.notes, 1, 420),
 				}));
 			}
+			if (r.entity.kind === "org") {
+				return getOrganizationById(r.entity.id).then((o) => ({
+					...base,
+					line: [o?.organization_type, o?.relationship_type].filter(Boolean).join(", ") || null,
+					about: opening(o?.article ?? o?.content, 1, 420),
+				}));
+			}
+			if (r.entity.kind === "object") {
+				return getThing(r.entity.id).then((t) => ({
+					...base,
+					line: t?.summary ?? null,
+					about: opening(t?.article, 1, 420),
+				}));
+			}
 			return getPlaceById(r.entity.id).then((p) => ({
 				...base,
 				line: [p?.category, p?.address].filter(Boolean).join(", ") || null,
@@ -288,7 +303,7 @@
 			case "day":
 				return "atlas:calendar";
 			case "entity":
-				return row.entity.kind === "person" ? "mynaui:user" : "mynaui:map-pin";
+				return entityTypeIcon(row.entity.kind);
 			case "record":
 				return { chat: "atlas:chats", page: "atlas:pages", project: "atlas:projects", skill: "atlas:skills" }[row.record.kind];
 			case "content":

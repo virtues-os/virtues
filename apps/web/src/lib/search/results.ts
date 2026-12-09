@@ -21,6 +21,12 @@
  *   - matches inside your records, last, because they arrive from the box
  *     after the rest and rows appearing above the selection would move it.
  *
+ * Inside each group, a row you chose before for the same letters comes
+ * first (`visits.pickScore`). Then rows go by how well the name matches, and
+ * among equal matches what you open most and latest comes first
+ * (`visits.score`). For bookmarks and matches inside your records the box
+ * chooses the rows, and picks and frecency move them up its order.
+ *
  * A leading `#chats`, `#pages`, `#projects`, `#sites`, `#bookmarks`,
  * `#settings` or `#commands` shows that kind only. `#projects` and `#tags`
  * still work.
@@ -31,12 +37,13 @@ import type { ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { chatSessions } from '$lib/stores/chatSessions.svelte';
 import { pagesStore } from '$lib/stores/pages.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
-import { visits } from '$lib/stores/visits.svelte';
+import { visits, visitOf } from '$lib/stores/visits.svelte';
+import type { VisitKind } from '$lib/api/client';
 import { recentRows, type RecentKind, type RecentRow } from '$lib/sidebar/recents.svelte';
 import { parseRef } from '$lib/utils/refRoutes';
 import { isUntitled } from '$lib/refs/identity.svelte';
 import { namedDays, type NamedDay } from '$lib/search/dates';
-import { matchEntities, type EntityRow } from '$lib/search/entities.svelte';
+import { ENTITY_NOUN, matchEntities, type EntityRow } from '$lib/search/entities.svelte';
 import { SETTINGS, settingRank, type Setting } from '$lib/settings';
 import type { BookmarkApi } from '$lib/bookmarks/api';
 
@@ -151,40 +158,93 @@ export function isQuestion(text: string): boolean {
 	return words.length >= 2 && (QUESTION_WORDS.has(words[0]) || words.length >= 5);
 }
 
-/** Frecency for the kinds the box keeps it for. */
-function frecency(row: RecentRow): number {
-	return row.kind === 'skill' ? 0 : visits.score(row.kind, row.url.slice(row.url.lastIndexOf('/') + 1));
+/** What a row is a visit to, for frecency and picks. Null for Open and Ask. */
+export function rowVisit(row: SearchRow): { kind: VisitKind; id: string } | null {
+	switch (row.kind) {
+		case 'setting':
+			return { kind: 'setting', id: row.setting.id };
+		case 'command':
+			return { kind: 'command', id: row.command.id };
+		default: {
+			const route = rowRoute(row);
+			return route ? visitOf(route) : null;
+		}
+	}
 }
 
-/** Records by match quality, then how often and lately you open them, then
- *  how recently they changed. A stand-in title ("New chat") is not a name,
- *  so untitled records never match. */
-function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
+/** How often and lately you open what a row opens; 0 for rows that open nothing kept. */
+function rowFrecency(row: SearchRow): number {
+	const v = rowVisit(row);
+	return v ? visits.score(v.kind, v.id) : 0;
+}
+
+/** How strongly you chose this row before for `text`; 0 when never. */
+function rowPick(row: SearchRow, text: string): number {
+	const v = rowVisit(row);
+	return v ? visits.pickScore(text, v.kind, v.id) : 0;
+}
+
+function recordUse(row: RecentRow, text: string): { f: number; p: number } {
+	const v = visitOf(row.url);
+	return v ? { f: visits.score(v.kind, v.id), p: visits.pickScore(text, v.kind, v.id) } : { f: 0, p: 0 };
+}
+
+/** Records you chose before for this text first, then by match quality
+ *  (their `matchRank`, returned with them), then how often and lately you
+ *  open them, then how recently they changed. A
+ *  stand-in title ("New chat") is not a name, so untitled records never match. */
+function rankedMatches(rows: RecentRow[], text: string, limit: number): { row: RecentRow; rank: number }[] {
 	return rows
 		.filter((row) => !row.untitled)
-		.map((row) => ({ row, rank: matchRank(row.title, text), f: frecency(row) }))
+		.map((row) => ({ row, rank: matchRank(row.title, text) }))
 		.filter((x) => x.rank > 0)
-		.sort((a, b) => b.rank - a.rank || b.f - a.f || b.row.ts - a.row.ts)
+		.map((x) => ({ ...x, ...recordUse(x.row, text) }))
+		.sort((a, b) => b.p - a.p || b.rank - a.rank || b.f - a.f || b.row.ts - a.row.ts)
 		.slice(0, limit)
+		.map(({ row, rank }) => ({ row, rank }));
+}
+
+/** The box's order, with what you chose for this text and then what you
+ *  open most moved up. The box ranks bookmarks and record text on things the
+ *  device cannot repeat, so this only reorders what it already chose. */
+function byUse(rows: SearchRow[], text: string): SearchRow[] {
+	return rows
+		.map((row, order) => ({ row, order, p: rowPick(row, text), f: rowFrecency(row) }))
+		.sort((a, b) => b.p - a.p || b.f - a.f || a.order - b.order)
 		.map((x) => x.row);
+}
+
+function matching(rows: RecentRow[], text: string, limit: number): RecentRow[] {
+	return rankedMatches(rows, text, limit).map((x) => x.row);
 }
 
 /** Settings by match quality (`settingRank`, which includes the page's
  *  name), then the order Settings lists them. Unscoped, only names that start
  *  a word with what was typed, so a loose match does not crowd the records. */
 function settingsMatching(text: string, assistantName: string | null, minRank: number, limit: number): Setting[] {
-	return SETTINGS.map((setting, order) => ({ setting, order, rank: settingRank(setting, text, assistantName) }))
+	return SETTINGS.map((setting, order) => ({
+		setting,
+		order,
+		rank: settingRank(setting, text, assistantName),
+		f: visits.score('setting', setting.id),
+		p: visits.pickScore(text, 'setting', setting.id),
+	}))
 		.filter((x) => x.rank >= minRank)
-		.sort((a, b) => b.rank - a.rank || a.order - b.order)
+		.sort((a, b) => b.p - a.p || b.rank - a.rank || b.f - a.f || a.order - b.order)
 		.slice(0, limit)
 		.map((x) => x.setting);
 }
 
 function commandsMatching(commands: Command[], text: string, limit: number): { rows: Command[]; leading: boolean } {
 	const ranked = commands
-		.map((command) => ({ command, rank: matchRank(command.label, text) }))
+		.map((command) => ({
+			command,
+			rank: matchRank(command.label, text),
+			f: visits.score('command', command.id),
+			p: visits.pickScore(text, 'command', command.id),
+		}))
 		.filter((x) => x.rank >= 2)
-		.sort((a, b) => b.rank - a.rank);
+		.sort((a, b) => b.p - a.p || b.rank - a.rank || b.f - a.f);
 	return { rows: ranked.slice(0, limit).map((x) => x.command), leading: text.length >= 2 && ranked[0]?.rank === 3 };
 }
 
@@ -250,8 +310,8 @@ export function searchGroups(input: {
 	}
 
 	if (scope === 'bookmark') {
-		const rows = (input.bookmarks ?? []).slice(0, SCOPED_ROWS);
-		return [{ label: 'Bookmarks', rows: rows.map((bookmark) => ({ kind: 'bookmark', bookmark })) }];
+		const rows = byUse((input.bookmarks ?? []).map((bookmark) => ({ kind: 'bookmark' as const, bookmark })), text);
+		return [{ label: 'Bookmarks', rows: rows.slice(0, SCOPED_ROWS) }];
 	}
 
 	if (scope === 'command') {
@@ -282,14 +342,23 @@ export function searchGroups(input: {
 	};
 	if (commands.leading) groups.push(commandGroup);
 
-	const records = matching(recentRows(), text, MATCH_ROWS);
-	if (records.length) groups.push({ label: null, rows: records.map((record) => ({ kind: 'record', record })) });
+	// Your chats, pages, projects and sites and the wiki's subjects form one
+	// list ranked by how well the name matches, so an exact name is not
+	// listed under a looser title. A row you chose before for these letters
+	// comes first; on a tie, what you open most and latest.
+	const ranked = rankedMatches(recentRows(), text, MATCH_ROWS);
+	const records = ranked.map((x) => x.row);
+	const named: { row: SearchRow; rank: number }[] = [
+		...ranked.map(({ row, rank }) => ({ row: { kind: 'record' as const, record: row }, rank })),
+		...matchEntities(text, ENTITY_ROWS).map(({ row, rank }) => ({ row: { kind: 'entity' as const, entity: row }, rank })),
+	]
+		.map((x) => ({ ...x, p: rowPick(x.row, text), f: rowFrecency(x.row) }))
+		.sort((a, b) => b.p - a.p || b.rank - a.rank || b.f - a.f);
+	if (named.length) groups.push({ label: null, rows: named.map((x) => x.row) });
 
-	const people = matchEntities(text, ENTITY_ROWS);
-	if (people.length) groups.push({ label: null, rows: people.map((entity) => ({ kind: 'entity', entity })) });
-
-	const bookmarks = (input.bookmarks ?? []).slice(0, BOOKMARK_ROWS);
-	if (bookmarks.length) groups.push({ label: 'Bookmarks', rows: bookmarks.map((bookmark) => ({ kind: 'bookmark', bookmark })) });
+	const bookmarkRows = byUse((input.bookmarks ?? []).map((bookmark) => ({ kind: 'bookmark' as const, bookmark })), text).slice(0, BOOKMARK_ROWS);
+	const bookmarks = bookmarkRows.flatMap((r) => (r.kind === 'bookmark' ? [r.bookmark] : []));
+	if (bookmarkRows.length) groups.push({ label: 'Bookmarks', rows: bookmarkRows });
 
 	const settings = settingsMatching(text, name, 2, SETTING_ROWS);
 	if (settings.length) groups.push({ label: 'Settings', rows: settings.map((setting) => ({ kind: 'setting', setting })) });
@@ -300,12 +369,13 @@ export function searchGroups(input: {
 	// A chat, page or bookmark already listed by name is not listed again for its text.
 	const listed = new Set([...records.map((r) => r.url), ...bookmarks.map((b) => `/bookmark/${b.id}`)]);
 	// A hit with neither a title nor matched text gives nothing to choose by.
-	const content = input.content.filter(
-		(hit) => (!isUntitled(hit.title) || previewOf(hit)) && !listed.has(contentTarget(hit).route),
+	const content = byUse(
+		input.content
+			.filter((hit) => (!isUntitled(hit.title) || previewOf(hit)) && !listed.has(contentTarget(hit).route))
+			.map((hit) => ({ kind: 'content' as const, hit })),
+		text,
 	);
-	if (content.length) {
-		groups.push({ label: 'In your records', rows: content.map((hit) => ({ kind: 'content', hit })) });
-	}
+	if (content.length) groups.push({ label: 'In your records', rows: content });
 	return groups.filter((g) => g.rows.length);
 }
 
@@ -338,7 +408,7 @@ export function rowNoun(row: SearchRow): string | null {
 		case 'day':
 			return 'Day';
 		case 'entity':
-			return row.entity.kind === 'person' ? 'Person' : 'Place';
+			return ENTITY_NOUN[row.entity.kind];
 		case 'content':
 			return contentNoun(row.hit);
 		case 'setting':

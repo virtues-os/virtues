@@ -1,5 +1,5 @@
 {
-  "about": "Six invented runs of the editor on a project's story, each with what a person would expect back. Every name, place, business, date, amount and line is invented for this file (.claude/rules/fixtures.md). Used by api::wiki_editor::project_story: the stories here are checked in every test run, and the model run is ignored unless asked for.",
+  "about": "Six invented runs of the editor on a project's story, each with what a person would expect back. Every name, place, business, date, amount and line is invented for this file (.claude/rules/fixtures.md). Used by api::wiki_maintainer::project_story: the stories here are checked in every test run, and the model run is ignored unless asked for.",
   "sets": {
     "talk": [
       { "date": "2027-02-03", "kind": "email", "who": "from Lakeside Design Conference", "words": "An invitation to speak at Lakeside. We would love a forty-minute talk on the morning of March 3." },

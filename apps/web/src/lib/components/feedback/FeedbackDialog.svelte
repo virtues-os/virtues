@@ -14,7 +14,6 @@
 		FEEDBACK_KINDS,
 		MAX_PICTURE_BYTES,
 		PICTURE_TYPES,
-		alwaysSent,
 		feedbackDialog,
 		feedbackLog,
 		sendFeedback,
@@ -33,8 +32,6 @@
 	let sent = $state(false);
 	let err = $state<string | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
-
-	const always = $derived(feedbackDialog.isOpen ? alwaysSent() : null);
 
 	// Each opening starts from an empty form. A note that was sent, or left,
 	// does not come back.
@@ -174,12 +171,6 @@
 				<Input bind:value={email} type="email" label="Email for a reply" placeholder="Leave empty for no reply" />
 			</div>
 
-			{#if always}
-				<p class="always">
-					Always sent with your note: the app version ({always.version}){#if always.page}, the kind of page you are on ({always.page}){/if} and your browser.
-				</p>
-			{/if}
-
 			{#if err}<p class="err" role="alert">{err}</p>{/if}
 		</div>
 	{/if}
@@ -202,8 +193,7 @@
 	}
 
 	.lede,
-	.hint,
-	.always {
+	.hint {
 		margin: 0;
 		color: var(--color-foreground-subtle);
 		font-size: var(--text-small);
@@ -284,12 +274,6 @@
 		line-height: 1.45;
 		white-space: pre-wrap;
 		word-break: break-word;
-	}
-
-	.always {
-		padding-top: 12px;
-		border-top: 1px solid var(--color-border-subtle);
-		font-size: var(--text-caption);
 	}
 
 	.err {
