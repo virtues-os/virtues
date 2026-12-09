@@ -11,132 +11,217 @@
 # and unpacks there too, beside the current and previous release, and stops
 # fitting once the card fills.
 #
-# What it does: copies /usr/local/share/virtues to /var/lib/virtues/install
-# (root-owned), checks the copy, and replaces the old folder with a link to
-# the new one. Every path the system uses (/usr/local/bin/virtues, the
-# `current` link, the units) goes through /usr/local/share/virtues, so it
-# keeps working unchanged. The updater you already run then downloads,
-# unpacks and stages onto the data disk. Postgres on these servers already
-# lives on the data disk the same way (/var/lib/postgresql is a link into
-# /var/lib/virtues).
+# What it does: copies /usr/local/share/virtues to /var/lib/virtues/install,
+# checks the copy, and bind-mounts it back at /usr/local/share/virtues with a
+# systemd mount unit. Every program sees the same paths as before, so the
+# updater you already run downloads, unpacks and stages onto the data disk.
 #
-# Nothing restarts. The running server keeps its open files, and the card
-# space they use comes back the next time the server restarts (an update
-# does that).
+# Why a bind mount and not a symlink: the sandbox that runs the server
+# browser and the link door hides /var/lib/virtues (`sandbox/mod.rs`), and
+# both run programs from the release folder by the server's own resolved
+# path. Through a symlink that path would be under /var/lib/virtues and
+# invisible to them. Through a bind mount it stays /usr/local/share/virtues.
+# An earlier version of this script made a symlink; a server that ran it is
+# converted.
+#
+# The mount unit is ordered before local-fs.target and requires the data
+# disk, so services start after it. If the data disk is missing at boot, the
+# mount fails with it and boot carries on, as it already does for the disk.
+#
+# The Virtues services restart once at the end, so they run from the data
+# disk and the card space is freed. That takes about as long as an update's
+# restart.
 #
 # It changes nothing and says why when: the server has one disk, the move
 # was already done, an update is running, the data disk is mounted noexec,
-# or the data disk lacks room. Safe to run twice.
+# or the data disk lacks room. An interrupted run is picked up by running it
+# again.
 #
-# SRC and DATA can be overridden for testing only.
+# Everything is inside main(), called on the last line, so a download cut
+# short runs nothing.
 
-set -eu
+main() {
+    set -eu
 
-SRC="${SRC:-/usr/local/share/virtues}"
-DATA="${DATA:-/var/lib/virtues}"
-DEST="$DATA/install"
+    SRC=/usr/local/share/virtues
+    DATA=/var/lib/virtues
+    DEST="$DATA/install"
+    OLD="$SRC.old"
+    UNIT=usr-local-share-virtues.mount
+    UNIT_FILE="/etc/systemd/system/$UNIT"
+    LOCKS="/run/virtues-update.lock /run/virtues-upgrade.lock"
+    HELD=""
+
+    [ "$(uname -s)" = Linux ] || finish "This is only for Linux servers. A Mac has one disk and needs nothing."
+    [ "$(id -u)" -eq 0 ] || stop "run it as root, with sudo in front."
+    command -v systemctl >/dev/null || stop "this server has no systemd."
+
+    if mounted_from_dest; then
+        rm -rf "$OLD"
+        finish "Already done: $SRC is on the data disk."
+    fi
+
+    [ -d "$DATA" ] || stop "$DATA is missing."
+    if ! mountpoint -q "$DATA"; then
+        finish "This server keeps everything on one disk, so there is nothing to move."
+    fi
+    case ",$(findmnt -no OPTIONS --target "$DATA" 2>/dev/null)," in
+        *,noexec,*) stop "$DATA is mounted noexec, so programs can't run from it." ;;
+    esac
+
+    take_locks
+    trap release_locks EXIT
+    trap 'exit 130' INT TERM HUP
+
+    # A run interrupted between setting the folder aside and mounting.
+    if [ ! -e "$SRC" ] && [ -d "$OLD/releases" ]; then
+        mv "$OLD" "$SRC"
+    fi
+
+    if [ -L "$SRC" ]; then
+        # The symlink an earlier version of this script made.
+        [ "$(readlink "$SRC")" = "$DEST" ] && [ -d "$DEST/releases" ] ||
+            stop "$SRC is a link to $(readlink "$SRC"), which this script didn't make."
+        say "Converting the link from an earlier version of this script into a bind mount…"
+        rm "$SRC"
+        mkdir -m 755 "$SRC"
+    else
+        [ -d "$SRC/releases" ] && [ -L "$SRC/current" ] ||
+            stop "$SRC isn't laid out the way this script expects."
+        if [ "$(stat -c %d "$SRC")" = "$(stat -c %d "$DATA")" ]; then
+            finish "$SRC is already on the data disk, so there is nothing to move."
+        fi
+        copy_to_dest
+        say "Moving the original aside…"
+        mv "$SRC" "$OLD"
+        mkdir -m 755 "$SRC"
+    fi
+
+    write_unit
+    if ! systemctl start "$UNIT" || ! mounted_from_dest || ! "$SRC/current/virtues" --version >/dev/null 2>&1; then
+        systemctl stop "$UNIT" 2>/dev/null || true
+        systemctl disable "$UNIT" 2>/dev/null || true
+        rm -f "$UNIT_FILE"
+        systemctl daemon-reload
+        if [ -d "$OLD" ]; then
+            rmdir "$SRC" && mv "$OLD" "$SRC"
+            rm -rf "$DEST"
+        else
+            rmdir "$SRC" && ln -s "$DEST" "$SRC"
+        fi
+        stop "mounting the copy didn't work, so the server is back the way it was."
+    fi
+    systemctl enable "$UNIT" >/dev/null 2>&1
+
+    # Running programs still have the old files open. Restarting moves them
+    # onto the data disk, and the old copy's space comes back once it's deleted.
+    services=$(systemctl list-units --type=service --state=active --no-legend --plain 'virtues*' |
+        awk '{print $1}' | grep -vE '^virtues-(update|rollback)' || true)
+    if [ -n "$services" ]; then
+        say "Restarting $(echo "$services" | tr '\n' ' ')…"
+        # shellcheck disable=SC2086
+        systemctl restart $services || say "A service didn't restart cleanly. Check it with: systemctl status 'virtues*'"
+    fi
+    rm -rf "$OLD"
+
+    say ""
+    say "Done. Releases now live on the data disk, at $DEST, mounted at $SRC."
+    say "System disk free: $(free_mb "$(dirname "$SRC")") MB. Data disk free: $(free_mb "$DATA") MB."
+    say "Updates now download onto the data disk. Run 'sudo virtues update' or use Install in Settings."
+}
 
 say() { printf '%s\n' "$*"; }
-stop() { printf 'Nothing changed: %s\n' "$*" >&2; exit "${2:-1}"; }
-done_ok() { printf '%s\n' "$*"; exit 0; }
+stop() { printf 'Nothing changed: %s\n' "$*" >&2; exit 1; }
+finish() { printf '%s\n' "$*"; exit 0; }
+free_mb() { df -Pk "$1" | awk 'NR==2 {print int($4 / 1024)}'; }
 
-[ "$(uname -s)" = Linux ] || done_ok "This is only for Linux servers. A Mac has one disk and needs nothing."
-[ "$(id -u)" -eq 0 ] || stop "run it as root, with sudo in front."
+mounted_from_dest() {
+    mountpoint -q "$SRC" 2>/dev/null || return 1
+    [ "$(stat -c %d:%i "$SRC")" = "$(stat -c %d:%i "$DEST" 2>/dev/null)" ]
+}
 
-if [ -L "$SRC" ]; then
-    done_ok "Already done: $SRC links to $(readlink "$SRC")."
-fi
-[ -d "$SRC/releases" ] || stop "$SRC/releases is missing, so this server isn't installed the way this script expects."
-[ -d "$DATA" ] || stop "$DATA is missing."
+# The updater's own locks (`update.rs` take_lock): a file holding a live PID
+# makes every update and scheduled prepare wait, and one holding a dead PID
+# is reclaimed. Holding them stops a prepare from writing into the folder
+# while it is copied.
+take_locks() {
+    for unit in virtues-update virtues-rollback; do
+        if systemctl is-active --quiet "$unit" 2>/dev/null; then
+            stop "an update is running ($unit). Wait for it to finish, then run this again."
+        fi
+    done
+    for lock in $LOCKS; do
+        if [ -e "$lock" ]; then
+            pid=$(cat "$lock" 2>/dev/null || true)
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                stop "an update is running. Wait for it to finish, then run this again."
+            fi
+            rm -f "$lock"
+        fi
+        if ! (set -C; echo "$$" > "$lock") 2>/dev/null; then
+            stop "an update started just now. Wait for it to finish, then run this again."
+        fi
+        HELD="$HELD $lock"
+    done
+}
 
-# Only a server whose data disk is its own filesystem gains anything.
-if ! mountpoint -q "$DATA"; then
-    done_ok "This server keeps everything on one disk, so there is nothing to move."
-fi
-if [ "$(stat -c %d "$SRC")" = "$(stat -c %d "$DATA")" ]; then
-    done_ok "$SRC is already on the data disk, so there is nothing to move."
-fi
+release_locks() {
+    for lock in $HELD; do
+        if [ "$(cat "$lock" 2>/dev/null)" = "$$" ]; then
+            rm -f "$lock"
+        fi
+    done
+    HELD=""
+}
 
-# Releases run from here. A noexec mount would leave the server unable to start.
-opts="$(findmnt -no OPTIONS --target "$DATA" 2>/dev/null || true)"
-case ",$opts," in
-    *,noexec,*) stop "$DATA is mounted noexec, so programs can't run from it." ;;
-esac
+copy_to_dest() {
+    # Left by an interrupted run. Only this script makes either.
+    rm -rf "$DEST.partial" "$DEST"
+    # A killed update leaves its scratch folder behind. It is never used again.
+    rm -rf "$SRC/staging/"update-* 2>/dev/null || true
 
-# An update holds one of these locks and writes into $SRC while it runs.
-for lock in /run/virtues-update.lock /run/virtues-upgrade.lock; do
-    if [ -e "$lock" ]; then
-        stop "an update is running. Wait for it to finish, then run this again."
+    need_kb=$(du -skx "$SRC" | cut -f1)
+    need_kb=$((need_kb + need_kb / 10 + 102400))
+    free_kb=$(df -Pk "$DATA" | awk 'NR==2 {print $4}')
+    if [ "$free_kb" -lt "$need_kb" ]; then
+        stop "the data disk has $((free_kb / 1024)) MB free and this needs $((need_kb / 1024)) MB."
     fi
-done
-for unit in virtues-update virtues-rollback; do
-    if systemctl is-active --quiet "$unit" 2>/dev/null; then
-        stop "an update is running ($unit). Wait for it to finish, then run this again."
+    command -v diff >/dev/null || stop "diff is missing, so the copy can't be checked. Install it with: sudo apt install diffutils"
+
+    say "Copying $SRC to $DEST ($(du -shx "$SRC" | cut -f1))…"
+    mkdir -m 755 "$DEST.partial"
+    # -a keeps modes, owners, links and modification times. The updater picks
+    # the rollback release by modification time, so those have to survive.
+    cp -a "$SRC/." "$DEST.partial/"
+    say "Checking the copy…"
+    if ! diff -r --no-dereference "$SRC" "$DEST.partial" >/dev/null; then
+        rm -rf "$DEST.partial"
+        stop "the copy didn't match the original, so it was deleted."
     fi
-done
+    chown root:root "$DEST.partial"
+    chmod 755 "$DEST.partial"
+    mv "$DEST.partial" "$DEST"
+}
 
-# Leftovers from a run that was interrupted.
-rm -rf "$DEST.partial"
-if [ -e "$DEST" ]; then
-    stop "$DEST already exists. Move it out of the way, then run this again."
-fi
+write_unit() {
+    cat > "$UNIT_FILE" <<EOF
+# Written by tools/move-releases-to-data-disk.sh (VIR-457).
+# Virtues' releases live on the data disk and are mounted here, so updates
+# don't fill the small system disk.
+[Unit]
+Description=Virtues releases, kept on the data disk
+RequiresMountsFor=$DATA
 
-# A killed update leaves its scratch folder behind. It is never used again.
-rm -rf "$SRC/staging/"update-* 2>/dev/null || true
+[Mount]
+What=$DEST
+Where=$SRC
+Type=none
+Options=bind
 
-need_kb=$(du -skx "$SRC" | cut -f1)
-need_kb=$((need_kb + need_kb / 10 + 102400))
-free_kb=$(df -Pk "$DATA" | awk 'NR==2 {print $4}')
-if [ "$free_kb" -lt "$need_kb" ]; then
-    stop "the data disk has $((free_kb / 1024)) MB free and this needs $((need_kb / 1024)) MB."
-fi
+[Install]
+WantedBy=local-fs.target
+EOF
+    systemctl daemon-reload
+}
 
-card_before=$(df -Pk "$SRC" | awk 'NR==2 {print $4}')
-say "Copying $SRC to $DEST ($(du -shx "$SRC" | cut -f1))…"
-
-mkdir "$DEST.partial"
-chown root:root "$DEST.partial"
-chmod 755 "$DEST.partial"
-# -a keeps modes, owners, links and modification times. The updater picks the
-# rollback release by modification time, so those have to survive the copy.
-cp -a "$SRC/." "$DEST.partial/"
-
-say "Checking the copy…"
-if ! diff -r --no-dereference "$SRC" "$DEST.partial" >/dev/null 2>&1; then
-    rm -rf "$DEST.partial"
-    stop "the copy didn't match the original, so it was deleted."
-fi
-mv "$DEST.partial" "$DEST"
-
-# Re-check right before the switch: an automatic update could have started
-# during the copy.
-for lock in /run/virtues-update.lock /run/virtues-upgrade.lock; do
-    if [ -e "$lock" ]; then
-        rm -rf "$DEST"
-        stop "an update started during the copy. Wait for it to finish, then run this again."
-    fi
-done
-
-# The switch. The folder is renamed aside and the link takes its place, so
-# the path is missing for only the moment between the two renames.
-old="$SRC.moved-$$"
-ln -s "$DEST" "$SRC.link-$$"
-mv "$SRC" "$old"
-mv -T "$SRC.link-$$" "$SRC"
-
-if ! "$SRC/current/virtues" --version >/dev/null 2>&1; then
-    # Put the original back and drop the copy.
-    rm -f "$SRC"
-    mv "$old" "$SRC"
-    rm -rf "$DEST"
-    stop "the server's program didn't run from the data disk, so the original folder is back in place."
-fi
-
-rm -rf "$old"
-card_after=$(df -Pk "$(dirname "$SRC")" | awk 'NR==2 {print $4}')
-
-say ""
-say "Done. Releases now live on the data disk, at $DEST."
-say "System disk free: $((card_before / 1024)) MB before, $((card_after / 1024)) MB now."
-say "More comes back the next time the server restarts, because the running server still has the old files open."
-say "Updates now download onto the data disk. Run 'sudo virtues update' or use Install in Settings."
+main "$@"
