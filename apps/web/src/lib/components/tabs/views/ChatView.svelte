@@ -21,6 +21,7 @@
 	import Background from "$lib/components/Background.svelte";
 	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
+	import { voice } from "$lib/voice/voice.svelte";
 	import MediaLightbox from "$lib/components/MediaLightbox.svelte";
 	import ShareSheet from "$lib/components/skills/ShareSheet.svelte";
 	import { getInitializationPromise } from "$lib/stores/models.svelte";
@@ -539,6 +540,19 @@
 				markDanglingIfUnanswered();
 			});
 	}
+
+	// A voice session's turn runs on the box (`POST /api/voice/ask`), out of
+	// this view's sight. As it begins, read the transcript for your request
+	// and follow the reply as it streams; as it ends, read the reply again.
+	$effect(() => {
+		const turn = voice.turn;
+		if (!turn || turn.chatId !== conversationId) return;
+		untrack(() => {
+			void reloadMessages().then(() => {
+				if (!turn.ended) resumeIfDangling();
+			});
+		});
+	});
 
 	// A turn the box started and never finished, with nothing left to rejoin.
 	//
@@ -2584,6 +2598,7 @@
 							bind:mentionQuery
 							bind:cardHeight={composerCardHeight}
 							plusItems={composerMenu}
+							voiceChatId={isGhost || inInterview ? undefined : conversationId}
 						/>
 						{/if}
 

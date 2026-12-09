@@ -56,4 +56,20 @@ impl<R: Runtime> Audio<R> {
   pub fn stop_dictation(&self) -> crate::Result<()> {
     Ok(())
   }
+  pub fn voice_open(
+    &self,
+    _session: serde_json::Value,
+    _on_event: tauri::ipc::Channel<serde_json::Value>,
+  ) -> crate::Result<()> {
+    Err(crate::Error::Unavailable("Talking through this plugin exists only on the phone."))
+  }
+  pub fn voice_tool_result(&self, _call_id: String, _name: String, _output: String) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn voice_tell(&self, _text: String) -> crate::Result<()> {
+    Ok(())
+  }
+  pub fn voice_close(&self) -> crate::Result<()> {
+    Ok(())
+  }
 }

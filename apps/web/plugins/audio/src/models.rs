@@ -8,6 +8,31 @@ pub struct StartDictationRequest {
   pub on_event: tauri::ipc::Channel<serde_json::Value>,
 }
 
+/// Start a voice session. `session` is the session route's answer as JSON
+/// text, which Swift parses as it is: its `tools` are passed to the gateway
+/// unchanged.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceOpenRequest {
+  pub session: String,
+  pub on_event: tauri::ipc::Channel<serde_json::Value>,
+}
+
+/// Answer one tool call of a voice session.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceToolResultRequest {
+  pub call_id: String,
+  pub name: String,
+  pub output: String,
+}
+
+/// Text for the voice session to say.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct VoiceTellRequest {
+  pub text: String,
+}
+
 /// Empty payload for the mobile-plugin calls.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EmptyRequest {}

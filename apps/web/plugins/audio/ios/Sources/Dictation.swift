@@ -12,7 +12,7 @@ import Tauri
 ///
 /// The microphone is shared with the always-on recorder (`AudioRecorder`).
 /// While the recorder is armed, dictation reads the buffers its input tap
-/// already receives (`setDictationSink`), so nothing touches the capture
+/// already receives (`setTapSink`), so nothing touches the capture
 /// graph or the audio session the recorder keeps alive. While it is not,
 /// dictation runs a small engine of its own for as long as it listens.
 ///
@@ -75,7 +75,7 @@ final class Dictation {
     if #available(iOS 16, *) { request.addsPunctuation = true }
 
     if AudioRecorder.shared.recording {
-      AudioRecorder.shared.setDictationSink { buffer in request.append(buffer) }
+      AudioRecorder.shared.setTapSink("dictation") { buffer in request.append(buffer) }
       onRecorder = true
     } else if let failure = startOwnEngine(feeding: request) {
       return failure
@@ -148,7 +148,7 @@ final class Dictation {
 
   private func detachAudio() {
     if onRecorder {
-      AudioRecorder.shared.setDictationSink(nil)
+      AudioRecorder.shared.setTapSink("dictation", nil)
       onRecorder = false
     }
     if let engine = ownEngine {

@@ -106,3 +106,40 @@ pub(crate) async fn start_dictation<R: Runtime>(
 pub(crate) async fn stop_dictation<R: Runtime>(app: AppHandle<R>) -> Result<()> {
   app.audio().stop_dictation()
 }
+
+/// Start a live voice session with what `POST /api/voice/session` returned.
+/// The phone opens the gateway's socket, streams the microphone and plays
+/// the model's voice; events arrive over `on_event` in the shape of the web's
+/// `TransportEvent`. Returns once the socket is open, or fails with a
+/// sentence the page can show.
+#[command]
+pub(crate) async fn voice_open<R: Runtime>(
+  app: AppHandle<R>,
+  session: serde_json::Value,
+  on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<()> {
+  app.audio().voice_open(session, on_event)
+}
+
+/// Answer a tool call the voice session reported.
+#[command]
+pub(crate) async fn voice_tool_result<R: Runtime>(
+  app: AppHandle<R>,
+  call_id: String,
+  name: String,
+  output: String,
+) -> Result<()> {
+  app.audio().voice_tool_result(call_id, name, output)
+}
+
+/// Have the voice session say something it was not asked for in this turn.
+#[command]
+pub(crate) async fn voice_tell<R: Runtime>(app: AppHandle<R>, text: String) -> Result<()> {
+  app.audio().voice_tell(text)
+}
+
+/// End the voice session. An `ended` event follows on the channel.
+#[command]
+pub(crate) async fn voice_close<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+  app.audio().voice_close()
+}

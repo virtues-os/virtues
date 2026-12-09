@@ -113,6 +113,9 @@ pub mod web_bundle;
 /// | 26 | `plugin:location-probe|take_opened_route` (iOS): the page a tapped
 /// |   | notification names, which the phone shell opens
 /// |   | (`NotificationTaps.swift`, `notificationTaps.ts`) |
+/// | 27 | `plugin:audio|voice_open` / `voice_tool_result` / `voice_tell` /
+/// |   | `voice_close` (iOS): a live voice session on the phone, with events
+/// |   | sent to the page over a channel (`VoiceSession.swift`, `voice/native.ts`) |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -120,7 +123,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 26;
+pub const COMMAND_SURFACE_VERSION: u32 = 27;
 
 /// What the native shell knows about itself.
 ///

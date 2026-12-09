@@ -16,6 +16,10 @@ Default permissions for the audio plugin
 - `allow-set-override`
 - `allow-start-dictation`
 - `allow-stop-dictation`
+- `allow-voice-open`
+- `allow-voice-tool-result`
+- `allow-voice-tell`
+- `allow-voice-close`
 
 ## Permission Table
 
@@ -334,6 +338,110 @@ Enables the stop_dictation command without any pre-configured scope.
 <td>
 
 Denies the stop_dictation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-voice-close`
+
+</td>
+<td>
+
+Enables the voice_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-voice-close`
+
+</td>
+<td>
+
+Denies the voice_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-voice-open`
+
+</td>
+<td>
+
+Enables the voice_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-voice-open`
+
+</td>
+<td>
+
+Denies the voice_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-voice-tell`
+
+</td>
+<td>
+
+Enables the voice_tell command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-voice-tell`
+
+</td>
+<td>
+
+Denies the voice_tell command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-voice-tool-result`
+
+</td>
+<td>
+
+Enables the voice_tool_result command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-voice-tool-result`
+
+</td>
+<td>
+
+Denies the voice_tool_result command without any pre-configured scope.
 
 </td>
 </tr>

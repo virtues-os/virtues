@@ -58,7 +58,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::set_places,
       commands::set_override,
       commands::start_dictation,
-      commands::stop_dictation
+      commands::stop_dictation,
+      commands::voice_open,
+      commands::voice_tool_result,
+      commands::voice_tell,
+      commands::voice_close
     ])
     .setup(|app, api| {
       #[cfg(mobile)]

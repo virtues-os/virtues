@@ -22,6 +22,10 @@
 	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
 	import { canDictateInBrowser } from "$lib/dictation/browserSupport";
+	import VoiceBar from "$lib/components/voice/VoiceBar.svelte";
+	import VoiceButton from "$lib/components/voice/VoiceButton.svelte";
+	import { canTalk } from "$lib/voice/pick";
+	import { voice } from "$lib/voice/voice.svelte";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
 	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
@@ -45,6 +49,7 @@
 		centered = false,
 		cardHeight = $bindable(0),
 		plusItems = undefined as (() => ContextMenuItem[]) | undefined,
+		voiceChatId = undefined as string | undefined,
 	}: {
 		value?: string;
 		disabled?: boolean;
@@ -77,6 +82,8 @@
 		cardHeight?: number;
 		/** More rows for the (+) menu, under its own: a new chat's model and its temporary switch. */
 		plusItems?: () => ContextMenuItem[];
+		/** The chat a voice session here talks in. Without it there is no voice button. */
+		voiceChatId?: string;
 	} = $props();
 
 	// The `@` list is drawn only once you type `@`, so it is not part of the
@@ -468,6 +475,18 @@
 	// hears follows whatever the box held when it began.
 	let phoneMic = $state(false);
 	let session = 0;
+	// Talking to the assistant out loud ($lib/voice), where this device can.
+	// Its button shows while the box is empty, like the mic, and stays while
+	// a session runs in this chat, as a place to end it.
+	let canTalkHere = $state(false);
+	// While you talk, the field shows what the session is doing.
+	const voiceHere = $derived(voice.activeIn(voiceChatId));
+	const showVoice = $derived(
+		!!voiceChatId &&
+			canTalkHere &&
+			!reachability.unreachable &&
+			(voiceHere || (trailingMode === "send" && inputIsEmpty && !isBusy && !listening)),
+	);
 	// A tab's listening code loads on the first press of the mic, so it is not
 	// part of what loads before the composer first paints.
 	let browserDictation: typeof import("$lib/dictation/browser") | null = null;
@@ -559,6 +578,7 @@
 		void canDictate().then((yes) => (showMic = yes));
 		void canDictateOnPhone().then((yes) => (phoneMic = yes));
 		browserMic = canDictateInBrowser();
+		void canTalk().then((yes) => (canTalkHere = yes));
 	});
 
 	onDestroy(() => {
@@ -645,7 +665,10 @@
 				/>
 			{/if}
 
-			<div class="field-row" style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
+			<div class="field-row" class:voice-on={voiceHere} style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
+				{#if voiceHere}
+					<VoiceBar />
+				{/if}
 				{#if listening && !phone}
 					<span class="bars" aria-hidden="true" transition:barsRoom><span></span><span></span><span></span><span></span></span>
 				{/if}
@@ -718,6 +741,11 @@
 
 				<span class="toolbar-spacer"></span>
 
+				{#if showVoice && voiceChatId}
+					<span class="voice-slot">
+						<VoiceButton chatId={voiceChatId} {disabled} onstart={endListening} />
+					</span>
+				{/if}
 				{#if phoneMic && phone && trailingMode === "send" && (listening || (inputIsEmpty && !isBusy))}
 					<button
 						type="button"
@@ -832,6 +860,8 @@
 	.one-row .attach-button { grid-area: 1 / 1; }
 	.one-row .field-row { grid-area: 1 / 2; }
 	.one-row .offline-note { grid-area: 1 / 3; margin-right: 0.25rem; }
+	/* Voice takes the offline note's place: it is hidden while the server is out of reach. */
+	.one-row .voice-slot { grid-area: 1 / 3; }
 	.one-row .mic-button { grid-area: 1 / 4; }
 	.one-row .action-btn { grid-area: 1 / 5; }
 
@@ -839,6 +869,7 @@
 	   words you type start the row. It stays there when the text wraps. */
 	.plus-end .composer-toolbar .offline-note { order: 0; }
 	.plus-end .composer-toolbar .toolbar-spacer { order: 1; }
+	.plus-end .composer-toolbar .voice-slot { order: 1; }
 	.plus-end .composer-toolbar .attach-button { order: 2; }
 	.plus-end .composer-toolbar .action-btn { order: 3; }
 	.composer-card.plus-end.one-row {
@@ -847,6 +878,7 @@
 	}
 	.plus-end.one-row .field-row { grid-area: 1 / 1; }
 	.plus-end.one-row .offline-note { grid-area: 1 / 2; }
+	.plus-end.one-row .voice-slot { grid-area: 1 / 2; }
 	.plus-end.one-row .attach-button { grid-area: 1 / 3; }
 	.plus-end.one-row .action-btn { grid-area: 1 / 4; }
 	/* One row is a full pill. Once the text wraps, or the tray opens above
@@ -971,6 +1003,9 @@
 		align-items: flex-start;
 		gap: 0.25rem;
 		min-width: 0;
+	}
+	.field-row.voice-on .chat-input {
+		visibility: hidden;
 	}
 
 	/* Over the start of the first line (the field's padding plus the
@@ -1161,6 +1196,9 @@
 	.attach-button,
 	.mic-button {
 		color: var(--color-foreground-muted);
+	}
+	.voice-slot {
+		display: flex;
 	}
 	.attach-button:hover,
 	.attach-button.open,
