@@ -101,19 +101,20 @@ pub async fn waiting_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting
     collect(pool, now, true).await
 }
 
-/// The messages and invites that wait on you, without their turns and
-/// without mail: what `api::notices` reads every minute, so it skips the
-/// work it would throw away.
-pub async fn asks_and_invites_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
+/// The invites that wait on you, without messages and mail: what
+/// `api::notices` reads every minute, so it skips the work it would throw
+/// away.
+pub async fn invites_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     collect(pool, now, false).await
 }
 
-/// Everything that waits (`whole`), or only messages and invites without
-/// turns. The rules and marks apply either way.
+/// Everything that waits (`whole`), or only invites. The rules and marks
+/// apply either way.
 async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<Waiting>> {
     let rules = rules(pool).await?;
-    let mut out = messages(pool, now, whole).await?;
+    let mut out = Vec::new();
     if whole {
+        out.extend(messages(pool, now).await?);
         out.extend(emails(pool, now, &rules).await?);
     }
     out.extend(invites(pool, now).await?);
@@ -144,8 +145,8 @@ async fn collect(pool: &PgPool, now: DateTime<Utc>, whole: bool) -> Result<Vec<W
 }
 
 /// The message conversations that wait on you, by rule B, each with its last
-/// few turns when `with_turns`.
-async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result<Vec<Waiting>> {
+/// few turns.
+async fn messages(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(
         // Each step reads one conversation by its index. A shared CTE over
         // every message was materialized and rescanned for each conversation,
@@ -199,7 +200,7 @@ async fn messages(pool: &PgPool, now: DateTime<Utc>, with_turns: bool) -> Result
             .try_get::<Option<String>, _>("person_name")?
             .or(r.try_get::<Option<String>, _>("from_name")?.filter(|n| !n.trim().is_empty()))
             .unwrap_or_else(|| handle.clone());
-        let turns = if with_turns { turns(pool, &conversation, now).await? } else { Vec::new() };
+        let turns = turns(pool, &conversation, now).await?;
         let handle = handle.trim().to_string();
         let project_id = home(pool, person_id.as_deref()).await?;
         out.push(Waiting {

@@ -5,20 +5,20 @@
 //! new message from the same person is a new notice, and a notice whose
 //! thing has settled drops off the list.
 //!
-//! Five kinds, and nothing else:
+//! Four kinds, and nothing else:
 //!
 //! - `attention`: your server needs a look to keep running (`api::attention`),
 //!   leaving out the kinds that only inform.
-//! - `message`: a message that asks you something and waits on your reply
-//!   (rule B in `api::inbox`), from the last day. Your Inbox rules, Done and
-//!   Later apply, since it comes from the same list.
 //! - `invite`: an invite you have not answered, for today or tomorrow in
 //!   your home zone.
 //! - `reminder`: a reminder you set on an open task, come due in the last day.
 //! - `answer`: the reply to something you asked your assistant out loud that
 //!   finished after the conversation ended (`api::voice`), from the last day.
 //!
-//! Mail and insights wait for the Inbox. A notice never carries a count.
+//! Messages, mail and insights wait for the Inbox. A text already notifies
+//! on the phone and the Mac it arrives on, and your server sees it only
+//! after the Mac uploads it, so a notice for it came late and often after
+//! you had replied. A notice never carries a count.
 //!
 //! On a phone your server can reach through Apple push, it sends the notices
 //! itself ([`push`]), and the list tells the phone which ones not to post.
@@ -33,7 +33,7 @@ use crate::error::Result;
 
 pub mod push;
 
-/// How long a message or a reminder stays worth a notification. An app that
+/// How long a reminder stays worth a notification. An app that
 /// was off longer than this does not buzz for it later; the Inbox has it.
 const FRESH_HOURS: i64 = 24;
 
@@ -45,10 +45,10 @@ const BODY_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Notice {
-    /// Stable for one thing: `attention:…`, `message:…`, `invite:…`,
-    /// `reminder:…`, `answer:…`.
+    /// Stable for one thing: `attention:…`, `invite:…`, `reminder:…`,
+    /// `answer:…`.
     pub key: String,
-    /// `attention` | `message` | `invite` | `reminder` | `answer`.
+    /// `attention` | `invite` | `reminder` | `answer`.
     pub kind: &'static str,
     pub title: String,
     pub body: String,
@@ -103,45 +103,32 @@ fn answer_notices(now: DateTime<Utc>) -> Vec<Notice> {
         .collect()
 }
 
-/// Messages, invites and reminders as of `now`.
+/// Invites and reminders as of `now`.
 pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>> {
     let tz: Tz = crate::timezone::home_timezone_or_utc(pool, now.date_naive()).await.parse().unwrap_or(Tz::UTC);
     let today = now.with_timezone(&tz).date_naive();
     let fresh = now - Duration::hours(FRESH_HOURS);
     let mut out = Vec::new();
 
-    for w in crate::api::inbox::asks_and_invites_at(pool, now).await? {
-        match w.kind {
-            "message" if w.occurred_at > fresh => out.push(Notice {
-                key: w.key,
-                kind: "message",
-                title: w.who,
-                body: clip(&w.title),
-                route: "/inbox".into(),
-                pushed: false,
-            }),
-            "invite" => {
-                // An all-day event is stored at midnight UTC of its date,
-                // which is a date and not a time in any zone.
-                let starts = w.occurred_at.with_timezone(&tz);
-                let date = if w.all_day { w.occurred_at.date_naive() } else { starts.date_naive() };
-                let day = match (date - today).num_days() {
-                    0 => "today",
-                    1 => "tomorrow",
-                    _ => continue,
-                };
-                let when = if w.all_day { day.to_string() } else { format!("{day} at {}", starts.format("%-I:%M %p")) };
-                out.push(Notice {
-                    key: w.key,
-                    kind: "invite",
-                    title: format!("{} invited you", w.who),
-                    body: format!("{}, {when}", w.title.trim()),
-                    route: "/inbox".into(),
-                    pushed: false,
-                });
-            }
-            _ => {}
-        }
+    for w in crate::api::inbox::invites_at(pool, now).await? {
+        // An all-day event is stored at midnight UTC of its date, which is a
+        // date and not a time in any zone.
+        let starts = w.occurred_at.with_timezone(&tz);
+        let date = if w.all_day { w.occurred_at.date_naive() } else { starts.date_naive() };
+        let day = match (date - today).num_days() {
+            0 => "today",
+            1 => "tomorrow",
+            _ => continue,
+        };
+        let when = if w.all_day { day.to_string() } else { format!("{day} at {}", starts.format("%-I:%M %p")) };
+        out.push(Notice {
+            key: w.key,
+            kind: "invite",
+            title: format!("{} invited you", w.who),
+            body: format!("{}, {when}", w.title.trim()),
+            route: "/inbox".into(),
+            pushed: false,
+        });
     }
 
     let reminders = sqlx::query(
@@ -188,7 +175,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn lists_a_fresh_ask_a_near_invite_and_a_due_reminder(pool: PgPool) {
+    async fn lists_a_near_invite_and_a_due_reminder_and_no_texts(pool: PgPool) {
         let now = at("2030-01-09T12:00:00Z");
         for (id, from_me, body, when) in [
             ("m1", true, "Long run on Sunday?", "2030-01-09T08:00:00Z"),
@@ -248,12 +235,12 @@ mod tests {
 
         let got = notices_at(&pool, now).await.unwrap();
         let keys: Vec<&str> = got.iter().map(|n| n.key.as_str()).collect();
-        assert_eq!(keys, vec!["invite:ev_soon", "message:c_run:m2", "invite:ev_day", "reminder:rem_due"]);
-        assert_eq!(got[2].body, "Garden open day, today");
-        assert_eq!((got[1].title.as_str(), got[1].body.as_str()), ("Maya", "Does 8 am work for you?"));
+        // Maya's unanswered question waits in the Inbox and is not a notice.
+        assert_eq!(keys, vec!["invite:ev_soon", "invite:ev_day", "reminder:rem_due"]);
+        assert_eq!(got[1].body, "Garden open day, today");
         assert_eq!(got[0].title, "nick@example.com invited you");
         assert_eq!(got[0].body, "Dinner at Nick's, tomorrow at 7:00 PM");
-        assert_eq!((got[3].title.as_str(), got[3].route.as_str()), ("Buy stamps", "/task/task_stamps"));
+        assert_eq!((got[2].title.as_str(), got[2].route.as_str()), ("Buy stamps", "/task/task_stamps"));
     }
 
     #[test]

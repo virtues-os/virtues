@@ -65,7 +65,10 @@ All on 2026-11-30 unless dated.
     "Keep these four". Your server needing a look, a message that asks you
     something (rule B) from the last day, an invite you have not answered for
     today or tomorrow, and a reminder you set, come due in the last day. Mail
-    and insights wait for the Inbox.
+    and insights wait for the Inbox. 2026-12-09, the owner: "No pushes for
+    texts". A message that asks you something waits in the Inbox and sends
+    no notification: it reached your server after the phone had already
+    shown it, often after you had replied.
 
 ## The design
 

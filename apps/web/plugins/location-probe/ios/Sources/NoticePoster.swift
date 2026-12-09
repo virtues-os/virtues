@@ -15,9 +15,9 @@ private func virtues_seed_notices(_ timeoutSecs: Int32)
 
 /// Shows the box's notices on the phone without Apple push.
 ///
-/// The box keeps one list of what is worth a notification: a message that
-/// asks you something, an invite for today or tomorrow, a reminder come due,
-/// your server needing a look (`GET /api/inbox/notices`). The Mac app shows
+/// The box keeps one list of what is worth a notification: an invite for
+/// today or tomorrow, a reminder come due, your server needing a look
+/// (`GET /api/inbox/notices`). The Mac app shows
 /// the same list. While the phone records, it uploads to the box every few
 /// minutes, and the reach plugin asks for the list on each upload's
 /// connection and hands it here. See agents/plan/inbox-tasks-threads-plan.md,
