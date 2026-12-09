@@ -1297,7 +1297,7 @@ pub struct ApiKeyCompleteResponse {
 pub async fn apikey_complete_handler(
     State(state): State<AppState>,
     Path(source_id): Path<String>,
-    Json(mut req): Json<ApiKeyCompleteRequest>,
+    Json(req): Json<ApiKeyCompleteRequest>,
 ) -> Response {
     let pool = state.db.pool();
 
@@ -1305,6 +1305,19 @@ pub async fn apikey_complete_handler(
         return not_found(format!("unknown source: {source_id}"));
     };
 
+    store_key_credential(pool, &source, &req.name, req.fields, req.credential_id.as_deref()).await
+}
+
+/// Check the fields of an `api_key` source and keep them as a credential, a
+/// new one or `credential_id`'s replacement. Answers 201 with its id.
+async fn store_key_credential(
+    pool: &PgPool,
+    source: &crate::skill_templates::Source,
+    name: &str,
+    mut fields: serde_json::Value,
+    credential_id: Option<&str>,
+) -> Response {
+    let source_id = source.id.as_str();
     let expected_fields = match &source.auth {
         SourceAuth::ApiKey { fields } => fields,
         other => {
@@ -1316,7 +1329,7 @@ pub async fn apikey_complete_handler(
     };
 
     // Validate that every declared field has a non-empty string value.
-    let Some(obj) = req.fields.as_object() else {
+    let Some(obj) = fields.as_object() else {
         return bad_request("`fields` must be a JSON object");
     };
     for field in expected_fields {
@@ -1329,19 +1342,19 @@ pub async fn apikey_complete_handler(
     }
 
     // A sign-in through the app also sends `jar`, the whole session.
-    crate::credentials::jar::clean(&mut req.fields);
+    crate::credentials::jar::clean(&mut fields);
     let expires_at = source
         .login
         .as_ref()
-        .and_then(|l| crate::credentials::jar::login_expiry(&req.fields, &l.cookies));
+        .and_then(|l| crate::credentials::jar::login_expiry(&fields, &l.cookies));
 
-    let credential_id = match &req.credential_id {
+    let credential_id = match credential_id {
         Some(existing) => {
-            if let Err(response) = reconnect_target(pool, existing, &source_id).await {
+            if let Err(response) = reconnect_target(pool, existing, source_id).await {
                 return response;
             }
-            match vault::reauth_credential(pool, existing, &source_id, &req.fields, None, None).await {
-                Ok(true) => existing.clone(),
+            match vault::reauth_credential(pool, existing, source_id, &fields, None, None).await {
+                Ok(true) => existing.to_string(),
                 // Disconnected or removed since the check above.
                 Ok(false) => {
                     return auth_error_response(AuthError::Conflict(format!(
@@ -1351,7 +1364,7 @@ pub async fn apikey_complete_handler(
                 Err(e) => return auth_error_response(e),
             }
         }
-        None => match finalize_apikey_credential(pool, &source_id, &req.name, &req.fields).await {
+        None => match finalize_apikey_credential(pool, source_id, name, &fields).await {
             Ok(id) => id,
             Err(e) => return auth_error_response(e),
         },
@@ -1372,6 +1385,176 @@ pub async fn apikey_complete_handler(
         Json(ApiKeyCompleteResponse { credential_id }),
     )
         .into_response()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sign-in in the server's browser — GET/POST /api/connect/:source_id/browser
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// A source that signs in on its website (`login` in the catalog: Instagram)
+// can be signed in from the server's own browser, which the owner uses
+// through the live view (`chromium::view`). The app opens the login page
+// there and asks GET until `signed_in`, then POSTs, and the server keeps the
+// browser's cookies as the credential. The cookies never reach the app.
+
+#[derive(Debug, Serialize)]
+pub struct BrowserSignInState {
+    /// The server can show its browser, so the owner can sign in there.
+    pub available: bool,
+    /// Every cookie that means "logged in" is set in the browser.
+    pub signed_in: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct BrowserSignInRequest {
+    /// Signing in again for this credential: its secrets are replaced.
+    #[serde(default)]
+    pub credential_id: Option<String>,
+}
+
+fn browser_unavailable(msg: impl Into<String>) -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": msg.into() }))).into_response()
+}
+
+/// Every cookie that means "logged in" is in `jar`, with a value.
+fn jar_signed_in(jar: &[serde_json::Value], login_cookies: &[String]) -> bool {
+    !login_cookies.is_empty()
+        && login_cookies.iter().all(|n| {
+            jar.iter().any(|c| c["name"].as_str() == Some(n) && c["value"].as_str().is_some_and(|v| !v.is_empty()))
+        })
+}
+
+/// The `api_key` fields a sign-in fills, as the app's connect form fills them
+/// from a login window (`fieldsFromJar` in ApiKeyConnectModal.svelte).
+fn fields_from_jar(login: &crate::skill_templates::SourceLogin, jar: Vec<serde_json::Value>, user_agent: Option<String>) -> serde_json::Value {
+    let value = |n: &str| jar.iter().find(|c| c["name"].as_str() == Some(n)).and_then(|c| c["value"].as_str()).unwrap_or("").to_string();
+    let mut fields = serde_json::Map::new();
+    match &login.jar_field {
+        Some(field) => {
+            let header = jar
+                .iter()
+                .filter_map(|c| Some(format!("{}={}", c["name"].as_str()?, c["value"].as_str()?)))
+                .collect::<Vec<_>>()
+                .join("; ");
+            fields.insert(field.clone(), header.into());
+        }
+        None => {
+            for n in &login.cookies {
+                fields.insert(n.clone(), value(n).into());
+            }
+        }
+    }
+    if let Some(agent) = user_agent {
+        fields.insert("user_agent".into(), agent.into());
+    }
+    fields.insert("jar".into(), jar.into());
+    serde_json::Value::Object(fields)
+}
+
+fn login_of(source_id: &str) -> Result<(crate::skill_templates::Source, crate::skill_templates::SourceLogin), Response> {
+    let Some(source) = lookup_source(source_id) else {
+        return Err(not_found(format!("unknown source: {source_id}")));
+    };
+    let Some(login) = source.login.clone() else {
+        return Err(bad_request(format!("{} does not sign in on its website.", source.display_name)));
+    };
+    Ok((source, login))
+}
+
+pub async fn browser_signin_state_handler(Path(source_id): Path<String>) -> Response {
+    let (_, login) = match login_of(&source_id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if !crate::chromium::view::can_view() {
+        return Json(BrowserSignInState { available: false, signed_in: false }).into_response();
+    }
+    match crate::chromium::site_session(&login.url, &login.domains).await {
+        Ok((jar, _)) => Json(BrowserSignInState { available: true, signed_in: jar_signed_in(&jar, &login.cookies) }).into_response(),
+        Err(e) => browser_unavailable(e),
+    }
+}
+
+pub async fn browser_signin_handler(
+    State(state): State<AppState>,
+    Path(source_id): Path<String>,
+    body: Option<Json<BrowserSignInRequest>>,
+) -> Response {
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    let (source, login) = match login_of(&source_id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if !crate::chromium::view::can_view() {
+        return browser_unavailable("This server cannot show its browser, so you can't sign in there.");
+    }
+    let (jar, agent) = match crate::chromium::site_session(&login.url, &login.domains).await {
+        Ok(session) => session,
+        Err(e) => return browser_unavailable(e),
+    };
+    if !jar_signed_in(&jar, &login.cookies) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": format!("You aren't signed in to {} in your server's browser yet. Sign in there, then try again.", source.display_name)
+            })),
+        )
+            .into_response();
+    }
+    let fields = fields_from_jar(&login, jar, agent);
+    store_key_credential(state.db.pool(), &source, &source.display_name, fields, req.credential_id.as_deref()).await
+}
+
+#[cfg(test)]
+mod browser_signin_tests {
+    use super::*;
+    use crate::skill_templates::SourceLogin;
+    use serde_json::json;
+
+    fn login(jar_field: Option<&str>) -> SourceLogin {
+        SourceLogin {
+            url: "https://www.example.com/login".into(),
+            cookies: vec!["sessionid".into(), "ds_user_id".into()],
+            jar_field: jar_field.map(str::to_string),
+            domains: vec![],
+        }
+    }
+
+    fn jar() -> Vec<serde_json::Value> {
+        vec![
+            json!({"name": "sessionid", "value": "s-example", "domain": "example.com"}),
+            json!({"name": "ds_user_id", "value": "42", "domain": "example.com"}),
+            json!({"name": "csrftoken", "value": "c-example", "domain": "example.com"}),
+        ]
+    }
+
+    #[test]
+    fn signed_in_needs_every_login_cookie_with_a_value() {
+        let l = login(None);
+        assert!(jar_signed_in(&jar(), &l.cookies));
+        let mut partial = jar();
+        partial[1]["value"] = json!("");
+        assert!(!jar_signed_in(&partial, &l.cookies));
+        assert!(!jar_signed_in(&jar()[2..], &l.cookies));
+        assert!(!jar_signed_in(&jar(), &[]));
+    }
+
+    #[test]
+    fn a_jar_field_gets_the_whole_jar_as_a_header() {
+        let f = fields_from_jar(&login(Some("cookies")), jar(), Some("Agent/1".into()));
+        assert_eq!(f["cookies"], "sessionid=s-example; ds_user_id=42; csrftoken=c-example");
+        assert_eq!(f["user_agent"], "Agent/1");
+        assert_eq!(f["jar"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn without_a_jar_field_each_login_cookie_is_a_field() {
+        let f = fields_from_jar(&login(None), jar(), None);
+        assert_eq!(f["sessionid"], "s-example");
+        assert_eq!(f["ds_user_id"], "42");
+        assert!(f.get("csrftoken").is_none());
+        assert!(f.get("user_agent").is_none());
+    }
 }
 
 #[cfg(test)]

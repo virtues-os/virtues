@@ -73,11 +73,28 @@
 		if (status === 'live' && live !== 'on') live = 'on';
 	}
 
+	/** The page the live browser last reported, and the address this tab last
+	 *  sent it to: the effect below tells a new address apart from the tab's
+	 *  own route following the browser. */
+	let livePage = '';
+	let lastAsked = '';
+
+	// An address set from elsewhere while the browser is live (Sources opening
+	// a login page in this tab) takes the browser there.
+	$effect(() => {
+		const want = pageUrl;
+		if (live !== 'on' || !sentFirst || !want || want === livePage || want === lastAsked) return;
+		lastAsked = want;
+		liveView?.go(want);
+	});
+
 	function onLivePage(url: string) {
+		livePage = url;
 		// A tab opened on an address takes the browser there once.
 		if (!sentFirst) {
 			sentFirst = true;
 			if (pageUrl && url !== pageUrl) {
+				lastAsked = pageUrl;
 				liveView?.go(pageUrl);
 				return;
 			}
@@ -206,6 +223,7 @@
 	function go(url: string) {
 		address = url;
 		windowShellStore.updateTab(tab.id, { route: routeFor(url), label: browserLabel(url) });
+		lastAsked = url;
 		if (live === 'on') liveView?.go(url);
 		else void browserPaneOpen(url).catch(() => {});
 	}

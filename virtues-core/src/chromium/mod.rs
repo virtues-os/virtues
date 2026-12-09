@@ -416,6 +416,51 @@ pub async fn seed_cookies(url: &str, cookies: &[Value], replace: bool, list: &[S
     Ok(set.len())
 }
 
+/// The browser's sign-in to a website: its cookies for `url`'s host and for
+/// `domains`, in the jar shape the app's connect form sends
+/// (`credentials::jar`), and the browser's user agent. The server keeps them
+/// as a source's credential when the owner signed in here
+/// (`api::source_auth::browser_signin_handler`); they are never sent to the
+/// app.
+pub async fn site_session(url: &str, domains: &[String]) -> Result<(Vec<Value>, Option<String>), String> {
+    let url = checked_url(url)?;
+    let host = url::Url::parse(&url).ok().and_then(|p| p.host_str().map(str::to_string)).unwrap_or_default();
+    let mut sites: Vec<String> = vec![host];
+    sites.extend(domains.iter().cloned());
+    let mut slot = ENGINE.lock().await;
+    let engine = engine(&mut slot).await?;
+    let had = engine.cdp.send(None, "Storage.getCookies", json!({})).await?;
+    let jar = had["cookies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            let d = c["domain"].as_str().unwrap_or("").trim_start_matches('.');
+            crate::egress::policy::website_allowed(d, &sites) || sites.iter().any(|s| crate::egress::policy::website_allowed(s, &[d.to_string()]))
+        })
+        .map(|c| {
+            json!({
+                "name": c["name"],
+                "value": c["value"],
+                "domain": c["domain"].as_str().map(|d| d.trim_start_matches('.')),
+                "path": c["path"],
+                // A session cookie reports -1.
+                "expires": c["expires"].as_f64().filter(|e| *e > 0.0).map(|e| e as i64),
+                "secure": c["secure"],
+                "http_only": c["httpOnly"],
+                "same_site": c["sameSite"],
+            })
+        })
+        .collect();
+    let agent = engine
+        .cdp
+        .send(None, "Browser.getVersion", json!({}))
+        .await
+        .ok()
+        .and_then(|v| v["userAgent"].as_str().map(str::to_string));
+    Ok((jar, agent))
+}
+
 /// Close the background tabs skill programs used.
 pub async fn close_side_tabs() {
     let mut slot = ENGINE.lock().await;

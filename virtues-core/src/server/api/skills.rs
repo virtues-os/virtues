@@ -82,6 +82,11 @@ pub fn routes() -> Router<AppState> {
             post(crate::api::source_auth::apikey_complete_handler),
         )
         .route(
+            "/api/connect/:source_id/browser",
+            get(crate::api::source_auth::browser_signin_state_handler)
+                .post(crate::api::source_auth::browser_signin_handler),
+        )
+        .route(
             "/oauth/callback",
             get(crate::api::source_auth::oauth_callback_handler),
         )

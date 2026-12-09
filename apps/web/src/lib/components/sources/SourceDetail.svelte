@@ -526,7 +526,9 @@
 						{/if}
 					</span>
 					<span class="actions">
-						{#if c.broken && source}
+						<!-- A source that signs in on its website can be signed in again
+						     at any time, to replace a session the site may have ended. -->
+						{#if source && (c.broken || source.login)}
 							<TextAction onclick={() => fix(c)}>Sign in</TextAction>
 						{/if}
 						<TextAction onclick={() => startRename(c)}>Rename</TextAction>
