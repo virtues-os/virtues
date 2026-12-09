@@ -219,12 +219,15 @@ const CHANGE_GLYPH: Record<Suggestion['kind'], string> = {
 };
 
 /**
- * A change your server suggests, as a thing in the list. It says what it
- * would do and, where a task says when it is for, which project it is for. A
- * suggestion about no project says nothing there. Only the List draws it.
+ * A change your server suggests, as a thing in the list. A suggested task
+ * shows only the task's title: its plus mark already says it is a suggestion,
+ * and the detail keeps the sentence that says where it came from. Other kinds
+ * show their sentence. Where a task says when it is for, it names its project;
+ * a suggestion about no project says nothing there. Only the List draws it.
  */
 export function changeItem(s: Suggestion): InboxItem {
-	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title: s.sentence, glyph: CHANGE_GLYPH[s.kind], meta: s.project_name ?? '', projectId: s.project_id, change: s };
+	const title = (s.kind === 'task' && s.payload.title?.trim()) || s.sentence;
+	return { key: `change:${s.id}`, kind: 'insight', ring: 2, title, glyph: CHANGE_GLYPH[s.kind], meta: s.project_name ?? '', projectId: s.project_id, change: s };
 }
 
 /** How many rows a section of the List shows before "Show all". */

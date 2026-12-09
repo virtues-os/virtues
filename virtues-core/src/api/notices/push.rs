@@ -289,6 +289,8 @@ struct Item {
     /// the lock screen once the key leaves the list. A pushed notice carries
     /// the same name when it fits Apple's limit, so that works for both.
     id: Option<String>,
+    /// The in-app page a tap opens (`Notice::route`).
+    route: String,
     keys: Vec<String>,
 }
 
@@ -302,6 +304,7 @@ fn items(fresh: &[&Notice]) -> Vec<Item> {
                     title: fit(&n.title, TITLE_MAX_BYTES),
                     body: fit(&n.body, BODY_MAX_BYTES),
                     id: (id.len() <= ID_MAX_BYTES).then_some(id),
+                    route: n.route.clone(),
                     keys: vec![n.key.clone()],
                 }
             })
@@ -313,6 +316,8 @@ fn items(fresh: &[&Notice]) -> Vec<Item> {
         title: "A few things need you".into(),
         body: fit(&format!("{}, and more. Open Virtues to see them.", fresh[0].title), BODY_MAX_BYTES),
         id: Some("notice:several".into()),
+        // Where the notices it stands for are listed together.
+        route: "/inbox".into(),
         keys: fresh.iter().map(|n| n.key.clone()).collect(),
     }]
 }
@@ -345,7 +350,9 @@ enum Answer {
 }
 
 async fn send(client: &BearerClient, address: &str, item: &Item) -> anyhow::Result<Answer> {
-    let body = json!({ "address": address, "title": item.title, "body": item.body, "id": item.id });
+    // A virtues-api from before `route` ignores it, and a tap then only
+    // opens the app.
+    let body = json!({ "address": address, "title": item.title, "body": item.body, "id": item.id, "route": item.route });
     let r = match client.post_json(ROUTE, &body).await {
         Ok(r) => r,
         Err(e) if e.to_string().contains("no virtues_api key") => return Ok(Answer::CannotSign),
@@ -441,7 +448,14 @@ mod tests {
     use super::*;
 
     fn notice(key: &str, title: &str) -> Notice {
-        Notice { key: key.into(), kind: "reminder", title: title.into(), body: "You asked to be reminded.".into(), route: "/".into(), pushed: false }
+        Notice {
+            key: key.into(),
+            kind: "reminder",
+            title: title.into(),
+            body: "You asked to be reminded.".into(),
+            route: format!("/task/{}", key.rsplit(':').next().unwrap_or_default()),
+            pushed: false,
+        }
     }
 
     async fn pair(pool: &PgPool, id: &str, address: Option<&str>) {
@@ -554,12 +568,14 @@ mod tests {
         let got = items(&three);
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].id.as_deref(), Some("notice:reminder:r1"));
+        assert_eq!(got[0].route, "/task/r1");
         let four: Vec<&Notice> = ns.iter().collect();
         let got = items(&four);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].title, "A few things need you");
         assert_eq!(got[0].body, "Buy stamps, and more. Open Virtues to see them.");
         assert_eq!(got[0].keys.len(), 4);
+        assert_eq!(got[0].route, "/inbox");
     }
 
     #[test]

@@ -46,14 +46,17 @@ fn driving() -> &'static tokio::sync::Mutex<()> {
 pub struct Outcome {
     /// The worker's last reply: what the task asked for, as the page showed it.
     pub answer: String,
-    /// `done`, `taken_over`, `declined`, `budget`, `max_steps`, `stopped` or
-    /// `error`.
+    /// `done`, `taken_over`, `needs_owner`, `declined`, `budget`,
+    /// `max_steps`, `stopped` or `error`.
     pub ended: &'static str,
     /// The page the browser was last on, as the browser reported it.
     pub url: Option<String>,
     pub steps: Vec<Step>,
     pub usage: DelegatedUsage,
     pub seconds: f64,
+    /// What the browser sent while a skill's websites held it, for the run's
+    /// record. Empty for a chat's task.
+    pub requests: Vec<crate::egress::Request>,
 }
 
 /// One browser call the worker made.
@@ -70,7 +73,20 @@ pub async fn run_tool(pool: &PgPool, args: &Value, context: &ToolContext) -> Too
     let Some(task) = args.get("task").and_then(|t| t.as_str()).filter(|t| !t.trim().is_empty()) else {
         return ToolResult::error("browse needs a `task`.");
     };
-    if !crate::browser::connected() {
+    // A skill's run browses only its own websites, on the server's browser,
+    // where the proxy holds it to them.
+    let websites = match context.skill_id.as_deref() {
+        Some(skill) => match skill_websites(pool, skill).await {
+            Ok(Some(list)) => Some(list),
+            Ok(None) => return ToolResult::error("This skill lists no `websites`, so it cannot browse."),
+            Err(e) => return ToolResult::error(format!("Could not read this skill's websites: {e}")),
+        },
+        None => None,
+    };
+    if websites.is_some() && !crate::chromium::can_run() {
+        return ToolResult::error(crate::chromium::UNAVAILABLE);
+    }
+    if !crate::browser::available() {
         return ToolResult::error(crate::browser::NOT_OPEN);
     }
     let model = match crate::virtues_api::completion::background_model_for_slot(
@@ -89,7 +105,12 @@ pub async fn run_tool(pool: &PgPool, args: &Value, context: &ToolContext) -> Too
     // prefix is left alone.
     let session = context.chat_id.as_ref().map(|chat| format!("{chat}:browse"));
     let progress = Progress::new(context.subagent_tx.clone(), &model);
-    let outcome = run(pool, task, &model, session, context.cancel_token.clone(), progress).await;
+    let outcome = run(pool, task, &model, session, context.cancel_token.clone(), progress, websites.as_deref()).await;
+    if let Some(run_id) = &context.skill_run_id {
+        if let Err(e) = crate::skill_runner::sandboxed::record_requests(pool, run_id, &outcome.requests).await {
+            tracing::error!(error = %e, "browse: could not record the run's network requests");
+        }
+    }
 
     let usage = DelegatedUsage { feature: Some(TOOL.to_string()), ..outcome.usage };
     ToolResult::success(json!({
@@ -101,6 +122,20 @@ pub async fn run_tool(pool: &PgPool, args: &Value, context: &ToolContext) -> Too
     }))
 }
 
+/// The skill's `websites:`, which reconcile writes to its config. `None`
+/// when the file lists none.
+pub(crate) async fn skill_websites(pool: &PgPool, skill_id: &str) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let listed: Option<Value> = sqlx::query_scalar("SELECT config->'websites' FROM app_skills WHERE id = $1")
+        .bind(skill_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(listed
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
+        .filter(|l| !l.is_empty()))
+}
+
 /// Run one browsing task on `model` against the connected browser. `session`
 /// keys the provider's cache; the worker's calls log under it.
 pub async fn run(
@@ -110,12 +145,25 @@ pub async fn run(
     session: Option<String>,
     cancel: Option<CancellationToken>,
     progress: Progress,
+    websites: Option<&[String]>,
 ) -> Outcome {
     let _driving = driving().lock().await;
+    let (_pin, scope) = match websites {
+        Some(list) => (
+            crate::browser::pin_to(Some(crate::browser::Route::Server)),
+            Some(crate::chromium::Scope::new(list.to_vec()).await),
+        ),
+        None => (crate::browser::pin(), None),
+    };
     let started = Instant::now();
     let mut messages = build_context_for_llm(&[], None, 0, Some(PROMPT), None, None);
     // The task goes after the prompt, so successive tasks share the prompt's
-    // cache.
+    // cache. A skill's websites follow it, so the worker does not spend
+    // steps on pages the browser will refuse.
+    let task = match websites {
+        Some(list) => format!("{task}\n\nThis task may use only these websites and their subdomains: {}.", list.join(", ")),
+        None => task.to_string(),
+    };
     messages.push(json!({ "role": "user", "content": task }));
 
     let agent = AgentLoop::new(pool.clone())
@@ -211,6 +259,10 @@ pub async fn run(
         steps,
         usage,
         seconds: started.elapsed().as_secs_f64(),
+        requests: match scope {
+            Some(s) => s.finish().await,
+            None => Vec::new(),
+        },
     }
 }
 
@@ -264,11 +316,14 @@ fn finished(reason: FinishReason) -> &'static str {
 }
 
 /// A failed browser call that decides how the run ended: the owner took the
-/// browser (the Mac app's `TAKEN_OVER` text, `browser_host.rs`), or did not
-/// finish a step handed to them.
+/// browser (the Mac app's `TAKEN_OVER` text, `browser_host.rs`), the browser
+/// on the server could not hand them a step because they cannot see it yet,
+/// or they did not finish a step handed to them.
 fn failure_ending(tool: &str, error: &str) -> Option<&'static str> {
     if error.contains("has taken over the browser") {
         Some("taken_over")
+    } else if error == crate::chromium::HANDOFF_UNAVAILABLE {
+        Some("needs_owner")
     } else if tool == "browser_handoff" {
         Some("declined")
     } else {
@@ -280,8 +335,9 @@ fn failure_ending(tool: &str, error: &str) -> Option<&'static str> {
 /// the reply fills or a habit with a cost behind it, not a prohibition.
 const PROMPT: &str = "\
 You operate the owner's web browser to do one task, given in the next message. \
-The browser is a window in the Virtues app on their Mac, signed in to the sites \
-they use. You have only the browser tools. When the task is done, your reply \
+The browser is a window in the Virtues app on their Mac while the app is open, \
+and otherwise a browser on their server. Either keeps its logins between tasks. \
+You have only the browser tools. When the task is done, your reply \
 goes back to the assistant that asked, which talks to the owner.
 
 How to read a page:
@@ -311,8 +367,9 @@ submitted, a setting switched).
 - If you stopped early, one line on why and what the owner can do.
 Write it for the assistant, plainly, with no greeting.";
 
-/// `POST /api/debug/browse {task, model}` — run a task without a chat, for
-/// measuring the worker against a model. Debug builds only.
+/// `POST /api/debug/browse {task, model, websites}` — run a task without a
+/// chat, for measuring the worker against a model. `websites` runs it as a
+/// skill's would, on the server's browser held to them. Debug builds only.
 #[cfg(debug_assertions)]
 pub fn debug_routes() -> axum::Router<crate::server::AppState> {
     use axum::extract::State;
@@ -323,13 +380,17 @@ pub fn debug_routes() -> axum::Router<crate::server::AppState> {
     struct Request {
         task: String,
         model: Option<String>,
+        websites: Option<Vec<String>>,
     }
 
     async fn handler(State(state): State<crate::server::AppState>, Json(req): Json<Request>) -> Json<Outcome> {
         let model = req.model.unwrap_or_else(|| {
             crate::api::model_catalog::model_for_slot(virtues_registry::models::ModelSlot::Lite)
         });
-        Json(run(state.db.pool(), &req.task, &model, None, None, Progress::new(None, &model)).await)
+        Json(
+            run(state.db.pool(), &req.task, &model, None, None, Progress::new(None, &model), req.websites.as_deref())
+                .await,
+        )
     }
 
     axum::Router::new().route("/api/debug/browse", post(handler))
@@ -349,6 +410,11 @@ mod tests {
         let taken = "The owner has taken over the browser. Leave it alone until they hand it back: end your turn.";
         assert_eq!(failure_ending("browser_click", taken), Some("taken_over"));
         assert_eq!(failure_ending("browser_handoff", taken), Some("taken_over"));
+    }
+
+    #[test]
+    fn a_handoff_the_server_cannot_make_is_not_the_owner_declining() {
+        assert_eq!(failure_ending("browser_handoff", crate::chromium::HANDOFF_UNAVAILABLE), Some("needs_owner"));
     }
 
     #[test]

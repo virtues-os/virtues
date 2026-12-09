@@ -117,11 +117,17 @@ final class NoticePoster {
   private func post(_ fresh: [Notice]) {
     let center = UNUserNotificationCenter.current()
     // A handful each get their own; more than that is one, so a busy hour
-    // does not stack the lock screen. It never says how many.
-    let batch: [(id: String, title: String, body: String)] =
+    // does not stack the lock screen. It never says how many. A tap opens the
+    // notice's page, or the Inbox for several (NotificationTaps).
+    let batch: [(id: String, title: String, body: String, route: String)] =
       fresh.count <= 3
-      ? fresh.map { (Self.prefix + $0.key, $0.title, $0.body) }
-      : [(Self.severalId, "A few things need you", "\(fresh[0].title), and more. Open Virtues to see them.")]
+      ? fresh.map { (Self.prefix + $0.key, $0.title, $0.body, $0.route) }
+      : [
+        (
+          Self.severalId, "A few things need you",
+          "\(fresh[0].title), and more. Open Virtues to see them.", "/inbox"
+        )
+      ]
     if fresh.count > 3 {
       let earlier = UserDefaults.standard.stringArray(forKey: Self.severalKey) ?? []
       UserDefaults.standard.set(earlier + fresh.map(\.key), forKey: Self.severalKey)
@@ -131,6 +137,7 @@ final class NoticePoster {
       content.title = n.title
       content.body = n.body
       content.sound = .default
+      content.userInfo = ["route": n.route]
       center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: nil))
     }
   }

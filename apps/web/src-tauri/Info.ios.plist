@@ -63,6 +63,16 @@
 		<string>_http._tcp</string>
 	</array>
 	<!--
+	  The owner's export-compliance answer for every build: the app uses no
+	  non-exempt encryption. It is the answer given by hand in App Store
+	  Connect for the builds uploaded before this key existed. Without it,
+	  each upload waits as "Missing Compliance" and no tester gets it until
+	  someone answers. Change it only with the owner, since it is their
+	  declaration.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!--
 	  The UIScene lifecycle. An app built with the iOS 27 SDK that does not
 	  declare a scene manifest is stopped by UIKit at launch, before any app
 	  code runs. UIKit checks only this static manifest, so the configuration

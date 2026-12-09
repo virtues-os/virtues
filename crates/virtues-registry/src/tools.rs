@@ -460,7 +460,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browse",
             "Use your browser",
             "Do a task in your browser",
-            "Hand a task to the browsing agent, which operates the owner's browser: a window in the Virtues app on their Mac, signed in to the sites they use. Use it for what needs a real browser (their accounts, bookings, forms, web apps); prefer web_search for looking things up. The agent sees only `task`, not this chat or the owner's records, so write the task in full: the site or URL, what to find or do, every value it needs (a confirmation code, a name, a date), and how far to go. It hands the browser to the owner for sign-ins and codes, and stops before buying, sending, cancelling or anything else the task does not name, returning what the owner needs to decide. Returns `answer` (the values asked for, as the page showed them, with their source), `ended` (`done`, or why it stopped: `taken_over`, `declined`, `budget`, `max_steps`, `error`) and the page it ended on. The browser stays on that page, so a follow-up task can continue from it.",
+            "Hand a task to the browsing agent, which operates the owner's browser: a window in the Virtues app on their Mac while it is open, and otherwise a browser on their server. It keeps its logins between tasks. Use it for what needs a real browser (their accounts, bookings, forms, web apps); prefer web_search for looking things up. The agent sees only `task`, not this chat or the owner's records, so write the task in full: the site or URL, what to find or do, every value it needs (a confirmation code, a name, a date), and how far to go. It hands the browser to the owner for sign-ins and codes, and stops before buying, sending, cancelling or anything else the task does not name, returning what the owner needs to decide. Returns `answer` (the values asked for, as the page showed them, with their source), `ended` (`done`, or why it stopped: `taken_over`, `needs_owner` (a step only the owner can do, such as a sign-in, which this browser cannot hand them), `declined`, `budget`, `max_steps`, `error`) and the page it ended on. The browser stays on that page, so a follow-up task can continue from it.",
             serde_json::json!({
                 "type": "object",
                 "required": ["task"],
@@ -474,7 +474,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_open",
             "Open in browser",
             "Open a web page in your browser",
-            "Open a URL in the owner's browser, a window in the Virtues app on their Mac that they can see and use. It keeps their logins, so sites they are signed in to open signed in. Use it for pages that need a real browser (logged-in pages, apps, forms); prefer web_search for looking things up. Returns the title and URL; call browser_snapshot next to read the page.",
+            "Open a URL in the owner's browser: a window in the Virtues app on their Mac while it is open, and otherwise a browser on their server. It keeps its logins, so sites it is signed in to open signed in. Use it for pages that need a real browser (logged-in pages, apps, forms); prefer web_search for looking things up. Returns the title and URL; call browser_snapshot next to read the page.",
             serde_json::json!({
                 "type": "object",
                 "required": ["url"],

@@ -36,9 +36,9 @@ pub(crate) mod answers;
 pub(crate) mod heard;
 pub(crate) mod notes;
 pub(crate) mod tasks;
-mod page_editor;
+pub(crate) mod page_editor;
 mod semantic_search;
-mod show;
+pub(crate) mod show;
 pub mod skill_schema;
 pub mod skill_setup;
 pub mod skill_management;
@@ -145,6 +145,14 @@ const SKILL_RUN_ALLOWED_TOOLS: &[&str] = &[
 const REQUEST_TOOLS: &[&str] =
     &[tasks::CREATE_TOOL, notes::ADD_TOOL, answers::ANSWER_TOOL, heard::SUGGEST_TOOL, heard::TELL_TOOL];
 
+/// `browse`, offered to a run whose file lists it and names its
+/// `websites`, and only where the server runs its own browser: a run browses
+/// there, held to its websites (`browse::run_tool`), never in the owner's
+/// Mac pane.
+fn run_may_browse() -> bool {
+    crate::chromium::can_run()
+}
+
 /// The request tools only a shipped skill may list. A skill given one reads
 /// words that anyone near the phone may have said, so its run is not offered
 /// `update_skill_memory`: a note it kept would be read as instructions by
@@ -197,6 +205,10 @@ pub fn get_tools_for_skill(has_chat: bool, allowed: Option<&[String]>) -> Vec<se
                     crate::skill_templates::ALWAYS_ALLOWED_TOOLS.contains(id) || list.iter().any(|t| t == id)
                 })
                 .filter(|id| !(hears && *id == MEMORY_TOOL))
+                .chain(
+                    Some(crate::browse::TOOL)
+                        .filter(|b| run_may_browse() && list.iter().any(|t| t == b)),
+                )
                 .collect()
         }
         None => SKILL_RUN_ALLOWED_TOOLS.to_vec(),
@@ -526,7 +538,11 @@ mod tool_scope {
         assert!(listed.contains(&"think".to_string()));
         assert!(listed.contains(&"update_skill_memory".to_string()));
         assert!(!listed.contains(&"create_page".to_string()), "not listed, not offered");
-        assert!(!listed.contains(&"browse".to_string()), "never beyond what a run may have");
+        assert_eq!(
+            listed.contains(&"browse".to_string()),
+            crate::chromium::can_run(),
+            "browse only where the server has its own browser"
+        );
         assert!(names(&get_tools_for_skill(true, None)).contains(&"create_page".to_string()));
     }
 

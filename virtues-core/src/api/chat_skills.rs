@@ -108,12 +108,17 @@ pub fn turn_named(name: &str) -> Option<SkillTurn> {
 /// offers, less what leaves the box. Without a `limit` it gets $3 and ten
 /// minutes, the shipped skills' usual ceilings.
 fn turn_from_skill(a: crate::skill_templates::ChatSkill) -> SkillTurn {
-    let tools = a.tools.unwrap_or_else(|| {
-        chat_tool_ids()
+    let tools = match a.tools {
+        // `browse` is for the skill's unattended runs, where the server's
+        // browser holds it to the skill's `websites`. A chat turn has no
+        // skill id for `browse::run_tool` to read the list by, so it would
+        // browse anywhere, in the Mac app's pane too.
+        Some(listed) => listed.into_iter().filter(|t| t != crate::browse::TOOL).collect(),
+        None => chat_tool_ids()
             .into_iter()
             .filter(|t| t != crate::browse::TOOL && t != crate::tools::send_imessage::TOOL)
-            .collect()
-    });
+            .collect(),
+    };
     SkillTurn {
         name: a.name,
         description: a.description,
@@ -267,6 +272,25 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_chat_turn_from_a_skill_never_browses() {
+        let skill = crate::skill_templates::ChatSkill {
+            name: "weekly-review".into(),
+            skill_id: "user:weekly-review".into(),
+            description: "Looks back over your week.".into(),
+            body: "Look it up.".into(),
+            tools: Some(vec!["sql_query".into(), crate::browse::TOOL.into()]),
+            max_cost_usd: None,
+            max_minutes: None,
+            deep: false,
+            icon: None,
+            shipped: false,
+            files: Vec::new(),
+        };
+        assert_eq!(turn_from_skill(skill).tools, ["sql_query"]);
+    }
+
     use super::*;
 
     /// The menu lists the shipped skills `/name` starts and pins the one

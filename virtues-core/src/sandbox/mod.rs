@@ -414,6 +414,25 @@ impl Sandbox {
     }
 }
 
+/// Stop the transient unit `name`, when this is a systemd server and it is
+/// running. A unit that will not stop is logged: the next start of the same
+/// name fails on it.
+pub async fn stop_unit(name: &str) {
+    if crate::skill_runner::which_systemd_run().is_none() {
+        return;
+    }
+    let out = tokio::process::Command::new("sudo")
+        .args(["-n", "systemctl", "stop", &format!("{name}.service")])
+        .output()
+        .await;
+    match out {
+        // Exit 5: no such unit, which is the usual case.
+        Ok(o) if o.status.success() || o.status.code() == Some(5) => {}
+        Ok(o) => tracing::warn!(unit = name, stderr = %String::from_utf8_lossy(&o.stderr).trim(), "could not stop a sandbox unit"),
+        Err(e) => tracing::warn!(unit = name, error = %e, "could not stop a sandbox unit"),
+    }
+}
+
 /// A spawned run. Dropping it kills the run's process group, when it has one,
 /// and removes its scratch folder.
 #[derive(Debug)]
@@ -524,6 +543,7 @@ mod tests {
         let grant = Grant {
             resolver: Resolver::Fixed([("api.example.com".to_string(), vec![upstream_addr])].into()),
             check_address: Arc::new(|_| Ok(())),
+            websites: None,
         };
         let proxy = Proxy::start(&socket, grant).unwrap();
 

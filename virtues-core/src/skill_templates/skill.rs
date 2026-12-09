@@ -20,7 +20,9 @@
 //! A skill has no permissions of its own beyond its tools: code reaches
 //! any public host through the box's proxy and reads the whole lake, and a
 //! connection entry (`linear__*`) gives a run that connection's tools
-//! (`tools/connection.rs`). Decided 2026-10-28.
+//! (`tools/connection.rs`). Decided 2026-10-28. The server's browser is the
+//! exception: it holds the owner's sign-ins, so a skill that uses it lists
+//! the `websites` it may reach, and the browser reaches only those.
 
 use std::path::Path;
 
@@ -42,7 +44,7 @@ const SPEC_KEYS: &[&str] = &[
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
     "invoke", "trigger", "gate", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
-    "writes", "secrets", "forked-from", "id",
+    "writes", "secrets", "forked-from", "id", "websites",
 ];
 
 /// Shipped skills that re-encrypt stored secrets and so are given the
@@ -232,6 +234,15 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
                 .into(),
         );
     }
+    let websites = meta("websites").map(|v| check_websites(v, &mut errors));
+    let lists_browse = allowed_tools.as_ref().is_some_and(|t| t.iter().any(|t| t == crate::browse::TOOL));
+    if lists_browse && websites.as_ref().is_none_or(|w| w.is_empty()) {
+        errors.push(
+            "`browse` needs `websites` under `metadata`: the websites its runs may use, such as \
+             `websites: example.com`. Use `*` for any public website."
+                .into(),
+        );
+    }
     let source = meta("source").map(str::trim).map(str::to_string);
     if let Some(s) = &source {
         if s.is_empty() || !s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
@@ -388,6 +399,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     }
     if !models.is_empty() {
         config.insert("models".into(), toml::Value::Array(models.into_iter().map(toml::Value::String).collect()));
+    }
+    if let Some(list) = websites.filter(|w| !w.is_empty()) {
+        config.insert("websites".into(), toml::Value::Array(list.into_iter().map(toml::Value::String).collect()));
     }
     if let Some(tools) = allowed_tools {
         config.insert(
@@ -995,8 +1009,8 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Tools no skill may list: they leave the box (`browse`, `send_imessage`).
-const NEVER_LISTED: &[&str] = &["browse", "send_imessage"];
+/// Tools no skill may list: `send_imessage` sends as the owner.
+const NEVER_LISTED: &[&str] = &["send_imessage"];
 
 /// Tools only a shipped skill may list: `dispatch_subagents`, the worker
 /// fan-out `deep-research` runs on, which no skill could reach before these
@@ -1017,9 +1031,30 @@ const SHIPPED_ONLY: &[&str] =
 fn listable_tools() -> Vec<String> {
     let mut out: Vec<String> = crate::api::chat_skills::chat_tool_ids();
     out.extend(crate::tools::skill_run_tool_ids().iter().map(|t| t.to_string()));
+    // Held to the skill's `websites` (`check_websites`).
+    out.push(crate::browse::TOOL.to_string());
     out.retain(|t| !NEVER_LISTED.contains(&t.as_str()));
     out.sort();
     out.dedup();
+    out
+}
+
+/// A skill's `websites`: names separated by spaces or commas, each covering
+/// its subdomains, or `*` for any public website
+/// (`egress::policy::check_website`). The server's browser reaches only these
+/// while the skill's run uses it.
+fn check_websites(list: &str, errors: &mut Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in list.split(|c: char| c.is_whitespace() || c == ',').filter(|e| !e.is_empty()) {
+        match crate::egress::policy::check_website(entry) {
+            Ok(w) if !out.contains(&w) => out.push(w),
+            Ok(_) => {}
+            Err(why) => errors.push(format!("{why} List website names, such as `example.com`, or `*`.")),
+        }
+    }
+    if out.is_empty() {
+        errors.push("`websites` is empty. List website names, such as `example.com`, or `*`.".into());
+    }
     out
 }
 
@@ -1845,6 +1880,28 @@ mod tests {
             let e = refused(&format!("{BASE}\nmetadata:\n  run: {run}"), "");
             assert!(e.contains(expect), "{run}: {e}");
         }
+    }
+
+    #[test]
+    fn a_skill_that_browses_names_its_websites() {
+        let e = refused(&format!("{BASE}\nallowed-tools: browse"), "Look it up.");
+        assert!(e.contains("`browse` needs `websites`"), "{e}");
+        for (list, expect) in [("com", "`com` in `websites`"), ("10.0.0.1", "`10.0.0.1` in `websites`"), (",", "is empty")] {
+            let e = refused(&format!("{BASE}\nallowed-tools: browse\nmetadata:\n  websites: \"{list}\""), "Look it up.");
+            assert!(e.contains(expect), "{list}: {e}");
+        }
+        let t = ok(
+            &format!("{BASE}\nallowed-tools: browse\nmetadata:\n  websites: example.com, *.cdn.example.net example.com"),
+            "Look it up.",
+        );
+        let config = t.config.unwrap();
+        assert_eq!(config["allowed_tools"][0].as_str(), Some("browse"));
+        let w: Vec<&str> = config["websites"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(w, ["example.com", "cdn.example.net"]);
+        let any = ok(&format!("{BASE}\nallowed-tools: browse\nmetadata:\n  websites: \"*\""), "Look it up.");
+        assert_eq!(any.config.unwrap()["websites"][0].as_str(), Some("*"));
+        let e = refused(&format!("{BASE}\nallowed-tools: send_imessage"), "Do it.");
+        assert!(e.contains("`send_imessage` is not available to a skill"), "{e}");
     }
 
     #[test]

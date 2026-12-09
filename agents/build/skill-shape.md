@@ -101,7 +101,8 @@ For each photo, say whether a plant in it looks dry...
 | `license`, `compatibility` | | as the spec says | shown; the server does not read them |
 
 When `allowed-tools` is absent the skill gets chat's ordinary tools. No skill
-may list `browse` or `send_imessage`. Some tools only a shipped skill may list
+may list `send_imessage`. A skill that lists `browse` must name its
+`websites`, and its runs browse on the server's own browser only. Some tools only a shipped skill may list
 (`SHIPPED_ONLY` in `skill_templates/skill.rs`): `dispatch_subagents` for
 `deep-research`, the thread pass's writes, and the tools the spoken-request
 skills use.
@@ -124,6 +125,7 @@ Every value is a string, as the spec requires.
 | `enabled` | whether it starts on when first read | `true`, `false` | `true` |
 | `icon`, `color` | | an icon id; a palette name | derived |
 | `writes`, `secrets` | for code: the data tables it writes, and the named keys it needs | comma-separated names | none |
+| `websites` | the websites the server's browser may reach for its runs: `browse` tasks, and a shipped program's requests through the browser | names separated by spaces or commas, each covering its subdomains, or `*` for any public website; no IP addresses or bare suffixes such as `com` | none; required with `browse` |
 | `forked-from` | the shipped skill a fork was copied from | a name | none |
 | `id` | an older id to keep, which only a converted folder carries | an id differing from the folder's former id only in hyphens and underscores | the folder's former id |
 
@@ -231,7 +233,8 @@ the Inbox, and nothing changes until you accept it
 - **The lake:** code reads it read-only and writes its own folder,
   `skills/<name>/` in the lake, which has a size limit and is indexed after
   each run.
-- **Lines that stay:** deleting data asks, as it does in chat; no skill sends messages or drives your Mac's browser;
+- **Lines that stay:** deleting data asks, as it does in chat; no skill sends messages or drives your Mac's browser,
+  and a skill browses on the server only the `websites` its file names;
   `dispatch_subagents` is deep research's alone, because of what it costs.
 
 Code that did not ship runs in the sandbox (`skill_runner/sandboxed.rs`),
@@ -241,7 +244,10 @@ described in [architecture.md](architecture.md).
 
 Prompts use chat's web tools. Code reaches the internet through the server's
 proxy (`virtues-core/src/egress/`), which allows any public host, refuses the
-server and its network, and records every request on the run.
+server and its network, and records every request on the run. The server's
+browser goes through its own copy of that proxy, which a skill's run holds to
+the skill's `websites` (`chromium::Scope`, `chromium::run_socket`); what the
+browser sent is recorded on the run too.
 
 ## What the assistant writes
 

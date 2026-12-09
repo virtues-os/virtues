@@ -585,12 +585,32 @@ pub async fn dead_links(pool: &sqlx::PgPool, text: &str) -> Result<Vec<String>> 
         }
 
         let Some(table) = subject.table else { continue };
-        let exists: bool = sqlx::query_scalar(&format!(
-            "SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
-        ))
-        .bind(&id)
-        .fetch_one(pool)
-        .await
+        // A day is linked by its date (`/day/day_2026-03-03`), which is the
+        // route the app opens. Its row id is not always that: older servers
+        // gave days random ids, so a day is looked up by its date.
+        let by_date = if subject.kind == "day" {
+            match id.strip_prefix("day_").and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) {
+                Some(date) => Some(date),
+                None => {
+                    found.push(format!(
+                        "links to /{route}/{id}, but a day is linked by its date, as /day/day_YYYY-MM-DD"
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let exists: bool = match by_date {
+            Some(date) => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM wiki_days WHERE date = $1)")
+                .bind(date)
+                .fetch_one(pool)
+                .await,
+            None => sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"))
+                .bind(&id)
+                .fetch_one(pool)
+                .await,
+        }
         .map_err(|e| Error::Database(format!("Failed to check a link: {e}")))?;
         if !exists {
             found.push(format!(
@@ -2026,6 +2046,23 @@ mod tests {
                 .unwrap();
             assert!(clean.is_empty(), "{label} -> {clean:?}");
         }
+    }
+
+    /// A day is linked by its date, the route the app opens, whatever id its
+    /// row has: older servers gave days random ids.
+    #[sqlx::test]
+    async fn a_day_link_is_checked_by_its_date(pool: sqlx::PgPool) {
+        sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_3f9a1c', '2026-03-03')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let clean = dead_links(&pool, "on [March 3](/day/day_2026-03-03)").await.unwrap();
+        assert!(clean.is_empty(), "{clean:?}");
+
+        let missing = dead_links(&pool, "on [March 4](/day/day_2026-03-04)").await.unwrap();
+        assert!(missing[0].contains("does not exist"), "{missing:?}");
+        let by_id = dead_links(&pool, "on [March 3](/day/day_3f9a1c)").await.unwrap();
+        assert!(by_id[0].contains("linked by its date"), "{by_id:?}");
     }
 
     /// The finding is separate from the policy: the wiki refuses on the first

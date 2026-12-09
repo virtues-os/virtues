@@ -41,6 +41,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::read_rows,
       commands::push_status,
       commands::request_push,
+      commands::take_opened_route,
       commands::status,
       commands::request_location,
       commands::open_settings,

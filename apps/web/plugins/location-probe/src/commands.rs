@@ -35,6 +35,13 @@ pub(crate) async fn request_push<R: Runtime>(app: AppHandle<R>) -> Result<PushSt
   app.location_probe().request_push()
 }
 
+/// The route of the notification the owner last tapped, once; `None` when
+/// there is none. See `NotificationTaps.swift`.
+#[command]
+pub(crate) async fn take_opened_route<R: Runtime>(app: AppHandle<R>) -> Result<OpenedRouteResponse> {
+  app.location_probe().take_opened_route()
+}
+
 /// The current location authorization (see `LocationStatusResponse`). Never
 /// prompts.
 #[command]

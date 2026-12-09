@@ -23,6 +23,13 @@
 //! findability survives even when the image cannot be fetched: the row is
 //! written either way.
 //!
+//! When the server runs its own browser, the request is made from a
+//! background tab on instagram.com there instead (`virtues_skills::browser`):
+//! the site sees its own page asking, with the tab's cookies, its own
+//! `x-ig-www-claim` and Chrome's headers. The stored sign-in starts the
+//! browser's session, and the browser keeps whatever the site changes in it.
+//! Replay stays for servers without a browser.
+//!
 //! Saves are an EVENT source, not a snapshot: a post's absence from a page
 //! means nothing, so there is no tombstoning. Un-saves are a known gap, as with
 //! X un-bookmarks and GitHub un-stars.
@@ -37,6 +44,9 @@ use virtues_helpers::{connect_from_env, output, read_input};
 
 const ACTION: &str = "instagram_saves_sync";
 const SAVED_URL: &str = "https://www.instagram.com/api/v1/feed/saved/posts/";
+
+/// The page the browser asks from.
+const HOME: &str = "https://www.instagram.com/";
 
 /// The web client's app id, a public constant it sends on every request.
 const IG_APP_ID: &str = "936619743392459";
@@ -53,9 +63,36 @@ async fn main() -> Result<()> {
     let mut input = read_input()?;
     let pool = connect_from_env("virtues-action-instagram_saves_sync").await?;
 
-    let cookies = virtues_skills::cookie_header(&input, "cookies")?.trim().to_string();
-    let csrftoken = csrftoken_from(&cookies)
-        .context("the saved cookies carry no csrftoken — re-copy the whole cookie jar")?;
+    // The browser needs the sign-in as a cookie jar to start from; one
+    // pasted as a header string replays as before. A browser that is not
+    // ready (still downloading, or failing to start) leaves this run on
+    // replay too.
+    let browser = if virtues_skills::browser::socket().is_some() && virtues_skills::has_cookie_jar(&input) {
+        // Cookies the browser already has stay: the site may have changed
+        // them since the sign-in was stored.
+        match virtues_skills::browser::seed(HOME, false).await {
+            Ok(set) => {
+                tracing::info!(set, "instagram: asking from the server's browser");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "instagram: the server's browser is not ready; replaying the session");
+                false
+            }
+        }
+    } else {
+        false
+    };
+    let cookies = if browser {
+        String::new()
+    } else {
+        virtues_skills::cookie_header(&input, "cookies")?.trim().to_string()
+    };
+    let csrftoken = if browser {
+        String::new()
+    } else {
+        csrftoken_from(&cookies).context("the saved cookies carry no csrftoken — re-copy the whole cookie jar")?
+    };
     // Optional: only present if the collector harvest captured it. Read without
     // erroring, because a manual paste has no way to supply it.
     let www_claim = input
@@ -94,6 +131,20 @@ async fn main() -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
 
+        let body: Value = if browser {
+            match browser_page(max_id.as_deref()).await? {
+                Some(body) => body,
+                None => {
+                    virtues_skills::needs_reconnect(
+                        &pool,
+                        &input,
+                        "Instagram ended this session. Log in again to reconnect.",
+                    )
+                    .await;
+                    anyhow::bail!("instagram sent the server's browser to its login page. Reconnect Instagram.");
+                }
+            }
+        } else {
         let mut req = client
             .get(SAVED_URL)
             .header("accept", "*/*")
@@ -133,7 +184,8 @@ async fn main() -> Result<()> {
         let resp = resp
             .check_status("Instagram saves")
             .await?;
-        let body: Value = resp.json().await.context("instagram response was not JSON")?;
+        resp.json().await.context("instagram response was not JSON")?
+        };
         lake::archive_cloud(&pool, &storage, "instagram", ACTION, "saves", &[body.clone()]).await?;
 
         let page_data = transform::parse_page(&body)?;
@@ -216,6 +268,40 @@ async fn main() -> Result<()> {
         ));
     }
     output(&summary, &input.config)
+}
+
+/// One page of saves from the server's browser, or `None` when Instagram
+/// ended the session. A first answer that looks ended puts the stored
+/// sign-in back into the browser and asks once more, since the owner may
+/// have reconnected since the browser's cookies were set.
+async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
+    let url = match max_id {
+        Some(cursor) => reqwest::Url::parse_with_params(SAVED_URL, &[("max_id", cursor)])?.to_string(),
+        None => SAVED_URL.to_string(),
+    };
+    let headers = [
+        ("accept", "*/*"),
+        ("x-ig-app-id", IG_APP_ID),
+        ("x-csrftoken", "{cookie:csrftoken}"),
+        ("x-requested-with", "XMLHttpRequest"),
+        // What Instagram's page sends before it has a claim of its own.
+        ("x-ig-www-claim", "{sessionStorage:www-claim-v2|0}"),
+    ];
+    for attempt in 0..2 {
+        let got = virtues_skills::browser::fetch(HOME, &url, &headers).await?;
+        let ended = got.redirected || got.status == 401 || got.page_url.contains("/accounts/login");
+        if !ended {
+            if !(200..300).contains(&got.status) {
+                let said: String = got.body.chars().take(300).collect();
+                anyhow::bail!("Instagram saves returned {} from the server's browser: {said}", got.status);
+            }
+            return Ok(Some(serde_json::from_str(&got.body).context("instagram response was not JSON")?));
+        }
+        if attempt == 0 && virtues_skills::browser::seed(HOME, true).await? == 0 {
+            break;
+        }
+    }
+    Ok(None)
 }
 
 /// Pull the `csrftoken` value out of a `Cookie:` header string. Instagram wants

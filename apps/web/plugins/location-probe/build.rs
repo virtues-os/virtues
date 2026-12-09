@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
   "read_rows",
   "push_status",
   "request_push",
+  "take_opened_route",
   "status",
   "request_location",
   "open_settings",
