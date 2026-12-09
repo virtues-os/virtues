@@ -1,6 +1,6 @@
 /**
  * The link panel's first focus: a new link's address field, so a URL pasted
- * after ⌘K lands there and not over the words being linked; an existing
+ * after Link lands there and not over the words being linked; an existing
  * link's label, selected, for a correction typed over it.
  */
 

@@ -39,7 +39,7 @@ vi.mock('$lib/api/client', async (orig) => ({
 }));
 
 import { computePosition } from '@floating-ui/dom';
-import { Extension, type Editor } from '@tiptap/core';
+import { type Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -382,23 +382,20 @@ describe('⌘K', () => {
 		return search;
 	}
 
-	// The app's ⌘K (Ask or search) listens first, on the window: the editor
-	// claims it only while it has something to link.
-	it('links the selection in a page, and is the app’s search everywhere else', () => {
+	// ⌘K is the app's Ask or search everywhere, a page's editor included:
+	// with text selected it opens search and leaves the link panel shut.
+	it('is the app’s search in a page, with text selected or not', () => {
 		const search = withSearch();
-		const linked = vi.fn(() => true);
-		const linkKey = Extension.create({ name: 'linkKey', addKeyboardShortcuts: () => ({ 'Mod-k': linked }) });
-		const editor = bound('<p>See the docs today.</p>', [linkKey]);
-		cleanups.push(shortcuts.claim(editor.view.dom, 'mod+k', () => canEditLinkAtSelection(editor.state)));
+		const editor = bound('<p>See the docs today.</p>');
 		const from = posIn(editor, 'docs');
 		editor.commands.setTextSelection({ from, to: from + 4 });
 		press(editor, 'k', { mod: true });
-		expect(linked).toHaveBeenCalledOnce();
-		expect(search).not.toHaveBeenCalled();
+		expect(search).toHaveBeenCalledOnce();
+		expect(linkEditor.show).not.toHaveBeenCalled();
 
 		editor.commands.setTextSelection(from);
 		press(editor, 'k', { mod: true });
-		expect(search).toHaveBeenCalledOnce();
+		expect(search).toHaveBeenCalledTimes(2);
 	});
 
 	it('never rewrites a selected widget, or a range holding one, as text', () => {
