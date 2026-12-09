@@ -1,4 +1,4 @@
-//! Model slots — the six decisions we make on the user's behalf.
+//! Model slots — the eight decisions we make on the user's behalf.
 //!
 //! # The line
 //!
@@ -7,7 +7,7 @@
 //!                                  of it, for every model. Fetched hourly by
 //!                                  virtues-api (`catalog.rs`), never mirrored.
 //!
-//!   CURATION is six model ids.     One per slot, below. That is the entire
+//!   CURATION is eight model ids.   One per slot, below. That is the entire
 //!                                  surface on which we express taste. The
 //!                                  picker is the gateway's list, unedited: a
 //!                                  user who picks their own model has left the
@@ -95,6 +95,19 @@ pub enum ModelSlot {
     /// pins zero data retention on every dictation token, so a model with a
     /// retaining route is refused there. A system slot, like Omni.
     Dictation,
+    /// The voice agent: a realtime speech-to-speech model you talk to out
+    /// loud. The phone or browser streams audio to it over the gateway's
+    /// realtime WebSocket, and it calls tools that your server answers. It
+    /// must carry the gateway's `websocket-realtime` and `tool-use` tags and
+    /// `zdr: all`, because virtues-api pins zero data retention on every voice
+    /// token, as it does for dictation. A system slot, like Dictation.
+    Voice,
+    /// Text to speech for the voice agent's greetings, which play the moment
+    /// you pause after the wake word, before any session is open. It must
+    /// speak the Voice slot's voices, so a greeting sounds like the voice
+    /// that answers next, and be `zdr: all`: virtues-api pins zero data
+    /// retention on every call. A system slot, like Voice.
+    Speech,
 }
 
 impl ModelSlot {
@@ -106,6 +119,8 @@ impl ModelSlot {
             ModelSlot::Image => "image",
             ModelSlot::Omni => "omni",
             ModelSlot::Dictation => "dictation",
+            ModelSlot::Voice => "voice",
+            ModelSlot::Speech => "speech",
         }
     }
 
@@ -129,7 +144,7 @@ impl ModelSlot {
     }
 
     /// Every slot. Iterate this rather than re-listing the variants.
-    pub fn all() -> [ModelSlot; 6] {
+    pub fn all() -> [ModelSlot; 8] {
         [
             ModelSlot::Lite,
             ModelSlot::Standard,
@@ -137,13 +152,15 @@ impl ModelSlot {
             ModelSlot::Image,
             ModelSlot::Omni,
             ModelSlot::Dictation,
+            ModelSlot::Voice,
+            ModelSlot::Speech,
         ]
     }
 }
 
 /// The compiled floor: which model fills each slot when we have no cloud reach.
 ///
-/// These six ids are the whole of our curation. Promoting a model into a slot
+/// These eight ids are the whole of our curation. Promoting a model into a slot
 /// is a real decision with a real failure mode, so verify it against the
 /// gateway's OpenAI-compatible endpoint FIRST — the gateway's `tool-use` tag
 /// describes the model, not the shim it is reached through. Run:
@@ -290,10 +307,20 @@ pub fn default_model_for_slot(slot: ModelSlot) -> &'static str {
         // retention at all. The gateway lists no price for this model, so
         // virtues-api charges its unlisted rate (`routes/dictation.rs`).
         ModelSlot::Dictation => "microsoft/mai-transcribe-2-streaming",
+        // Grok Voice 3.0, chosen 2026-12-09. Of the realtime models the
+        // gateway carries, it was the only one listed as `zdr: all`, and it
+        // led the realtime models the gateway serves on Artificial Analysis's
+        // speech-to-speech index that day. A probe through the gateway called
+        // tools from speech and answered from a tool result
+        // (agents/plan/voice-agent-plan.md, "What slice 0 found").
+        ModelSlot::Voice => "spacexai/grok-voice-3.0",
+        // Grok's text to speech, chosen 2026-12-09: it accepts the same six
+        // voices as Grok Voice 3.0, and the gateway lists it `zdr: all`.
+        ModelSlot::Speech => "spacexai/grok-tts",
     }
 }
 
-/// Every model id this build depends on — the six slot defaults, deduplicated.
+/// Every model id this build depends on — the eight slot defaults, deduplicated.
 ///
 /// This is the set that must exist in the gateway catalog: a slot default that
 /// 404s is an outage, not a cosmetic problem. virtues-api checks it on every

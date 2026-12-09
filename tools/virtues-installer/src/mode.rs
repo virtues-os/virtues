@@ -4,7 +4,7 @@
 //!
 //!   · **Bundled (the default)** — a portable CPU-only llama-server we
 //!     build+test in CI, running the recommended embedding model, which
-//!     `virtues upgrade` keeps current. A detected GPU or NPU gets a guide.
+//!     `virtues update` keeps current. A detected GPU or NPU gets a guide.
 //!   · **Manual / bring-your-own** — the user runs their own OpenAI-style
 //!     embedding endpoint on whatever their silicon supports; the installer
 //!     asks for the URL, probes it (auto-detecting the embedding dimension),

@@ -31,18 +31,18 @@ points a builder needs:
   `virtues-console` are the owner. `virtues-agent` reaches only the console
   door, skill enable and `/api/mcp` (`agent_may`).
 - The socket is mode 0666, because the uid check is the boundary.
-- On Linux the socket's folder comes from a tmpfiles rule, because upgrades
+- On Linux the socket's folder comes from a tmpfiles rule, because updates
   never rewrite the service unit, so `RuntimeDirectory=` would not reach
   existing servers.
 - The `console-socket` system repair creates the group and adds the login
-  that ran the installer or the upgrade through sudo.
+  that ran the installer or the update through sudo.
 - A browser as the owner over SSH forwards the socket
   (`docs/operate/reach.md`). The `ssh -L 8000:localhost:8000` the installer
   prints stays, because pairing needs the code and no console.
 
 ## What is left
 
-- Run it on a real Linux server: a fresh install, an upgrade from a release
+- Run it on a real Linux server: a fresh install, an update from a release
   without it, the data verbs as the installing login and through an agent
   key, `virtues mcp`, and a browser over SSH.
 - A Windows server would check the pipe's client token.
@@ -53,7 +53,7 @@ points a builder needs:
    browser-over-SSH path, limited to your own login?", the owner answered
    "Yes, keep it".
 2. **Open: who joins `virtues-console`.** Built as the recommended pick, the
-   login that ran the installer or the upgrade. The alternative is a list
+   login that ran the installer or the update. The alternative is a list
    that `virtues console add <user>` keeps.
 3. **Open: the terminal's passwordless sudo.** Only an owner reaches the
    terminal now, so it can stay. Narrowing it is separate work.

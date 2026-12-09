@@ -25,13 +25,15 @@
 //!   card and clears the breaker that stops a failing card being retried.
 //! - `GET /ws/terminal` and `POST /api/terminal/paste`, a shell on the box as
 //!   the service user, who has passwordless sudo.
+//! - `GET /ws/browser/view`, the live view of the server's browser, which
+//!   can watch and drive every site that browser is signed in to.
 //!
 //! On each, the request carries an `X-Virtues-Owner-Proof` header: a nonce
 //! from `POST /api/owner-proof/nonce` and the device key's signature over
 //! `virtues_iroh::owner_proof::http_owner_proof_message` of the method, the
 //! path and that nonce. A browser cannot set a header on a WebSocket, so the
-//! terminal socket alone may carry the same value in its `owner_proof` query
-//! parameter instead, signed over `GET /ws/terminal`. Only the app holds the
+//! two sockets may carry the same value in their `owner_proof` query
+//! parameter instead, signed over `GET` and the socket's path. Only the app holds the
 //! key, and it signs natively
 //! (`virtues_reach_client::owner::sign_http_owner_proof`), so a process that
 //! can only open the loopback port cannot answer.
@@ -76,9 +78,9 @@ const NONCE_TTL: Duration = Duration::from_secs(60);
 /// bounded by the number of paired devices.
 const MAX_PER_DEVICE: usize = 8;
 
-/// The one route that may carry the proof in a query parameter, and the
+/// The routes that may carry the proof in a query parameter, and the
 /// parameter's name. See the module comment.
-const TERMINAL_SOCKET_PATH: &str = "/ws/terminal";
+const SOCKET_PATHS: &[&str] = &["/ws/terminal", "/ws/browser/view"];
 const QUERY_PARAM: &str = "owner_proof";
 
 /// What a refused request is told. Every refusal gets the same words, so the
@@ -269,7 +271,7 @@ where
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         // A browser's WebSocket cannot send the header.
-        if proof.is_none() && path == TERMINAL_SOCKET_PATH {
+        if proof.is_none() && SOCKET_PATHS.contains(&path.as_str()) {
             proof = parts.uri.query().and_then(|q| {
                 url::form_urlencoded::parse(q.as_bytes())
                     .find(|(k, _)| k == QUERY_PARAM)

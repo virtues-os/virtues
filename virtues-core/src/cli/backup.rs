@@ -47,7 +47,7 @@ use sqlx::PgPool;
 const MANIFEST_VERSION: u32 = 1;
 
 /// Where a backup goes when no `--output` is named, and where `virtues
-/// upgrade` keeps its pre-upgrade dumps: `backups` under the state root.
+/// update` keeps its pre-update dumps: `backups` under the state root.
 pub(crate) fn default_dir() -> PathBuf {
     crate::paths::data_dir().join("backups")
 }
@@ -1254,7 +1254,7 @@ pub(crate) fn sweep_legacy_stages(dir: &Path) {
 /// A backup runs as the service user, and a restore runs as root. A restore's
 /// stage is root's and 0700 for the whole restore, so a backup that finds one
 /// cannot remove it. The next restore can, and so can a backup after the next
-/// upgrade or `sudo virtues migrate`, whose repairs hand everything under the
+/// update or `sudo virtues migrate`, whose repairs hand everything under the
 /// data dir to the service user.
 fn remove_left_stage(path: &Path) {
     match fs::remove_dir_all(path) {

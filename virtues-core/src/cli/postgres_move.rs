@@ -401,12 +401,12 @@ async fn ensure_bundle(b: &Bundled) -> Result<(), crate::Error> {
         return Ok(());
     }
     let tag = crate::codename::version();
-    let name = format!("virtues-postgres-{MAJOR}-{}-linux.tar.gz", super::upgrade::host_arch());
-    let base = format!("https://github.com/{}/releases/download/{tag}", super::upgrade::RELEASE_REPO);
+    let name = format!("virtues-postgres-{MAJOR}-{}-linux.tar.gz", super::update::host_arch());
+    let base = format!("https://github.com/{}/releases/download/{tag}", super::update::RELEASE_REPO);
     ui::step(&format!("downloading {name}…"));
-    let work = super::upgrade::mkstage()?;
+    let work = super::update::mkstage()?;
     let work_path: &Path = work.as_ref();
-    let file = super::upgrade::download_verified(&format!("{base}/{name}"), &format!("{base}/{name}.sha256"), &work_path.join(&name))
+    let file = super::update::download_verified(&format!("{base}/{name}"), &format!("{base}/{name}.sha256"), &work_path.join(&name))
         .await
         .map_err(|e| refuse(format!("Couldn't fetch {name} for {tag} ({e}). Nothing was changed.")))?;
     let parent = b.programs.parent().expect("the Postgres folder has a parent").to_path_buf();
@@ -537,7 +537,7 @@ pub async fn move_to_bundled() -> Result<(), crate::Error> {
     let Some(manifest) = crate::install_manifest::get().as_ref() else {
         return Err(refuse("This machine has no install.json that root owns, so it isn't an install this can move."));
     };
-    let _lock = super::upgrade::acquire_lock()?;
+    let _lock = super::update::acquire_lock()?;
     let distro = crate::database::cluster::get();
     let b = Bundled::linux(&crate::paths::install_prefix());
     let has_files = fs::read_dir(b.data()).is_ok_and(|mut d| d.next().is_some());
@@ -558,10 +558,10 @@ pub async fn move_to_bundled() -> Result<(), crate::Error> {
         .and_then(|s| s.trim().parse().ok())
         .ok_or_else(|| refuse("Couldn't read the database's size, so free space can't be checked. Nothing was changed."))?;
     let (for_dump, for_cluster) = space_needed(size);
-    let work = super::upgrade::mkstage()?;
+    let work = super::update::mkstage()?;
     let work_path: &Path = work.as_ref();
-    super::upgrade::ensure_space(work_path, for_dump, "dump the database")?;
-    super::upgrade::ensure_space(Path::new("/var/lib"), for_cluster, "hold the new Postgres cluster")?;
+    super::update::ensure_space(work_path, for_dump, "dump the database")?;
+    super::update::ensure_space(Path::new("/var/lib"), for_cluster, "hold the new Postgres cluster")?;
 
     ensure_bundle(&b).await?;
 
@@ -610,7 +610,7 @@ pub async fn move_to_bundled() -> Result<(), crate::Error> {
     crate::service::enable(PG_UNIT);
     crate::service::disable_now(DISTRO_UNIT);
     let _ = crate::service::start("virtues");
-    if !super::upgrade::wait_healthy(super::upgrade::service_port()).await {
+    if !super::update::wait_healthy(super::update::service_port()).await {
         ui::warn(&format!(
             "The server didn't answer after the switch. {} shows why, and `sudo virtues postgres move-to-bundled --undo` switches back.",
             crate::service::log_command("virtues", Some(50))
@@ -638,7 +638,7 @@ pub async fn undo() -> Result<(), crate::Error> {
             "The distro's cluster at {DISTRO_CLUSTER} is gone, so there is nothing to switch back to. Nothing was changed."
         )));
     }
-    let _lock = super::upgrade::acquire_lock()?;
+    let _lock = super::update::acquire_lock()?;
     ui::step("stopping the server and the bundled Postgres…");
     crate::service::stop("virtues");
     crate::service::disable_now(PG_UNIT);

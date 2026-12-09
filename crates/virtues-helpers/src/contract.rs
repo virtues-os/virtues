@@ -32,7 +32,8 @@ use serde::{Deserialize, Serialize};
 /// Input piped to the action subprocess via stdin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillInput {
-    /// Settings + code-managed state from `app_skills.config`.
+    /// The skill's config from its file (`limits`, `model_slot`, `models`)
+    /// laid over the state the code returned last run.
     pub config: serde_json::Value,
 
     /// Decrypted credentials from the `credentials` Vault, resolved by the
@@ -54,6 +55,12 @@ pub struct SkillInput {
     /// `{"columns": [...], "rows": [...], "total": n}`, the first rows only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<serde_json::Value>,
+
+    /// What the person set, by name, with each default filled in, when the
+    /// skill declares `settings`: a whole number as an integer, other
+    /// numbers as floats, text and choices as strings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<serde_json::Value>,
 }
 
 impl SkillInput {
@@ -64,6 +71,7 @@ impl SkillInput {
             payload: None,
             trigger: None,
             gate: None,
+            settings: None,
         }
     }
 

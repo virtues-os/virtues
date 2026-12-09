@@ -188,6 +188,10 @@ async fn main() -> Result<()> {
         .merge(routes::search::router())
         // Live dictation: mints the gateway token a browser streams on.
         .merge(routes::dictation::router())
+        // The voice agent: mints the gateway token a phone or browser talks on.
+        .merge(routes::voice::router())
+        // The voice agent's greetings: one short line spoken per call.
+        .merge(routes::speech::router())
         .merge(routes::unsplash::router())
         .merge(routes::feedback::router())
         // Plaid bank-data proxy (/v1/services/plaid/*): keeps the master Plaid

@@ -28,7 +28,7 @@ use crate::types::Timestamp;
 const TASK_COLUMNS: &str = "id, title, notes, status, due_on, planned_at, project_id, \
      object_id, person_id, place_id, org_id, recur_every, recur_unit, recurred_from_id, \
      origin, source_url, sort_order, closed_at, created_at, updated_at, duration_minutes, \
-     is_duration_estimated, is_triaged";
+     is_duration_estimated, is_triaged, priority";
 
 /// What a task can have as its home, or be also about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,6 +135,35 @@ pub enum Status {
     Dismissed,
 }
 
+/// A task's priority, which only the owner or the assistant on their word
+/// sets. A task with none has not been given one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Low,
+    Medium,
+    High,
+}
+
+impl Priority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Priority::Low => "low",
+            Priority::Medium => "medium",
+            Priority::High => "high",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "low" => Some(Priority::Low),
+            "medium" => Some(Priority::Medium),
+            "high" => Some(Priority::High),
+            _ => None,
+        }
+    }
+}
+
 impl Status {
     fn as_str(self) -> &'static str {
         match self {
@@ -189,6 +218,8 @@ pub struct Task {
     /// The owner said the task is fine with no project and no day, so the
     /// Inbox's Triage section leaves it out.
     pub is_triaged: bool,
+    /// `low`, `medium` or `high`, or null when it has none.
+    pub priority: Option<String>,
     /// What else it is about, besides its home. Filled after the row is read.
     #[sqlx(skip)]
     pub also_about: Vec<TaskLink>,
@@ -296,6 +327,7 @@ pub struct NewTask {
     /// request over HTTP is the owner's hand and cannot set it.
     #[serde(skip)]
     pub is_duration_estimated: bool,
+    pub priority: Option<Priority>,
 }
 
 /// A partial edit. `Some(None)` clears a nullable field; `None` leaves it.
@@ -335,6 +367,9 @@ pub struct TaskPatch {
     pub duration_minutes: Option<Option<i32>>,
     /// True keeps the task out of the Inbox's Triage section.
     pub is_triaged: Option<bool>,
+    /// Null clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    pub priority: Option<Option<Priority>>,
 }
 
 /// Lets a JSON `null` mean "clear" while an absent key means "leave".
@@ -620,8 +655,8 @@ pub async fn create_tasks(
                                     origin, source_url, sort_order,
                                     object_id, recur_every, recur_unit,
                                     person_id, place_id, org_id,
-                                    duration_minutes, is_duration_estimated)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                    duration_minutes, is_duration_estimated, priority)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
              RETURNING {TASK_COLUMNS}"
         );
         let mut task = sqlx::query_as::<_, Task>(&sql)
@@ -642,6 +677,7 @@ pub async fn create_tasks(
             .bind(&org_id)
             .bind(duration_minutes)
             .bind(duration_minutes.is_some() && new.is_duration_estimated)
+            .bind(new.priority.map(Priority::as_str))
             .fetch_one(&mut *tx)
             .await?;
         task.also_about = clean_links(&mut tx, &task, new.also_about, &[]).await?;
@@ -738,6 +774,9 @@ pub async fn update_task(
     if let Some(is_triaged) = patch.is_triaged {
         next.is_triaged = is_triaged;
     }
+    if let Some(priority) = patch.priority {
+        next.priority = priority.map(|p| p.as_str().to_string());
+    }
     if let Some(status) = patch.status {
         next.status = status.as_str().into();
         next.closed_at = match (status.is_closed(), before.closed_at) {
@@ -765,7 +804,7 @@ pub async fn update_task(
              object_id = $10, recur_every = $11, recur_unit = $12,
              person_id = $13, place_id = $14, org_id = $15,
              duration_minutes = $16, is_duration_estimated = $17, is_triaged = $18,
-             updated_at = now()
+             priority = $19, updated_at = now()
          WHERE id = $1
          RETURNING {TASK_COLUMNS}"
     );
@@ -788,6 +827,7 @@ pub async fn update_task(
         .bind(next.duration_minutes)
         .bind(next.is_duration_estimated)
         .bind(next.is_triaged)
+        .bind(&next.priority)
         .fetch_one(&mut *tx)
         .await?;
     if next.also_about != before.also_about {
@@ -910,8 +950,8 @@ async fn open_next_occurrence(
         "INSERT INTO app_tasks (id, title, notes, due_on, project_id, object_id,
                                 recur_every, recur_unit, recurred_from_id, origin, sort_order,
                                 person_id, place_id, org_id,
-                                duration_minutes, is_duration_estimated, source_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                                duration_minutes, is_duration_estimated, source_url, priority)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
     )
     .bind(&id)
     .bind(&done.title)
@@ -932,6 +972,7 @@ async fn open_next_occurrence(
     // It came from where the first one did, and carries the same quoted
     // words, so deleting that record reaches it too (`api::deletions`).
     .bind(&done.source_url)
+    .bind(&done.priority)
     .execute(&mut **tx)
     .await?;
     sqlx::query(
@@ -1085,6 +1126,7 @@ fn edited_fields(before: &Task, after: &Task) -> Map<String, Value> {
     put("also_about", json!(before.also_about), json!(after.also_about));
     put("recur_every", json!(before.recur_every), json!(after.recur_every));
     put("recur_unit", json!(before.recur_unit), json!(after.recur_unit));
+    put("priority", json!(before.priority), json!(after.priority));
     out
 }
 
@@ -1302,6 +1344,33 @@ mod tests {
         assert!(update_task(&pool, &made[0].id, never, &owner).await.is_err(), "no time is null, never zero");
         let none = NewTask { duration_minutes: Some(-5), ..new("Paint") };
         assert!(create_tasks(&pool, vec![none], Origin::Owner, &owner).await.is_err());
+    }
+
+    /// A task's priority is set when it is made, changed, cleared, and kept
+    /// by the next occurrence of one that recurs.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_task_keeps_its_priority(pool: PgPool) {
+        let owner = Writer::owner();
+        let low = NewTask { priority: Some(Priority::Low), recur_every: Some(1), recur_unit: Some("week".into()), ..new("Water the plants") };
+        let made = create_tasks(&pool, vec![low, new("Buy tape")], Origin::Owner, &owner).await.unwrap();
+        assert_eq!(made[0].priority.as_deref(), Some("low"));
+        assert_eq!(made[1].priority, None);
+
+        let high = TaskPatch { priority: Some(Some(Priority::High)), ..Default::default() };
+        assert_eq!(update_task(&pool, &made[1].id, high, &owner).await.unwrap().priority.as_deref(), Some("high"));
+        let events = list_events(&pool, &made[1].id).await.unwrap();
+        assert!(events.iter().any(|e| e.body.get("priority") == Some(&json!("high"))), "the change is in its history");
+        let clear = TaskPatch { priority: Some(None), ..Default::default() };
+        assert_eq!(update_task(&pool, &made[1].id, clear, &owner).await.unwrap().priority, None);
+
+        let done = TaskPatch { status: Some(Status::Done), ..Default::default() };
+        update_task(&pool, &made[0].id, done, &owner).await.unwrap();
+        let next: Option<String> = sqlx::query_scalar("SELECT priority FROM app_tasks WHERE recurred_from_id = $1")
+            .bind(&made[0].id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(next.as_deref(), Some("low"));
     }
 
     /// A new task waits to be sorted, and one kept as it is stays out of

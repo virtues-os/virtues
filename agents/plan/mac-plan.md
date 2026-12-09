@@ -14,7 +14,7 @@ own copy of the app instead of the box's is recorded in
   offline, and the app's own number (`tauri.conf.json`, 1.0.x) is a build
   counter nothing displays. Today Devices still shows `app_version`
   (`DevicesView.svelte`). Do not renumber `virtues-core` to reconcile them:
-  boxes compare those versions during upgrade.
+  boxes compare those versions during update.
 - **Apply while running.** Staged updates apply on the next launch; an app
   left running for weeks never gets there. Apply in an idle window and
   relaunch to the same state. The 6h check also has no wake or network-up

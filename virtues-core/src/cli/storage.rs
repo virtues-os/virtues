@@ -6,7 +6,7 @@
 //! install manifest instead (`state_paths`), which only root can write
 //! (`install_manifest::load_trusted`). [`settle_for_root`] applies that at
 //! start and records the full set the first time the manifest holds none,
-//! `virtues storage set-path` moves one on purpose, and the first root upgrade
+//! `virtues storage set-path` moves one on purpose, and the first root update
 //! also records a hand-set value a box already used before the manifest had
 //! any.
 
@@ -21,7 +21,9 @@ use crate::paths::{self, RootLocation, STATE_LOCATIONS};
 /// through the first update. Only while the manifest holds no locations at
 /// all. The first root run records every location, so after it an update
 /// ignores a different value in the env file like any command.
-const RECORDS: &[&str] = &["upgrade", "activate", "auto-update"];
+/// `update` and its old name `upgrade` are both here, because this matches
+/// the word typed on the command line.
+const RECORDS: &[&str] = &["update", "upgrade", "activate", "auto-update"];
 
 /// Root commands that never read a location, so need no decision.
 const NEEDS_NONE: &[&str] = &["storage", "prepare"];
@@ -326,7 +328,7 @@ mod tests {
         let mut env = all_defaults();
         env[0] = ("STORAGE_PATH", Some("/mnt/lake".into()));
         let p = plan(&env, Some(&manifest), root);
-        let d = decide("upgrade", true, true);
+        let d = decide("update", true, true);
         assert_eq!(d, Decision::Record);
         let rec = to_record(&d, &p.trusted, &p.unconfirmed, Some(&manifest));
         assert_eq!(rec.len(), STATE_LOCATIONS.len());
@@ -356,7 +358,7 @@ mod tests {
         assert!(p.trusted.contains(&("STORAGE_PATH".to_string(), root.join("lake"))));
         assert_eq!(p.overridden.len(), 1);
         assert!(p.overridden[0].contains("sudo virtues storage set-path STORAGE_PATH"), "{}", p.overridden[0]);
-        for cmd in ["upgrade", "auto-update", "activate"] {
+        for cmd in ["update", "upgrade", "auto-update", "activate"] {
             let d = decide(cmd, !p.unconfirmed.is_empty(), full.state_paths.is_empty());
             assert_eq!(d, Decision::Go);
             assert!(to_record(&d, &p.trusted, &p.unconfirmed, Some(&full)).is_empty(), "{cmd}");
@@ -366,7 +368,7 @@ mod tests {
     #[test]
     fn root_records_an_unconfirmed_location_only_on_an_update() {
         assert_eq!(decide("restore", false, true), Decision::Go);
-        for update in ["upgrade", "activate", "auto-update"] {
+        for update in ["update", "upgrade", "activate", "auto-update"] {
             assert_eq!(decide(update, true, true), Decision::Record, "{update}");
             assert_eq!(
                 decide(update, true, false),

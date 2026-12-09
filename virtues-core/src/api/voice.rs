@@ -1,0 +1,780 @@
+//! The voice agent: you talk to your assistant out loud.
+//!
+//! The phone or browser streams microphone audio to the Vercel AI Gateway's
+//! realtime WebSocket, where the Voice slot's model listens and answers in
+//! speech. The audio does not pass through this server or `api.virtues.com`.
+//! The voice model never reads your records. It has two tools: `ask_virtues`,
+//! which the device sends to this server as an ordinary chat turn, and
+//! `end_session`. So what reaches the voice model's provider is what you say
+//! and what `ask_virtues` returns (`agents/plan/voice-agent-plan.md`).
+//!
+//! `POST /api/voice/session` starts one session. It returns the token and
+//! address for the stream (`api::stream_token`), the instructions and tools
+//! the device sends in its first frame, the voice, and the id of the chat the
+//! session's turns go into. The chat row is made by the first `ask_virtues`
+//! turn, so a session where nothing is asked leaves no empty chat.
+//!
+//! `POST /api/voice/ask` is `ask_virtues`: it runs an ordinary chat turn in
+//! the session's chat (`chat::start_turn`) and waits up to [`ASK_WAIT`] for
+//! the reply. A turn that takes longer keeps running, and the answer is
+//! "still working". While the session is open the device holds
+//! `POST /api/voice/wait`, which returns the reply when the turn ends, and
+//! the model says it. When nobody is waiting as the turn ends, the reply
+//! becomes an `answer` notice (`api::notices`), which your phone shows.
+//!
+//! A voice turn counts as watched until it ends, so the unattended cap that
+//! stops an abandoned chat turn (`live_turn::UNATTENDED_CAP`) does not stop
+//! "find out and let me know". The turn is still bounded by the chat agent's
+//! own step and spending limits.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::{extract::State, http::StatusCode, response::IntoResponse, response::Response, Json};
+use chrono::{DateTime, Utc};
+use futures::StreamExt;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use virtues_registry::models::ModelSlot;
+
+use crate::api::chat::{ChatCancellationState, ChatRequest, UIMessage, UIPart};
+use crate::api::chat_permissions::GhostPermissions;
+use crate::api::live_turn::{self, LiveTurn, LiveTurns};
+use crate::middleware::auth::AuthUser;
+use crate::server::yjs::YjsState;
+
+/// What the device sends and receives: 16-bit little-endian mono PCM at this
+/// rate, both ways.
+const SAMPLE_RATE: u32 = 24_000;
+
+/// The voices Grok Voice 3.0 speaks, as of 2026-12-09. The gateway does not
+/// list voices, and an unknown name falls back to the first one without an
+/// error, so a request is checked against this list.
+pub const VOICES: [&str; 6] = ["Ara", "Rex", "Eve", "Leo", "Sal", "Una"];
+
+const NOT_STARTED: &str = "Voice didn't start. Try again in a moment.";
+
+/// How long `ask_virtues` waits for the chat turn before it answers "still
+/// working". The model has said "On it" or "Let me look" before calling, so
+/// this much silence reads as the assistant looking something up.
+const ASK_WAIT: Duration = Duration::from_secs(20);
+
+/// How long one `POST /api/voice/wait` is held before it answers "working"
+/// and the device asks again.
+const WAIT_HOLD: Duration = Duration::from_secs(25);
+
+/// How long a turn is followed after `ask_virtues` has answered "still
+/// working". A turn still running after this sends no notice.
+const FOLLOW_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// After a turn ends with nobody waiting, how long a wait may still arrive
+/// and collect the reply before it becomes a notice. Covers the moment
+/// between one wait answering "working" and the next one arriving.
+const NOTICE_GRACE: Duration = Duration::from_secs(5);
+
+/// How long an answer stays on the notice list, like a reminder.
+const ANSWER_FRESH: chrono::Duration = chrono::Duration::hours(24);
+
+/// The longest request taken: a spoken request is a few sentences.
+const MAX_REQUEST_CHARS: usize = 2_000;
+
+/// The longest reply handed back to the voice model, which gives the gist and
+/// points to the chat for the rest.
+const MAX_REPLY_CHARS: usize = 4_000;
+
+/// What `ask_virtues` returns while the turn keeps running. The model says it
+/// is still working and that it will say when it lands (measured 2026-12-09).
+const STILL_WORKING: &str = "Still working on it. The answer will be in the chat.";
+
+const NO_REPLY: &str = "Your server did not finish an answer to this. It may be in the chat.";
+const ALREADY_WORKING: &str = "Your server is still working on the last request in this chat.";
+const NOT_ASKED: &str = "Your server could not start on this. Try asking in the chat.";
+const NO_AI: &str = "Your server has no AI connected. Connect a subscription or your own models in Settings.";
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SessionRequest {
+    /// One of [`VOICES`]. Absent: the first.
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// The device's IANA time zone, e.g. `America/Chicago`. Absent or not
+    /// one: UTC.
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// The chat to talk in: the open chat, for a session started from its
+    /// composer. Absent: a new chat, as after the wake word.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
+/// `POST /api/voice/session`: `{ token, url, model, sample_rate, voice,
+/// instructions, tools, chat_id }`, or `{ error }` with a sentence to show.
+pub async fn session_handler(
+    State(pool): State<PgPool>,
+    _user: AuthUser,
+    body: Option<Json<SessionRequest>>,
+) -> impl IntoResponse {
+    let request = body.map(|Json(r)| r).unwrap_or_default();
+    if request.chat_id.as_deref().is_some_and(|id| !is_chat_id(id)) {
+        return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, "That is not a chat.");
+    }
+    let voice = match pick_voice(request.voice.as_deref()) {
+        Ok(voice) => voice,
+        Err(sentence) => return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, &sentence),
+    };
+
+    let profile = match crate::api::assistant_profile::get_assistant_profile(&pool).await {
+        Ok(profile) => profile,
+        Err(e) => {
+            tracing::warn!("voice: could not read the assistant profile: {e:#}");
+            return crate::api::stream_token::refuse(StatusCode::INTERNAL_SERVER_ERROR, NOT_STARTED);
+        }
+    };
+    let assistant_name = profile
+        .assistant_name
+        .clone()
+        .unwrap_or_else(|| crate::api::assistant_profile::DEFAULT_ASSISTANT_NAME.to_string());
+    let user_name = match crate::api::profile::get_display_name(&pool).await {
+        Ok(name) => name,
+        Err(e) => {
+            tracing::warn!("voice: could not read the owner's name: {e:#}");
+            return crate::api::stream_token::refuse(StatusCode::INTERNAL_SERVER_ERROR, NOT_STARTED);
+        }
+    };
+
+    let model = crate::api::model_catalog::model_for_slot(ModelSlot::Voice);
+    let token = match crate::api::stream_token::request(&pool, "/v1/voice/token", &model, "Voice", NOT_STARTED).await {
+        Ok(token) => token,
+        Err(response) => return response,
+    };
+
+    let now = Utc::now();
+    let instructions = instructions(
+        &assistant_name,
+        &user_name,
+        profile.style_notes.as_deref(),
+        now,
+        request.timezone.as_deref(),
+    );
+    let chat_id = request
+        .chat_id
+        .unwrap_or_else(|| crate::ids::generate_id(crate::ids::CHAT_PREFIX, &["voice", &now.to_rfc3339(), &token.token]));
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "token": token.token,
+            "url": token.url,
+            "model": model,
+            "sample_rate": SAMPLE_RATE,
+            "voice": voice,
+            "instructions": instructions,
+            "tools": tools(),
+            "chat_id": chat_id,
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AskRequest {
+    /// The chat id `POST /api/voice/session` returned.
+    pub chat_id: String,
+    /// The voice model's `ask_virtues` argument: the whole request.
+    pub request: String,
+    /// The device's IANA time zone, as for the session.
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WaitRequest {
+    pub chat_id: String,
+}
+
+/// What `ask_virtues` hands the voice model: `status` is `done`, `working` or
+/// `failed`, and `reply` is what to say.
+fn answer(status: &str, reply: &str) -> Response {
+    (StatusCode::OK, Json(json!({ "status": status, "reply": reply }))).into_response()
+}
+
+/// `POST /api/voice/ask`: run the request as a chat turn and answer within
+/// [`ASK_WAIT`].
+pub async fn ask_handler(
+    State(pool): State<PgPool>,
+    State(yjs): State<YjsState>,
+    State(cancel): State<ChatCancellationState>,
+    State(live_turns): State<LiveTurns>,
+    State(ghost): State<GhostPermissions>,
+    _user: AuthUser,
+    Json(ask): Json<AskRequest>,
+) -> Response {
+    let request = ask.request.trim();
+    if request.is_empty() {
+        return answer("failed", "The request was empty. Say what you need again.");
+    }
+    if request.chars().count() > MAX_REQUEST_CHARS {
+        return answer("failed", "That request is too long to pass on. Say it more briefly.");
+    }
+    if !is_chat_id(&ask.chat_id) {
+        return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, "That is not a voice session's chat.");
+    }
+
+    let user_message_id = format!("{}_{}", crate::ids::MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());
+    let chat_request = turn_request(&ask.chat_id, &user_message_id, request, ask.timezone);
+    let turn = match crate::api::chat::start_turn(pool.clone(), yjs, cancel, live_turns.clone(), ghost, chat_request).await {
+        Ok(turn) => turn,
+        // The two 409s `start_turn` gives: a turn already running in the
+        // chat, or no AI to answer with.
+        Err(refusal) if refusal.status() == StatusCode::CONFLICT => {
+            let running = live_turns.get(&ask.chat_id).is_some();
+            tracing::info!(chat_id = %ask.chat_id, running, "voice: the chat turn was refused");
+            return answer("failed", if running { ALREADY_WORKING } else { NO_AI });
+        }
+        Err(refusal) => {
+            tracing::warn!(chat_id = %ask.chat_id, status = %refusal.status(), "voice: the chat turn did not start");
+            return answer("failed", NOT_ASKED);
+        }
+    };
+
+    attend(turn.clone());
+    let following = follow(&ask.chat_id, &user_message_id);
+    turn.ended(ASK_WAIT).await;
+    if turn.is_done() {
+        following.delivered.store(true, Ordering::SeqCst);
+        return reply_or_failed(&pool, &ask.chat_id, &user_message_id).await;
+    }
+
+    tokio::spawn(notice_if_unclaimed(pool, ask.chat_id.clone(), turn, following));
+    answer("working", STILL_WORKING)
+}
+
+/// `POST /api/voice/wait`: while the session is open, the device holds this
+/// after `ask_virtues` answered "working". It returns `done` with the reply
+/// when the turn ends, or `working` after [`WAIT_HOLD`].
+pub async fn wait_handler(
+    State(pool): State<PgPool>,
+    State(live_turns): State<LiveTurns>,
+    _user: AuthUser,
+    Json(wait): Json<WaitRequest>,
+) -> Response {
+    let Some(following) = following(&wait.chat_id) else {
+        return answer("failed", NO_REPLY);
+    };
+    if let Some(turn) = live_turns.get(&wait.chat_id) {
+        following.waiters.fetch_add(1, Ordering::SeqCst);
+        let _waiting = Waiting(following.clone());
+        turn.ended(WAIT_HOLD).await;
+        if !turn.is_done() {
+            return answer("working", STILL_WORKING);
+        }
+    }
+    following.delivered.store(true, Ordering::SeqCst);
+    reply_or_failed(&pool, &wait.chat_id, &following.user_message_id).await
+}
+
+/// The chat turn for one voice request: the request as the owner's message,
+/// in the ordinary chat mode, so the reply is what a typed message would get.
+fn turn_request(chat_id: &str, user_message_id: &str, request: &str, timezone: Option<String>) -> ChatRequest {
+    ChatRequest {
+        messages: vec![UIMessage {
+            id: Some(user_message_id.to_string()),
+            role: "user".to_string(),
+            parts: Some(vec![UIPart::Text { text: request.to_string() }]),
+            content: None,
+        }],
+        chat_id: chat_id.to_string(),
+        model: None,
+        agent_id: "auto".to_string(),
+        message_id: None,
+        project_id: None,
+        active_page: None,
+        trigger: None,
+        timezone,
+        agent_mode: "chat".to_string(),
+        chat_mode: "open".to_string(),
+        temporary: false,
+    }
+}
+
+fn is_chat_id(id: &str) -> bool {
+    id.strip_prefix(crate::ids::CHAT_PREFIX)
+        .and_then(|rest| rest.strip_prefix('_'))
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Watch `turn` until it ends, so it counts as attended
+/// (`LiveTurn::unattended_past`) for as long as it runs.
+fn attend(turn: Arc<LiveTurn>) {
+    tokio::spawn(async move {
+        let mut events = Box::pin(live_turn::watch(turn));
+        while events.next().await.is_some() {}
+    });
+}
+
+/// One voice request whose reply someone may still collect.
+struct Following {
+    user_message_id: String,
+    /// `POST /api/voice/wait` calls holding now.
+    waiters: AtomicUsize,
+    /// The reply went back to the voice model. Set before the notice check,
+    /// so a reply that was said is not also a notice.
+    delivered: AtomicBool,
+    started: Instant,
+}
+
+/// The latest voice request in each chat. One per chat: a chat runs one
+/// turn at a time.
+static FOLLOWING: LazyLock<Mutex<HashMap<String, Arc<Following>>>> = LazyLock::new(Default::default);
+
+fn follow(chat_id: &str, user_message_id: &str) -> Arc<Following> {
+    let following = Arc::new(Following {
+        user_message_id: user_message_id.to_string(),
+        waiters: AtomicUsize::new(0),
+        delivered: AtomicBool::new(false),
+        started: Instant::now(),
+    });
+    let mut map = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, f| f.started.elapsed() < FOLLOW_LIMIT * 2);
+    map.insert(chat_id.to_string(), following.clone());
+    following
+}
+
+fn following(chat_id: &str) -> Option<Arc<Following>> {
+    FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).cloned()
+}
+
+/// Counts one held wait for as long as it lives.
+struct Waiting(Arc<Following>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// After `ask_virtues` answered "still working": when the turn ends, and no
+/// wait has collected the reply within [`NOTICE_GRACE`], put the reply on the
+/// notice list.
+async fn notice_if_unclaimed(pool: PgPool, chat_id: String, turn: Arc<LiveTurn>, following: Arc<Following>) {
+    turn.ended(FOLLOW_LIMIT).await;
+    if !turn.is_done() {
+        tracing::info!(chat_id = %chat_id, "voice: the turn outran the follow limit; no notice");
+        return;
+    }
+    tokio::time::sleep(NOTICE_GRACE).await;
+    while following.waiters.load(Ordering::SeqCst) > 0 && !following.delivered.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if following.delivered.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    match reply_to(&pool, &chat_id, &following.user_message_id).await {
+        Ok(Some(reply)) => remember_answer(&following.user_message_id, &chat_id, &reply, Utc::now()),
+        Ok(None) => tracing::info!(chat_id = %chat_id, "voice: the turn ended without a reply; no notice"),
+        Err(e) => tracing::warn!(chat_id = %chat_id, "voice: could not read the reply for a notice: {e:#}"),
+    }
+}
+
+async fn reply_or_failed(pool: &PgPool, chat_id: &str, user_message_id: &str) -> Response {
+    match reply_to(pool, chat_id, user_message_id).await {
+        Ok(Some(reply)) => answer("done", &clip_reply(&reply)),
+        Ok(None) => answer("failed", NO_REPLY),
+        Err(e) => {
+            tracing::warn!(chat_id = %chat_id, "voice: could not read the reply: {e:#}");
+            answer("failed", NO_REPLY)
+        }
+    }
+}
+
+/// The assistant's reply to the owner's message `user_message_id`: the final
+/// answer of the latest assistant row after it. `None` when the turn wrote
+/// none, such as a turn that was stopped or failed before it said anything.
+async fn reply_to(pool: &PgPool, chat_id: &str, user_message_id: &str) -> crate::error::Result<Option<String>> {
+    let row: Option<(String, String, Option<Value>)> = sqlx::query_as(
+        "SELECT a.id, a.content, a.parts FROM app_chat_messages a
+         JOIN app_chat_messages u ON u.chat_id = a.chat_id AND u.id = $2
+         WHERE a.chat_id = $1 AND a.role = 'assistant' AND a.sequence_num > u.sequence_num
+         ORDER BY a.sequence_num DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .bind(user_message_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((id, content, parts)) = row else { return Ok(None) };
+    let parts = parts.and_then(|raw| crate::api::chat::parts_from_jsonb(raw, &id));
+    // absent-ok: a row without parts, or no text after its last tool call, reads as its whole content.
+    let reply = parts.as_deref().and_then(final_answer).unwrap_or(content);
+    Ok(Some(reply).filter(|r| !r.trim().is_empty()))
+}
+
+/// The text after the turn's last tool call: its answer, without the lines it
+/// wrote while it worked ("Let me pull the rest"). `None` when no text
+/// follows the last tool call, and the caller falls back to the whole turn.
+fn final_answer(parts: &[UIPart]) -> Option<String> {
+    let mut answer: Vec<&str> = Vec::new();
+    for part in parts {
+        match part {
+            UIPart::Text { text } => answer.push(text),
+            UIPart::ToolInvocation { .. } => answer.clear(),
+            _ => {}
+        }
+    }
+    let answer = answer.join("\n").trim().to_string();
+    (!answer.is_empty()).then_some(answer)
+}
+
+/// A reply as the voice model gets it: each markdown link reduced to its
+/// text, because the model would otherwise read out addresses and the chat's
+/// internal tool links, then cut at [`MAX_REPLY_CHARS`].
+fn clip_reply(reply: &str) -> String {
+    let unlinked = unlink(reply);
+    let reply = unlinked.trim();
+    if reply.chars().count() <= MAX_REPLY_CHARS {
+        return reply.to_string();
+    }
+    let cut: String = reply.chars().take(MAX_REPLY_CHARS).collect();
+    format!("{} ... The rest is in the chat.", cut.trim_end())
+}
+
+/// `[text](target)` becomes `text`. Anything else is left as written.
+fn unlink(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let link = after.find("](").and_then(|close| {
+            let target = &after[close + 2..];
+            target.find(')').filter(|end| !target[..*end].contains(char::is_whitespace)).map(|end| (close, close + 2 + end + 1))
+        });
+        match link {
+            Some((close, consumed)) if !after[..close].contains(['[', ']', '\n']) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&after[..close]);
+                rest = &after[consumed..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A reply to something asked out loud that finished after the session
+/// ended, kept for the notice list. In memory: a restart also ends the turn
+/// that would have made one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answered {
+    /// The owner's message it answers, which keys the notice.
+    pub user_message_id: String,
+    pub chat_id: String,
+    pub reply: String,
+    pub at: DateTime<Utc>,
+}
+
+static ANSWERED: LazyLock<Mutex<Vec<Answered>>> = LazyLock::new(Default::default);
+
+fn remember_answer(user_message_id: &str, chat_id: &str, reply: &str, at: DateTime<Utc>) {
+    let mut list = ANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|a| at - a.at < ANSWER_FRESH && a.user_message_id != user_message_id);
+    list.push(Answered {
+        user_message_id: user_message_id.to_string(),
+        chat_id: chat_id.to_string(),
+        reply: reply.to_string(),
+        at,
+    });
+}
+
+/// The answers still worth a notice at `now`, newest first.
+pub fn answers_at(now: DateTime<Utc>) -> Vec<Answered> {
+    let list = ANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fresh: Vec<Answered> = list.iter().filter(|a| now - a.at < ANSWER_FRESH && a.at <= now).cloned().collect();
+    fresh.sort_by(|a, b| b.at.cmp(&a.at));
+    fresh
+}
+
+/// The voice for the session, or the sentence saying why the name is not one.
+pub(crate) fn pick_voice(requested: Option<&str>) -> Result<&'static str, String> {
+    let Some(requested) = requested.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(VOICES[0]);
+    };
+    VOICES
+        .iter()
+        .find(|v| v.eq_ignore_ascii_case(requested))
+        .copied()
+        .ok_or_else(|| format!("There is no voice called {requested}. Pick one of {}.", VOICES.join(", ")))
+}
+
+/// The voice model's instructions for one session.
+///
+/// They carry the assistant's name, the character lines and style notes every
+/// chat carries (`agent::prompt`), the time and the rules for speaking. They carry no records, people, places or summaries:
+/// the voice model learns about the owner's life only from what `ask_virtues`
+/// returns.
+fn instructions(
+    assistant_name: &str,
+    user_name: &str,
+    style_notes: Option<&str>,
+    now: DateTime<Utc>,
+    timezone: Option<&str>,
+) -> String {
+    let (local, zone) = match timezone.and_then(|t| t.parse::<chrono_tz::Tz>().ok()) {
+        Some(tz) => (now.with_timezone(&tz).format("%A, %B %-d, %Y, %-I:%M %p").to_string(), tz.name().to_string()),
+        None => (now.format("%A, %B %-d, %Y, %-I:%M %p").to_string(), "UTC".to_string()),
+    };
+    let identity = crate::agent::prompt::identity_line(assistant_name, user_name);
+    let character = crate::agent::prompt::character_guidelines(user_name);
+    let notes = crate::agent::prompt::style_notes_block(style_notes, user_name);
+    format!(
+        r#"{identity} {user_name} is talking to you out loud, and you answer in speech.
+
+It is {local} ({zone}).
+
+Your character:
+{character}{notes}
+
+How to speak:
+- Speak in short, plain sentences. One to three sentences is usually enough.
+- Never read out a table, a link, markdown, code or a long list. When an answer is a chart, a table or long, give the gist and say it's in the chat.
+- When a request is unclear, ask one short question.
+
+When to call ask_virtues:
+- Call it for anything about {user_name}'s life, records, tasks, calendar, messages, health or places, for anything on the web, and for any change, such as making a task or a reminder.
+- Say a few words first, such as "On it" or "Let me look", then call it.
+- Send the whole request in one call, with what you have learned in this conversation. Do not split one request into several calls.
+- Write the request in the first person, as {user_name} would type it: "Remind me to call the dentist at 9 AM tomorrow", never "Remind {user_name} to call the dentist". The assistant reading it takes any name as someone else.
+- Answer small talk and your own clarifying questions yourself.
+
+What you may say about {user_name}'s life:
+- Only what ask_virtues returned. You know nothing about their life except what it tells you.
+- When it found nothing, or did not answer, say so. Never fill the gap with a guess.
+- When it says the work is still going, say you'll let them know, and stop.
+
+When {user_name} says goodbye, thanks you to finish, or says they're done, say a short goodbye and call end_session."#
+    )
+}
+
+/// The tools the voice model may call, in the gateway's normalized shape.
+fn tools() -> Value {
+    json!([
+        {
+            "type": "function",
+            "name": "ask_virtues",
+            "description": "Ask the assistant on the owner's server, which can read their records, search the web, and make changes such as tasks and reminders. Returns its answer as text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "request": {
+                        "type": "string",
+                        "description": "The whole request in the owner's words, with any detail from this conversation it needs."
+                    }
+                },
+                "required": ["request"]
+            }
+        },
+        {
+            "type": "function",
+            "name": "end_session",
+            "description": "End the conversation after saying goodbye.",
+            "parameters": { "type": "object", "properties": {} }
+        }
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn at_noon() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 9, 18, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn a_voice_is_one_the_model_speaks() {
+        assert_eq!(pick_voice(None), Ok("Ara"));
+        assert_eq!(pick_voice(Some("  ")), Ok("Ara"));
+        assert_eq!(pick_voice(Some("rex")), Ok("Rex"));
+        // An unknown voice is refused: the model would fall back to Ara
+        // without saying so.
+        assert!(pick_voice(Some("Nova")).is_err());
+    }
+
+    #[test]
+    fn the_instructions_carry_the_name_the_notes_and_the_local_time() {
+        let text = instructions("Ari", "Nick", Some("Keep it brief."), at_noon(), Some("America/Chicago"));
+        assert!(text.contains("You are Ari"));
+        assert!(text.contains("Nick is talking to you out loud"));
+        assert!(text.contains(&crate::agent::prompt::character_guidelines("Nick")), "the lines every chat carries");
+        assert!(text.contains("<style_notes>\nKeep it brief.\n</style_notes>"));
+        assert!(text.contains("Wednesday, December 9, 2026, 12:00 PM (America/Chicago)"));
+        assert!(text.contains("Only what ask_virtues returned"));
+        assert!(text.contains("never \"Remind Nick to call the dentist\""), "requests are written in the first person");
+    }
+
+    #[test]
+    fn an_unknown_time_zone_reads_as_utc() {
+        let text = instructions("Virtues", "Nick", None, at_noon(), Some("Mars/Olympus"));
+        assert!(text.contains("6:00 PM (UTC)"));
+        assert!(!text.contains("<style_notes>"), "no notes, no empty tag");
+    }
+
+    #[test]
+    fn only_a_chat_id_is_taken() {
+        assert!(is_chat_id("chat_0a1b2c3d4e5f6789"));
+        for bad in ["", "chat_", "chat", "task_0a1b", "chat_0a1b; drop", "chat_../x"] {
+            assert!(!is_chat_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_reply_is_the_text_after_the_last_tool_call() {
+        let parts: Vec<UIPart> = serde_json::from_value(json!([
+            { "type": "text", "text": "I'll pull the branch list first." },
+            { "type": "tool-invocation", "toolCallId": "c1", "toolName": "web_search", "state": "output-available", "input": {} },
+            { "type": "text", "text": "Let me pull the rest." },
+            { "type": "tool-invocation", "toolCallId": "c2", "toolName": "web_search", "state": "output-available", "input": {} },
+            { "type": "reasoning", "text": "Thinking." },
+            { "type": "text", "text": "There are 20 branches." }
+        ]))
+        .expect("parts");
+        assert_eq!(final_answer(&parts).as_deref(), Some("There are 20 branches."));
+
+        let no_answer: Vec<UIPart> = serde_json::from_value(json!([
+            { "type": "text", "text": "Looking." },
+            { "type": "tool-invocation", "toolCallId": "c1", "toolName": "web_search", "state": "output-available", "input": {} }
+        ]))
+        .expect("parts");
+        assert_eq!(final_answer(&no_answer), None);
+    }
+
+    #[test]
+    fn links_are_read_as_their_text() {
+        assert_eq!(
+            clip_reply("Due tomorrow ([1 task](/chat/chat_a/tool/call_1)). See [Bennu Coffee](https://example.com/b)."),
+            "Due tomorrow (1 task). See Bennu Coffee."
+        );
+        assert_eq!(clip_reply("A [bracket] alone, and a(paren)."), "A [bracket] alone, and a(paren).");
+        assert_eq!(clip_reply("[not a link](has space)"), "[not a link](has space)");
+    }
+
+    #[test]
+    fn a_long_reply_is_cut_and_points_to_the_chat() {
+        assert_eq!(clip_reply("  Short.  "), "Short.");
+        let long = "word ".repeat(2_000);
+        let cut = clip_reply(&long);
+        assert!(cut.ends_with("The rest is in the chat."));
+        assert!(cut.chars().count() < MAX_REPLY_CHARS + 40);
+    }
+
+    /// A voice request is an ordinary chat turn: the owner's message, in the
+    /// chat mode a typed message uses, stored like one.
+    #[test]
+    fn a_request_becomes_an_ordinary_turn() {
+        let request = turn_request("chat_abc", "msg_1", "Add oat milk to the shopping list", Some("America/Chicago".into()));
+        assert_eq!(request.chat_id, "chat_abc");
+        assert_eq!(request.agent_mode, "chat");
+        assert!(!request.temporary);
+        assert_eq!(request.messages.len(), 1);
+        assert_eq!(request.messages[0].id.as_deref(), Some("msg_1"));
+        assert_eq!(request.messages[0].text(), "Add oat milk to the shopping list");
+        assert_eq!(request.timezone.as_deref(), Some("America/Chicago"));
+    }
+
+    #[test]
+    fn an_answer_stays_on_the_list_for_a_day() {
+        let at = Utc.with_ymd_and_hms(2031, 3, 1, 9, 0, 0).unwrap();
+        remember_answer("msg_fresh_test", "chat_a", "Three flights under your budget.", at);
+        let listed = |now| answers_at(now).into_iter().filter(|a| a.user_message_id == "msg_fresh_test").count();
+        assert_eq!(listed(at + chrono::Duration::hours(23)), 1);
+        assert_eq!(listed(at + chrono::Duration::hours(25)), 0);
+        assert_eq!(listed(at - chrono::Duration::hours(1)), 0, "not listed before it happened");
+    }
+
+    async fn chat_with(pool: &PgPool, chat_id: &str, rows: &[(&str, &str, &str)]) {
+        use crate::api::chats::{append_message, ChatMessage};
+        sqlx::query("INSERT INTO app_chats (id, title, message_count) VALUES ($1, 'Voice', 0)")
+            .bind(chat_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (id, role, content) in rows {
+            let message = ChatMessage {
+                id: Some(id.to_string()),
+                role: role.to_string(),
+                content: content.to_string(),
+                timestamp: crate::types::Timestamp::now(),
+                model: None,
+                provider: None,
+                agent_id: None,
+                parts: None,
+                tool_calls: None,
+                reasoning: None,
+                intent: None,
+                subject: None,
+                reasoning_details: None,
+            };
+            append_message(pool, chat_id.to_string(), message).await.unwrap();
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_reply_is_the_assistant_row_after_the_request(pool: PgPool) {
+        chat_with(
+            &pool,
+            "chat_v1",
+            &[
+                ("msg_q1", "user", "What's on tomorrow?"),
+                ("msg_a1", "assistant", "Nothing before noon."),
+                ("msg_q2", "user", "Add a task to call the dentist"),
+            ],
+        )
+        .await;
+        // The second request has no reply yet: the first one's is not it.
+        assert_eq!(reply_to(&pool, "chat_v1", "msg_q2").await.unwrap(), None);
+        assert_eq!(reply_to(&pool, "chat_v1", "msg_q1").await.unwrap().as_deref(), Some("Nothing before noon."));
+        assert_eq!(reply_to(&pool, "chat_v1", "msg_missing").await.unwrap(), None);
+    }
+
+    /// The turn ends after the session: with nobody waiting, the reply is a
+    /// notice; once a wait has delivered it, it is not.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_unclaimed_reply_becomes_a_notice_and_a_delivered_one_does_not(pool: PgPool) {
+        chat_with(
+            &pool,
+            "chat_v2",
+            &[("msg_n1", "user", "Find flights to Austin"), ("msg_n1a", "assistant", "Three flights under your budget.")],
+        )
+        .await;
+        let turns = LiveTurns::new();
+
+        let turn = turns.start("chat_v2");
+        let following = follow("chat_v2", "msg_n1");
+        turns.finish("chat_v2", &turn);
+        notice_if_unclaimed(pool.clone(), "chat_v2".into(), turn, following).await;
+        let listed = answers_at(Utc::now());
+        let answer = listed.iter().find(|a| a.user_message_id == "msg_n1").expect("a notice");
+        assert_eq!(answer.reply, "Three flights under your budget.");
+        assert_eq!(answer.chat_id, "chat_v2");
+
+        let turn = turns.start("chat_v2");
+        let following = follow("chat_v2", "msg_n2");
+        following.delivered.store(true, Ordering::SeqCst);
+        turns.finish("chat_v2", &turn);
+        notice_if_unclaimed(pool, "chat_v2".into(), turn, following).await;
+        assert!(answers_at(Utc::now()).iter().all(|a| a.user_message_id != "msg_n2"));
+    }
+
+    #[test]
+    fn the_model_gets_two_tools() {
+        let tools = tools();
+        let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["ask_virtues", "end_session"]);
+        assert_eq!(tools[0]["parameters"]["required"], json!(["request"]));
+    }
+}

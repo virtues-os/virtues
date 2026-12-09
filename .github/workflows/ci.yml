@@ -401,7 +401,7 @@ jobs:
       #
       # Why here and not in the migration: 0052 is already applied on live
       # boxes, so editing it changes its checksum and `sqlx::migrate` refuses to
-      # run on the next upgrade. It also never races in production, where
+      # run on the next update. It also never races in production, where
       # migrations run once, serially — this is a test-harness artifact, so the
       # test harness is where it belongs.
       #
@@ -503,7 +503,7 @@ jobs:
       # refusal. Not hypothetical: a docs path-sweep (b75a20ce) edited
       # comments inside 0005 + three atlas migrations after staging.65-.71
       # had shipped them; caught by hand (9f9538f3) one prerelease before it
-      # bricked every upgrade. New files are welcome; .sql.pending
+      # bricked every update. New files are welcome; .sql.pending
       # placeholders may be consumed; everything else is append-only. A
       # deliberate squash is the one exception, and it edits this step
       # knowingly.

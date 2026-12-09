@@ -29,7 +29,7 @@ On 2026-11-23:
 - "if user selects 'This computer, for now' it should install it." Mac first.
 - Keep-awake: `caffeinate -s` from the server, on power only, with no change
   to the Mac's settings.
-- Time Machine keeps the state root. The models, upgrade staging, logs and
+- Time Machine keeps the state root. The models, update staging, logs and
   run folder are left out.
 
 ## What a builder needs to know about a Mac server
@@ -129,7 +129,7 @@ restricted logins on that socket (`restricted::socket_dir`), root detection by
 - Doctor's checks for sleep on power, starting after a power cut, and
   something else answering on port 8000 are not found in the code.
 - Done when a spare Mac goes through install, pairing an iPhone, a day of
-  collecting, an upgrade, a rollback and an uninstall.
+  collecting, an update, a rollback and an uninstall.
 
 ### 6. The Mac app installs and finds a server on the same Mac
 

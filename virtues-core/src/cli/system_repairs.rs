@@ -12,7 +12,7 @@
 //! running them once; running them on an already-correct box changes nothing.
 //!
 //! WHERE the root context actually is took two releases to get right, so
-//! spell it out. During `virtues upgrade`, the orchestrator (the OLD binary,
+//! spell it out. During `virtues update`, the orchestrator (the OLD binary,
 //! root) spawns the NEW binary as `virtues migrate` — also root, but only for
 //! an instant: main.rs's `maybe_reexec_as_service_user` immediately re-execs
 //! every DB-touching subcommand, `migrate` included, as the `virtues` user
@@ -21,10 +21,10 @@
 //! gated, and silently skipped on all of them. The working hooks are:
 //!
 //!   1. main.rs, in the re-exec guard, before the drop — the NEW binary's
-//!      root instant, which is what heals a box on the upgrade that first
+//!      root instant, which is what heals a box on the update that first
 //!      carries a repair;
-//!   2. upgrade.rs, after migrate succeeds — the orchestrator's own pass,
-//!      which keeps firing on future upgrades once this release is the old
+//!   2. update.rs, after migrate succeeds — the orchestrator's own pass,
+//!      which keeps firing on future updates once this release is the old
 //!      half;
 //!   3. restore.rs, after the backup's database loads and before its key
 //!      check, in both `run` and `run_from_volume`. Restore runs as root and
@@ -38,7 +38,7 @@
 //!
 //! Hook 1 runs for `virtues migrate --check` too, which applies no migration.
 //! The installer and first boot run that as root, so a new box gets the
-//! repairs before its server first starts, and so does an upgrade's
+//! repairs before its server first starts, and so does an update's
 //! preflight, which runs it under the staged binary.
 //!
 //! `virtues migrate` is also a documented power-user command that runs
@@ -46,16 +46,16 @@
 //! it — a repair that can only half-run without privilege must not half-run.
 //!
 //! Repairs never fail the migrate that carries them, with one exception. The
-//! upgrade flow rolls the whole release back on a non-zero `migrate` exit, and
-//! a box that could not be repaired is still a box that upgraded — no worse
+//! update flow rolls the whole release back on a non-zero `migrate` exit, and
+//! a box that could not be repaired is still a box that updated — no worse
 //! than it was, and now running a binary whose boot probe will say loudly what
 //! is wrong. The exception is a release that cannot run as it was staged
 //! (`Outcome::Refused`, from `release-skills`): a box on it is worse than it
 //! was, so `run` returns the reason and hook 1 exits non-zero with it, which
-//! the upgrader of the release being replaced already turns into a refusal
+//! the updater of the release being replaced already turns into a refusal
 //! (under `migrate --check`) or a rollback (under `migrate`).
 //! Firstboot carries the same sweep for boxes cut from new images; this is the
-//! vehicle for the fleet that already exists and only ever upgrades in place.
+//! vehicle for the fleet that already exists and only ever updates in place.
 
 /// `Err` only when a repair refuses the release this binary is part of
 /// (`Outcome::Refused`); the repairs after it don't run. Every other outcome
@@ -130,7 +130,7 @@ enum Outcome {
 /// A Mac's invariants. The installer makes the layout, the console group and
 /// the `pg_hba.conf` lines itself (`tools/virtues-installer/src/platform/
 /// macos.rs`), so what is left is the skills folders' move to their new
-/// names, which an upgrade does without the installer, and the logins, which
+/// names, which an update does without the installer, and the logins, which
 /// follow the key.
 #[cfg(target_os = "macos")]
 const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] =
@@ -138,12 +138,12 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] =
 
 /// The release this binary came in carries its `skills/` and `skills-bin/`.
 ///
-/// The slot is staged by the upgrader of the release being replaced, which
+/// The slot is staged by the updater of the release being replaced, which
 /// copies only the folders it knows by name. One from before the rename to
 /// skills (v0.1.1, v0.2.0-staging.21 and earlier) looks for `applets/` and
 /// `applets-bin/`, finds neither in a newer archive, and stages a slot without
-/// any skill program, so every skill that runs one fails while the upgrade
-/// says it worked (VIR-444). That upgrader can't be changed; this binary is
+/// any skill program, so every skill that runs one fails while the update
+/// says it worked (VIR-444). That updater can't be changed; this binary is
 /// the only new code it runs, as `migrate --check` in its preflight and as
 /// `migrate` after the flip, and both run while its unpacked archive is still
 /// on disk. So the missing folders are copied in from that archive, matched to
@@ -152,7 +152,7 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] =
 /// Without the archive (a prepared release activated later, whose scratch dir
 /// is gone), the release is refused: under `migrate --check` the preflight
 /// deletes the slot and leaves the box as it was, and under `migrate` the
-/// upgrader flips back to the release it came from, whose skills still work.
+/// updater flips back to the release it came from, whose skills still work.
 /// The preflight of the same prepared release ran with the archive present,
 /// so in practice this is reached only by a slot staged under `--force`.
 ///
@@ -181,7 +181,7 @@ fn own_slot(releases: &std::path::Path) -> Option<std::path::PathBuf> {
     (slot.parent()? == releases.canonicalize().ok()?).then(|| slot.to_path_buf())
 }
 
-/// The folders a release's skills need, each with the name an upgrader from
+/// The folders a release's skills need, each with the name an updater from
 /// before the rename gives it (`skill-folders` moves those).
 const SKILL_FOLDERS: [(&str, &str); 2] = [("skills", "applets"), ("skills-bin", "applets-bin")];
 
@@ -192,7 +192,7 @@ const SKILL_FOLDERS: [(&str, &str); 2] = [("skills", "applets"), ("skills-bin", 
 /// One of the roots, `/var/lib/virtues/upgrade-staging`, is under the state
 /// root, where the service user can write. A stage counts only if it and its
 /// `extracted` folder are root's and nobody else can write in them, which the
-/// upgrader that made them gives them and the service user can't fake; and
+/// updater that made them gives them and the service user can't fake; and
 /// the copy takes regular files and folders only, never a link.
 /// `require_root` is off in tests, which can't make root's folders.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -227,8 +227,8 @@ fn complete_slot(slot: &std::path::Path, roots: &[std::path::PathBuf], require_r
         .find(|extracted| trusted(extracted) && build_sha(&extracted.join("BUILD.json")).as_deref() == Some(sha.as_str()));
     let Some(archive) = archive else {
         return Err(format!(
-            "{} has no {what}, which the upgrader that staged it left out, and its unpacked archive is gone. \
-             Upgrade again with `sudo virtues upgrade`, which unpacks the archive again",
+            "{} has no {what}, which the updater that staged it left out, and its unpacked archive is gone. \
+             Update again with `sudo virtues update`, which unpacks the archive again",
             slot.display()
         ));
     };
@@ -297,9 +297,9 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     const OLD_KEY: &str = "VIRTUES_APPLET_STATE_DIR";
     const OLD_ENV_KEYS: &[&str] =
         &["VIRTUES_APPLET_STATE_DIR", "VIRTUES_APPLETS_DIR", "VIRTUES_APPLETS_BIN_DIR", "VIRTUES_ACTIONS_DIR", "VIRTUES_ACTIONS_BIN_DIR"];
-    // `migrate --check` runs while the server from before the upgrade is
-    // still up (an upgrade's preflight, an update's preparation), and that
-    // server may write into the folder while it moves. The upgrade's own
+    // `migrate --check` runs while the server from before the update is
+    // still up (an update's preflight, an update's preparation), and that
+    // server may write into the folder while it moves. The update's own
     // `migrate`, with the server stopped, does the move.
     if std::env::args().any(|a| a == "--check") {
         return Outcome::Converged;
@@ -352,7 +352,7 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     std::env::set_var(KEY, &state);
 
     // Run files under the folder's name before the rename: what a run killed
-    // by the upgrade's restart left, which can hold a decrypted key. The
+    // by the update's restart left, which can hold a decrypted key. The
     // server sweeps only `skill-env` now, and no run is in flight here.
     let old_runs = data_dir.join("applet-env");
     if old_runs.is_dir() && !old_runs.is_symlink() {
@@ -370,7 +370,7 @@ fn skill_folders(data_dir: &std::path::Path) -> Outcome {
     if current.is_dir() {
         // Every slot names its folders `skills` and `skills-bin`, so the links
         // below stay right when `current` flips back to an earlier slot (a
-        // failed start, `virtues rollback`). A slot an upgrader from before
+        // failed start, `virtues rollback`). A slot an updater from before
         // this release staged has them as `applets` and `applets-bin`. The
         // slots are root's, so nothing here follows a link someone else made.
         if let Ok(slots) = std::fs::read_dir(share.join("releases")) {
@@ -536,10 +536,10 @@ fn move_to_skills(old: &std::path::Path) -> Result<Option<String>, String> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn db_logins(data_dir: &std::path::Path) -> Outcome {
     let cluster = crate::database::cluster::get();
-    // `migrate --check` runs while the server from before the upgrade is
+    // `migrate --check` runs while the server from before the update is
     // still up, and that server logs in under the roles' old names. Renaming
     // them then would cut it off until it restarts, or for good if it is
-    // older than the release that reads either name. The upgrade's own
+    // older than the release that reads either name. The update's own
     // `migrate`, with the server stopped, renames them.
     if std::env::args().any(|a| a == "--check") && still_has_former_roles(&cluster) {
         return Outcome::Converged;
@@ -740,7 +740,7 @@ fn bundled_db_logins(key: &str, cluster: &crate::database::cluster::Cluster) -> 
 }
 
 /// The invariants. Order is the run order; each entry must be safe to run on
-/// every box, every upgrade, forever — retiring one is a deliberate act, not
+/// every box, every update, forever — retiring one is a deliberate act, not
 /// a consequence of it having "already run".
 #[cfg(target_os = "linux")]
 const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
@@ -766,7 +766,7 @@ pub const CONSOLE_TMPFILES_RULE: &str = "d /run/virtues 0755 virtues virtues -\n
 /// the login that ran this through sudo is in the group.
 ///
 /// That login is whoever ran the installer or `sudo virtues migrate` or
-/// `sudo virtues upgrade`. It already has root through sudo, so the group
+/// `sudo virtues update`. It already has root through sudo, so the group
 /// gives it nothing it could not take, and it is what lets that person reach
 /// the console without sudo, including from a browser over SSH. Membership
 /// applies at once: the console socket checks the caller's uid against the
@@ -836,9 +836,9 @@ fn console_socket(_data_dir: &std::path::Path) -> Outcome {
 /// first-boot unit stays: each of its sections is guarded, and it still
 /// repairs a cluster after a power cut.
 ///
-/// A repair, not an upgrade step, because the upgrade orchestrator is the
+/// A repair, not an update step, because the update orchestrator is the
 /// old binary: only the new binary's root instant (hook 1 above) runs on the
-/// upgrade that first carries this. Converged on a server that never had
+/// update that first carries this. Converged on a server that never had
 /// any of it.
 #[cfg(target_os = "linux")]
 fn retired_hardware(_data_dir: &std::path::Path) -> Outcome {
@@ -885,8 +885,8 @@ fn retired_hardware(_data_dir: &std::path::Path) -> Outcome {
 /// (`cli::model_set`). Until that model's index is built such a box has no
 /// search by meaning: the daemon that served it went with the release.
 ///
-/// A repair, not an upgrade step, for the reason `retired_hardware` gives:
-/// the upgrade that first carries this is run by the old binary, which stops
+/// A repair, not an update step, for the reason `retired_hardware` gives:
+/// the update that first carries this is run by the old binary, which stops
 /// and starts `virtues-qnnd` around the swap. Converged on a server that
 /// never had any of it.
 #[cfg(target_os = "linux")]
@@ -956,14 +956,14 @@ fn retired_npu(_data_dir: &std::path::Path) -> Outcome {
 /// current ones.
 ///
 /// A changed unit that is running is restarted, because `Nice=` takes effect
-/// only when the process starts. During an upgrade that replaces the sidecars
+/// only when the process starts. During an update that replaces the sidecars
 /// they are already stopped here, and the restart is skipped.
 ///
-/// The repair waits while the server runs. An upgrade's preflight runs it
+/// The repair waits while the server runs. An update's preflight runs it
 /// (under `migrate --check`) before the server stops, and a restart then would
 /// fail the indexer's in-flight batch. The chunks it then skips stay missing
 /// when they are not a record's first, because the indexer checks a record's
-/// freshness on chunk 0 alone. The same upgrade runs the repair again under
+/// freshness on chunk 0 alone. The same update runs the repair again under
 /// `migrate`, after the server has stopped.
 ///
 /// A unit without a `RestartSec=` line is not one Virtues wrote and is left
@@ -1004,7 +1004,7 @@ fn sidecar_limits(_data_dir: &std::path::Path) -> Outcome {
 /// The packages the assistant's browser on the server needs (`crate::chromium`)
 /// are installed: Xvfb for its virtual display, the libraries Chrome links,
 /// and one font family, without which every page draws as boxes. Run at
-/// install and on every upgrade, so a box installed before the browser
+/// install and on every update, so a box installed before the browser
 /// existed gets them too.
 ///
 /// Debian 13 and Ubuntu 24.04 renamed three of the libraries with a `t64`
@@ -1082,6 +1082,8 @@ fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
     };
     let mut pkgs = vec![
         "xvfb",
+        // The live view captures and encodes the virtual display with it.
+        "ffmpeg",
         // Latin metric fonts, and one font that covers Arabic, Hebrew,
         // Greek and Cyrillic, so a page in those scripts shows letters in
         // the live view and screenshots instead of empty boxes.
@@ -1119,7 +1121,7 @@ fn browser_apt_packages(os_release: &str) -> Vec<&'static str> {
 /// alter the roles itself. Checked by logging in over TCP the way the server
 /// will, so a `pg_hba.conf` that refuses the login reports as Failed instead
 /// of Converged. The installer and first boot run this after the key exists
-/// and before the server first starts (see the module doc), and every upgrade
+/// and before the server first starts (see the module doc), and every update
 /// runs it again before the new server starts. Restore runs it after loading
 /// a backup, because the backup's env file can bring back a different key
 /// than the one the logins were set from, and loading a dump never changes a
@@ -1295,7 +1297,7 @@ fn replace_keeping_owner(path: &std::path::Path, contents: &str) -> std::io::Res
 /// a root-owned `lake` — firstboot seeded it root-side and never chowned it —
 /// and every ingest skill failed with `Permission denied (os error 13)` on
 /// every run, for days, while every surface reported the source as merely
-/// idle. Those boxes upgrade in place and never re-flash, so the fixed
+/// idle. Those boxes update in place and never re-flash, so the fixed
 /// firstboot in newer images can't reach them; this can.
 ///
 /// A list-free sweep with prunes, deliberately copying the installer's and
@@ -1382,7 +1384,7 @@ fn state_ownership(data_dir: &std::path::Path) -> Outcome {
 mod tests {
     use super::*;
 
-    /// A slot staged by an upgrader from before the rename has neither skills
+    /// A slot staged by an updater from before the rename has neither skills
     /// folder (VIR-444). They come from the unpacked archive whose BUILD.json
     /// names the slot's commit, and with no such archive the release is
     /// refused.
@@ -1540,6 +1542,7 @@ mod tests {
             assert_eq!(pkgs.contains(&"libasound2t64"), t64, "{release}");
             assert_eq!(pkgs.contains(&"libasound2"), !t64, "{release}");
             assert!(pkgs.contains(&"xvfb"));
+            assert!(pkgs.contains(&"ffmpeg"));
         }
     }
 

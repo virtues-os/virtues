@@ -16,6 +16,10 @@ const COMMANDS: &[&str] = &[
   "set_override",
   "start_dictation",
   "stop_dictation",
+  "voice_open",
+  "voice_tool_result",
+  "voice_tell",
+  "voice_close",
 ];
 
 fn main() {

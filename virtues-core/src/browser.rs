@@ -20,15 +20,14 @@
 //! right answer for "the Mac I just opened" and harmless otherwise.
 //!
 //! The server has a browser of its own as well (`crate::chromium`), which
-//! works while the Mac is closed. A `browser_*` call goes to the Mac's pane
-//! while an app is connected, because only there can the owner see the page
-//! and take a step in it (`browser_handoff`), and to the server's browser
-//! otherwise.
+//! works while the Mac is closed. A `browser_*` call goes to it whenever the
+//! owner can watch it and take a step in it through its live view
+//! (`chromium::view`). The Mac's pane takes the call only on a server with no
+//! live view, while an app is connected.
 //!
-//! TODO(2026-12-08): route every call to the server's browser once its live
-//! view lets the owner watch and take over (slice 2 of
-//! agents/plan/box-browser-plan.md), and keep this socket for the Mac-only
-//! ops.
+//! TODO(2026-12-09): remove the Mac pane's driving code (`browser_host.rs`
+//! in the app, and `Route::Mac` here) once every server that runs the browser
+//! has the live view, and keep this socket for the Mac-only ops.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -99,10 +98,13 @@ pub enum Route {
     Server,
 }
 
-/// Where a call would go now: the Mac's pane while an app is connected,
-/// because only there can the owner see the page and take a handoff.
+/// Where a call would go now: the server's browser when the owner can watch
+/// it, else the Mac's pane while an app is connected, else the server's
+/// browser unwatched.
 fn route_now() -> Option<Route> {
-    if connected() {
+    if crate::chromium::view::can_view() {
+        Some(Route::Server)
+    } else if connected() {
         Some(Route::Mac)
     } else if crate::chromium::can_run() {
         Some(Route::Server)

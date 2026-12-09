@@ -1,7 +1,7 @@
 ---
 title: Backgrounds
 description: Choose the picture behind home in Virtues - a style that changes each day, one collection, one picture, one of your sites, or none - and what your server downloads when you pick a style.
-updated: 2026-12-03
+updated: 2026-12-08
 ---
 
 The picture behind home is a setting. It follows you to every device, and
@@ -43,13 +43,18 @@ ends, or the next time you open Virtues or the backgrounds. Your choice then
 covers every painting.
 
 The button in the bottom right corner of a new chat does the same things
-from home. When your background changes daily, the arrows show the picture
+from home. On a phone, open the chat's menu and choose **Change
+background**. When your background changes daily, the arrows show the picture
 before or after for the rest of the day, and **Keep this picture** makes
 today's picture your setting. When you chose one picture, the arrows choose
 its neighbor in the collection instead. A scene of Dots or ASCII and a tint
 of Plain stand alone, so there the arrows choose the next scene or tint. The row of collections switches
-between them. The button also sets Light, Dark, Match system or Follow the
-day, which is Light from sunrise to sunset.
+between them. The button also sets the theme: **Light**, **Dark**,
+**System** (Match system) or **Daylight** (Follow the day, which is Light
+from sunrise to sunset).
+
+Home always shows the picture in full. **On pages**, in **Settings ›
+Appearance**, sets how strongly it shows around a page or a chat.
 
 ## Use one of your sites as the background
 
@@ -92,7 +97,9 @@ server the first time you pick it, and the card shows its size before you do.
 - **What comes back:** one archive per style, about 100 MB, the same for
   everyone. Your server checks its size and checksum before it installs
   anything, and refuses an archive that does not match.
-- **Where it goes:** `/var/lib/virtues/backgrounds/<style>` on your server.
+- **Where it goes:** `backgrounds/<style>` in your server's data folder:
+  `/var/lib/virtues/backgrounds/<style>` on Linux, or
+  `/usr/local/var/virtues/backgrounds/<style>` on a Mac.
   Your phone and laptop load the pictures from your server, or the
   Watercolors that come with Virtues from their own copy, never from Virtues.
 

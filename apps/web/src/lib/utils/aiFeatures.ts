@@ -15,6 +15,7 @@ const NAMES: Record<string, string> = {
 	style_preview: 'Style samples',
 	bookmark_enrichment: 'Bookmarks',
 	time_phrase: 'Dates you typed',
+	task_guess: 'Task guesses',
 	photo_enrichment: 'Photo favorites',
 	interview: 'Interview',
 	entity_article: 'Wiki articles',

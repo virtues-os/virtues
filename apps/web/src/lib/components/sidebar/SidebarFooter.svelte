@@ -54,7 +54,7 @@
 	//   `/_app/version.json`, so `updated.current` is the comparison. It is
 	//   bundle to bundle, so a reload converges by construction. Not `/health`:
 	//   that reports the box BINARY's commit, which drifts from the served UI
-	//   on purpose (`virtues upgrade --only web`, a hand-built box).
+	//   on purpose (`virtues update --only web`, a hand-built box).
 	const ownCopy = runsOwnCopy();
 	let bundleStaged = $state(false);
 	const uiStale = $derived(ownCopy ? bundleStaged : updated.current);
@@ -80,7 +80,7 @@
 
 		// No try/catch: `check()` answers `false` on every failure path rather
 		// than throwing — non-2xx, unparseable, offline — so a dropped poll or a
-		// box mid-upgrade cannot flap the chip, and a box with no version.json
+		// box mid-update cannot flap the chip, and a box with no version.json
 		// at all (headless, or a dev box serving from vite) cannot pin it open.
 		// It is also hardwired to `false` in a dev build, which is what the old
 		// hand-rolled `!== "dev"` guard was for.
@@ -91,7 +91,7 @@
 			distSha = v?.sha ?? null;
 		} catch {
 			// 404 is an ordinary answer here (a dev box serving from vite, a
-			// headless install), and any other failure is a box mid-upgrade:
+			// headless install), and any other failure is a box mid-update:
 			// the chip simply shows no identity line.
 			distSha = null;
 		}

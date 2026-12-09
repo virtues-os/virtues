@@ -267,6 +267,12 @@ pub fn model_for_slot(slot: virtues_registry::models::ModelSlot) -> String {
         // Dictation is fixed the same way: it must stay a streaming
         // transcription model with zero retention on every route.
         ModelSlot::Dictation => default_model_for_slot(ModelSlot::Dictation).to_string(),
+        // Voice too: it must stay a realtime model that calls tools, with
+        // zero retention on every route.
+        ModelSlot::Voice => default_model_for_slot(ModelSlot::Voice).to_string(),
+        // Speech as well: it must speak the Voice slot's voices, with zero
+        // retention on every route.
+        ModelSlot::Speech => default_model_for_slot(ModelSlot::Speech).to_string(),
     }
 }
 

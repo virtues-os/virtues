@@ -18,7 +18,7 @@
 //!     download) that stream live throughput instead of "spinning ⠋".
 //!   - Themed copy in brand voice without escape-character gymnastics.
 //!   - Real types + error handling instead of `set -euo pipefail` prayer.
-//!   - Reusable: the same binary backs `virtues upgrade` later.
+//!   - Reusable: the same binary backs `virtues update` later.
 //!
 //! Everything that mutates the host (apt install, systemctl, createdb)
 //! is a shell-out to the underlying CLI. We're an orchestration layer,

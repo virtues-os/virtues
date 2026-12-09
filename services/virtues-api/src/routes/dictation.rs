@@ -8,14 +8,10 @@
 //! transcription connection for one model and expires in a minute if unused.
 //! The gateway key stays here.
 //!
-//! Zero data retention is pinned into every token. The gateway refuses the
-//! flag in a token session's start frame ("pin it when minting the client
-//! secret"), so the browser can neither add nor drop it. The pin is the
-//! `providerOptions.gateway.zeroDataRetention` field of the mint body. Vercel
-//! does not document that field for this endpoint; it was established by
-//! calls on 2026-12-03: a pinned token opened the two `zdr: all` models and
-//! could not open an OpenAI or ElevenLabs realtime model, and a token minted
-//! without the pin opened all of them. `pinned_token_cannot_open_a_retaining_model`
+//! Zero data retention is pinned into every token (`client_secret.rs`). On
+//! 2026-12-03 a pinned token opened the two `zdr: all` models and could not
+//! open an OpenAI or ElevenLabs realtime model, and a token minted without the
+//! pin opened all of them. `pinned_token_cannot_open_a_retaining_model`
 //! repeats that check against the live gateway.
 //!
 //! The stream is between the browser and the gateway, so this service never
@@ -30,16 +26,18 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::sync::Arc;
 
+use super::client_secret::{err, mint, stream_url};
 use crate::bearer_auth::BearerAuth;
 use crate::catalog::GatewayModel;
 use crate::entitlement;
 use crate::AppState;
 
-/// Where the gateway mints client secrets for its WebSocket routes.
-const MINT_PATH: &str = "/v1/realtime/client-secrets";
+/// The gateway route kind a dictation token opens. A transcription model can
+/// have more than one route, and this names the streaming one.
+const ROUTE_KIND: &str = "transcription";
 
 /// The gateway's streaming transcription route. The browser opens it as a
 /// WebSocket with the model in the query, because a browser WebSocket cannot
@@ -83,25 +81,9 @@ async fn mint_token(
         return err(StatusCode::PAYMENT_REQUIRED, "wallet_empty", "Wallet balance exhausted");
     }
 
-    let upstream = state
-        .http_client
-        .post(format!("{}{MINT_PATH}", state.config.ai_gateway_url))
-        .bearer_auth(&state.config.ai_gateway_api_key)
-        .json(&mint_body(&model))
-        .send()
-        .await;
-    let resp = match upstream {
-        Ok(resp) => resp,
-        Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
-    };
-    let status = resp.status();
-    let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-    if !status.is_success() {
-        tracing::warn!(%status, model, "the gateway refused a dictation token");
-        return err(StatusCode::BAD_GATEWAY, "upstream_error", "the gateway did not issue a dictation token");
-    }
-    let Some(token) = body.get("token").and_then(Value::as_str) else {
-        return err(StatusCode::BAD_GATEWAY, "upstream_error", "the gateway answered without a token");
+    let minted = match mint(&state, &model, Some(ROUTE_KIND)).await {
+        Ok(minted) => minted,
+        Err(response) => return response,
     };
 
     let cost = charge_micros(listed.as_ref());
@@ -110,21 +92,11 @@ async fn mint_token(
     }
 
     Json(json!({
-        "token": token,
-        "url": stream_url(&state.config.ai_gateway_url, &model),
-        "expires_at": body.get("expiresAt").cloned().unwrap_or(Value::Null),
+        "token": minted.token,
+        "url": stream_url(&state.config.ai_gateway_url, STREAM_PATH, &model),
+        "expires_at": minted.expires_at,
     }))
     .into_response()
-}
-
-/// The mint request: a transcription secret for one model, with zero data
-/// retention pinned.
-fn mint_body(model: &str) -> Value {
-    json!({
-        "model": model,
-        "routeKind": "transcription",
-        "providerOptions": { "gateway": { "zeroDataRetention": true } },
-    })
 }
 
 /// Whether a token may be minted for this model, or the sentence saying why
@@ -159,30 +131,11 @@ fn charge_micros(listed: Option<&GatewayModel>) -> i64 {
     entitlement::usd_to_micros(rate * CHARGED_SECONDS)
 }
 
-/// The WebSocket address the browser opens for this model.
-fn stream_url(gateway_url: &str, model: &str) -> String {
-    let base = gateway_url.trim_end_matches('/');
-    let ws = match base.strip_prefix("http") {
-        Some(rest) => format!("ws{rest}"),
-        None => base.to_string(),
-    };
-    let model: String = model
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("{ws}{STREAM_PATH}?ai-model-id={model}")
-}
-
-fn err(status: StatusCode, code: &str, message: &str) -> Response {
-    (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::client_secret::{mint_body, MINT_PATH};
+    use serde_json::Value;
 
     fn listed(model_type: &str, tags: &[&str], zdr: Option<&str>, rate: Option<&str>) -> GatewayModel {
         serde_json::from_value(json!({
@@ -196,11 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn every_token_is_pinned_to_zero_retention() {
-        let body = mint_body("example/streaming-stt");
-        assert_eq!(body["providerOptions"]["gateway"]["zeroDataRetention"], true);
+    fn a_dictation_token_is_pinned_and_opens_the_transcription_route() {
+        let body = mint_body("example/streaming-stt", Some(ROUTE_KIND));
         assert_eq!(body["routeKind"], "transcription");
-        assert_eq!(body["model"], "example/streaming-stt");
+        assert_eq!(body["providerOptions"]["gateway"]["zeroDataRetention"], true);
     }
 
     #[test]
@@ -239,14 +191,6 @@ mod tests {
         assert_eq!(charge_micros(None), 3000);
     }
 
-    #[test]
-    fn the_stream_address_is_the_gateway_as_a_websocket() {
-        assert_eq!(
-            stream_url("https://gateway.example.com/", "example/streaming-stt"),
-            "wss://gateway.example.com/v4/ai/transcription-model?ai-model-id=example%2Fstreaming-stt"
-        );
-    }
-
     /// The pin is an undocumented field, so this asks the live gateway whether
     /// it still holds: a pinned token for a `zdr: none` model must not open a
     /// stream. Needs `AI_GATEWAY_API_KEY` and `DICTATION_RETAINING_MODEL` (a
@@ -266,7 +210,7 @@ mod tests {
         let minted: Value = http
             .post(format!("https://ai-gateway.vercel.sh{MINT_PATH}"))
             .bearer_auth(&key)
-            .json(&mint_body(&model))
+            .json(&mint_body(&model, Some(ROUTE_KIND)))
             .send()
             .await
             .expect("mint request")

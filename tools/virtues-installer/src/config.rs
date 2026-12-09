@@ -52,7 +52,7 @@ pub struct InstallConfig {
     /// GGUF file name the embedding sidecar loads: EmbeddingGemma 2 (Q8_0,
     /// stored at its native 768 dims). Must stay in sync with virtues-core's
     /// `inference_report::{EMBED_GGUF, EMBED_GGUF_SHA256}`, which `virtues
-    /// upgrade` uses to move installed boxes to it.
+    /// update` uses to move installed boxes to it.
     pub embed_gguf: String,
     /// Production environment URLs. Written into the box's env file so
     /// the runtime daemon talks to the real atlas/virtues-api instead of

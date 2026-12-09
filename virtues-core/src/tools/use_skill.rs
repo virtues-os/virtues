@@ -57,7 +57,7 @@ pub(crate) fn own_files_definition(name: &str) -> Option<serde_json::Value> {
 /// `own` is the skill whose turn or run this is, which may read only its
 /// own files; elsewhere (chat) only a skill offered to the assistant loads
 /// or has its files read.
-pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Result<ToolResult, ToolError> {
+pub(crate) async fn execute(pool: &sqlx::PgPool, arguments: &serde_json::Value, own: Option<&str>) -> Result<ToolResult, ToolError> {
     let name = arguments
         .get("name")
         .and_then(|v| v.as_str())
@@ -72,14 +72,21 @@ pub(crate) fn execute(arguments: &serde_json::Value, own: Option<&str>) -> Resul
             )));
         }
     }
-    let skill = crate::skill_templates::usable_skill_named(name)
+    let mut skill = crate::skill_templates::usable_skill_named(name)
         .ok_or_else(|| ToolError::InvalidParameters(format!("there is no skill named {name} with a prompt")))?;
     if own.is_none() && !skill.for_assistant {
         return Err(not_for_assistant(&skill));
     }
     match file {
         Some(file) => read_file(&skill, file),
-        None => load(&skill),
+        None => {
+            if let Some(id) = skill.skill_id.as_deref() {
+                skill.body = crate::skill_templates::fill_settings(pool, id, &skill.settings, &skill.body)
+                    .await
+                    .map_err(|e| ToolError::ExecutionFailed(format!("could not read the skill's settings: {e}")))?;
+            }
+            load(&skill)
+        }
     }
 }
 
@@ -161,6 +168,8 @@ mod tests {
             folder: folder.to_path_buf(),
             for_assistant,
             schema: Some("water".into()),
+            skill_id: None,
+            settings: Vec::new(),
         }
     }
 
@@ -225,21 +234,27 @@ mod tests {
     /// The four shipped chat skills are also the assistant's, so chat on
     /// any box lists them, and so is new-skill, which holds the guide the
     /// skill tool's setup sends chat to; deep research and the code skills
-    /// are not.
-    #[test]
-    fn chat_lists_the_shipped_skills_the_assistant_may_load() {
+    /// are not. A loaded prompt has its settings filled in.
+    #[sqlx::test]
+    async fn chat_lists_the_shipped_skills_the_assistant_may_load(pool: sqlx::PgPool) {
         let def = definition().expect("shipped skills are loadable");
         let names = def["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap().clone();
         for name in ["meeting-prep", "morning-brief", "trip-planner", "weekly-review", "new-skill"] {
             assert!(names.contains(&serde_json::json!(name)), "{name} is not listed: {names:?}");
-            let r = execute(&serde_json::json!({ "name": name }), None).unwrap();
-            assert!(!r.data["instructions"].as_str().unwrap().is_empty(), "{name}");
+            let r = execute(&pool, &serde_json::json!({ "name": name }), None).await.unwrap();
+            let instructions = r.data["instructions"].as_str().unwrap();
+            assert!(!instructions.is_empty(), "{name}");
+            // new-skill shows `{{items}}` as an example; the briefs have
+            // settings of their own.
+            if name != "new-skill" {
+                assert!(!instructions.contains("{{"), "{name} has a setting left unfilled");
+            }
         }
         for name in ["deep-research", "wiki-maintainer", "day-summary-eod"] {
             assert!(!names.contains(&serde_json::json!(name)), "{name} is listed");
         }
         // A skill's own turn reads its own files and nothing of another's.
-        let e = execute(&serde_json::json!({ "name": "meeting-prep" }), Some("weekly-review")).unwrap_err().to_string();
+        let e = execute(&pool, &serde_json::json!({ "name": "meeting-prep" }), Some("weekly-review")).await.unwrap_err().to_string();
         assert!(e.contains("only weekly-review's own files"), "{e}");
     }
 }

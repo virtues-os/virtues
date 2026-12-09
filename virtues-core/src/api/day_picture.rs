@@ -44,8 +44,10 @@
 //!    (A picture inside a section is an older page's, from when one was
 //!    painted a week; it is still drawn where it sits.)
 //!
-//! A daily tick ([`spawn`]) paints the last few finished days that have a
-//! page and no cover. The owner asks for one from the day page's menu
+//! An hourly tick ([`spawn`]) paints the last few finished days that have a
+//! page and no cover, so a page the day summary writes gets its cover within
+//! the hour. A page the director found nothing in is not asked about again
+//! until its text changes. The owner asks for one from the day page's menu
 //! (`paint_day`), which paints again over a cover the page already has.
 
 use std::collections::HashMap;
@@ -71,11 +73,15 @@ pub const PICTURE_VERSION: &str = "Added a picture";
 /// The feature the image call is recorded under in `app_ai_calls`.
 const IMAGE_FEATURE: &str = "day_picture";
 
-/// How far back the daily tick looks for a finished day whose page has no
-/// cover. It bounds what a run of failures after a paid image can cost.
+/// How far back the tick looks for a finished day whose page has no cover.
+/// It bounds what a run of failures after a paid image can cost.
 const LOOKBACK_DAYS: i64 = 3;
-/// Days one tick may paint.
+/// Days one tick may paint, and image calls the ticks may make in a day.
 const MAX_DAYS_ASKED: usize = 3;
+/// How often the tick looks for a page without a cover. The day summary runs
+/// in its own process and cannot set a cover itself, so this is how soon after
+/// a page is written its cover follows.
+const TICK_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// A label is two lines of two to four words; past this it is no label.
 const CAPTION_MAX_WORDS: usize = 12;
 /// How far back the director is shown earlier covers, so one subject is not
@@ -431,7 +437,7 @@ fn is_band(figure: &[&str]) -> bool {
 }
 
 /// Whether the page has its cover. A card from before covers were bands is
-/// not one, so the daily tick paints over it.
+/// not one, so the tick paints over it.
 pub(crate) fn holds_cover(md: &str) -> bool {
     let lines: Vec<&str> = md.lines().collect();
     cover_lines(&lines).is_some_and(|(start, end)| is_band(&lines[start..end]))
@@ -891,7 +897,7 @@ pub(crate) fn candidates(md: &str, facts: &PageFacts, firsts: &[String]) -> Vec<
 
 const DIRECTOR_PROMPT: &str = r#"You choose the cover of one day's page: a wide, calm painting of one subject where the day had it, across the head of the page, with a short label under it. A painter who knows nothing about this person paints it from your words alone.
 
-After the page comes a numbered list of candidates. Those marked "from the day" were seen in the day's whole record by someone who read all of it, so they are real even when the page does not mention them; each says what kind of thing it is and how it looks, and they are listed with the most telling first. The rest are places the page names and settings it describes, each with its section, the section's time, and the sentence it comes from.
+After the page comes a numbered list of candidates. Those marked "from the day" were seen in the day's whole record by someone who read all of it, so they are real even when the page does not mention them; each says what kind of thing it is and how it looks, and they are listed with the most telling first. The page tells only part of a day. When it is short, or about something no painter could draw, the candidates from the day are what the day had, and one of them is the cover. The rest are places the page names and settings it describes, each with its section, the section's time, and the sentence it comes from.
 
 Choose the one that says this day and no other, by its number. In this order:
 1. A thing the day turned on: a dish, a game, an object, a pet, the symbol of the day's occasion.
@@ -912,7 +918,7 @@ Answer with JSON only, one of:
 {"pick": {"candidate": <number>, "scene": "<the scene>", "caption": "<the caption>"}}
 {"pick": {"thing": "<words from the page>", "scene": "<the scene>", "caption": "<the caption>"}}
 {"pick": null}
-Use null when nothing fits. A day with no cover is better than a cover that says nothing about it."#;
+Use null only when every candidate breaks a rule above and the page names no thing to paint. A quiet day still gets a cover: a pot of tea, a plant on the sill, a pair of running shoes."#;
 
 fn director_prompt(
     date: NaiveDate,
@@ -2167,12 +2173,12 @@ pub(crate) async fn set_into_page(
     Ok(PaintOutcome::Painted { version })
 }
 
-// ── Once a day ───────────────────────────────────────────────────────────────
+// ── The tick ─────────────────────────────────────────────────────────────────
 
 /// The finished days of the [`LOOKBACK_DAYS`] before `today` (the owner's own
 /// date) whose page has no cover, newest first. A page whose upkeep the owner
 /// turned off is left alone.
-pub(crate) async fn uncovered(pool: &PgPool, today: NaiveDate) -> Result<Vec<NaiveDate>> {
+pub(crate) async fn uncovered(pool: &PgPool, today: NaiveDate) -> Result<Vec<(NaiveDate, String)>> {
     let pages: Vec<(NaiveDate, String)> = sqlx::query_as(
         "SELECT d.date, p.content FROM wiki_days d \
          JOIN wiki_articles a ON a.subject_type = 'day' AND a.subject_id = d.id \
@@ -2186,12 +2192,12 @@ pub(crate) async fn uncovered(pool: &PgPool, today: NaiveDate) -> Result<Vec<Nai
     .bind(today)
     .fetch_all(pool)
     .await?;
-    Ok(pages.into_iter().filter(|(_, md)| !holds_cover(md)).map(|(day, _)| day).collect())
+    Ok(pages.into_iter().filter(|(_, md)| !holds_cover(md)).collect())
 }
 
-/// What one daily tick did.
+/// What one tick did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Daily {
+pub enum TickOutcome {
     /// The owner turned pictures off.
     Off,
     Painted(Vec<NaiveDate>),
@@ -2202,17 +2208,30 @@ pub enum Daily {
     Stopped { date: NaiveDate, outcome: PaintOutcome },
 }
 
+/// The pages the director found nothing in, by day, as their text was then.
+/// The tick does not ask about such a page again until its text changes. It
+/// lives in memory, so a restart asks once more.
+pub(crate) type Declined = HashMap<NaiveDate, String>;
+
+/// The uncovered `days` to ask about: each one `declined` does not hold as
+/// its page reads now. A day no longer uncovered is forgotten.
+fn undeclined(days: Vec<(NaiveDate, String)>, declined: &mut Declined) -> Vec<(NaiveDate, String)> {
+    declined.retain(|date, _| days.iter().any(|(day, _)| day == date));
+    days.into_iter().filter(|(date, md)| declined.get(date) != Some(md)).collect()
+}
+
 /// One tick: when pictures are on, paint the recent finished days whose page
-/// has no cover, newest first, at most [`MAX_DAYS_ASKED`] of them. A failure
-/// stops the tick. Image calls already paid for in the last day count against
-/// the tick's [`MAX_DAYS_ASKED`], whether or not their picture reached a
-/// page, so a fault after the paid call (the upload, a page that moved)
-/// costs that many images a day at most, however often the tick runs.
-pub async fn daily(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig) -> Result<Daily> {
+/// has no cover, newest first, at most [`MAX_DAYS_ASKED`] of them, leaving out
+/// a page `declined` holds as it reads now. A failure stops the tick. Image
+/// calls already paid for in the last day count against [`MAX_DAYS_ASKED`],
+/// whether or not their picture reached a page, so a fault after the paid
+/// call (the upload, a page that moved) costs that many images a day at most,
+/// however often the tick runs.
+pub async fn tick(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig, declined: &mut Declined) -> Result<TickOutcome> {
     if !pictures_on(pool).await? {
-        return Ok(Daily::Off);
+        return Ok(TickOutcome::Off);
     }
-    let days = uncovered(pool, crate::timezone::home_today(pool).await).await?;
+    let days = undeclined(uncovered(pool, crate::timezone::home_today(pool).await).await?, declined);
     let paid: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app_ai_calls WHERE feature = $1 AND created_at > now() - interval '1 day'",
     )
@@ -2222,18 +2241,21 @@ pub async fn daily(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig) -> Result
     let room = MAX_DAYS_ASKED.saturating_sub(paid as usize);
     let mut asked = 0;
     let mut painted = Vec::new();
-    for date in days.into_iter().take(room) {
+    for (date, md) in days.into_iter().take(room) {
         asked += 1;
         match paint_day(pool, yjs, drive, date, false, Choice::Director).await {
             PaintOutcome::Painted { .. } => painted.push(date),
-            PaintOutcome::NothingToPaint | PaintOutcome::Busy => continue,
-            outcome => return Ok(Daily::Stopped { date, outcome }),
+            PaintOutcome::NothingToPaint => {
+                declined.insert(date, md);
+            }
+            PaintOutcome::Busy => continue,
+            outcome => return Ok(TickOutcome::Stopped { date, outcome }),
         }
     }
-    Ok(if painted.is_empty() { Daily::NothingPainted { asked } } else { Daily::Painted(painted) })
+    Ok(if painted.is_empty() { TickOutcome::NothingPainted { asked } } else { TickOutcome::Painted(painted) })
 }
 
-/// The daily tick. Runs on a box (the installer writes
+/// The tick, every [`TICK_EVERY`]. Runs on a box (the installer writes
 /// `ENVIRONMENT=production`) or with `VIRTUES_DAY_PICTURES=1`, and nowhere
 /// else: each picture is a paid image call, and a dev checkout names its
 /// environment several ways or not at all.
@@ -2245,17 +2267,18 @@ pub fn spawn(pool: PgPool, yjs: YjsState, drive: DriveConfig) {
     }
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(if forced { 10 } else { 15 * 60 })).await;
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut every = tokio::time::interval(TICK_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut declined = Declined::new();
         loop {
-            tick.tick().await;
-            match daily(&pool, &yjs, &drive).await {
-                Ok(Daily::Painted(days)) => tracing::info!(count = days.len(), "day covers: painted"),
-                Ok(Daily::Stopped { date, outcome }) => {
+            every.tick().await;
+            match tick(&pool, &yjs, &drive, &mut declined).await {
+                Ok(TickOutcome::Painted(days)) => tracing::info!(count = days.len(), "day covers: painted"),
+                Ok(TickOutcome::Stopped { date, outcome }) => {
                     tracing::warn!(date = %date, ?outcome, "day covers: stopped")
                 }
                 Ok(other) => tracing::debug!(?other, "day covers: nothing to do"),
-                Err(e) => tracing::warn!(error = %e, "day covers: the daily tick failed"),
+                Err(e) => tracing::warn!(error = %e, "day covers: the tick failed"),
             }
         }
     });
@@ -2751,7 +2774,7 @@ mod tests {
             ("ground", "clear"),
         ]);
         let old = insert_cover(PAGE, &card, false).expect("inserted");
-        assert!(!holds_cover(&old), "the daily tick paints over a card");
+        assert!(!holds_cover(&old), "the tick paints over a card");
         // The new cover takes the card's place without being asked to replace.
         let band = figure_block("/api/drive/files/f_2/download", "plum cake / a sunday bake");
         let now = insert_cover(&old, &band, false).expect("the card gives way");
@@ -2855,6 +2878,19 @@ mod tests {
         assert_eq!(machine_text(&pool, &page).await.as_deref(), Some(PAGE), "the edition stays the server's");
     }
 
+    #[test]
+    fn a_declined_page_is_asked_about_again_only_when_its_text_changes() {
+        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 9, d).unwrap();
+        let mut declined = Declined::from([(day(18), "a short page".to_string()), (day(17), "old".to_string())]);
+        let days = vec![(day(19), "new page".to_string()), (day(18), "a short page".to_string())];
+        let asked: Vec<_> = undeclined(days, &mut declined).into_iter().map(|(d, _)| d).collect();
+        assert_eq!(asked, vec![day(19)], "the declined page as it reads now is left out");
+        assert!(!declined.contains_key(&day(17)), "a day no longer uncovered is forgotten");
+
+        let rewritten = vec![(day(18), "a longer page after a rewrite".to_string())];
+        assert_eq!(undeclined(rewritten, &mut declined).len(), 1, "a rewritten page is asked about again");
+    }
+
     #[sqlx::test]
     async fn the_recent_days_without_a_cover_are_painted_newest_first(pool: PgPool) {
         let today = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
@@ -2867,7 +2903,8 @@ mod tests {
         let yjs = YjsState::new(pool.clone());
         let block = figure_block("/api/drive/files/f_1/download", "A grey sky over a quiet day.");
         set_into_page(&pool, &yjs, &covered, &block, false).await.unwrap();
-        assert_eq!(uncovered(&pool, today).await.unwrap(), vec![yesterday.date, before.date]);
+        let dates = |days: Vec<(NaiveDate, String)>| days.into_iter().map(|(d, _)| d).collect::<Vec<_>>();
+        assert_eq!(dates(uncovered(&pool, today).await.unwrap()), vec![yesterday.date, before.date]);
 
         // A page whose upkeep the owner turned off is left alone.
         sqlx::query("UPDATE wiki_articles SET maintenance = 'never' WHERE id = $1")
@@ -2875,7 +2912,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(uncovered(&pool, today).await.unwrap(), vec![yesterday.date]);
+        assert_eq!(dates(uncovered(&pool, today).await.unwrap()), vec![yesterday.date]);
 
         // The cards of the days before, newest first, for the director. A
         // card painted before the day kept its subject has only its caption.

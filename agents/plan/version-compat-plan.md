@@ -18,7 +18,7 @@ every message with a Retry that failed again. An App Store reviewer was two
 taps from hitting it.
 
 The asymmetry is permanent. Phones update themselves, and a server updates
-when its owner runs `sudo virtues upgrade` or its nightly pass applies one. So
+when its owner runs `sudo virtues update` or its nightly pass applies one. So
 the app is the side that runs ahead, and the error appears in the app even
 though the app is the part that is up to date.
 
@@ -62,7 +62,7 @@ unknown fields are ignored.
 
 ## Nightly updates do not replace the floor
 
-This plan once listed nightly auto-upgrade under "what not to do". The code
+This plan once listed nightly auto-update under "what not to do". The code
 changed: a nightly pass (`virtues auto-update`) now activates a prepared
 release unless the owner turns it off, and `api/updates.rs` says why. It
 shortens the gap and does not close it. It cannot reach a server that is off,

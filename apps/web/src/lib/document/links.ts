@@ -22,10 +22,9 @@
  *   embed, Remove link. Turn
  *   into embed makes a route a mention and a media or Drive address a media
  *   block.
- * - ⌘K links the selected text or edits the link at the caret
- *   (`editLinkAtSelection`). A selected widget is no text to link: ⌘K
- *   leaves it, and the page's ⌘K (Ask or search) has it then
- *   (`canEditLinkAtSelection`).
+ * - The toolbar's Link links the selected text or edits the link at the
+ *   caret (`editLinkAtSelection`). A selected widget is no text to link
+ *   (`canEditLinkAtSelection`). ⌘K stays the app's Ask or search.
  * - The page stays live while the menu or the link panel is open: another
  *   device or the assistant can edit it meanwhile. What they act on is held
  *   by anchors (`anchor.ts`) and checked when they act: a link or a
@@ -255,7 +254,7 @@ export function editLink(editor: Editor, link: LinkAt, anchor?: { x: number; y: 
 }
 
 /**
- * Whether ⌘K has something to do here: a link at the caret, or selected text
+ * Whether Link has something to do here: a link at the caret, or selected text
  * to link. A selected widget (an image, a skill, a mention), or a range
  * holding one, is not text: its words are not the panel's to rewrite.
  */
@@ -273,7 +272,7 @@ export function canEditLinkAtSelection(state: EditorState): boolean {
 }
 
 /**
- * ⌘K: edit the link at the selection, or link the selected text. The text
+ * Link: edit the link at the selection, or link the selected text. The text
  * is linked only if it still reads as it did when the panel opened; kept as
  * it read, it is linked where it stands, its blocks and marks as they are.
  */

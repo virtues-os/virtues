@@ -87,6 +87,13 @@ pub fn routes() -> Router<AppState> {
         // The composer's mic: a single-use token for one live dictation
         // session (api/dictation.rs).
         .route("/api/dictation/token", post(crate::api::dictation::token_handler))
+        // Talking to the assistant out loud: one voice session's token,
+        // instructions and tools (api/voice.rs).
+        .route("/api/voice/session", post(crate::api::voice::session_handler))
+        .route("/api/voice/ask", post(crate::api::voice::ask_handler))
+        .route("/api/voice/wait", post(crate::api::voice::wait_handler))
+        .route("/api/voice/greetings", get(crate::api::voice_greetings::greetings_handler))
+        .route("/api/voice/greetings/:voice/:index", get(crate::api::voice_greetings::clip_handler))
         // Assistant Profile API
         .route(
             "/api/assistant-profile",

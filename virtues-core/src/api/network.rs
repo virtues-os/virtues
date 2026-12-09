@@ -48,7 +48,7 @@ pub struct RelayToggleBody {
 /// `PUT /api/network/relay` — the off switch.
 ///
 /// Off stores the literal word "off" in the relay config slot (so the choice
-/// survives upgrades and re-links — a stored value beats env and default in
+/// survives updates and re-links — a stored value beats env and default in
 /// resolution). On deletes the override: a linked box then re-fetches its
 /// config from atlas, an unlinked one falls to the baked default. Either way
 /// the reach loop rebinds immediately rather than at the next restart.

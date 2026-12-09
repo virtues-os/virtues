@@ -6,7 +6,7 @@
 //!   1. The `virtues` systemd service must be inactive (unless `--force`).
 //!   2. The manifest's schema migration version must NOT be newer than the
 //!      current binary's. We never restore-into-older-schema — that's an
-//!      unfixable data loss surface. The user should `virtues upgrade` to
+//!      unfixable data loss surface. The user should `virtues update` to
 //!      the matching binary first. (Not `--force`-able.)
 //!   3. Every artifact's sha256 must match the manifest. (Not `--force`-able.)
 //!   4. The database answers, and this box's disk has room to unpack the
@@ -188,7 +188,7 @@ pub async fn run(
 /// Restoring onto a reinstalled or new box brings back the archive's key while
 /// the logins still match the key the installer made, and the server cannot
 /// reset them itself. Every model and skill query would then fail until the
-/// next upgrade or `sudo virtues migrate`. The `db-logins` repair reads the
+/// next update or `sudo virtues migrate`. The `db-logins` repair reads the
 /// key from `<data dir>/virtues.env` on disk, the file `apply` wrote, so it
 /// follows the restored key.
 ///
@@ -461,9 +461,9 @@ fn psql_lines(database_url: &str, sql: &str) -> Result<Vec<String>, crate::Error
 /// user and the URL carries explicit credentials, so dropping would break what
 /// already works. Decide from the environment rather than assuming either one.
 fn db_command(program: &str) -> Command {
-    // Reuses upgrade's EUID probe rather than a second copy. A dev Mac run
+    // Reuses update's EUID probe rather than a second copy. A dev Mac run
     // through sudo is root but has no service user, so it does not drop.
-    let am_root = super::upgrade::running_as_root();
+    let am_root = super::update::running_as_root();
     let service_user = crate::install_manifest::service_user();
     let service_user_exists = Command::new("id")
         .args(["-u", service_user])
@@ -489,7 +489,7 @@ fn db_command(program: &str) -> Command {
 /// on real hardware.
 ///
 /// So prove the connection first, using the same user and URL the restore will
-/// actually use. This is the same preflight-then-mutate shape `upgrade` uses,
+/// actually use. This is the same preflight-then-mutate shape `update` uses,
 /// and for the same reason: a clean refusal beats a partial write.
 pub(crate) fn preflight_database(database_url: &str) -> Result<(), crate::Error> {
     let out = db_command("psql")
@@ -759,7 +759,7 @@ fn check_schema_compatible(manifest: &Manifest) -> Result<(), crate::Error> {
     if backup_v > current_v {
         return Err(crate::Error::Other(format!(
             "backup schema (v{backup_v}) is newer than this binary's schema (v{current_v}). \
-             Upgrade the binary first: `sudo virtues upgrade`."
+             Update the binary first: `sudo virtues update`."
         )));
     }
     Ok(())

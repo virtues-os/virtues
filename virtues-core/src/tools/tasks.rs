@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::{ToolContext, ToolResult};
-use crate::api::tasks::{self, Actor, NewTask, Origin, Status, Subject, TaskLink, TaskPatch, Writer};
+use crate::api::tasks::{self, Actor, NewTask, Origin, Priority, Status, Subject, TaskLink, TaskPatch, Writer};
 use crate::types::Timestamp;
 
 pub const CREATE_TOOL: &str = "create_task";
@@ -76,6 +76,13 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
         // then, unless they gave it a planned time of its own.
         let planned_at = planned_at.or_else(|| remind.as_ref().and_then(|r| r.said));
         let remind_at = remind.map(|r| r.at);
+        let priority = match item.get("priority").and_then(Value::as_str) {
+            None => None,
+            Some(word) => match Priority::parse(word) {
+                Some(p) => Some(p),
+                None => return ToolResult::error(format!("unknown priority '{word}' (low | medium | high)")),
+            },
+        };
         let (home, also_about) = match (home(item), links(item)) {
             (Ok(home), Ok(links)) => (home.flatten(), links),
             (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
@@ -118,6 +125,7 @@ pub async fn create(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             recur_every: item.get("recur_every").and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()),
             recur_unit: item.get("recur_unit").and_then(Value::as_str).map(str::to_string),
             source_url: source,
+            priority,
             ..Default::default()
         });
     }
@@ -240,6 +248,14 @@ pub async fn update(pool: &PgPool, args: &Value, context: &ToolContext) -> ToolR
             patch.recur_every = recur_every;
         }
         None => patch.recur_every = recur_every,
+    }
+    match args.get("priority").and_then(Value::as_str) {
+        None => {}
+        Some(word) if word.trim().is_empty() || word == "none" => patch.priority = Some(None),
+        Some(word) => match Priority::parse(word) {
+            Some(p) => patch.priority = Some(Some(p)),
+            None => return ToolResult::error(format!("unknown priority '{word}' (low | medium | high | none)")),
+        },
     }
     if let Some(status) = args.get("status").and_then(Value::as_str) {
         patch.status = Some(match status {

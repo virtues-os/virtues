@@ -789,27 +789,81 @@ public final class AudioRecorder: NSObject {
 
   private(set) var recording = false
 
-  /// Dictation's reader of the input tap (see `Dictation`). The tap runs on
-  /// the audio thread and dictation sets this from its own queue, so both
-  /// go through the lock. It survives a re-arm: the new tap feeds it too.
-  private let dictationLock = NSLock()
-  private var dictationSink: ((AVAudioPCMBuffer) -> Void)?
+  /// Other readers of the input tap, by name: "dictation" (`Dictation`) and
+  /// "voice" (`VoiceSession`). Each gets every buffer in the hardware format.
+  /// The tap runs on the audio thread and readers set themselves from their
+  /// own queues, so both go through the lock. A reader survives a re-arm:
+  /// the new tap feeds it too.
+  private let sinkLock = NSLock()
+  private var tapSinks: [String: (AVAudioPCMBuffer) -> Void] = [:]
 
-  func setDictationSink(_ sink: ((AVAudioPCMBuffer) -> Void)?) {
-    dictationLock.lock()
-    dictationSink = sink
-    dictationLock.unlock()
+  func setTapSink(_ name: String, _ sink: ((AVAudioPCMBuffer) -> Void)?) {
+    sinkLock.lock()
+    tapSinks[name] = sink
+    sinkLock.unlock()
+  }
+
+  /// Play a voice session's audio on the recorder's engine, so the microphone
+  /// and the speaker share the one engine and audio session. False when the
+  /// recorder is not running; the caller then runs an engine of its own.
+  ///
+  /// The recorder's engine renders no output until something plays. If the
+  /// mixer is not yet connected to the output, the engine is stopped for the
+  /// connection and started again. The tap stays installed across that stop,
+  /// and the watchdog re-arms if buffers do not come back.
+  func attachVoicePlayer(_ player: AVAudioPlayerNode, format: AVAudioFormat) -> Bool {
+    q.sync {
+      guard recording, engine.isRunning else { return false }
+      let hasOutput = engine.inputConnectionPoint(for: engine.outputNode, inputBus: 0) != nil
+      if !hasOutput { engine.stop() }
+      if player.engine == nil { engine.attach(player) }
+      engine.connect(player, to: engine.mainMixerNode, format: format)
+      if !hasOutput {
+        engine.prepare()
+        do {
+          try engine.start()
+        } catch {
+          diag("voice: engine restart failed: \(error.localizedDescription)")
+          engine.detach(player)
+          return false
+        }
+      }
+      diag("voice player attached")
+      return true
+    }
+  }
+
+  /// Take the voice player off the recorder's engine and disconnect the
+  /// output again, so the engine goes back to capture only.
+  func detachVoicePlayer(_ player: AVAudioPlayerNode) {
+    q.async { [self] in
+      guard player.engine === engine else { return }
+      player.stop()
+      let running = engine.isRunning
+      if running { engine.stop() }
+      engine.detach(player)
+      engine.disconnectNodeInput(engine.outputNode)
+      if running {
+        engine.prepare()
+        do {
+          try engine.start()
+        } catch {
+          diag("voice: engine restart after playback failed: \(error.localizedDescription)")
+        }
+      }
+      diag("voice player detached")
+    }
   }
 
   /// Set by the wake phrase when a spoken request has ended; the next tap
   /// buffer cuts the recording there and uploads it at once.
   private var wakeCutPending = false
 
-  private func feedDictation(_ buf: AVAudioPCMBuffer) {
-    dictationLock.lock()
-    let sink = dictationSink
-    dictationLock.unlock()
-    sink?(buf)
+  private func feedSinks(_ buf: AVAudioPCMBuffer) {
+    sinkLock.lock()
+    let sinks = tapSinks.values
+    sinkLock.unlock()
+    for sink in sinks { sink(buf) }
   }
 
   private override init() {
@@ -1244,7 +1298,7 @@ public final class AudioRecorder: NSObject {
       converter = conv
       input.installTap(onBus: 0, bufferSize: 4096, format: hw) { [weak self] buf, _ in
         self?.process(buf)
-        self?.feedDictation(buf)
+        self?.feedSinks(buf)
       }
       tapInstalled = true
       lastBufferAt = Date()  // reset heartbeat so the watchdog gives the new tap time

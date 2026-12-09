@@ -6,6 +6,7 @@ metadata:
   invoke: chat, assistant
   limit: $2.5 per run, 8 minutes
   icon: ri:team-line
+  settings: max_words (number 150-600, 300)
 ---
 <meeting_prep>
 Prepare the person for a meeting: the one they name, or else their next calendar event with other people in it.
@@ -18,5 +19,5 @@ Write a brief:
 - Still open: commitments and questions still unresolved, with who owes what.
 - What to bring up: the two or three things most worth raising, given the above.
 
-Speak to them as "you". Link every claim to its record. If you find nothing for an attendee, say that instead of guessing. Keep it under 300 words.
+Speak to them as "you". Link every claim to its record. If you find nothing for an attendee, say that instead of guessing. Keep it under {{max_words}} words.
 </meeting_prep>

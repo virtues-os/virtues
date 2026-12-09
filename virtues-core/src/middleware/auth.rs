@@ -332,7 +332,7 @@ pub(crate) fn parse_client_header(headers: &axum::http::HeaderMap) -> Option<Cli
 /// Merge a client's reported build into `device_info.build`. Best-effort — a
 /// failure never blocks the request. The shallow jsonb `||` replaces just the
 /// `build` key. The `IS DISTINCT FROM` guard makes this a no-op write on the
-/// common path (build unchanged between upgrades), so it doesn't churn the row
+/// common path (build unchanged between updates), so it doesn't churn the row
 /// on every request — it only writes when the reported sha actually changes.
 pub(crate) async fn record_client_build(pool: &PgPool, device_id: &str, cb: &ClientBuild) {
     // Merged INTO the existing build object (not replacing it): early requests

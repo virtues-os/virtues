@@ -39,7 +39,7 @@ this can duplicate data.
 ## Open questions
 
 - What the owner can do with a dead-lettered record: re-send after a box
-  upgrade, export, or discard. Re-send after upgrade is the likely common case —
+  update, export, or discard. Re-send after update is the likely common case —
   a new box may accept what an old one rejected.
 - Whether `ios_ingest` should return per-record outcomes rather than one status
   per batch, which would make bisection unnecessary.

@@ -3,7 +3,7 @@
 	 * One task, whole, laid out as a page: on its own page (TaskView) and
 	 * beside a list (the Inbox, the Projects door), the same everywhere. Its
 	 * check and title, its properties, a row each (Due with how it repeats,
-	 * Planned, Duration, Project), and under a rule the description, written
+	 * Planned, Duration, Priority, Project), and under a rule the description, written
 	 * in the pages editor. Where the task came from is the description's last
 	 * line. The page is one column at any width, and each property's value
 	 * opens its choices.
@@ -23,6 +23,7 @@
 	import TaskDescription from '$lib/components/tasks/TaskDescription.svelte';
 	import DuePicker from '$lib/components/tasks/DuePicker.svelte';
 	import { DURATION_CHOICES, durationLabel } from '$lib/tasks/duration';
+	import { PRIORITY_CHOICES, priorityLabel } from '$lib/tasks/priority';
 	import { remindChoices, remindLabel, remindPhrase, reminderState } from '$lib/tasks/reminders';
 	import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 	import TaskHome from '$lib/components/tasks/TaskHome.svelte';
@@ -270,6 +271,7 @@
 	const recurs = $derived(task ? recurrenceOf(task) : null);
 
 	let timeOpen = $state(false);
+	let priorityOpen = $state(false);
 	$effect(() => {
 		void taskId;
 		dueOpen = false;
@@ -464,6 +466,34 @@
 					{#if task.duration_minutes && task.is_duration_estimated}
 						<span class="aside">Your server's estimate</span>
 					{/if}
+				</dd>
+			{/if}
+
+			{#if !closed || task.priority}
+				<dt>Priority</dt>
+				<dd>
+					<Popover bind:open={priorityOpen} placement="bottom-start" offset={4}>
+						{#snippet trigger({ toggle: togglePriority })}
+							<button type="button" class="val" class:unset={!task.priority} disabled={closed} onclick={togglePriority}>
+								{task.priority ? priorityLabel(task.priority) : 'Not set'}
+							</button>
+						{/snippet}
+						{#snippet children({ close })}
+							<div class="menu" role="menu" aria-label="Priority">
+								{#each PRIORITY_CHOICES as choice (choice)}
+									<MenuItem
+										role="menuitemradio"
+										checked={task.priority === choice}
+										label={priorityLabel(choice)}
+										onclick={() => { close(); void save({ priority: choice }, "Your server couldn't change the priority"); }}
+									/>
+								{/each}
+								{#if task.priority}
+									<MenuItem label="No priority" onclick={() => { close(); void save({ priority: null }, "Your server couldn't change the priority"); }} />
+								{/if}
+							</div>
+						{/snippet}
+					</Popover>
 				</dd>
 			{/if}
 

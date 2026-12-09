@@ -559,6 +559,10 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
         .await
         .map_err(|e| Error::Other(format!("{e:#}")))?;
     let has_view = crate::server::faces::face_for(&action.id).is_some();
+    let (settings, settings_notes) = crate::skill_templates::settings::describe(
+        &crate::skill_templates::declared_settings(&action.id),
+        action.config.get("settings"),
+    );
     Ok(serde_json::json!({
         "id": action.id,
         "owner": action.owner,
@@ -582,6 +586,9 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
         "last_slot_at": action.last_slot_at,
         "has_face": has_view,
         "has_override": action.has_override,
+        "override_notes": crate::skill_templates::override_notes(&action.id),
+        "settings": settings,
+        "settings_notes": settings_notes,
         "secrets": secrets,
         "created_at": action.created_at,
         "updated_at": action.updated_at,

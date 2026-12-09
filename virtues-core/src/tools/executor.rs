@@ -668,7 +668,7 @@ impl ToolExecutor {
             "skill" => {
                 super::skill_management::execute(&self._pool, self.yjs_state.as_ref(), arguments, context).await
             }
-            super::use_skill::TOOL => super::use_skill::execute(&arguments, context.own_skill.as_deref()),
+            super::use_skill::TOOL => super::use_skill::execute(&self._pool, &arguments, context.own_skill.as_deref()).await,
             super::offer_skill::TOOL => super::offer_skill::execute(&self._pool, &arguments).await,
             // Skill memory (persistent scratchpad for actions across runs)
             "update_skill_memory" => self.execute_update_skill_memory(arguments, context).await,

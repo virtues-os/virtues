@@ -465,6 +465,9 @@ export interface Skill {
 	 *  apart from the shipped file so a shipped fix still reaches the rest.
 	 *  `reset` in a patch returns it to what ships. */
 	has_override?: boolean;
+	/** The parts of that change that could not apply, one sentence each.
+	 *  The rest of the change still applies. */
+	override_notes?: string[];
 	/** Lifecycle: null = forever · "once" = archive after first success ·
 	 *  anything else = SQL boolean checked after each success. */
 	until: string | null;
@@ -484,6 +487,11 @@ export interface Skill {
 	 *  with whether the owner has set it. Names only. On the one-skill
 	 *  response; absent from list rows and from boxes older than the field. */
 	secrets?: { name: string; is_set: boolean }[];
+	/** What a person can set on the skill (`settings` in its file), each with
+	 *  its own value or null. On the one-skill response only. */
+	settings?: SkillSettingField[];
+	/** One sentence for each stored setting value the skill no longer uses. */
+	settings_notes?: string[];
 	/** The last 10 run statuses, newest first — the card's pulse. Comes with
 	 *  the row so the list does not fetch it per skill. */
 	pulse: SkillRun['status'][];
@@ -726,6 +734,22 @@ export function adminReconcile(): Promise<{ upserted: number }> {
 	return apiSend<{ upserted: number }>('POST', '/admin/reconcile');
 }
 
+/** One setting a skill declares, as its page shows it. */
+export type SkillSettingField = {
+	name: string;
+	/** The person's own value; null when they set none or it no longer fits. */
+	value: number | string | null;
+	/** Null makes the setting required. */
+	default: number | string | null;
+	required: boolean;
+	/** Required and without a value, so the skill does not run. */
+	missing: boolean;
+} & (
+	| { type: 'number'; min: number | null; max: number | null }
+	| { type: 'text' }
+	| { type: 'choice'; options: string[] }
+);
+
 export interface PatchSkillBody {
 	name?: string;
 	agent?: string | null;
@@ -736,6 +760,8 @@ export interface PatchSkillBody {
 	memory?: string | null;
 	/** Remove your changes to a shipped skill. */
 	reset?: boolean;
+	/** Settings values by name; null returns one to its default. */
+	settings?: Record<string, number | string | null>;
 }
 
 export function patchSkill(id: string, patch: PatchSkillBody): Promise<Skill> {
@@ -2809,6 +2835,8 @@ export interface Task {
 	 * Triage section leaves it out. Absent from a server older than the field.
 	 */
 	is_triaged?: boolean;
+	/** Low, medium or high, or null when it has none. Absent from a server older than the field. */
+	priority?: TaskPriority | null;
 	/**
 	 * The times you asked to be reminded of it, earliest first, past ones
 	 * included. Absent from a server older than the field.
@@ -2830,6 +2858,23 @@ export interface Task {
 	closed_at: string | null;
 	created_at: string;
 	updated_at: string;
+}
+
+/** A task's priority (`lib/tasks/priority.ts`). */
+export type TaskPriority = 'low' | 'medium' | 'high';
+
+/** What your server guessed about a task being typed: each field null when it has no guess. */
+export interface TaskGuess {
+	project_id: string | null;
+	/** A person's ref url, `/person/{id}`. */
+	person_url: string | null;
+	person_name: string | null;
+	minutes: number | null;
+}
+
+/** POST /api/tasks/guess — the project, person and length of a task being typed. One lite-slot call; nothing is saved. A server without the route answers 404. */
+export function guessTask(text: string): Promise<TaskGuess> {
+	return apiSend<TaskGuess>('POST', '/tasks/guess', { text });
 }
 
 export interface TaskEvent {
@@ -2856,6 +2901,7 @@ export interface NewTask {
 	recur_every?: number | null;
 	recur_unit?: RecurUnit | null;
 	duration_minutes?: number | null;
+	priority?: TaskPriority | null;
 }
 
 /**
@@ -2882,6 +2928,7 @@ export type TaskPatch = Partial<
 		| 'sort_order'
 		| 'duration_minutes'
 		| 'is_triaged'
+		| 'priority'
 	>
 >;
 

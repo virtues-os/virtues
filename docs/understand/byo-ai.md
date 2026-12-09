@@ -1,116 +1,57 @@
 ---
 title: Bring your own AI
 description: Answer with your own AI provider's key instead of the Virtues subscription, and what changes about where your data goes.
-updated: 2026-12-02
+updated: 2026-12-08
+reviewed: 2026-12-08
 ---
-
-Your server sends its AI requests through your Virtues subscription unless
-you bring your own AI: a key from an AI provider, for everything except web
-search.
-
-Signing in with a ChatGPT plan isn't offered for now. If your server is
-already signed in to one, Settings shows it under **Models and spending**,
-then **Your own AI provider**, with **Sign out**, and the sections below
-about your ChatGPT plan still apply.
 
 ## Use your own AI key
 
-This is for you if you have an account with an AI provider or a gateway that
-speaks the OpenAI chat-completions format, such as OpenRouter, a LiteLLM
-proxy, or a local Ollama.
+Virtues works with any AI provider or gateway that uses the OpenAI
+chat-completions format, such as OpenRouter, a LiteLLM proxy, or a local
+Ollama.
 
 1. In Settings, open **Models and spending**, then **Your own AI provider**.
 2. Enter the **Endpoint** and the **Key**. Fill in **Model names** if your
    provider names models differently from Virtues, or if your account can't
-   use the models Virtues picks. Some Vercel AI Gateway accounts can't.
+   use the models Virtues picks. A Vercel AI Gateway account on free
+   credits, or whose team limits models with an allowlist, may refuse them.
+   For a small or local model, also set **Context window**, so long chats are
+   summarized before they fill it.
 3. Choose **Check and use it**.
 
-## Next steps
-
-Your assistant can answer now. [Meet yourself](/docs/setup/meet-yourself)
-covers the end of Setup.
+To stop using your key, choose **Stop using it** on the same page. Your
+provider still accepts the key until you revoke it there.
 
 ---
 
-## What your ChatGPT plan covers
-
-While you're signed in, every text job goes to your plan: chat, deep
-research, your day pages, project suggestions, titles and summaries. For each
-kind of work, your server picks a model from your plan's list: the one
-Virtues would use anyway when your plan offers it, otherwise the first model
-in OpenAI's list.
-
-A ChatGPT plan can't make pictures or take audio. Image generation and
-transcription use your own AI key if you set one, otherwise your Virtues
-subscription. With neither, your server refuses them and says why. Web search
-always goes through your Virtues subscription.
-
-Using your plan here counts against your plan's usage limits. On ChatGPT
-Plus, the five-hour limit is shared by ChatGPT and every other app that uses
-your plan. When a limit is reached, the reply says so and links to ChatGPT's
-usage settings. Your server doesn't switch that request to your subscription.
-
-## Where your data goes with your ChatGPT plan
-
-Your server sends each text request from your server to OpenAI's Responses
-API, signed in as your ChatGPT account. It's the same content the request
-would send through your subscription, such as the question and the records
-it reads. Each request goes with `store: false`, which OpenAI requires for
-plan use and which means the response isn't saved for later retrieval through
-the API.
-
-These requests aren't covered by the zero data retention your Virtues
-subscription asks model providers for. OpenAI's Sign in with ChatGPT
-documentation doesn't say how long OpenAI keeps them. Using your plan gives
-you a choice of vendor and bill. It doesn't make your requests more private.
-While your plan answers, or while its sign-in has ended, the model list in
-Settings leaves out the retention and training details, because they describe
-requests through your Virtues subscription.
-
-Your server keeps your sign-in in its encrypted credentials, with the
-account's email and the list of models your plan offers. The Usage page
-records the tokens each request used, and no price, because your plan
-doesn't report one.
-
-## How the ChatGPT sign-in works
-
-The sign-in ends at `127.0.0.1:1455` on the computer running the browser, so
-the Virtues app on that computer receives OpenAI's reply and passes it to
-your server. Your server exchanges it for tokens and checks OpenAI's
-signature on the sign-in itself. The tokens never pass through the app.
-
-Your server renews the sign-in as it uses it. The sign-in ends if you
-disconnect Virtues in ChatGPT's settings, or if your server goes more than 30
-days without using it, for example while it's switched off. Until you sign
-in again or choose **Sign out**, replies say to sign in again, and text work
-waits.
-
-Choosing **Sign out** in Settings asks OpenAI to end the session and deletes
-the tokens from your server. Text goes back to your own AI key, if
-you set one, or to your subscription. Your server keeps the registration
-with OpenAI, so the next sign-in reuses it.
-
 ## What your own AI key covers
 
-With a key set, every AI call except web search goes to your endpoint. If
-you also use your ChatGPT plan, text goes to the plan and your key takes
-image generation and transcription.
+With a key set, every AI call except web search and dictation in a browser
+tab goes to your endpoint.
+
+If you fill in any of the **Model names**, fill in **Pictures** and **Audio**
+too. Without a model of their own, your server refuses those calls and says
+which row to fill in. A blank **Deep research** or **Background work** uses
+your **Chat** model.
 
 Your server checks the endpoint before it saves the key, with a one-token
 request for your chat model, or Virtues' default model if you left it empty.
-It refuses an endpoint that doesn't answer, and a key or model the endpoint
-turns down. The message says which one was turned down when your provider's
-reply says so, and quotes that reply. Plain `http`
-works only for an address on your server itself. Transcription sends audio in
-the shape the Vercel AI Gateway accepts, so on most other endpoints it fails
-with your provider's error.
+It refuses an endpoint that doesn't answer within 20 seconds, and a key or
+model the endpoint refuses with error 401 or 403. The message says which one
+was refused when your provider's reply says so, and quotes that reply. Any
+other error, such as a 404 for a model name, saves the key with a warning
+that names the error. If replies then fail, check your model names. Plain
+`http` works only for an address on your server itself. Transcription sends
+audio in the format the Vercel AI Gateway accepts, so on most other endpoints
+it fails with your provider's error.
 
 Your provider's own terms apply to what your server sends. The Usage page
 shows tokens for these calls and no price.
 
 ## What needs a Virtues account
 
-Your own AI takes your server's AI calls. Some other things go through
+Your own AI takes your server's AI calls. Some other features go through
 Virtues and need your server connected to a Virtues account. To connect it,
 open Settings, then **Billing**, and choose **Connect your Virtues account**.
 A new email address creates an account, and you don't have to subscribe.

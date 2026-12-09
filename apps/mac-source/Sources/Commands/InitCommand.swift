@@ -49,7 +49,7 @@ struct InitCommand: ParsableCommand {
 
                 if config.skillIds["mac_ingest"] == nil {
                     print("⚠️ Warning: the box returned no 'mac_ingest' action — uploads")
-                    print("   won't work until the box is updated. Re-run `init` after upgrading.")
+                    print("   won't work until the box is updated. Re-run `init` after updating.")
                 }
 
                 print("✓ Configuration saved to ~/.virtues/config.json")

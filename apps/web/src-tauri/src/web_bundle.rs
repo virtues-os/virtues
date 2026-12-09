@@ -27,7 +27,7 @@
 //! ordered at all.
 //!
 //! What this costs: a freshly updated app runs its box's interface, which can
-//! be older than the build the app shipped with until the box is upgraded. That
+//! be older than the build the app shipped with until the box is updated. That
 //! includes the airlock seam. `ui/connect.html` is baked into the binary while
 //! `app.html` and the views ride the bundle, so the localStorage keys and routes
 //! the airlock hands to the app (`virtues-just-paired`, `/reconnect`, the theme
@@ -764,7 +764,7 @@ pub fn check_and_apply(
 ///
 /// **The bundle is judged by the manifest INSIDE it, never by the offer.** The
 /// offer (`/api/web-bundle/version`) and the tarball are two requests, so a
-/// box upgraded between them hands over a different build than the one decided
+/// box updated between them hands over a different build than the one decided
 /// on, and filing it under the offer's hash would put one build in another's
 /// directory. So: read the manifest the tarball carries, recompute the hash of
 /// what was unpacked ([`content_hash`]), refuse on any mismatch, and when the
@@ -1814,7 +1814,7 @@ mod tests {
 
     #[test]
     fn a_different_build_than_offered_goes_under_its_own_hash() {
-        // The box was upgraded between the offer and the download. The
+        // The box was updated between the offer and the download. The
         // tarball is a sound bundle, just not the one decided on: it is filed
         // under the hash it actually has, after passing the same checks.
         let app = tmp();

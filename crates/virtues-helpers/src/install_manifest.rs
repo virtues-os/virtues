@@ -9,7 +9,7 @@
 //! A decision made once, at install time (which inference topology, which
 //! units and files the installer wrote, which state root), is recorded once
 //! and read, rather than reconstructed from side effects in each place that
-//! needs it. `cli::uninstall` and `cli::upgrade` read the unit list here.
+//! needs it. `cli::uninstall` and `cli::update` read the unit list here.
 //!
 //! ## Absence is meaningful
 //!
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Where the installer writes it, under the DEFAULT prefix. Inside the shipped
-/// tree, not the state root: it describes the *installation*, and an upgrade
+/// tree, not the state root: it describes the *installation*, and an update
 /// replacing that tree is exactly when it should be rewritten.
 ///
 /// Use [`manifest_path`], not this — the prefix is not always `/usr/local`.
@@ -152,7 +152,7 @@ pub struct InstallManifest {
     pub postgres: Option<PostgresManifest>,
     /// Where each state location is (`paths::STATE_LOCATIONS`), keyed by its
     /// env key: what the installer used, or what `virtues storage set-path`
-    /// or the first root upgrade recorded. Root reads these here, never from
+    /// or the first root update recorded. Root reads these here, never from
     /// the env file. Only absolute paths are kept.
     #[serde(default)]
     pub state_paths: std::collections::BTreeMap<String, PathBuf>,
@@ -198,7 +198,7 @@ impl InstallManifest {
 /// Read and cache the manifest.
 ///
 /// Cached for the life of the process: it changes only when the installer or
-/// an upgrade runs, and both of those restart the service.
+/// an update runs, and both of those restart the service.
 pub fn get() -> &'static Option<InstallManifest> {
     static CACHE: OnceLock<Option<InstallManifest>> = OnceLock::new();
     CACHE.get_or_init(|| load_trusted(&manifest_path()))
@@ -356,9 +356,9 @@ pub fn platform() -> Platform {
 }
 
 /// Inference sidecar units installed right now, for stop/start around an
-/// upgrade and for uninstall.
+/// update and for uninstall.
 ///
-/// The manifest says what the installer set up, but upgrades change it since:
+/// The manifest says what the installer set up, but updates change it since:
 /// the reranker is retired on the recommended setup, and a search model change
 /// runs `virtues-embed-next` until it finishes (`cli::model_set`). So the list
 /// is the manifest's units plus every sidecar Virtues can install, kept to
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn an_old_manifest_with_an_appliance_key_still_parses() {
         // Servers installed when the installer still wrote `appliance` keep
-        // that key forever (`virtues upgrade` does not rewrite the manifest),
+        // that key forever (`virtues update` does not rewrite the manifest),
         // so an unknown key must not make the manifest unreadable.
         let d = tmp("legacy");
         let p = write(&d, r#"{"profile":"bundled","appliance":true,"sidecars":["virtues-embed"]}"#);

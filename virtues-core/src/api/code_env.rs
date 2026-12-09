@@ -4,7 +4,7 @@
 //! **The environment** is a venv built from `python/requirements.lock` — every
 //! file hash-pinned, installed with `pip --require-hashes`, wheels only. The
 //! box builds it itself, in the background, the first time it is wanted: the
-//! installer does not run on upgrade, so anything it laid down would never
+//! installer does not run on update, so anything it laid down would never
 //! reach a box that already exists. Its directory is named after the lock's
 //! digest, so a release that changes the lock builds the new set beside the
 //! old one, swaps by rename, and deletes the old. Until it is ready, code runs

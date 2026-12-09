@@ -2,7 +2,11 @@
 	/**
 	 * BrowserView — the in-app browser, as a tab beside the current view.
 	 *
-	 * The page itself is a native WKWebView the Mac shell places over `slot`
+	 * On a server that can show its own browser, the tab is a live view of
+	 * that browser (`LiveBrowser.svelte`), the one your assistant uses. On one
+	 * that cannot, it is the Mac's pane, described below.
+	 *
+	 * The Mac's page is a native WKWebView the Mac shell places over `slot`
 	 * (src-tauri/src/browser_host.rs). This view draws the toolbar, reserves
 	 * the space, and keeps telling the shell where that space is. A native view
 	 * draws above the page, so it is hidden whenever this tab is not on screen:
@@ -25,6 +29,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
+	import LiveBrowser from './LiveBrowser.svelte';
 	import type { Tab } from '$lib/tabs/types';
 	import { browserLabel } from '$lib/tabs/registry';
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
@@ -47,6 +52,45 @@
 	const pageUrl = $derived(new URL(tab.route, 'https://app.invalid').searchParams.get('url') ?? '');
 
 	let available = $state<boolean | null>(null);
+	/** Whether the tab shows the server's browser: found out by connecting. */
+	let live = $state<'probing' | 'on' | 'off'>('probing');
+	let liveView = $state<LiveBrowser | null>(null);
+	let liveHandoff = $state<string | null>(null);
+	const handoff = $derived(live === 'on' ? liveHandoff : browserAgent.handoff);
+	function answerHandoff(done: boolean) {
+		if (live === 'on') liveView?.answer(done);
+		else void browserPaneAgent(done ? 'done' : 'decline');
+	}
+	let sentFirst = false;
+	const usable = $derived(live === 'on' || !!available);
+
+	function onLiveStatus(status: string) {
+		if (status === 'unavailable') {
+			live = 'off';
+			if (available && pageUrl) void browserPaneOpen(pageUrl).catch(() => {});
+			return;
+		}
+		if (status === 'live' && live !== 'on') live = 'on';
+	}
+
+	function onLivePage(url: string) {
+		// A tab opened on an address takes the browser there once.
+		if (!sentFirst) {
+			sentFirst = true;
+			if (pageUrl && url !== pageUrl) {
+				liveView?.go(pageUrl);
+				return;
+			}
+		}
+		if (!url || url === 'about:blank') return;
+		if (!editing) address = url;
+		if (url !== pageUrl) windowShellStore.updateTab(tab.id, { route: routeFor(url), label: browserLabel(url) });
+	}
+
+	function nav(to: 'back' | 'forward' | 'reload') {
+		if (live === 'on') liveView?.[to]();
+		else void browserPaneGo(to);
+	}
 	let address = $state('');
 	let editing = $state(false);
 	let modalOpen = $state(false);
@@ -162,7 +206,8 @@
 	function go(url: string) {
 		address = url;
 		windowShellStore.updateTab(tab.id, { route: routeFor(url), label: browserLabel(url) });
-		void browserPaneOpen(url).catch(() => {});
+		if (live === 'on') liveView?.go(url);
+		else void browserPaneOpen(url).catch(() => {});
 	}
 
 	// Tell the shell where the pane is, or that it is not on screen.
@@ -179,7 +224,7 @@
 			// last page loaded. A tab with no address keeps it hidden, so a new
 			// tab shows its empty state instead of an earlier tab's page.
 			const shown =
-				active && !!pageUrl && !mobileLayout.isMobile && !modalOpen && slot && slot.offsetParent;
+				live === 'off' && active && !!pageUrl && !mobileLayout.isMobile && !modalOpen && slot && slot.offsetParent;
 			const r = shown ? slot!.getBoundingClientRect() : null;
 			void browserPaneBounds(
 				r && r.width > 0 && r.height > 0
@@ -206,6 +251,7 @@
 		void modalOpen;
 		void mobileLayout.isMobile;
 		void available;
+		void live;
 		// The bar, frame and Activity column move the page.
 		void browserAgent.driving;
 		void browserAgent.paused;
@@ -223,9 +269,10 @@
 		address = pageUrl;
 		void canBrowserPane().then((ok) => {
 			available = ok;
-			if (ok && pageUrl) void browserPaneOpen(pageUrl).catch(() => {});
+			if (ok && pageUrl && live === 'off') void browserPaneOpen(pageUrl).catch(() => {});
 		});
 		void onBrowserEvent('browser:navigated', (url) => {
+			if (live !== 'off') return;
 			if (!editing) address = url;
 			// Keep the tab's route on the page, so a reload or restore comes back to it.
 			if (url && url !== pageUrl) {
@@ -259,10 +306,10 @@
 <div class="browser">
 	<div class="toolbar">
 		<div class="nav">
-			<IconButton icon="mynaui:arrow-left" label="Back" onclick={() => void browserPaneGo('back')} disabled={!available} />
-			<IconButton icon="mynaui:arrow-right" label="Forward" onclick={() => void browserPaneGo('forward')} disabled={!available} />
+			<IconButton icon="mynaui:arrow-left" label="Back" onclick={() => nav('back')} disabled={!usable} />
+			<IconButton icon="mynaui:arrow-right" label="Forward" onclick={() => nav('forward')} disabled={!usable} />
 			<span class="divider" aria-hidden="true"></span>
-			<IconButton icon="mynaui:refresh" label="Reload" onclick={() => void browserPaneGo('reload')} disabled={!available} />
+			<IconButton icon="mynaui:refresh" label="Reload" onclick={() => nav('reload')} disabled={!usable} />
 		</div>
 		<input
 			class="address"
@@ -286,26 +333,28 @@
 					(e.currentTarget as HTMLInputElement).blur();
 				}
 			}}
-			disabled={!available}
+			disabled={!usable}
 		/>
 		<IconButton
 			icon="mynaui:external-link"
 			label="Open in default browser"
 			onclick={() => void openExternal(pageUrl)}
-			disabled={!available || !pageUrl}
+			disabled={!usable || !pageUrl}
 		/>
 		{#if browserAgent.steps.length > 0}
 			<IconButton icon="mynaui:clock-circle" label="Activity" pressed={showSteps} onclick={toggleSteps} />
 		{/if}
 	</div>
 
-	{#if browserAgent.handoff}
+	{#if handoff}
 		<div class="agent-bar handoff" role="status">
 			<Icon icon="mynaui:hand" width="16" />
-			<span class="say"><strong>Your turn.</strong> {browserAgent.handoff}</span>
-			<Button variant="secondary" onclick={() => void browserPaneAgent('decline')}>I can't</Button>
-			<Button onclick={() => void browserPaneAgent('done')}>Done</Button>
+			<span class="say"><strong>Your turn.</strong> {handoff}</span>
+			<Button variant="secondary" onclick={() => answerHandoff(false)}>I can't</Button>
+			<Button onclick={() => answerHandoff(true)}>Done</Button>
 		</div>
+	{:else if live === 'on'}
+		<!-- The Mac pane's driving bars do not describe the server's browser. -->
 	{:else if browserAgent.paused}
 		<div class="agent-bar paused" role="status">
 			<Icon icon="mynaui:user" width="16" />
@@ -324,11 +373,19 @@
 	<div class="body">
 	<div
 		class="stage"
-		class:driving={browserAgent.driving && !browserAgent.paused && !browserAgent.handoff}
-		class:handoff={!!browserAgent.handoff}
+		class:driving={live !== 'on' && browserAgent.driving && !browserAgent.paused && !browserAgent.handoff}
+		class:handoff={!!handoff}
 	>
 		<div class="slot" bind:this={slot}>
-			{#if available === false}
+			{#if live !== 'off'}
+				<LiveBrowser
+					bind:this={liveView}
+					{active}
+					onpage={onLivePage}
+					onstatus={onLiveStatus}
+					onhandoff={(reason) => (liveHandoff = reason)}
+				/>
+			{:else if available === false}
 				<p class="note">The browser is in the Virtues app for Mac.</p>
 			{:else if !pageUrl}
 				<p class="note">Enter an address above to start browsing.</p>

@@ -36,10 +36,10 @@ const MAX_OUTLINE_CHARS: usize = 40_000;
 /// send with every look.
 const SCREENSHOT_WIDTH: f64 = 900.0;
 
-/// One page target and the flat session attached to it.
 /// The most of a response body [`Page::fetch`] returns.
 const FETCH_MAX_CHARS: usize = 8 * 1024 * 1024;
 
+/// One page target and the flat session attached to it.
 pub struct Page<'a> {
     pub cdp: &'a Cdp,
     pub session: &'a str,
@@ -120,14 +120,21 @@ impl Page<'_> {
     /// Make a GET request from this page with its cookies, in the isolated
     /// world so the page's script cannot change `fetch` or read the answer.
     /// A header value may be `{cookie:NAME}` or `{sessionStorage:KEY}`,
-    /// filled from the page, with `|fallback` for when the page has none; a
-    /// header whose value is still missing is left out.
+    /// with `|fallback` for when there is none; a header whose value is
+    /// still missing is left out. A cookie fills only from those the browser
+    /// would send to `url` itself ([`fillable_cookies`]), so a cookie of one
+    /// website on a skill's list never goes in a header to another.
+    /// `sessionStorage` is the page's own.
     /// Redirects are not followed, so a session the site ended shows as one.
+    /// A body longer than [`FETCH_MAX_CHARS`] is cut, never inside a
+    /// character.
     pub async fn fetch(&self, url: &str, headers: &Value) -> Result<Value, String> {
-        let args = json!({ "url": url, "headers": headers, "max": FETCH_MAX_CHARS });
+        let jar = self.send("Network.getCookies", json!({ "urls": [url] })).await?;
+        let cookies = fillable_cookies(&jar["cookies"]);
+        let args = json!({ "url": url, "headers": headers, "max": FETCH_MAX_CHARS, "cookies": cookies });
         let body = format!(
             "const a = {args};\n\
-             const cookie = (n) => document.cookie.split('; ').find((c) => c.startsWith(n + '='))?.slice(n.length + 1);\n\
+             const cookie = (n) => Object.hasOwn(a.cookies, n) ? a.cookies[n] : undefined;\n\
              const h = {{}};\n\
              for (const [k, v] of Object.entries(a.headers || {{}})) {{\n\
                const m = /^\\{{(cookie|sessionStorage):([^}}|]+)(?:\\|([^}}]*))?\\}}$/.exec(String(v));\n\
@@ -136,9 +143,11 @@ impl Page<'_> {
              }}\n\
              const r = await fetch(a.url, {{ headers: h, credentials: 'include', redirect: 'manual' }});\n\
              const text = r.type === 'opaqueredirect' ? '' : await r.text();\n\
+             let body = text.slice(0, a.max);\n\
+             if (/[\\uD800-\\uDBFF]$/.test(body)) body = body.slice(0, -1);\n\
              return JSON.stringify({{ status: r.type === 'opaqueredirect' ? 302 : r.status, \
                redirected: r.type === 'opaqueredirect' || r.redirected, url: r.url, \
-               truncated: text.length > a.max, body: text.slice(0, a.max) }});"
+               truncated: text.length > a.max, body }});"
         );
         let out = self.eval(&body, true).await?;
         serde_json::from_str(&out).map_err(|e| format!("The page's answer could not be read: {e}"))
@@ -186,17 +195,18 @@ impl Page<'_> {
         Ok(v)
     }
 
-    /// The assistant does not type a password, a card or a one-time code. See
-    /// `refuse_secret_field` in the Mac app for what each check catches.
+    /// The assistant does not type a card number or a one-time code, and does
+    /// not type into a field it cannot check. It does type a password the
+    /// owner gave it. See `refuse_secret_field` in the Mac app for what each
+    /// check catches.
     pub async fn refuse_secret_field(&self, r#ref: Option<&str>) -> Result<(), String> {
         self.ensure_agent().await?;
         let body = SECRET_FIELD.replace("__REF__", &serde_json::to_string(&r#ref).unwrap_or_else(|_| "null".into()));
         match self.eval(&body, true).await?.as_str() {
-            "password" => Err("That is a password field, and you never type passwords. Call browser_handoff and ask the owner to sign in.".into()),
             "code" => Err("That field wants a one-time code, which only the owner has. Call browser_handoff and ask them to enter it.".into()),
             "card" => Err("That is a payment card field. Call browser_handoff and let the owner enter their card.".into()),
             "frame" => Err("That field is inside a frame from another site, such as a payment or sign-in form, which you cannot read. Call browser_handoff and ask the owner to fill it in.".into()),
-            "closed" => Err("That field is inside a page component the browser cannot look into, so it cannot tell whether the field wants a password, a card or a code. Call browser_handoff and ask the owner to fill it in.".into()),
+            "closed" => Err("That field is inside a page component the browser cannot look into, so it cannot tell whether the field wants a card or a code. Call browser_handoff and ask the owner to fill it in.".into()),
             "unchecked" => Err("The browser could not check that field. Take a fresh browser_snapshot and try again.".into()),
             _ => Ok(()),
         }
@@ -475,9 +485,44 @@ window.__virtuesShaded = shade.map(([e, name]) => [e, name, e.style.getPropertyV
 for (const [e, name, value] of shade) e.style.setProperty(name, value, 'important');
 return String(frames.length);"#;
 
+/// The cookies a `{cookie:NAME}` header may fill from: `cookies` as Chrome's
+/// `Network.getCookies` lists them for the request's URL, leaving out the
+/// HttpOnly ones that a page's script could not read either. Where one name
+/// has several cookies, the one with the longest path wins, which is the
+/// one Chrome sends first.
+fn fillable_cookies(cookies: &Value) -> serde_json::Map<String, Value> {
+    let mut best: std::collections::HashMap<&str, (usize, &str)> = std::collections::HashMap::new();
+    for c in cookies.as_array().into_iter().flatten() {
+        if c["httpOnly"].as_bool() == Some(true) {
+            continue;
+        }
+        let (Some(name), Some(value)) = (c["name"].as_str(), c["value"].as_str()) else { continue };
+        let path = c["path"].as_str().map_or(0, str::len);
+        if best.get(name).is_none_or(|(p, _)| path > *p) {
+            best.insert(name, (path, value));
+        }
+    }
+    best.into_iter().map(|(n, (_, v))| (n.to_string(), json!(v))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_header_fills_only_from_readable_cookies_and_prefers_the_longest_path() {
+        let listed = json!([
+            { "name": "csrf", "value": "root", "path": "/", "httpOnly": false },
+            { "name": "csrf", "value": "deeper", "path": "/api", "httpOnly": false },
+            { "name": "session", "value": "hidden", "path": "/", "httpOnly": true },
+            { "name": "plain", "value": "x", "path": "/" },
+        ]);
+        let got = fillable_cookies(&listed);
+        assert_eq!(got.get("csrf"), Some(&json!("deeper")));
+        assert_eq!(got.get("plain"), Some(&json!("x")));
+        assert!(!got.contains_key("session"));
+        assert!(fillable_cookies(&Value::Null).is_empty());
+    }
 
     /// The vendored script must still carry the change that hides secret
     /// values from the outline. A re-sync from Playwright drops it.

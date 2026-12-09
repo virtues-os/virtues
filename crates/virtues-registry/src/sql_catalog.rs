@@ -436,9 +436,9 @@ pub fn get_table_metadata() -> HashMap<&'static str, TableMetadata> {
     // The task list, read here; written only through create_task and
     // update_task so every change reaches the task's history.
     m.insert("app_tasks", TableMetadata {
-        description: "The owner's to-do list. status open, active (being worked), done or dismissed; due_on is the deadline day, planned_at the planned start. Its home, one at most: project_id (app_projects), else person_id, place_id, org_id or object_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it",
+        description: "The owner's to-do list. status open, active (being worked), done or dismissed; due_on is the deadline day, planned_at the planned start. Its home, one at most: project_id (app_projects), else person_id, place_id, org_id or object_id; app_task_links lists what else it is about. One that recurs comes back recur_every recur_unit after the owner finishes it. priority is low, medium, high or null",
         category: "tasks",
-        key_columns: &["title", "notes", "status", "due_on", "planned_at", "project_id", "person_id", "place_id", "org_id", "object_id", "recur_every", "recur_unit", "closed_at"],
+        key_columns: &["title", "notes", "status", "due_on", "planned_at", "project_id", "person_id", "place_id", "org_id", "object_id", "recur_every", "recur_unit", "priority", "closed_at"],
         join_hint: None,
         note: Some("not closed: status IN ('open','active')"),
     });

@@ -62,12 +62,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         //
         // The box env file belongs to the service user. Root must not let it
         // say where the install or its state is, or the service user could
-        // point root's `uninstall`, `restore` or `upgrade` at paths it picked
+        // point root's `uninstall`, `restore` or `update` at paths it picked
         // (`virtues::box_env::ROOT_IGNORES`). On a Mac, root also takes only
         // Virtues' own settings from it (`virtues::box_env::root_takes`). On
         // Linux the service user has sudo, so the file could give it nothing
         // more, and a box behind a proxy sets `HTTPS_PROXY` there for root's
-        // `virtues upgrade`.
+        // `virtues update`.
         let set_before: Vec<bool> =
             virtues::box_env::ROOT_IGNORES.iter().map(|k| std::env::var_os(k).is_some()).collect();
         #[cfg(unix)]
@@ -127,6 +127,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | Some("subscribe")
                 | Some("status")
                 | Some("doctor")
+                | Some("update")
                 | Some("upgrade")
                 | Some("backup")
                 | Some("restore")
@@ -619,29 +620,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // ─── `virtues upgrade` ──────────────────────────────────────────────────
+    // ─── `virtues update` ───────────────────────────────────────────────────
     // Self-update from the latest GitHub Release (or a pinned --version
     // tag). Stops the service, swaps the binary, applies migrations,
-    // restarts. Detailed in `virtues::cli::upgrade`.
-    if let Some(Commands::Upgrade { check, version, pre, force, only }) = &cli.command {
-        match virtues::cli::upgrade::run(*check, version.clone(), *pre, *force, only.clone()).await
+    // restarts. Detailed in `virtues::cli::update`.
+    if let Some(Commands::Update { check, version, pre, force, only }) = &cli.command {
+        match virtues::cli::update::run(*check, version.clone(), *pre, *force, only.clone()).await
         {
             Ok(()) => return Ok(()),
             Err(e) => {
                 if !*check {
-                    virtues::cli::auto_update::record_upgrade_failure(&e);
+                    virtues::cli::auto_update::record_update_failure(&e);
                 }
-                eprintln!("error: upgrade failed: {e}");
+                eprintln!("error: update failed: {e}");
                 std::process::exit(1);
             }
         }
     }
 
     // ─── `virtues channel` ──────────────────────────────────────────────────
-    // Read or write the followed release channel. Sits with upgrade/rollback
+    // Read or write the followed release channel. Sits with update/rollback
     // above the DB setup because it must work on a box whose database is
     // unhealthy — the channel file is in the state root precisely so that
-    // upgrading a broken box doesn't depend on the broken part.
+    // updating a broken box doesn't depend on the broken part.
     if let Some(Commands::Channel { channel }) = &cli.command {
         use virtues::cli::channel::{self, Channel};
         match channel {
@@ -655,12 +656,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         virtues::cli::ui::ok(&format!("following the {c} channel"));
                         if c == Channel::Prerelease {
                             virtues::cli::ui::skip(
-                                "`virtues upgrade` now takes prereleases without --pre",
+                                "`virtues update` now takes prereleases without --pre",
                             );
                         } else {
                             // Going back to stable does not roll anything back;
                             // say so here rather than letting it look like the
-                            // next upgrade silently did nothing.
+                            // next update silently did nothing.
                             virtues::cli::ui::skip(
                                 "a box ahead of stable stays put until stable catches up",
                             );
@@ -682,9 +683,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ─── `virtues rollback` ─────────────────────────────────────────────────
     // Flip `current` back to the previous release slot and restart — the
-    // atomic inverse of an upgrade's activation. Like Upgrade, needs no DB.
+    // atomic inverse of an update's activation. Like Update, needs no DB.
     if let Some(Commands::Rollback) = &cli.command {
-        match virtues::cli::upgrade::rollback().await {
+        match virtues::cli::update::rollback().await {
             Ok(()) => return Ok(()),
             Err(e) => {
                 eprintln!("error: rollback failed: {e}");
@@ -698,18 +699,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // no DB (and must run without one — a box whose database is unhealthy is a
     // box that wants the next release ready to go).
     if let Some(Commands::Prepare { force }) = &cli.command {
-        match virtues::cli::upgrade::prepare(*force).await {
-            Ok(virtues::cli::upgrade::Prepared::UpToDate) => {
+        match virtues::cli::update::prepare(*force).await {
+            Ok(virtues::cli::update::Prepared::UpToDate) => {
                 virtues::cli::ui::ok("already on the newest build for this channel");
                 return Ok(());
             }
-            Ok(virtues::cli::upgrade::Prepared::Already { slot_id }) => {
+            Ok(virtues::cli::update::Prepared::Already { slot_id }) => {
                 virtues::cli::ui::ok(&format!(
                     "{slot_id} is already staged — `virtues activate` installs it"
                 ));
                 return Ok(());
             }
-            Ok(virtues::cli::upgrade::Prepared::Staged { slot_id }) => {
+            Ok(virtues::cli::update::Prepared::Staged { slot_id }) => {
                 virtues::cli::ui::ok(&format!(
                     "{slot_id} staged — `virtues activate` installs it"
                 ));
@@ -724,7 +725,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ─── `virtues activate` ─────────────────────────────────────────────────
     // Install what `prepare` staged, and record how it went where Settings
-    // reads it. Like Upgrade, deliberately does NOT touch the DB here; the new
+    // reads it. Like Update, deliberately does NOT touch the DB here; the new
     // binary's `migrate` does that after the flip.
     if let Some(Commands::Activate) = &cli.command {
         match virtues::cli::auto_update::activate_recorded().await {
@@ -1052,7 +1053,7 @@ fn maybe_reexec_as_service_user() {
     if user.is_empty() || user == service_user {
         return;
     }
-    // The one root moment the NEW binary gets during an upgrade, and the last
+    // The one root moment the NEW binary gets during an update, and the last
     // instruction before it is given away: the orchestrator (the OLD binary)
     // spawns `virtues migrate` as root, and this guard is about to demote it
     // to `virtues` — which can never chown root-owned state back to itself.

@@ -52,7 +52,7 @@ const MANIFEST_NAME: &str = ".virtues-bundle.json";
 ///
 /// The default is relative to the process's working directory, which is what
 /// makes `make dev` work from a checkout. A box sets `STATIC_DIR` outright
-/// (`/usr/local/share/virtues/web`; see `cli/upgrade.rs`).
+/// (`/usr/local/share/virtues/web`; see `cli/update.rs`).
 pub fn static_dir() -> PathBuf {
     PathBuf::from(
         std::env::var("STATIC_DIR").unwrap_or_else(|_| "../../apps/web/build".to_string()),
@@ -182,7 +182,7 @@ impl TarballCache {
     ///
     /// `dir` is resolved ONCE, and the manifest and the walk both read the
     /// resolved path. On a box `STATIC_DIR` runs through the `current` slot
-    /// link, and an upgrade can flip that link mid-request; reading the
+    /// link, and an update can flip that link mid-request; reading the
     /// manifest through one target and the files through another would ship
     /// a tarball whose hash matches neither build.
     ///

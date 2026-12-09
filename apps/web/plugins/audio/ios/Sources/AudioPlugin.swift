@@ -129,6 +129,62 @@ class AudioPlugin: Plugin {
     Dictation.shared.stop()
     invoke.resolve()
   }
+
+  /// Start a live voice session with what `POST /api/voice/session` returned
+  /// (as JSON text). Events arrive over `onEvent` in the shape of the web's
+  /// `TransportEvent`; the invoke resolves once the socket is open, or
+  /// rejects with a sentence the page can show.
+  @objc public func voiceOpen(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceOpenArgs.self)
+    guard let data = args.session.data(using: .utf8),
+      let session = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else {
+      invoke.reject("The voice session was incomplete. Try again.")
+      return
+    }
+    VoiceSession.shared.open(session: session, channel: args.onEvent) { failure in
+      if let failure {
+        invoke.reject(failure)
+      } else {
+        invoke.resolve()
+      }
+    }
+  }
+
+  /// Answer a tool call the session reported.
+  @objc public func voiceToolResult(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceToolResultArgs.self)
+    VoiceSession.shared.toolResult(callId: args.callId, name: args.name, output: args.output)
+    invoke.resolve()
+  }
+
+  /// Have the assistant say something, such as a reply that arrived late.
+  @objc public func voiceTell(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(VoiceTellArgs.self)
+    VoiceSession.shared.tell(args.text)
+    invoke.resolve()
+  }
+
+  /// End the session. An `ended` event with reason "closed" follows.
+  @objc public func voiceClose(_ invoke: Invoke) throws {
+    VoiceSession.shared.close()
+    invoke.resolve()
+  }
+}
+
+struct VoiceOpenArgs: Decodable {
+  let session: String
+  let onEvent: Channel
+}
+
+struct VoiceToolResultArgs: Decodable {
+  let callId: String
+  let name: String
+  let output: String
+}
+
+struct VoiceTellArgs: Decodable {
+  let text: String
 }
 
 struct DictationArgs: Decodable {

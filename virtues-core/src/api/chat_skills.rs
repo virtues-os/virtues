@@ -103,6 +103,23 @@ pub fn turn_named(name: &str) -> Option<SkillTurn> {
     crate::skill_templates::chat_skill_named(name).map(turn_from_skill)
 }
 
+/// `turn` with its skill's settings filled into its body. When the row
+/// cannot be read the turn runs on the defaults, and the error is logged.
+pub async fn with_settings(pool: &sqlx::PgPool, mut turn: SkillTurn) -> SkillTurn {
+    let Some(skill) = crate::skill_templates::chat_skill_named(&turn.name) else {
+        return turn;
+    };
+    match crate::skill_templates::fill_settings(pool, &skill.skill_id, &skill.settings, &turn.body).await {
+        Ok(body) => turn.body = body,
+        Err(e) => {
+            tracing::error!(skill = %turn.name, error = %e, "could not read the skill's settings; it runs on their defaults");
+            let defaults = crate::skill_templates::settings::resolve(&skill.settings, None);
+            turn.body = crate::skill_templates::settings::fill(&turn.body, &defaults.values);
+        }
+    }
+    turn
+}
+
 /// A turn's shape from a skill: its body as the prompt, its tools, and its
 /// `limit` and `model`. Without `allowed-tools` it gets what ordinary chat
 /// offers, less what leaves the box. Without a `limit` it gets $3 and ten
@@ -273,6 +290,24 @@ fn parse_saved(src: &str) -> Result<SavedSkill, String> {
 #[cfg(test)]
 mod tests {
 
+    /// A `/name` turn gets its settings filled in: the default with no
+    /// value, and the person's own value once they set one.
+    #[sqlx::test]
+    async fn a_chat_turn_fills_its_settings(pool: sqlx::PgPool) {
+        let skill = crate::skill_templates::chat_skill_named("clarity-review").expect("clarity-review ships");
+        let turn = with_settings(&pool, turn_named("clarity-review").unwrap()).await;
+        assert!(turn.body.contains("Reread up to 3 of"), "{}", &turn.body[..120]);
+        assert!(!turn.body.contains("{{"));
+
+        sqlx::query("INSERT INTO app_skills (id, name, owner, config) VALUES ($1, 'clarity-review', 'system', '{\"settings\": {\"conversations\": 5}}')")
+            .bind(&skill.skill_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let turn = with_settings(&pool, turn_named("clarity-review").unwrap()).await;
+        assert!(turn.body.contains("Reread up to 5 of") && turn.body.contains("Take the first 5 rows"), "{}", &turn.body[..120]);
+    }
+
     #[test]
     fn a_chat_turn_from_a_skill_never_browses() {
         let skill = crate::skill_templates::ChatSkill {
@@ -287,6 +322,7 @@ mod tests {
             icon: None,
             shipped: false,
             files: Vec::new(),
+            settings: Vec::new(),
         };
         assert_eq!(turn_from_skill(skill).tools, ["sql_query"]);
     }

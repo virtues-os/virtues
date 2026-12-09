@@ -1,7 +1,7 @@
 ---
 title: The CLI
 description: The virtues command - checking the server's health, pairing devices, moving between releases, and the maintenance verbs you'll actually use.
-updated: 2026-10-20
+updated: 2026-12-08
 ---
 
 Installing puts a `virtues` binary on the server. It's the same program that
@@ -27,10 +27,12 @@ machine-readable format.
 virtues doctor
 ```
 
-Reports how the inference stack resolved on this hardware: which accelerator
-was detected, whether the build links CUDA, and whether each model is baked in
-or would be downloaded. It doesn't use the database, so it can tell you
-whether the machine is set up correctly even when other things are broken.
+Checks the server and ends with a list of problems, or says it's healthy. It
+shows whether the search model is on disk and its embedding server is
+answering, how devices reach the server (network, relay and paired devices),
+and whether crash reports are on. On a Mac it also shows whether FileVault is
+on. Each problem comes with the command that fixes it. It still runs when the
+database is broken, and marks what it couldn't read as unknown.
 
 ## Devices
 
@@ -43,9 +45,9 @@ virtues pair
 It prints a code to type into the app, then waits. On a server that's already
 yours, each code is new, works once, and expires after thirty minutes.
 Running the command again creates a new code instead of reprinting the last
-one, so use the code from the most recent run. (Only an unclaimed server, during setup, shows a
-standing code that pairs more than one device.) `login` and `link` still work
-as aliases.
+one, so use the code from the most recent run. (An unclaimed server, during
+setup, shows a standing code instead. It changes every 15 minutes and is
+replaced once a device uses it.) `login` and `link` still work as aliases.
 
 The server keeps an allowlist of devices that can reach it, and that
 allowlist is the only authentication:
@@ -59,8 +61,10 @@ virtues device rm <id>     # revoke one — its next connection is refused
 ## Sensitive actions
 
 A few actions need the Virtues app itself on one of your paired devices:
-showing a saved password or key, adding a device, and changing the key for
-your own AI provider. The app signs each of these
+showing a saved password or key, adding a device, choosing who receives your
+AI requests (your own key or a ChatGPT sign-in), opening the server's
+Terminal, and account and billing changes such as auto top-up or deleting the
+account. The app signs each of these
 requests with that device's own key, and your server refuses the request
 without that signature. There is nothing to approve: the app signs as you
 click. Requests made on the server itself, such as from its own screen, need
@@ -69,20 +73,22 @@ nothing extra.
 ## Releases
 
 ```bash
-sudo virtues upgrade       # move to the newest release on your channel
+sudo virtues update        # move to the newest release on your channel
 sudo virtues rollback      # flip back to the previous one
 virtues channel            # print the channel this server follows
-virtues channel pre        # follow prereleases from now on
+sudo virtues channel pre   # follow prereleases from now on
 ```
 
-Setting the channel saves it. `--pre` applies to a single upgrade only, so a
-server meant to follow prereleases goes back to stable the first time someone
-runs a plain `virtues upgrade`. Set the channel once instead. [Upgrading](/docs/operate/upgrading) covers the whole
-model, including pinning a version.
+Setting the channel saves it. `--pre` applies to a single update only, so a
+server meant to follow prereleases stops taking them the first time someone
+runs a plain `virtues update`. It stays on its build until a stable release
+is newer. Set the channel once instead.
+[Updates](/docs/operate/upgrading) covers the whole model, including
+pinning a version.
 
 To split the work, doing the slow download now and installing later,
-`virtues prepare` stages and verifies a release without touching the running
-server, and `virtues activate` installs what it staged.
+`sudo virtues prepare` stages and verifies a release without touching the
+running server, and `sudo virtues activate` installs what it staged.
 
 ## Data
 
@@ -93,8 +99,10 @@ virtues volumes ls                 # registered backup destinations
 sudo virtues export [folder]       # everything as readable files
 ```
 
-The backup contains the encryption key needed to read its own contents, which
-makes the tarball **as sensitive as the server itself**. See
+Backups are encrypted to a recovery key you create once with
+`sudo virtues backup --init-key`, and the server doesn't keep that key. Each
+archive holds every saved password and key, and the key that opens them, so
+anyone with an archive and your recovery key can read all of it. See
 [Backup & restore](/docs/operate/backup-and-restore) before you rely on any of
 this.
 
@@ -102,8 +110,9 @@ this.
 record as JSON lines in `records/`, your pages as Markdown in `pages/`, and
 your recordings, photos and documents in `files/`. Keys, passwords and
 sign-ins are left out, and the copy isn't encrypted, so keep it somewhere only
-you can read. Without a folder it writes to `/var/lib/virtues/exports/`; the
-folder must be new or empty. `--skip-files` leaves out `files/`.
+you can read. Without a folder it writes a new folder under
+`/var/lib/virtues/exports/` (`/usr/local/var/virtues/exports/` on a Mac). A
+folder you name must be new or empty. `--skip-files` leaves out `files/`.
 
 ## Maintenance
 
@@ -129,7 +138,8 @@ it doesn't. After that, you manage the model and updates don't change it.
 
 With `--recommended`, it switches back: Virtues runs the model it recommends
 on the server's CPU and keeps it current, and search keeps using your server
-until the index is rebuilt for the new model.
+until the index is rebuilt for the new model. On a Mac, `--recommended` is
+coming soon.
 
 With no options, it re-checks the current server after you change models and
 offers to re-embed. Run this form when the server reports a fingerprint or
@@ -142,7 +152,9 @@ sudo virtues uninstall
 ```
 
 Prints the exact manifest of everything it found before touching anything, and
-asks you to type the server's hostname to confirm. Shared infrastructure it
-didn't install - the PostgreSQL server, Avahi - is left alone. If a firewall is
-on, it closes the rules the installer opened for TCP 8000, mDNS and UDP 51820.
-A rule that was already open before the install stays open.
+asks you to type the server's hostname to confirm. A distro PostgreSQL server
+and Avahi are left alone. The PostgreSQL that Virtues bundles, which new
+installs use, is removed with its data. On Linux, if a firewall is on, it
+closes the rules the installer opened for TCP 8000, mDNS and UDP 51820. A rule
+that was already open before the install stays open. On a Mac, it removes
+Virtues from the macOS firewall.

@@ -466,7 +466,7 @@ fn relay_disabled_by_env(raw: &str) -> bool {
 /// in is still reachable from its first boot. `None` → relay-less.
 ///
 /// **Stored beats env, and that order is deliberate** — Settings writes the
-/// off word into the stored slot so the owner's choice survives an upgrade
+/// off word into the stored slot so the owner's choice survives an update
 /// that rewrites the box env file (`box_env::path`). The consequence to know
 /// before debugging it: on a box that has ever been linked (so a stored config
 /// exists), `VIRTUES_RELAY_URL` is never consulted, and setting it there —
@@ -495,7 +495,7 @@ async fn resolve_relay_url(db: &PgPool) -> Option<RelayUrl> {
     if let Ok(Some(rc)) = crate::virtues_api::relay::load(db).await {
         if relay_disabled_by_env(&rc.relay_url) {
             // The stored config can also carry the off word (Settings writes
-            // it there so the choice survives upgrades and env rewrites).
+            // it there so the choice survives updates and env rewrites).
             tracing::info!("iroh: relay disabled by stored config");
             return None;
         }

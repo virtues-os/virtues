@@ -122,6 +122,7 @@ async fn main() -> Result<()> {
     let mut max_id: Option<String> = None;
     let mut reached_last_seen = false;
     let mut hit_page_cap = true;
+    let mut items_seen = 0usize;
 
     for page in 0..MAX_PAGES {
         // Pace multi-page runs — Instagram flags rapid automated access, and a
@@ -189,6 +190,7 @@ async fn main() -> Result<()> {
         lake::archive_cloud(&pool, &storage, "instagram", ACTION, "saves", &[body.clone()]).await?;
 
         let page_data = transform::parse_page(&body)?;
+        items_seen += page_data.items.len();
         if new_high.is_none() {
             new_high = page_data.items.first().map(|i| i.media_id.clone());
         }
@@ -253,6 +255,14 @@ async fn main() -> Result<()> {
         }
     }
 
+    if empty_first_run(last_seen.as_deref(), items_seen) {
+        anyhow::bail!(
+            "Instagram answered with no saved posts for this connection. If you have saves, \
+             Instagram may be hiding them from your server: reconnect Instagram. If you have \
+             none yet, this clears after your first save."
+        );
+    }
+
     if let Some(id) = new_high {
         input.config["newest_id"] = Value::String(id);
     }
@@ -304,6 +314,13 @@ async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
     Ok(None)
 }
 
+/// Whether a run found nothing on a connection that has never synced. A
+/// session Instagram does not trust can get an empty list with an `ok`
+/// status, which would otherwise read as "no new saves" on every run.
+fn empty_first_run(last_seen: Option<&str>, items_seen: usize) -> bool {
+    last_seen.is_none() && items_seen == 0
+}
+
 /// Pull the `csrftoken` value out of a `Cookie:` header string. Instagram wants
 /// it echoed in the `x-csrftoken` header, and it is already inside the jar the
 /// person pasted, so ask for it once rather than as a second field.
@@ -324,6 +341,13 @@ mod tests {
     fn csrftoken_is_read_out_of_the_jar() {
         let jar = "datr=abc; csrftoken=THE_TOKEN; sessionid=1%3Axyz; mid=zzz";
         assert_eq!(csrftoken_from(jar).as_deref(), Some("THE_TOKEN"));
+    }
+
+    #[test]
+    fn only_an_empty_answer_on_a_first_run_is_a_problem() {
+        assert!(empty_first_run(None, 0));
+        assert!(!empty_first_run(None, 3));
+        assert!(!empty_first_run(Some("123_456"), 0));
     }
 
     #[test]

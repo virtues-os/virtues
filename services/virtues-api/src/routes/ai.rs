@@ -460,6 +460,15 @@ async fn forward_then_charge(
 /// upstreams, embeddings) we compute from `prompt_tokens` +
 /// `completion_tokens` using the registry pricing in
 /// `crates/virtues-registry`.
+/// The cost the gateway reports in `providerMetadata.gateway.cost`, a number
+/// or a numeric string, as the images and speech routes answer. `None` when
+/// the field is absent or not a number.
+pub(crate) fn provider_metadata_cost_micros(body: &Value) -> Option<i64> {
+    body.pointer("/providerMetadata/gateway/cost")
+        .and_then(|c| c.as_f64().or_else(|| c.as_str().and_then(|s| s.parse().ok())))
+        .map(entitlement::usd_to_micros)
+}
+
 fn extract_cost_micros(catalog: &crate::catalog::Catalog, body: &Value, model: &str) -> i64 {
     // Authoritative: gateway-reported cost.
     if let Some(cost) = body
@@ -470,11 +479,8 @@ fn extract_cost_micros(catalog: &crate::catalog::Catalog, body: &Value, model: &
         return entitlement::usd_to_micros(cost);
     }
     // The images route reports its cost here instead, as a string.
-    if let Some(cost) = body
-        .pointer("/providerMetadata/gateway/cost")
-        .and_then(|c| c.as_f64().or_else(|| c.as_str().and_then(|s| s.parse().ok())))
-    {
-        return entitlement::usd_to_micros(cost);
+    if let Some(micros) = provider_metadata_cost_micros(body) {
+        return micros;
     }
 
     // Fallback: live catalog pricing × token usage.

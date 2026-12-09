@@ -104,7 +104,7 @@ fn create_task_tool() -> ToolConfig {
         id: "create_task".to_string(),
         name: "Add a task".to_string(),
         description: "Add tasks to your list".to_string(),
-        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it."#.to_string(),
+        llm_description: r#"Add to the owner's task list (read it with sql_query on app_tasks). Use when they ask for a task, one entry each; origin "own" for one you suggested and they agreed to. Never for things only mentioned in passing. Titles: short, in their words. One step each. home: a project, person, place, org or object ref; also_about: more refs. With recur_every and recur_unit, the owner's task recurs that long after they finish it. priority only if they said one."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["tasks"],
@@ -123,6 +123,7 @@ fn create_task_tool() -> ToolConfig {
                             "also_about": { "type": "array", "items": { "type": "string" } },
                             "recur_every": { "type": "integer" },
                             "recur_unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
+                            "priority": { "type": "string", "enum": ["low", "medium", "high"] },
                             "source": { "type": "string", "description": "The record it was asked for in, /record/<record_type>/<id>, when a run started on that record" }
                         }
                     }
@@ -144,7 +145,7 @@ fn update_task_tool() -> ToolConfig {
         id: "update_task".to_string(),
         name: "Update a task".to_string(),
         description: "Edit, finish or dismiss a task".to_string(),
-        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit."#.to_string(),
+        llm_description: r#"Change one task by id: fields, status, or a note in its history. "none" clears due, home, recur_unit, priority."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "required": ["id"],
@@ -158,6 +159,7 @@ fn update_task_tool() -> ToolConfig {
                 "also_about": { "type": "array", "items": { "type": "string" } },
                 "recur_every": { "type": "integer" },
                 "recur_unit": { "type": "string" },
+                "priority": { "type": "string", "enum": ["low", "medium", "high", "none"] },
                 "status": { "type": "string", "enum": ["open", "active", "done", "dismissed"] },
                 "note": { "type": "string" }
             }
@@ -512,7 +514,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_type",
             "Type in browser",
             "Type into the page",
-            "Type text into the page. With `ref`, click that element first; without it, type where the focus is. `submit` presses Enter afterwards. Never for passwords, card numbers or one-time codes: you don't have them, and the browser refuses those fields. Use browser_handoff and let the owner type them.",
+            "Type text into the page. With `ref`, click that element first; without it, type where the focus is. `submit` presses Enter afterwards. Type a password only when the owner gave it to you. Never for card numbers or one-time codes: the browser refuses those fields. Use browser_handoff and let the owner type them.",
             serde_json::json!({
                 "type": "object",
                 "required": ["text"],
@@ -567,7 +569,7 @@ fn browser_tools() -> Vec<ToolConfig> {
             "browser_handoff",
             "Hand the browser to you",
             "Ask you to do a step in the browser",
-            "Hand the browser to the owner for a step only they can do: signing in, a password, a two-factor or emailed code, a CAPTCHA, payment details, or a choice that is theirs to make. The browser comes forward with your `reason` and a Done button, and this call waits (up to 15 minutes) until they press it. Say exactly what to do in a few words, e.g. \"Sign in to your bank, then press Done.\" When it returns, take a fresh browser_snapshot: the page has likely changed.",
+            "Hand the browser to the owner for a step only they can do: a sign-in whose password you weren't given, a two-factor or emailed code, a CAPTCHA, payment details, or a choice that is theirs to make. The browser comes forward with your `reason` and a Done button, and this call waits (up to 15 minutes) until they press it. Say exactly what to do in a few words, e.g. \"Sign in to your bank, then press Done.\" When it returns, take a fresh browser_snapshot: the page has likely changed.",
             serde_json::json!({
                 "type": "object",
                 "required": ["reason"],
@@ -1218,9 +1220,9 @@ fn delete_data_tool() -> ToolConfig {
 /// the line instead, for agents that cannot load a skill.
 const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("list", "skills and their last run. Owner `ai` means made in a chat."),
-    ("get", "one skill's full config and last 10 runs, by id. Read it before editing or debugging one."),
+    ("get", "one skill's full config, its settings with their values, and its last 10 runs, by id. Read it before editing or debugging one."),
     ("setup", "create or change one. Load the new-skill skill with use_skill first: it says what to ask and what a skill holds. If setup returns findings, fix each and call again."),
-    ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what a skill is with setup."),
+    ("edit", "turn one on or off, set its notes, or set the values of its settings, by id: `patch` takes `enabled`, `memory` and `settings`, an object of values by setting name (null returns one to its default). \"Make my morning brief three items\" is one edit. Change what a skill is with setup."),
     ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped skill."),
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
 ];
@@ -1285,7 +1287,7 @@ fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
         add("include_archived", serde_json::json!({ "type": "boolean" }));
     }
     if offers("setup") {
-        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit"] {
+        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit", "settings"] {
             add(key, serde_json::json!({ "type": "string" }));
         }
         add("invoke", serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["chat", "assistant"] } }));
@@ -1299,7 +1301,8 @@ fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
                 "type": "object",
                 "properties": {
                     "enabled": { "type": "boolean" },
-                    "memory": { "type": ["string", "null"] }
+                    "memory": { "type": ["string", "null"] },
+                    "settings": { "type": "object", "additionalProperties": { "type": ["number", "string", "null"] } }
                 }
             }),
         );

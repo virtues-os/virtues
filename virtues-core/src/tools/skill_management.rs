@@ -156,9 +156,17 @@ pub async fn get_skill(
     let runs = skills::query_runs(pool, Some(id), None, 10)
         .await
         .map_err(map_err)?;
+    // What a person can set, each with its value, so the model can change
+    // one with `edit` by its exact name.
+    let (settings, settings_notes) = crate::skill_templates::settings::describe(
+        &crate::skill_templates::declared_settings(id),
+        action.config.get("settings"),
+    );
 
     Ok(ToolResult::success(serde_json::json!({
         "action": action,
+        "settings": settings,
+        "settings_notes": settings_notes,
         "recent_runs": runs,
     })))
 }
@@ -179,10 +187,11 @@ pub async fn edit_skill(
         .ok_or_else(|| ToolError::InvalidParameters("patch is required".into()))?;
 
     // What a skill is changes through setup, by its name, which writes its
-    // file. `edit` sets only what the box keeps beside the file.
-    if let Some(key) = patch.as_object().and_then(|p| p.keys().find(|k| !matches!(k.as_str(), "enabled" | "memory"))) {
+    // file. `edit` sets only what the box keeps beside the file, which
+    // includes the values of its settings.
+    if let Some(key) = patch.as_object().and_then(|p| p.keys().find(|k| !matches!(k.as_str(), "enabled" | "memory" | "settings"))) {
         return Err(ToolError::InvalidParameters(format!(
-            "`{key}` is part of what the skill is: change it with setup and the skill's name. `edit` takes `enabled` and `memory`."
+            "`{key}` is part of what the skill is: change it with setup and the skill's name. `edit` takes `enabled`, `memory` and `settings`."
         )));
     }
     let updated = skills::update_skill(pool, id, &patch)
@@ -310,5 +319,19 @@ mod tests {
     #[test]
     fn chat_runs_an_skill_as_a_tool() {
         assert_eq!(run_trigger(&ToolContext::default()), "tool");
+    }
+    /// `edit` takes settings values and passes them to the row's check,
+    /// which refuses a name the skill does not declare. A key that is part
+    /// of the file is still sent to setup.
+    #[sqlx::test]
+    async fn edit_takes_settings_and_the_row_checks_them(pool: sqlx::PgPool) {
+        sqlx::query("INSERT INTO app_skills (id, name, owner, agent) VALUES ('trip', 'trip', 'user', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refused = edit_skill(&pool, serde_json::json!({ "id": "trip", "patch": { "settings": { "town": "Elmridge" } } })).await.unwrap_err();
+        assert!(refused.to_string().contains("`town` is not a setting"), "{refused}");
+        let file_key = edit_skill(&pool, serde_json::json!({ "id": "trip", "patch": { "agent": "y" } })).await.unwrap_err();
+        assert!(file_key.to_string().contains("setup"), "{file_key}");
     }
 }

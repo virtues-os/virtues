@@ -468,7 +468,7 @@ Three human verbs:
 
 Everything else is plumbing or admin: `init` (hidden, run by the installer;
 it is plumbing and never a wizard), `device`, `migrate`, `backup`,
-`restore`, `volumes`, `upgrade`, `prepare`, `activate`, `rollback`,
+`restore`, `volumes`, `update`, `prepare`, `activate`, `rollback`,
 `channel`, `reindex`, `configure-inference`, `uninstall`. `subscribe` and
 `account-login` are hidden, and `reset --keep-data` (hidden) revokes devices
 so setup opens again. The operator runbook is [recovery.md](recovery.md).

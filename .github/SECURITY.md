@@ -45,4 +45,4 @@ where data leaves a server. A way to make either statement false is in scope.
 
 Fixes ship in the next release on each channel: the newest stable release
 and the current prerelease line. Earlier releases are not patched, so a fix
-reaches a server through `sudo virtues upgrade`.
+reaches a server through `sudo virtues update`.

@@ -120,4 +120,45 @@ impl<R: Runtime> Audio<R> {
       .map(|_| ())
       .map_err(Into::into)
   }
+
+  /// Start a voice session; events arrive over `on_event`.
+  pub fn voice_open(
+    &self,
+    session: serde_json::Value,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+  ) -> crate::Result<()> {
+    let session = session.to_string();
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceOpen", VoiceOpenRequest { session, on_event })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Answer one tool call of the voice session.
+  pub fn voice_tool_result(&self, call_id: String, name: String, output: String) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceToolResult", VoiceToolResultRequest { call_id, name, output })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// Have the voice session say `text`.
+  pub fn voice_tell(&self, text: String) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceTell", VoiceTellRequest { text })
+      .map(|_| ())
+      .map_err(Into::into)
+  }
+
+  /// End the voice session.
+  pub fn voice_close(&self) -> crate::Result<()> {
+    self
+      .0
+      .run_mobile_plugin::<serde_json::Value>("voiceClose", EmptyRequest {})
+      .map(|_| ())
+      .map_err(Into::into)
+  }
 }

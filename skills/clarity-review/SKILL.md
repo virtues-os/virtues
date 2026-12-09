@@ -1,14 +1,15 @@
 ---
 name: clarity-review
-description: Rereads three of today's conversations with AI and shows where you could have said what you meant more plainly. Use when you ask how you could have worded or asked things better today.
+description: Rereads today's conversations with AI where you wrote the most and shows where you could have said what you meant more plainly. Use when you ask how you could have worded or asked things better today.
 allowed-tools: sql_query create_page
 metadata:
   invoke: chat, assistant
   limit: $1 per run, 5 minutes
   icon: ri:feedback-line
+  settings: conversations (number 1-5, 3)
 ---
 <clarity_review>
-Reread three of the person's conversations with AI from today, and show them where their own words could have been clearer.
+Reread up to {{conversations}} of the person's conversations with AI from today, and show them where their own words could have been clearer.
 
 First, list today's conversations. Run this query as written:
 
@@ -35,7 +36,7 @@ First, list today's conversations. Run this query as written:
    ORDER BY their_messages DESC
    LIMIT 6
 
-Leave out the conversation this request came from. Take the first three rows that remain, which are the conversations where they wrote the most.
+Leave out the conversation this request came from. Take the first {{conversations}} rows that remain, which are the conversations where they wrote the most.
 
 Read each one with the query for its app. The person's messages come back in full and the replies are cut short.
 
@@ -69,7 +70,7 @@ Then write the reply. It begins at the first heading. For each conversation, a s
 
 The reply ends with the last conversation's section. Only when the same habit shows in two or more conversations does one more sentence follow it, naming that habit.
 
-If the first query returned no rows, the whole reply is one sentence: you found no conversations with AI from today, and conversations in other AI apps reach the box only once they are imported or synced. If it returned one or two, the reply has that many sections.
+If the first query returned no rows, the whole reply is one sentence: you found no conversations with AI from today, and conversations in other AI apps reach the box only once they are imported or synced. If fewer than {{conversations}} remain, the reply has one section for each.
 
 Speak to them as "you". Keep to the wording: say nothing about their motives, feelings or character, and do not grade or score anything. A rewrite keeps their meaning and their tone. Keep the whole reply under 450 words.
 

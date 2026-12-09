@@ -39,7 +39,7 @@ export function peekView(loader: ViewLoader): View | undefined {
 
 /** Load the view, sharing one in-flight import per loader.
  *
- *  A failed import is forgotten, not kept. The usual failure is a box upgrade
+ *  A failed import is forgotten, not kept. The usual failure is a box update
  *  under an open app: each release ships only its own content-hashed chunks,
  *  so a view this page never opened now points at a file that is gone. Kept,
  *  the rejection was handed to every later open of that view, which stayed

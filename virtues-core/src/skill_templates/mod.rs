@@ -18,13 +18,14 @@ use std::sync::{OnceLock, RwLock};
 
 mod convert;
 mod former_ids;
+pub(crate) mod settings;
 pub(crate) mod skill_rename;
 
 pub use convert::convert_state_root;
 mod skill;
 
 pub(crate) use skill::{
-    key_value, overlay, override_between, render as render_skill_md, watch_in, with_keys, SkillMd,
+    key_value, overlay_checked, override_between, render as render_skill_md, watch_in, with_keys, SkillMd,
     ALWAYS_ALLOWED_TOOLS, SETUP_KEYS,
 };
 
@@ -226,11 +227,16 @@ struct Template {
     needs_vault_key: bool,
     /// Named keys this skill needs, such as `OPENAI_API_KEY`. The runner
     /// sets each as an environment variable for the skill's runs, from the
-    /// owner's `env` secrets (`crate::secrets`), and fails a run whose key is
-    /// not set. An undeclared key is never passed. Names the box uses itself
+    /// owner's `env` secrets (`crate::secrets`), and skips a run whose key is
+    /// not set (`skill_runner::unready`). An undeclared key is never passed. Names the box uses itself
     /// are refused when the manifest loads (`reserved_env_name`).
     #[serde(default)]
     secrets: Vec<String>,
+    /// What a person can set on this skill, with types and defaults, from
+    /// its `settings` key. The person's values are in the row's
+    /// `config.settings`, which reconcile leaves alone.
+    #[serde(skip)]
+    settings: Vec<settings::Setting>,
     /// Where this folder came from, when it is a copy of something else:
     /// `<origin>@<version>` — e.g. `virtues@v0.3.0` for a forked built-in, or
     /// `https://host/owner/repo@<sha>` for an edited import.
@@ -290,6 +296,12 @@ struct Template {
     /// loads, and returned by setup.
     #[serde(skip)]
     notes: Vec<String>,
+
+    /// The parts of the owner's override of this shipped skill that could
+    /// not apply, one sentence each (`skill::overlay_checked`). The skill's
+    /// page shows them, since the rest of the override still applies.
+    #[serde(skip)]
+    override_notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -826,19 +838,27 @@ fn read_skill_folder(
             return Some(None);
         }
     };
+    let mut override_notes = Vec::new();
     if let Some(overrides) = overrides {
         if let Ok(over) = std::fs::read_to_string(override_in(overrides, dir)) {
-            match skill::overlay(&text, &over) {
-                Ok(merged) => text = merged,
+            match skill::overlay_checked(&text, &over, path, dir) {
+                Ok((merged, dropped)) => {
+                    if !dropped.is_empty() {
+                        tracing::warn!(dir, dropped = %dropped.join(" "), "parts of a skill's override cannot apply; the rest does");
+                    }
+                    text = merged;
+                    override_notes = dropped;
+                }
                 Err(why) => tracing::error!(dir, why = %why, "a skill's override cannot apply; the shipped file is used"),
             }
         }
     }
     Some(match skill::parse(&text, path, dir, shipped) {
-        Ok(t) => {
+        Ok(mut t) => {
             if !t.notes.is_empty() {
                 tracing::warn!(path = %skill_md.display(), notes = %t.notes.join(" "), "SKILL.md has parts this server leaves out");
             }
+            t.override_notes = override_notes;
             Some(t)
         }
         Err(problems) => {
@@ -889,8 +909,10 @@ fn edit_shipped(
     folder: &std::path::Path,
     dir: &str,
 ) -> Result<Option<String>> {
+    // What cannot apply of the current override is dropped here too, so an
+    // edit writes an override that holds only what applies.
     let current = match existing {
-        Some(o) => skill::overlay(shipped_text, o).map_err(Error::InvalidInput)?,
+        Some(o) => skill::overlay_checked(shipped_text, o, folder, dir).map_err(Error::InvalidInput)?.0,
         None => shipped_text.to_string(),
     };
     let edited = skill::apply_patch(&current, patch).map_err(Error::InvalidInput)?;
@@ -1045,6 +1067,8 @@ pub struct ChatSkill {
     pub shipped: bool,
     /// Its `references/` and `assets/` files (`Template::files`).
     pub files: Vec<String>,
+    /// What a person can set, which [`fill_settings`] puts into `body`.
+    pub settings: Vec<settings::Setting>,
 }
 
 /// Every skill `/name` in chat can start, shipped ones first, each group by
@@ -1076,6 +1100,7 @@ pub fn chat_skills() -> Vec<ChatSkill> {
                 icon: t.icon.clone(),
                 shipped: t.owner == "system",
                 files: t.files.clone(),
+                settings: t.settings.clone(),
             })
         })
         .collect();
@@ -1119,6 +1144,10 @@ pub struct UsableSkill {
     /// The schema its tables are in, when it has `tables/`. Its prompt names
     /// them without it, which a chat turn that loads the prompt has to add.
     pub schema: Option<String>,
+    /// The row its settings values are kept in.
+    pub skill_id: Option<String>,
+    /// What a person can set, which [`fill_settings`] puts into `body`.
+    pub settings: Vec<settings::Setting>,
 }
 
 /// Every skill with a prompt, shipped first, each group by name.
@@ -1146,6 +1175,8 @@ fn usable_skills() -> Vec<UsableSkill> {
                         .as_deref()
                         .filter(|_| t.folder.as_ref().is_some_and(|f| f.join(crate::tools::skill_schema::TABLES_DIR).is_dir()))
                         .and_then(crate::scheduler::skills::skill_schema_name),
+                    skill_id: t.id_prefix.clone(),
+                    settings: t.settings.clone(),
                 },
             ))
         })
@@ -1233,6 +1264,51 @@ pub fn declares_vault_key_need(skill_id: &str) -> bool {
         Some(dir) => template_needs_vault_key(&dir),
         None => false,
     }
+}
+
+/// The settings the skill behind this id declares. Resolves fan-out ids too.
+pub fn declared_settings(skill_id: &str) -> Vec<settings::Setting> {
+    let guard = catalog_lock().read().expect("catalog rwlock poisoned");
+    template_for_skill_id(&guard.action, skill_id)
+        .map(|t| t.settings.clone())
+        .unwrap_or_default()
+}
+
+/// A prompt started from chat with each `{{name}}` filled from the skill's
+/// row, or its default. A headless run fills its own (`skill_runner`); this
+/// is for a `/name` turn and a prompt `use_skill` loads, which do not go
+/// through it.
+pub async fn fill_settings(
+    pool: &sqlx::PgPool,
+    skill_id: &str,
+    declared: &[settings::Setting],
+    body: &str,
+) -> Result<String> {
+    if declared.is_empty() || settings::placeholders(body).is_empty() {
+        return Ok(body.to_string());
+    }
+    let row: Option<Option<serde_json::Value>> =
+        sqlx::query_scalar("SELECT config->'settings' FROM app_skills WHERE id = $1")
+            .bind(skill_id)
+            .fetch_optional(pool)
+            .await?;
+    // absent-ok: no row yet, or no values set, means every setting takes its default.
+    let row = row.flatten();
+    let resolved = settings::resolve(declared, row.as_ref());
+    for why in &resolved.dropped {
+        tracing::warn!(skill_id, why = %why, "a stored setting value no longer fits; it takes its default");
+    }
+    Ok(settings::fill(body, &resolved.values))
+}
+
+/// The parts of the owner's override of the skill behind this id that could
+/// not apply, one sentence each, for its page. Empty for a skill with no
+/// override and for one whose override applies whole.
+pub fn override_notes(skill_id: &str) -> Vec<String> {
+    let guard = catalog_lock().read().expect("catalog rwlock poisoned");
+    template_for_skill_id(&guard.action, skill_id)
+        .map(|t| t.override_notes.clone())
+        .unwrap_or_default()
 }
 
 /// The named keys the skill behind this id declares (`secrets = [...]`),
@@ -2296,9 +2372,15 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
         let back = serde_json::json!({ "schedule": "0 0 7 * * *", "agent": "Write the note." });
         assert_eq!(edit_shipped(text, Some(&over), back.as_object().unwrap(), &folder, "morning-note").unwrap(), None);
 
-        // An override that reaches for the tools is not applied.
-        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: shell\n---\n").unwrap();
-        assert_eq!(scan_root(shipped.path(), true, Some(overrides.path()))[0].agent.as_deref(), Some("Write the note."));
+        // A part that reaches for the tools is left out, the rest applies,
+        // and the page is told what was left out.
+        std::fs::write(override_in(overrides.path(), "morning-note"), "---\nallowed-tools: shell\n---\nWrite a shorter note.\n").unwrap();
+        let t = &scan_root(shipped.path(), true, Some(overrides.path()))[0];
+        assert_eq!(t.agent.as_deref(), Some("Write a shorter note."));
+        let tools = t.config.as_ref().and_then(|c| c.get("allowed_tools")).cloned();
+        assert_eq!(tools, Some(toml::Value::Array(vec![toml::Value::String("sql_query".into())])));
+        assert_eq!(t.override_notes.len(), 1, "{:?}", t.override_notes);
+        assert!(t.override_notes[0].contains("`allowed-tools`"), "{:?}", t.override_notes);
     }
 
     /// A template for the folder `dir`, with the id and former id the reader

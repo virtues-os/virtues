@@ -3,10 +3,12 @@
 	import SkillSource from '$lib/components/skills/SkillSource.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import TextAction from '$lib/components/TextAction.svelte';
+	import Segmented from '$lib/components/Segmented.svelte';
 	import {
 		patchSkill,
 		type Skill,
-		type PatchSkillBody
+		type PatchSkillBody,
+		type SkillSettingField
 	} from '$lib/api/client';
 	import { describeSchedule } from '$lib/skills/palette';
 
@@ -68,6 +70,46 @@
 
 	function markDirty() {
 		isDirty = true;
+	}
+
+	// What a person can set, from the skill's `settings`. Each field saves
+	// when it changes, apart from the form's Save, since a setting is one
+	// value and nothing else on the page depends on it.
+	const settingFields = $derived(action.settings ?? []);
+	let settingErr = $state<string | null>(null);
+	let savingSetting = $state<string | null>(null);
+
+	/** `max_items` reads as "Max items". */
+	function settingLabel(name: string): string {
+		const words = name.replace(/_/g, ' ');
+		return words.charAt(0).toUpperCase() + words.slice(1);
+	}
+
+	/** Save one setting. An empty value returns it to its default. */
+	async function saveSetting(field: SkillSettingField, raw: string) {
+		const text = raw.trim();
+		const value: number | string | null = text === '' ? null : field.type === 'number' ? Number(text) : text;
+		if (value === field.value) return;
+		savingSetting = field.name;
+		settingErr = null;
+		try {
+			action = await patchSkill(action.id, { settings: { [field.name]: value } });
+		} catch (e) {
+			settingErr = e instanceof Error ? e.message : String(e);
+		} finally {
+			savingSetting = null;
+		}
+	}
+
+	function settingHint(field: SkillSettingField): string | null {
+		if (field.missing) return 'It needs a value before it can run.';
+		if (field.value === null && field.default !== null && field.type !== 'choice') {
+			return `Empty uses the default, ${field.default}.`;
+		}
+		if (field.type === 'number' && field.min !== null && field.max !== null) {
+			return `From ${field.min} to ${field.max}.`;
+		}
+		return null;
 	}
 
 	/** Drop your changes and run the shipped skill as it ships. */
@@ -166,6 +208,13 @@
 						You've changed something that came with your server. Fixes to what you changed don't reach you.
 					</span>
 					<TextAction inline onclick={useShipped}>Use the version that ships</TextAction>
+					{#if action.override_notes?.length}
+						<ul class="override-notes">
+							{#each action.override_notes as note (note)}
+								<li>{note}</li>
+							{/each}
+						</ul>
+					{/if}
 				</div>
 			{/if}
 		</label>
@@ -181,6 +230,52 @@
 		/>
 		<span class="hint">{describeSchedule(edit.schedule || null)}</span>
 	</label>
+
+	<!-- One field per setting the skill declares, like the fields above.
+	     Each saves when it changes. -->
+	{#each settingFields as field (field.name)}
+		{@const hint = settingHint(field)}
+		<div class="field setting">
+			<span class="label" id="setting-{field.name}">{settingLabel(field.name)}</span>
+			{#if field.type === 'choice'}
+				<Segmented
+					label={settingLabel(field.name)}
+					value={String(field.value ?? field.default ?? '')}
+					options={field.options.map((o) => ({ value: o, label: settingLabel(o) }))}
+					disabled={savingSetting === field.name}
+					onchange={(v) => saveSetting(field, v)}
+				/>
+			{:else}
+				<input
+					type={field.type === 'number' ? 'number' : 'text'}
+					aria-labelledby="setting-{field.name}"
+					min={field.type === 'number' ? (field.min ?? undefined) : undefined}
+					max={field.type === 'number' ? (field.max ?? undefined) : undefined}
+					value={field.value ?? ''}
+					placeholder={field.default === null ? '' : String(field.default)}
+					disabled={savingSetting === field.name}
+					onchange={(e) => saveSetting(field, e.currentTarget.value)}
+				/>
+			{/if}
+			{#if hint}
+				<span class="hint" class:needed={field.missing}>{hint}</span>
+			{/if}
+		</div>
+	{/each}
+	{#if action.settings_notes?.length || settingErr}
+		<div class="field">
+			{#if action.settings_notes?.length}
+				<ul class="setting-notes">
+					{#each action.settings_notes as note (note)}
+						<li>{note}</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if settingErr}
+				<p class="error-msg">{settingErr}</p>
+			{/if}
+		</div>
+	{/if}
 
 	{#if action.secrets?.length}
 		<div class="field">
@@ -358,6 +453,30 @@
 		font-size: 13px;
 		line-height: 1.5;
 		color: var(--color-foreground-subtle);
+	}
+	/* A choice keeps its own width instead of stretching like a text box. */
+	.setting {
+		align-items: flex-start;
+	}
+	.setting input {
+		width: 100%;
+	}
+	.hint.needed {
+		color: var(--color-foreground);
+	}
+	.setting-notes {
+		margin: 0;
+		padding-left: 16px;
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--color-foreground-subtle);
+	}
+	/* What of your change could not apply. The rest still does, so this
+	   sits under the drift line as plain text. */
+	.override-notes {
+		flex-basis: 100%;
+		margin: 0;
+		padding-left: 16px;
 	}
 	.save-row {
 		display: flex;
