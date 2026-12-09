@@ -85,8 +85,17 @@ impl Draft {
             let items: Vec<String> = items.into_iter().filter(|x| !x.is_empty()).collect();
             Some((!items.is_empty()).then(|| items.join(sep)))
         };
+        // `settings` declares what a person can set. The values they pick
+        // are kept beside the file and set with `edit`.
+        if arguments.get("settings").is_some_and(|v| !(v.is_string() || v.is_null())) {
+            return Err(ToolError::InvalidParameters(
+                "`settings` is the list a skill declares, written as text, such as `items (number 1-10, 3), city (text)`. \
+                 To set a skill's values, use `edit` with its id and `patch.settings`."
+                    .into(),
+            ));
+        }
         let mut keys: Vec<(&'static str, Option<String>)> = Vec::new();
-        for (param, key) in [("description", "description"), ("prompt", "prompt"), ("trigger", "trigger"), ("gate", "gate"), ("limit", "limit"), ("model", "model")] {
+        for (param, key) in [("description", "description"), ("prompt", "prompt"), ("trigger", "trigger"), ("gate", "gate"), ("limit", "limit"), ("model", "model"), ("settings", "settings")] {
             if let Some(v) = text(param) {
                 keys.push((key, v));
             }
@@ -159,7 +168,7 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
                     .0,
                 None => shipped.clone(),
             };
-            for (key, param) in [("gate", "gate"), ("allowed-tools", "tools")] {
+            for (key, param) in [("gate", "gate"), ("allowed-tools", "tools"), ("settings", "settings")] {
                 if draft.sent(key).is_some() {
                     findings.push(finding(
                         param,
@@ -187,6 +196,25 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
     }
     if let Some(p) = &prompt {
         findings.extend(check_prompt_tables(pool, p).await);
+    }
+    // A `{{name}}` with no setting would reach the model as written. The
+    // reader only notes one, so a stale name in a shipped skill's override
+    // cannot stop it loading; a setup that sends the prompt or the list
+    // fixes it here instead.
+    if draft.sent("prompt").is_some() || draft.sent("settings").is_some() {
+        // absent-ok: a list that does not parse is the reader's finding below.
+        let declared = crate::skill_templates::key_value(&text, "settings")
+            .and_then(|s| crate::skill_templates::settings::parse(&s).ok())
+            .unwrap_or_default();
+        for name in prompt.as_deref().map(crate::skill_templates::settings::placeholders).unwrap_or_default() {
+            if !declared.iter().any(|s| s.name == name) {
+                findings.push(finding(
+                    "prompt",
+                    &format!("the prompt has `{{{{{name}}}}}`, and `{name}` is not one of the skill's settings"),
+                    Some(&format!("add `{name}` to `settings`, such as `{name} (text)`, or write the value into the prompt")),
+                ));
+            }
+        }
     }
     if draft.view.as_deref().is_some_and(|v| v.len() > VIEW_MAX) {
         findings.push(finding("view", "the view is over 48 KB", None));
@@ -344,7 +372,7 @@ fn reads_table_not_new_rows(gate: &str, table: &str) -> bool {
 /// finding points at the parameter to fix.
 fn key_named(problem: &str) -> &'static str {
     let named = |k: &str| problem.contains(&format!("`{k}")) || problem.contains(&format!("`metadata.{k}"));
-    for (key, param) in [("trigger", "trigger"), ("gate", "gate"), ("invoke", "invoke"), ("limit", "limit"), ("model", "model"), ("allowed-tools", "tools"), ("description", "description"), ("name", "name")] {
+    for (key, param) in [("settings", "settings"), ("trigger", "trigger"), ("gate", "gate"), ("invoke", "invoke"), ("limit", "limit"), ("model", "model"), ("allowed-tools", "tools"), ("description", "description"), ("name", "name")] {
         if named(key) {
             return param;
         }
@@ -456,6 +484,13 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         }
     };
     let enabled = made.as_ref().map(|a| a.enabled).unwrap_or(true);
+    // absent-ok: the check above refused a list that does not parse.
+    let declared = crate::skill_templates::key_value(&plan.text, "settings")
+        .and_then(|s| crate::skill_templates::settings::parse(&s).ok())
+        .unwrap_or_default();
+    let settings = (!declared.is_empty()).then(|| {
+        crate::skill_templates::settings::describe(&declared, made.as_ref().and_then(|a| a.config.get("settings"))).0
+    });
 
     // ---- What the card shows -----------------------------------------------
     let has_prompt = crate::skill_templates::key_value(&plan.text, "prompt").is_some();
@@ -489,6 +524,7 @@ pub async fn execute(pool: &PgPool, arguments: serde_json::Value) -> Result<Tool
         "estimated_cost_per_day": est_cost_per_day,
         "run_it_with": chat_started.then(|| format!("/{spec}")),
         "left_out": (!left_out.is_empty()).then_some(left_out),
+        "settings": settings,
         "skill_md": plan.text,
     })))
 }
@@ -763,6 +799,38 @@ mod tests {
         assert!(found(&bad), "{bad:?}");
         let good = plan(&pool, &draft("select bpm from new_rows where bpm > 120")).await.err().unwrap_or_default();
         assert!(!found(&good), "{good:?}");
+    }
+
+    /// Setup declares a skill's settings as text. A `{{name}}` in the
+    /// prompt with no setting is a finding on the prompt, and values sent to
+    /// setup are pointed at `edit`.
+    #[sqlx::test]
+    async fn setup_declares_settings_and_checks_the_prompts_names(pool: PgPool) {
+        let draft = |settings: Option<&str>| {
+            let mut args = serde_json::json!({
+                "name": "Trip notes", "description": "Lists things to do in a town.",
+                "prompt": "List {{items}} things to do in {{town}}.",
+            });
+            if let Some(s) = settings {
+                args["settings"] = serde_json::json!(s);
+            }
+            Draft::parse(&args).unwrap()
+        };
+        let names = |f: &Vec<serde_json::Value>| -> Vec<String> {
+            f.iter().filter(|f| f["field"] == "prompt").map(|f| f["error"].as_str().unwrap().to_string()).collect()
+        };
+        let none = plan(&pool, &draft(None)).await.err().expect("refused");
+        assert_eq!(names(&none).len(), 2, "{none:?}");
+        let half = plan(&pool, &draft(Some("items (number 1-10, 3)"))).await.err().expect("refused");
+        assert_eq!(names(&half), vec!["the prompt has `{{town}}`, and `town` is not one of the skill's settings"]);
+        let whole = plan(&pool, &draft(Some("items (number 1-10, 3), town (text)"))).await.expect("planned");
+        assert_eq!(crate::skill_templates::key_value(&whole.text, "settings").as_deref(), Some("items (number 1-10, 3), town (text)"));
+
+        let bad = plan(&pool, &draft(Some("items (number 10-1)"))).await.err().expect("refused");
+        assert!(bad.iter().any(|f| f["field"] == "settings"), "{bad:?}");
+
+        let values = Draft::parse(&serde_json::json!({ "name": "Trip notes", "settings": { "items": 4 } }));
+        assert!(matches!(values, Err(ToolError::InvalidParameters(m)) if m.contains("`edit`")));
     }
 
     /// A skill saved with `run: sql …` before `gate` existed has it moved to

@@ -721,7 +721,7 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
 /// The keys setup writes, by the file's own names: the spec's
 /// `description` and `allowed-tools`, `prompt` for the body, and the rest
 /// under `metadata`.
-pub(crate) const SETUP_KEYS: &[&str] = &["description", "allowed-tools", "prompt", "trigger", "gate", "invoke", "limit", "model"];
+pub(crate) const SETUP_KEYS: &[&str] = &["description", "allowed-tools", "prompt", "trigger", "gate", "invoke", "limit", "model", "settings"];
 
 /// A `SKILL.md` with each of `keys` set to its value, or removed when the
 /// value is `None`; every other key is left as it was.
@@ -740,7 +740,7 @@ pub(crate) fn with_keys(text: &str, keys: &[(&str, Option<String>)]) -> Result<S
                 }
             },
             // `run` only to remove a `run: sql` that moved to `gate`.
-            "trigger" | "gate" | "run" | "invoke" | "limit" | "model" => match value {
+            "trigger" | "gate" | "run" | "invoke" | "limit" | "model" | "settings" => match value {
                 Some(v) => {
                     meta.insert(k, Yaml::String(v.clone()));
                 }

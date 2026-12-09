@@ -1220,9 +1220,9 @@ fn delete_data_tool() -> ToolConfig {
 /// the line instead, for agents that cannot load a skill.
 const SKILL_ACTIONS: [(&str, &str); 6] = [
     ("list", "skills and their last run. Owner `ai` means made in a chat."),
-    ("get", "one skill's full config and last 10 runs, by id. Read it before editing or debugging one."),
+    ("get", "one skill's full config, its settings with their values, and its last 10 runs, by id. Read it before editing or debugging one."),
     ("setup", "create or change one. Load the new-skill skill with use_skill first: it says what to ask and what a skill holds. If setup returns findings, fix each and call again."),
-    ("edit", "turn one on or off, or set its notes, by id: `patch` takes `enabled` and `memory`. Change what a skill is with setup."),
+    ("edit", "turn one on or off, set its notes, or set the values of its settings, by id: `patch` takes `enabled`, `memory` and `settings`, an object of values by setting name (null returns one to its default). \"Make my morning brief three items\" is one edit. Change what a skill is with setup."),
     ("run", "run one by id now; its invoke must include assistant. `payload` is context for the run; `date` (YYYY-MM-DD) is for a date-scoped skill."),
     ("delete", "delete a user-owned one by id; system ones refuse, so offer to disable. Confirm unless the ask was explicit."),
 ];
@@ -1287,7 +1287,7 @@ fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
         add("include_archived", serde_json::json!({ "type": "boolean" }));
     }
     if offers("setup") {
-        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit"] {
+        for key in ["name", "description", "prompt", "trigger", "gate", "tables", "view", "limit", "settings"] {
             add(key, serde_json::json!({ "type": "string" }));
         }
         add("invoke", serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["chat", "assistant"] } }));
@@ -1301,7 +1301,8 @@ fn skill_tool_with(actions: &[&str], setup_line: Option<String>) -> ToolConfig {
                 "type": "object",
                 "properties": {
                     "enabled": { "type": "boolean" },
-                    "memory": { "type": ["string", "null"] }
+                    "memory": { "type": ["string", "null"] },
+                    "settings": { "type": "object", "additionalProperties": { "type": ["number", "string", "null"] } }
                 }
             }),
         );

@@ -1,8 +1,8 @@
 # Settings a skill declares
 
 **Status:** proposed 2026-12-09, revised the same day after an audit against
-the code. Slices 1 to 3 are built; slice 3 was tried on a scratch server
-in the browser, and none has run on a real server. The rest is not built. Two decisions are the owner's, listed at the
+the code. Slices 1 to 4 are built; slices 3 and 4 were tried on a scratch
+server, and none has run on a real server. The rest is not built. Two decisions are the owner's, listed at the
 end with the pick this plan assumes. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
@@ -168,10 +168,20 @@ A changed value saves at once.
 
 ### Chat
 
-The `skill` tool's `setup` action takes `settings`. Sent to a skill with a
-list, it writes values ("make my morning brief three items" is one call).
-Sent when the assistant writes a new skill, it declares the list. The tool
-description in `crates/virtues-registry/src/tools.rs` gains one paragraph.
+The `skill` tool follows the line its actions already draw: `setup`
+writes the file, `edit` writes what the server keeps beside it.
+
+- `setup` takes `settings` as text and declares the list. It refuses a
+  `{{name}}` in the prompt that has no setting, and a built-in skill's
+  `settings`, which an override cannot change.
+- `edit` takes `patch.settings`, an object of values by name, with null
+  returning one to its default ("make my morning brief three items" is one
+  call). It goes through the same check as the page.
+- `get` returns each setting with its value, so the model has the exact
+  names.
+- The tool's lines for `get` and `edit`, and new-skill's setup guide, say
+  this. `/api/mcp` does not offer `edit`, so an outside agent can declare
+  settings and not set their values.
 
 ## Slices
 
@@ -195,7 +205,8 @@ description in `crates/virtues-registry/src/tools.rs` gains one paragraph.
    returns the setting to its default. The edit route checks every value
    against the skill's declaration before it writes any, so a refused
    value saves nothing and the page shows the server's sentence.
-4. **Chat.** `settings` on `setup`, and the tool description.
+4. **Chat.** `settings` on `setup` to declare, `patch.settings` on `edit`
+   to set values, settings in `get`, and the tool description.
 5. **First users.** Move numbers out of shipped prompts where a person
    would want to change them. clarity-review is the first candidate: its
    prompt says "three of today's conversations", its query in the prompt
