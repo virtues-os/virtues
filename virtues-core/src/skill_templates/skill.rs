@@ -410,6 +410,9 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if has_prompt {
         config.insert("model_slot".into(), toml::Value::String(model.into()));
     }
+    if let Some(spread) = triggers.spread_minutes {
+        config.insert("spread_minutes".into(), toml::Value::Integer(spread.into()));
+    }
     if !triggers.after.is_empty() {
         config.insert("after".into(), toml::Value::Array(triggers.after.iter().cloned().map(toml::Value::String).collect()));
     }
@@ -668,12 +671,20 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
             "condition" => {}
             "agent" => body = value.as_str().unwrap_or_default().trim().to_string(),
             "schedule" => {
-                let mut kept: Vec<String> = trigger_entries(&text_of(&meta, "trigger"))
-                    .into_iter()
-                    .filter(|t| t == "webhook" || is_watch_entry(t) || after_entry(t).is_some())
+                let entries = trigger_entries(&text_of(&meta, "trigger"));
+                let mut kept: Vec<String> = entries
+                    .iter()
+                    .filter(|t| *t == "webhook" || is_watch_entry(t) || after_entry(t).is_some())
+                    .cloned()
                     .collect();
                 if let Some(cron) = value.as_str().filter(|c| !c.trim().is_empty()) {
-                    kept.insert(0, format!("cron {}", cron.trim()));
+                    // The same times keep the file's own words, so a window
+                    // (`every day between …`) keeps its spread.
+                    let same = entries.iter().find(|t| {
+                        let words: Vec<&str> = t.split_whitespace().collect();
+                        parse_time_trigger(&words).is_ok_and(|(c, _, _)| c == cron.trim())
+                    });
+                    kept.insert(0, same.cloned().unwrap_or_else(|| format!("cron {}", cron.trim())));
                 }
                 if kept.is_empty() {
                     meta.remove(&key("trigger"));
@@ -1220,6 +1231,10 @@ fn parse_invoke(value: &str, errors: &mut Vec<String>) -> Vec<Invoke> {
 struct Triggers {
     /// A six-field cron in the box's timezone.
     schedule: Option<String>,
+    /// Minutes after each scheduled time within which a run starts, at a
+    /// random moment: `every day between 07:00 and 10:00` is `0 0 7 * * *`
+    /// with 180.
+    spread_minutes: Option<u32>,
     /// Archive after a successful run: `once`, or a date check in SQL.
     until: Option<String>,
     webhook: bool,
@@ -1293,13 +1308,14 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
         }
         let words: Vec<&str> = part.split_whitespace().collect();
         match parse_time_trigger(&words) {
-            Ok((cron, until)) => {
+            Ok((cron, until, spread)) => {
                 if out.schedule.is_some() {
                     errors.push("`trigger` has more than one schedule. A skill has one.".into());
                     continue;
                 }
                 out.schedule = Some(cron);
                 out.until = until;
+                out.spread_minutes = spread;
             }
             Err(e) => errors.push(format!("\"{part}\": {e}")),
         }
@@ -1373,17 +1389,19 @@ fn parse_watch(entry: &str) -> Result<Watch, String> {
 }
 
 const TIME_HELP: &str = "Use a schedule such as `every day at 07:00`, `every monday at 09:00`, \
-                         `every 15 minutes`, `on 2026-11-02 at 09:00`, or `cron` and six fields.";
+                         `every day between 07:00 and 10:00`, `every 15 minutes`, \
+                         `on 2026-11-02 at 09:00`, or `cron` and six fields.";
 
-/// One time trigger as a six-field cron, and the `until` it implies.
-fn parse_time_trigger(words: &[&str]) -> Result<(String, Option<String>), String> {
+/// One time trigger as a six-field cron, the `until` it implies, and the
+/// minutes its runs are spread over (`every day between …`).
+fn parse_time_trigger(words: &[&str]) -> Result<(String, Option<String>, Option<u32>), String> {
     // `cron` takes the rest verbatim.
     if words.first() == Some(&"cron") {
         let expr = words[1..].join(" ");
         if words.len() != 7 || crate::scheduler::slots::parse(&expr).is_none() {
             return Err(format!("`cron {expr}` is not a six-field cron (seconds first)."));
         }
-        return Ok((expr, None));
+        return Ok((expr, None, None));
     }
 
     if words.first() == Some(&"on") {
@@ -1394,7 +1412,7 @@ fn parse_time_trigger(words: &[&str]) -> Result<(String, Option<String>), String
         let date = parse_date(date)?;
         let (h, m) = parse_clock(time)?;
         use chrono::Datelike;
-        return Ok((format!("0 {m} {h} {} {} *", date.day(), date.month()), Some("once".into())));
+        return Ok((format!("0 {m} {h} {} {} *", date.day(), date.month()), Some("once".into()), None));
     }
 
     if words.first() != Some(&"every") {
@@ -1410,6 +1428,11 @@ fn parse_time_trigger(words: &[&str]) -> Result<(String, Option<String>), String
         }
         None => (&words[1..], None),
     };
+
+    if let ["day", "between", rest @ ..] = schedule {
+        let (cron, spread) = parse_windows(rest)?;
+        return Ok((cron, until, Some(spread)));
+    }
 
     let cron = match schedule {
         ["minute"] => "0 * * * * *".to_string(),
@@ -1455,7 +1478,55 @@ fn parse_time_trigger(words: &[&str]) -> Result<(String, Option<String>), String
         }
         _ => return Err(TIME_HELP.into()),
     };
-    Ok((cron, until))
+    Ok((cron, until, None))
+}
+
+const WINDOW_HELP: &str = "Write daily windows as `every day between 07:00 and 10:00`, and more \
+                           as `… and between 20:00 and 23:00`.";
+
+/// `07:00 and 10:00 and between 20:00 and 23:00`: daily windows as a cron
+/// at each window's start and the minutes a run is spread over. One cron
+/// carries one spread, so the windows must be the same length and start on
+/// the same minute of the hour. They must not overlap, counting the next
+/// day's first window.
+fn parse_windows(words: &[&str]) -> Result<(String, u32), String> {
+    let mut windows: Vec<(u32, u32)> = Vec::new();
+    let mut rest = words;
+    loop {
+        let [from, "and", to, tail @ ..] = rest else {
+            return Err(WINDOW_HELP.into());
+        };
+        let (h, m) = parse_clock(from)?;
+        // A window may end at midnight.
+        let end = if *to == "24:00" { 24 * 60 } else { parse_clock(to).map(|(h, m)| h * 60 + m)? };
+        let start = h * 60 + m;
+        if end <= start {
+            return Err(format!("The window {from} to {to} must end after it starts, on the same day."));
+        }
+        windows.push((start, end));
+        match tail {
+            [] => break,
+            ["and", "between", more @ ..] => rest = more,
+            _ => return Err(WINDOW_HELP.into()),
+        }
+    }
+    let (first_start, first_end) = windows[0];
+    let length = first_end - first_start;
+    for pair in windows.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            return Err("The windows must not overlap, and must be in order through the day.".into());
+        }
+    }
+    if windows.last().is_some_and(|w| w.1 > first_start + 24 * 60) {
+        return Err("The windows must not overlap, and must be in order through the day.".into());
+    }
+    if windows.iter().any(|(s, e)| e - s != length || s % 60 != first_start % 60) {
+        return Err("Windows in one trigger must be the same length and start on the same minute, \
+                    such as 07:00 to 10:00 and 20:00 to 23:00."
+            .into());
+    }
+    let hours: Vec<String> = windows.iter().map(|(s, _)| (s / 60).to_string()).collect();
+    Ok((format!("0 {} {} * * *", first_start % 60, hours.join(",")), length))
 }
 
 fn weekday_number(w: &str) -> Option<u32> {
@@ -1728,6 +1799,47 @@ mod tests {
         assert_eq!(cfg["limits"]["timeout_s"].as_integer(), Some(600));
         let tools: Vec<&str> = cfg["allowed_tools"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(tools, ["sql_query", "create_page", "think"], "a listed think reaches a chat turn");
+    }
+
+    #[test]
+    fn daily_windows_become_a_cron_and_a_spread() {
+        let t = ok(
+            &format!("{BASE}\nmetadata:\n  trigger: every day between 07:00 and 10:00 and between 20:00 and 23:00"),
+            "Do it.",
+        );
+        assert_eq!(t.schedule.as_deref(), Some("0 0 7,20 * * *"));
+        assert_eq!(t.config.expect("config")["spread_minutes"].as_integer(), Some(180));
+        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: every day between 21:30 and 24:00"), "Do it.");
+        assert_eq!(t.schedule.as_deref(), Some("0 30 21 * * *"));
+        assert_eq!(t.config.expect("config")["spread_minutes"].as_integer(), Some(150));
+        let t = ok(&format!("{BASE}\nmetadata:\n  trigger: every day at 07:00"), "Do it.");
+        assert!(t.config.map_or(true, |c| c.get("spread_minutes").is_none()), "a plain time has no spread");
+    }
+
+    #[test]
+    fn windows_that_one_cron_cannot_carry_are_refused() {
+        for (windows, says) in [
+            ("07:00 and 10:00 and between 20:00 and 24:00", "same length"),
+            ("07:00 and 10:00 and between 20:30 and 23:30", "same minute"),
+            ("07:00 and 10:00 and between 09:00 and 12:00", "overlap"),
+            ("20:00 and 23:00 and between 07:00 and 10:00", "in order"),
+            ("10:00 and 07:00", "end after it starts"),
+            ("07:00 to 10:00", "every day between 07:00 and 10:00"),
+        ] {
+            let errors = parse_time_trigger(&format!("every day between {windows}").split_whitespace().collect::<Vec<_>>())
+                .expect_err(windows);
+            assert!(errors.contains(says), "{windows}: {errors}");
+        }
+    }
+
+    #[test]
+    fn a_schedule_edit_with_the_same_times_keeps_the_window() {
+        let text = skill(&format!("{BASE}\nmetadata:\n  trigger: every day between 07:00 and 10:00"), "Do it.");
+        let patch = |cron: &str| serde_json::json!({ "schedule": cron }).as_object().unwrap().clone();
+        let kept = apply_patch(&text, &patch("0 0 7 * * *")).unwrap();
+        assert!(kept.contains("every day between 07:00 and 10:00"), "{kept}");
+        let changed = apply_patch(&text, &patch("0 0 8 * * *")).unwrap();
+        assert!(changed.contains("cron 0 0 8 * * *") && !changed.contains("between"), "{changed}");
     }
 
     #[test]

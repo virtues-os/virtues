@@ -117,6 +117,21 @@ impl Page<'_> {
         }
     }
 
+    /// Stay on the page as a person reading it does: a pause of a few
+    /// seconds, then two to four scrolls down it with pauses between. A page
+    /// that loads more as it is scrolled asks for it, as it would for a
+    /// person.
+    pub async fn linger(&self) -> Result<(), String> {
+        let pause = |from_ms: u64, to_ms: u64| tokio::time::sleep(Duration::from_millis(rand::random_range(from_ms..to_ms)));
+        pause(2_500, 6_000).await;
+        for _ in 0..rand::random_range(2..5) {
+            let by: u32 = rand::random_range(300..800);
+            self.eval(&format!("window.scrollBy(0, {by}); return '';"), true).await?;
+            pause(1_200, 3_500).await;
+        }
+        Ok(())
+    }
+
     /// Make a GET request from this page with its cookies, in the isolated
     /// world so the page's script cannot change `fetch` or read the answer.
     /// A header value may be `{cookie:NAME}` or `{sessionStorage:KEY}`,

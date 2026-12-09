@@ -132,6 +132,19 @@ struct Engine {
 
 static ENGINE: tokio::sync::Mutex<Option<Engine>> = tokio::sync::Mutex::const_new(None);
 
+/// The owner's timezone, which the browser shows sites (`TZ` at start). The
+/// scheduler sets it from the profile on every refresh; a change reaches a
+/// browser that is running at its next start.
+static TIMEZONE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Show sites `name` (an IANA zone such as `America/Chicago`) from the next
+/// browser start.
+pub fn set_timezone(name: &str) {
+    if let Ok(mut tz) = TIMEZONE.lock() {
+        *tz = Some(name.to_string());
+    }
+}
+
 /// The websites the browser's proxy lets through now. `None` inside is any
 /// public website; a skill's run sets its own `websites:` (`Scope`).
 fn websites() -> &'static Websites {
@@ -321,9 +334,32 @@ async fn view_target() -> Result<(Arc<Cdp>, String), String> {
 /// `websites` are reached for the length of the call. Answers
 /// `{status, redirected, url, page_url, body}` and what the browser sent.
 pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> Result<(Value, Vec<Request>), String> {
+    in_side_tab(page, SideCall::Fetch { url, headers }, list).await
+}
+
+/// Open `page` in the background tab for its website and read it as a person
+/// does: a pause, then a few scrolls down it with pauses between
+/// ([`page::Page::linger`]). A skill visits the page it asks from before it
+/// asks, so the site sees the requests a visit makes. Answers where the tab
+/// ended up, as `page_url`.
+pub async fn visit(page: &str, list: &[String]) -> Result<(Value, Vec<Request>), String> {
+    in_side_tab(page, SideCall::Visit, list).await
+}
+
+enum SideCall<'a> {
+    Fetch { url: &'a str, headers: &'a Value },
+    Visit,
+}
+
+/// One call in a website's background tab, held to `list` and with what the
+/// browser sent recorded.
+async fn in_side_tab(page: &str, call: SideCall<'_>, list: &[String]) -> Result<(Value, Vec<Request>), String> {
     let page = checked_url(page)?;
-    let url = checked_url(url)?;
-    for u in [&page, &url] {
+    let url = match &call {
+        SideCall::Fetch { url, .. } => Some(checked_url(url)?),
+        SideCall::Visit => None,
+    };
+    for u in std::iter::once(&page).chain(url.as_ref()) {
         let host = url::Url::parse(u).ok().and_then(|p| p.host_str().map(str::to_string)).unwrap_or_default();
         if !crate::egress::policy::website_allowed(&host, list) {
             return Err(format!("{host} is not one of the websites this skill may use ({}).", list.join(", ")));
@@ -338,7 +374,10 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     let _ = engine.take_requests();
     engine.follow_targets();
     engine.page_hosts = Some(HashSet::new());
-    let out = engine.fetch_in_side_tab(&page, &url, headers).await;
+    let out = match (&call, &url) {
+        (SideCall::Fetch { headers, .. }, Some(url)) => engine.fetch_in_side_tab(&page, url, headers).await,
+        _ => engine.visit_in_side_tab(&page).await,
+    };
     // The list goes back before the connections close, so none opened under
     // this call's list outlives it. What they sent is this call's alone,
     // not a scope's that may be held beside it.
@@ -577,7 +616,9 @@ impl Engine {
         let unit = browser_unit(&dir, proxy.path());
         let sandbox = unit.sandbox().ok_or("The sandbox the browser runs in is not available on this server.")?;
         let argv = vec!["/bin/bash".to_string(), "-c".to_string(), launch_script()];
-        let mut cmd = sandbox.command(&argv, &[]).ok_or("The sandbox the browser runs in is not available on this server.")?;
+        let tz = TIMEZONE.lock().ok().and_then(|t| t.clone());
+        let env: Vec<(&str, &str)> = tz.as_deref().map(|t| vec![("TZ", t)]).unwrap_or_default();
+        let mut cmd = sandbox.command(&argv, &env).ok_or("The sandbox the browser runs in is not available on this server.")?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut running = sandbox.spawn(cmd).map_err(|e| format!("The browser could not start: {e}"))?;
         let stdin = running.child.stdin.take().ok_or("The browser's pipe could not be opened.")?;
@@ -742,7 +783,31 @@ impl Engine {
     /// tab or loading `page` in it first when it is not on that website.
     async fn fetch_in_side_tab(&mut self, page: &str, url: &str, headers: &Value) -> Result<Value, String> {
         let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
-        let (target, session) = match self.side_tabs.get(&origin) {
+        let (target, session) = self.side_tab(&origin).await?;
+        let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
+        let at = tab.url().await?;
+        let on_site = url::Url::parse(&at).is_ok_and(|u| u.origin().ascii_serialization() == origin);
+        if !on_site {
+            tab.open(page).await?;
+        }
+        let mut out = tab.fetch(url, headers).await?;
+        out["page_url"] = json!(tab.url().await?);
+        Ok(out)
+    }
+
+    async fn visit_in_side_tab(&mut self, page: &str) -> Result<Value, String> {
+        let origin = url::Url::parse(page).map_err(|e| e.to_string())?.origin().ascii_serialization();
+        let (target, session) = self.side_tab(&origin).await?;
+        let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
+        let mut out = tab.open(page).await?;
+        tab.linger().await?;
+        out["page_url"] = json!(tab.url().await?);
+        Ok(out)
+    }
+
+    /// The background tab for `origin`, opened when there is none.
+    async fn side_tab(&mut self, origin: &str) -> Result<(String, String), String> {
+        Ok(match self.side_tabs.get(origin) {
             Some(t) => t.clone(),
             None => {
                 let made = self
@@ -753,7 +818,7 @@ impl Engine {
                 self.pages.retain(|p| p != &target);
                 match self.attach_side_tab(&target).await {
                     Ok(session) => {
-                        self.side_tabs.insert(origin.clone(), (target.clone(), session.clone()));
+                        self.side_tabs.insert(origin.to_string(), (target.clone(), session.clone()));
                         (target, session)
                     }
                     Err(e) => {
@@ -764,16 +829,7 @@ impl Engine {
                     }
                 }
             }
-        };
-        let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
-        let at = tab.url().await?;
-        let on_site = url::Url::parse(&at).is_ok_and(|u| u.origin().ascii_serialization() == origin);
-        if !on_site {
-            tab.open(page).await?;
-        }
-        let mut out = tab.fetch(url, headers).await?;
-        out["page_url"] = json!(tab.url().await?);
-        Ok(out)
+        })
     }
 
     async fn attach_side_tab(&self, target: &str) -> Result<String, String> {

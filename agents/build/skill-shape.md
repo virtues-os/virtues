@@ -144,6 +144,7 @@ Plain words separated by commas, in the server's timezone.
 | Time | `every day at 07:00`, `every weekday at 08:30`, `every monday and thursday at 09:00`, `every month on day 1 at 09:00`, `every hour`, `every 15 minutes`, `cron 0 0 7 * * *` |
 | | any of those followed by ` until 2026-12-01` |
 | | `on 2026-11-02 at 09:00`, which runs once and archives itself |
+| | `every day between 07:00 and 10:00`, and more windows as ` and between 20:00 and 23:00`: each run starts at a random moment inside its window. The windows in one trigger are the same length and start on the same minute of the hour, and a window may end at `24:00`. A restart during the wait skips that run |
 | Data | `new <table>`, `30 minutes before <table>`, `15 minutes after <table> ends`, one per skill |
 | Outside | `webhook`, which needs `source` |
 | Another skill | `after <skill>`: it starts when a run of that skill ends in success with at least one record. A skill may not name itself |

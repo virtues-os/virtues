@@ -11,6 +11,8 @@
 //!   The program never handles the cookie values for this.
 //! - `{"op": "fetch", "page": URL, "url": URL, "headers": {..}}` makes a GET
 //!   from a background tab on `page`'s website ([`super::fetch`]).
+//! - `{"op": "visit", "page": URL}` opens `page` in that background tab and
+//!   reads it as a person does ([`super::visit`]).
 //!
 //! An answer is `{"ok": ..}` or `{"error": "sentence"}`.
 
@@ -144,6 +146,13 @@ async fn answer(req: &Value, websites: &[String], jar: &[Value], sent: &Mutex<Ve
             }
             Ok(out)
         }
-        _ => Err("`op` must be `seed` or `fetch`.".into()),
+        Some("visit") => {
+            let (out, requests) = super::visit(page, websites).await?;
+            if let Ok(mut kept) = sent.lock() {
+                kept.extend(requests);
+            }
+            Ok(out)
+        }
+        _ => Err("`op` must be `seed`, `fetch` or `visit`.".into()),
     }
 }

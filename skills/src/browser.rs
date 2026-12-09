@@ -66,3 +66,12 @@ pub async fn fetch(page: &str, url: &str, headers: &[(&str, &str)]) -> Result<Fe
         page_url: out["page_url"].as_str().unwrap_or_default().to_string(),
     })
 }
+
+/// Open `page` in the background tab for its website and read it as a person
+/// does, with a pause and a few scrolls, before asking from it with
+/// [`fetch`]. Returns where the tab ended up: a site that ended the session
+/// sends it to a login page.
+pub async fn visit(page: &str) -> Result<String> {
+    let out = ask(json!({ "op": "visit", "page": page })).await?;
+    Ok(out["page_url"].as_str().unwrap_or_default().to_string())
+}
