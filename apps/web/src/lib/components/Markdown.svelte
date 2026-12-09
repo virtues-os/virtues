@@ -139,6 +139,13 @@
 		? window.location.origin
 		: 'http://localhost';
 
+	// Which hrefs Streamdown lets through to our `link` snippet. `'*'` admits
+	// http(s) and absolute paths only; everything else renders as dead text
+	// with a `[blocked]` suffix. `mailto:` is added because the parser
+	// autolinks a bare email address in prose to it, and the app already
+	// opens it (webLinks.ts hands it to the mail app). No other scheme is.
+	const LINK_PREFIXES = ['*', 'mailto:'];
+
 	/**
 	 * Streamdown's own theme with its look taken out: prose.css styles every
 	 * element both renderers share, and Streamdown's default classes leaked
@@ -170,7 +177,7 @@
 			mergeTheme={false}
 			defaultOrigin={origin}
 			components={mathElement ? { math: mathElement } : undefined}
-			allowedLinkPrefixes={['*']}
+			allowedLinkPrefixes={LINK_PREFIXES}
 			animation={{
 				enabled: animate,
 				type: 'fade',
@@ -286,6 +293,12 @@
 					     between. Dotted, body-colored, no globe: the domain name
 					     is already the tell, and hovering names the site in full. -->
 					<LinkChip href={url} label={token.text} variant="quiet" />
+				{:else if /^mailto:/i.test(url ?? '')}
+					<!-- An email address: quiet like a link to the web, so an
+					     address in a sentence does not outshout it. No new tab: a
+					     browser hands the link to the mail app itself, and in the
+					     desktop app the click handler in webLinks.ts does. -->
+					<a class="ref-link ref-link--quiet" href={url}>{@render children()}</a>
 				{:else if url}
 					<a href={url} target="_blank" rel="noopener noreferrer">{@render children()}</a>
 				{:else}

@@ -221,7 +221,7 @@ pub async fn start_article(pool: &PgPool, id: &str) -> Result<String> {
     let theirs: Vec<String> = thing
         .summary
         .as_deref()
-        .map(crate::api::wiki_editor::sentences)
+        .map(crate::api::wiki_maintainer::sentences)
         .unwrap_or_default();
 
     sqlx::query(

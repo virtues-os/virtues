@@ -15,6 +15,7 @@
 //! - /v1/services/plaid/* - Bank data (keeps the master Plaid secret off the box)
 //! - /v1/maps/*          - Map files for the boxes (bearer-gated, never logged)
 //! - /v1/push/*          - Calendar change signals a box collects (push.rs)
+//! - /v1/apns            - Apple push to an owner's phone, signed here (apns.rs)
 //! - /v1/google/*, /v1/outlook/* - mail and calendar through verified apps we do not run yet (vendor.rs)
 //! - /byo/spotify/callback - bounces a sign-in made with the person's own Spotify app to their box (byo.rs)
 //!
@@ -23,6 +24,7 @@
 //! box never holds the master Plaid credential.
 
 pub mod ai;
+pub mod apns;
 pub mod backgrounds;
 pub mod bearer_test;
 pub mod byo;

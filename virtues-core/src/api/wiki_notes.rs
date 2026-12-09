@@ -251,7 +251,7 @@ pub struct ProposedNote {
 ///
 /// Nothing is stamped on the article. A note counts toward the article's
 /// revision once it is resolved, through the editor's evidence fingerprint
-/// (`wiki_editor::evidence_fingerprint`), which is measured when the editor
+/// (`wiki_maintainer::evidence_fingerprint`), which is measured when the editor
 /// runs rather than stamped on the way past.
 ///
 /// Returns how many were written. Anything past the cap is dropped and logged —

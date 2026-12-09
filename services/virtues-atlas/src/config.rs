@@ -54,38 +54,9 @@ pub struct Config {
     /// completes, then the done page refuses it).
     pub allow_promotion_codes: bool,
 
-    /// Pre-order deposit amount in the smallest currency unit (cents). Default
-    /// 5000 ($50). Env: PREORDER_DEPOSIT_AMOUNT_CENTS.
-    pub preorder_deposit_amount_cents: i64,
-    /// Pre-order deposit currency. Default "usd". Env: PREORDER_DEPOSIT_CURRENCY.
-    pub preorder_deposit_currency: String,
-    /// Line-item name shown on the deposit Checkout page. Env: PREORDER_PRODUCT_NAME.
-    pub preorder_product_name: String,
-    /// Optional product image URL on the deposit Checkout page (empty → none).
-    /// Env: PREORDER_PRODUCT_IMAGE.
-    pub preorder_product_image: String,
-    /// Optional Stripe Price ID for the deposit. Empty → defined inline, so no
-    /// dashboard Price is required. Env: PREORDER_DEPOSIT_PRICE_ID.
-    pub preorder_deposit_price_id: String,
-    /// Where Stripe sends the browser after a completed / cancelled deposit.
-    /// Point these at the marketing site. Env: PREORDER_SUCCESS_URL / PREORDER_CANCEL_URL.
-    pub preorder_success_url: String,
-    pub preorder_cancel_url: String,
-    /// ISO-3166 alpha-2 countries Checkout will collect a shipping address for
-    /// (and restrict the country dropdown to). For the first batch this is
-    /// US-only — a non-US customer can't complete the deposit. Comma-separated.
-    /// Env: PREORDER_ALLOWED_COUNTRIES. Default "US".
-    pub preorder_allowed_countries: Vec<String>,
-
-    /// Resend API key for the founder's pre-order thank-you email. Empty →
-    /// email is skipped (deposit still records). Env: RESEND_API_KEY.
+    /// Resend API key for the sign-in link email. Empty → the email is not
+    /// sent. Env: RESEND_API_KEY.
     pub resend_api_key: String,
-    /// "From" header on the thank-you email — must be a Resend-verified sender.
-    /// Env: PREORDER_EMAIL_FROM. Default Adam at virtues.com.
-    pub preorder_email_from: String,
-    /// Reply-to on the thank-you email so customer replies reach Adam directly.
-    /// Env: PREORDER_EMAIL_REPLY_TO. Default adam@virtues.com.
-    pub preorder_email_reply_to: String,
 }
 
 impl Config {
@@ -143,50 +114,7 @@ impl Config {
             .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
             .unwrap_or(false);
 
-        // Pre-order deposit ($50, fully refundable, credited toward the unit).
-        // The amount is defined inline unless PREORDER_DEPOSIT_PRICE_ID is set.
-        // Success/cancel URLs default to the production marketing site (Stripe
-        // redirects the browser there after checkout); override per-deployment
-        // with PREORDER_SUCCESS_URL / PREORDER_CANCEL_URL (e.g. for staging).
-        const PREORDER_SITE: &str = "https://virtues.com";
-        let preorder_deposit_amount_cents = env_i64("PREORDER_DEPOSIT_AMOUNT_CENTS", 5000);
-        let preorder_deposit_currency =
-            std::env::var("PREORDER_DEPOSIT_CURRENCY").unwrap_or_else(|_| "usd".to_string());
-        let preorder_product_name = std::env::var("PREORDER_PRODUCT_NAME")
-            .unwrap_or_else(|_| "Virtues Server — Pre-Order Deposit".to_string());
-        let preorder_product_image = std::env::var("PREORDER_PRODUCT_IMAGE")
-            .unwrap_or_else(|_| format!("{PREORDER_SITE}/images/test_main_1.jpg"));
-        let preorder_deposit_price_id =
-            std::env::var("PREORDER_DEPOSIT_PRICE_ID").unwrap_or_default();
-        // Append the session id placeholder so the success page can show the
-        // buyer their actual order (deposit, position in line, confirmation
-        // email). Stripe substitutes {CHECKOUT_SESSION_ID} at redirect time.
-        let preorder_success_url = std::env::var("PREORDER_SUCCESS_URL")
-            .unwrap_or_else(|_| format!("{PREORDER_SITE}/pre-order/success?session_id={{CHECKOUT_SESSION_ID}}"));
-        let preorder_cancel_url = std::env::var("PREORDER_CANCEL_URL")
-            .unwrap_or_else(|_| format!("{PREORDER_SITE}/pre-order"));
-
-        // US-only for the first batch. Comma-separated ISO alpha-2 codes;
-        // blanks trimmed and empties dropped so "US, CA" and "US,CA" both work.
-        let preorder_allowed_countries = std::env::var("PREORDER_ALLOWED_COUNTRIES")
-            .ok()
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_uppercase())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| vec!["US".to_string()]);
-
-        // Founder thank-you email. Optional — unset RESEND_API_KEY just skips
-        // the send (the deposit still records and Stripe's own receipt, if
-        // enabled in the Dashboard, still goes out).
         let resend_api_key = std::env::var("RESEND_API_KEY").unwrap_or_default();
-        let preorder_email_from = std::env::var("PREORDER_EMAIL_FROM")
-            .unwrap_or_else(|_| "Adam at Virtues <adam@virtues.com>".to_string());
-        let preorder_email_reply_to = std::env::var("PREORDER_EMAIL_REPLY_TO")
-            .unwrap_or_else(|_| "adam@virtues.com".to_string());
 
         Ok(Self {
             port,
@@ -205,17 +133,7 @@ impl Config {
             topup_min_micros,
             topup_max_micros,
             allow_promotion_codes,
-            preorder_deposit_amount_cents,
-            preorder_deposit_currency,
-            preorder_product_name,
-            preorder_product_image,
-            preorder_deposit_price_id,
-            preorder_success_url,
-            preorder_cancel_url,
-            preorder_allowed_countries,
             resend_api_key,
-            preorder_email_from,
-            preorder_email_reply_to,
         })
     }
 }

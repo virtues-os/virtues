@@ -16,7 +16,7 @@ where the answer visibly improves something.
 It fixes two problems with one queue. A question asked before the server knows
 anything is an essay question; the same question grounded in data six weeks
 later is easy, because people recognize more easily than they recall. And the
-note rules in [`wiki-editor.md`](../build/wiki-editor.md) let only a person or
+note rules in [`wiki-editor.md`](../build/wiki-maintainer.md) let only a person or
 an editor pass promote a link into `wiki_refs`, which stands after two failed
 attempts at semantic entity resolution, so something has to ask the person.
 The per-conversation read now also files `about` links, each with a reason

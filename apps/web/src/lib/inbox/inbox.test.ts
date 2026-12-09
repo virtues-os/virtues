@@ -564,7 +564,17 @@ describe('a change your server suggests', () => {
 
 	it('says nothing about a project when it is about none', () => {
 		const item = changeItem({ ...change, project_id: null, project_name: null });
-		expect([item.title, item.meta, item.projectId]).toEqual([change.sentence, '', null]);
+		expect([item.title, item.meta, item.projectId]).toEqual(['Bring the charger', '', null]);
+	});
+
+	it('lists a suggested task by its title alone', () => {
+		const item = changeItem({ ...change, sentence: 'A possible task from your email: Reply to David', payload: { title: 'Reply to David' }, project_id: null, project_name: null });
+		expect(item.title).toBe('Reply to David');
+	});
+
+	it('falls back to the sentence when a task has no title', () => {
+		const item = changeItem({ ...change, payload: {}, project_id: null, project_name: null });
+		expect(item.title).toBe(change.sentence);
 	});
 });
 

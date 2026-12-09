@@ -2458,7 +2458,7 @@ async fn persist_turn(
     if let Some(assistant_message) = message {
         // WHAT THE REPLY LINKED TO, CHECKED AFTER THE FACT.
         //
-        // The wiki REFUSES a bad link (`wiki_editor::check_links`), because
+        // The wiki REFUSES a bad link (`wiki_maintainer::check_links`), because
         // an article is a stored artifact and nothing has been shown yet.
         // A chat reply has already streamed past the person by the time
         // anything could object, so the same finding is reported instead —
@@ -2466,7 +2466,7 @@ async fn persist_turn(
         // read, and a link that silently vanishes on reload is its own kind
         // of lie. This is also how we find out whether the prompt's citation
         // guidance is enough to stop invented links.
-        match crate::api::wiki_editor::dead_links(pool, &assistant_message.content).await {
+        match crate::api::wiki_maintainer::dead_links(pool, &assistant_message.content).await {
             Ok(problems) if !problems.is_empty() => {
                 for problem in &problems {
                     tracing::warn!(chat_id = %chat_id, model = %model, "the reply {problem}");

@@ -11,7 +11,7 @@
 //!
 //! How WebKit is driven without a DevTools protocol, all measured in
 //! agents/record/webkit-agent-spike.md:
-//! - Reading: Playwright's injected script (`vendor/playwright`, Apache-2.0)
+//! - Reading: Playwright's injected script (`virtues-core/vendor/playwright`, Apache-2.0)
 //!   runs in an isolated content world, so the page can neither see nor tamper
 //!   with it, and returns the refs-per-element outline models already know.
 //! - Acting: AppKit events sent straight to the webview's responder methods.
@@ -70,7 +70,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 const LABEL: &str = "browser";
-const INJECTED: &str = include_str!("../vendor/playwright/injected.js");
+const INJECTED: &str = include_str!("../../../../virtues-core/vendor/playwright/injected.js");
 use crate::browser::SAFARI_UA;
 /// An outline longer than this is cut, with a note saying how to read the
 /// rest. About 10k tokens; Hacker News's front page alone is 44k characters.

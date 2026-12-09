@@ -9,6 +9,7 @@ Default permissions for the audio plugin
 - `allow-resume`
 - `allow-status`
 - `allow-set-notify`
+- `allow-set-wake-phrase`
 - `allow-set-quiet-hours`
 - `allow-set-schedule`
 - `allow-set-places`
@@ -229,6 +230,32 @@ Enables the set_schedule command without any pre-configured scope.
 <td>
 
 Denies the set_schedule command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:allow-set-wake-phrase`
+
+</td>
+<td>
+
+Enables the set_wake_phrase command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`audio:deny-set-wake-phrase`
+
+</td>
+<td>
+
+Denies the set_wake_phrase command without any pre-configured scope.
 
 </td>
 </tr>

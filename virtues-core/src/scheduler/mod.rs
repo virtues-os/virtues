@@ -371,8 +371,8 @@ impl Scheduler {
         // Calendar syncs also start early when Google says a calendar changed.
         google_push::spawn(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() });
 
-        // Each project's story is written or revised in the small hours.
-        crate::api::wiki_editor::project_story::spawn(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() });
+        // Notices go to phones through Apple push once virtues-api can sign.
+        crate::api::notices::push::spawn(crate::database::Database::from_pool(self.db.clone()));
 
         // Answers to questions heard aloud that a restart cut off.
         match crate::tools::answers::resume_cut_off(RunnerDeps { db: self.db.clone(), yjs: self.yjs_state.clone() }).await {

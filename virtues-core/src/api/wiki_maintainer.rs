@@ -1,7 +1,7 @@
 //! The wiki editor: one role, one constitution, one brief per subject kind.
 //!
 //! Design: `agents/record/article-resolution.md`. How the prompts are
-//! organized and why: `agents/build/wiki-editor.md`.
+//! organized and why: `agents/build/wiki-maintainer.md`.
 //!
 //! This module holds the parts that are pure functions of text — prompt
 //! assembly, the lede, provenance, and the invariant the server enforces on
@@ -26,7 +26,12 @@ pub const ENTITY_BRIEF: &str = include_str!("../../prompts/wiki/entity.md");
 pub const THING_BRIEF: &str = include_str!("../../prompts/wiki/thing.md");
 pub const CHAPTER_BRIEF: &str = include_str!("../../prompts/wiki/chapter.md");
 
+pub mod night;
 pub mod project_story;
+
+/// The skill that keeps the wiki's articles current, and writes a first
+/// article when someone asks for one.
+pub const SKILL_ID: &str = "wiki-maintainer";
 
 /// Which brief a subject type gets, from the registry.
 ///
@@ -120,7 +125,7 @@ pub async fn standing_rules(pool: &sqlx::PgPool) -> Result<Vec<String>> {
 /// skip exists because a human edit that adds a heading above it must not turn
 /// that heading into the summary.
 ///
-/// **One rule, three languages.** [`crate::api::wiki_editor::lede_sql`] is the SQL
+/// **One rule, three languages.** [`crate::api::wiki_maintainer::lede_sql`] is the SQL
 /// spelling, for list queries that must not fetch whole articles; `lede()` in
 /// `apps/web/src/lib/wiki/lede.ts` is the client's. This one and the SQL one
 /// are checked against each other by `lede_and_lede_sql_agree`, because three
@@ -146,7 +151,7 @@ pub fn lede(article: &str) -> Option<&str> {
 /// heading into the summary.
 ///
 /// **This is one of two implementations of one rule** — the other is
-/// [`crate::api::wiki_editor::lede`], for callers that already hold the text —
+/// [`crate::api::wiki_maintainer::lede`], for callers that already hold the text —
 /// and `lede_and_lede_sql_agree` is the test that keeps them from drifting.
 /// The third, in TypeScript, is `lede()` in `apps/web/src/lib/wiki/lede.ts`,
 /// and it is one function rather than a copy per component for the same
@@ -580,12 +585,32 @@ pub async fn dead_links(pool: &sqlx::PgPool, text: &str) -> Result<Vec<String>> 
         }
 
         let Some(table) = subject.table else { continue };
-        let exists: bool = sqlx::query_scalar(&format!(
-            "SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
-        ))
-        .bind(&id)
-        .fetch_one(pool)
-        .await
+        // A day is linked by its date (`/day/day_2026-03-03`), which is the
+        // route the app opens. Its row id is not always that: older servers
+        // gave days random ids, so a day is looked up by its date.
+        let by_date = if subject.kind == "day" {
+            match id.strip_prefix("day_").and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) {
+                Some(date) => Some(date),
+                None => {
+                    found.push(format!(
+                        "links to /{route}/{id}, but a day is linked by its date, as /day/day_YYYY-MM-DD"
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let exists: bool = match by_date {
+            Some(date) => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM wiki_days WHERE date = $1)")
+                .bind(date)
+                .fetch_one(pool)
+                .await,
+            None => sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"))
+                .bind(&id)
+                .fetch_one(pool)
+                .await,
+        }
         .map_err(|e| Error::Database(format!("Failed to check a link: {e}")))?;
         if !exists {
             found.push(format!(
@@ -673,60 +698,59 @@ pub struct DueArticle {
     pub input_fingerprint: Option<String>,
 }
 
-/// At most this many articles per run. The ceiling is the cost control: there
-/// is no per-day spend limit anywhere in the system, so the editor must carry
-/// its own.
-pub const MAX_PER_RUN: i64 = 3;
-
-/// Articles whose rest is over, oldest edition first.
+/// Articles someone asked for: update now, or an accepted note. Oldest
+/// request first.
 ///
-/// Three gates, and this is only the cheap two. **Eligible**: the person has
-/// not switched maintenance off, and nobody has been editing it in the last
-/// six hours — safe under the CRDT, still jarring to watch a paragraph change
-/// under your cursor. **Ready**: the minimum interval has passed, or they
-/// pressed update now.
-///
-/// The third gate — **drift**, whether the article's inputs actually moved —
-/// is not here. It needs the fold input built, which costs a query per
-/// article, so it is checked per candidate by the caller. An article whose
-/// inputs have not changed is not rewritten; it just gets its fingerprint
-/// stored and waits.
-///
-/// Note this selects from articles that EXIST. Whether an entity deserves one
-/// in the first place is a separate question with a separate budget, because
-/// "every entity on the box" is 226 articles nobody asked for on a five-month
-/// record.
+/// Requests skip the night's judge (agents/plan/wiki-maintainer-plan.md,
+/// section 3). They are still held to eligibility: the person has not
+/// switched maintenance off, and nobody has edited it in the last six hours,
+/// which is safe under the CRDT and still jarring to watch.
 ///
 /// Only kinds with a brief. The day and the life have none and the editor
-/// never writes them, yet both default to 'auto'. Selected here, every day
-/// older than its interval stayed due forever and sorted first, so the run's
-/// few slots filled with days the editor then skipped, and nothing it does
-/// write was ever reached unless someone pressed update now.
+/// never writes them.
 pub async fn due_articles(pool: &sqlx::PgPool, limit: i64) -> Result<Vec<DueArticle>> {
+    articles_where(pool, true, None, limit).await
+}
+
+/// The subject's article, when it exists and may be written now: the same
+/// eligibility as [`due_articles`], with or without a request. A run of the
+/// night checks the top of its queue with this, since the person may have
+/// started editing it since it was judged.
+pub async fn eligible_article(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str) -> Result<Option<DueArticle>> {
+    Ok(articles_where(pool, false, Some((subject_type, subject_id)), 1)
+        .await?
+        .into_iter()
+        .next())
+}
+
+async fn articles_where(
+    pool: &sqlx::PgPool,
+    requested_only: bool,
+    subject: Option<(&str, &str)>,
+    limit: i64,
+) -> Result<Vec<DueArticle>> {
     let kinds: Vec<&str> = crate::api::subjects::SUBJECTS
         .iter()
         .filter(|s| s.brief.is_some())
         .map(|s| s.kind)
         .collect();
+    let (st, sid) = subject.unzip();
     sqlx::query_as::<_, DueArticle>(
-        r#"
-        SELECT id, subject_type, subject_id, page_id, machine_text, input_fingerprint
-        FROM wiki_articles
-        WHERE maintenance <> 'never'
-          AND subject_type = ANY($2)
-          AND (last_human_edit_at IS NULL OR last_human_edit_at < now() - interval '6 hours')
-          AND (
-                update_requested_at IS NOT NULL
-             OR last_written_at IS NULL
-             OR last_written_at < now() - make_interval(days =>
-                  CASE WHEN subject_type IN ('year', 'object') THEN 7 ELSE 30 END)
-          )
-        ORDER BY update_requested_at NULLS LAST, last_written_at NULLS FIRST
-        LIMIT $1
-        "#,
+        "SELECT id, subject_type, subject_id, page_id, machine_text, input_fingerprint \
+           FROM wiki_articles \
+          WHERE maintenance <> 'never' \
+            AND subject_type = ANY($2) \
+            AND (last_human_edit_at IS NULL OR last_human_edit_at < now() - interval '6 hours') \
+            AND ($3 = false OR update_requested_at IS NOT NULL) \
+            AND ($4::text IS NULL OR (subject_type = $4 AND subject_id = $5)) \
+          ORDER BY update_requested_at NULLS LAST \
+          LIMIT $1",
     )
     .bind(limit)
     .bind(&kinds)
+    .bind(requested_only)
+    .bind(st)
+    .bind(sid)
     .fetch_all(pool)
     .await
     .map_err(|e| Error::Database(format!("Failed to select due articles: {e}")))
@@ -1145,6 +1169,10 @@ impl EditorArticle {
 ///
 /// Returns what the agent should report. A revision whose save failed is on
 /// the page all the same and is recorded as made, with `saved: false`.
+///
+/// A subject with no article gets its first one here too
+/// ([`create_first_article`]), so this is the one door every article is
+/// written through.
 pub async fn revise_article(
     pool: &sqlx::PgPool,
     yjs: &crate::server::yjs::YjsState,
@@ -1153,15 +1181,17 @@ pub async fn revise_article(
     new_text: &str,
     summary: &str,
 ) -> Result<Revision> {
-    let page_id: String = sqlx::query_scalar(
+    let page_id: Option<String> = sqlx::query_scalar(
         "SELECT page_id FROM wiki_articles WHERE subject_type = $1 AND subject_id = $2",
     )
     .bind(subject_type)
     .bind(subject_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| Error::Database(format!("Failed to load article: {e}")))?
-    .ok_or_else(|| Error::NotFound(format!("No article for {subject_type} {subject_id}")))?;
+    .map_err(|e| Error::Database(format!("Failed to load article: {e}")))?;
+    let Some(page_id) = page_id else {
+        return create_first_article(pool, subject_type, subject_id, new_text).await;
+    };
 
     let _turn = yjs.write_turn(&page_id).await;
     // The text and its state from one read, so the person's version below
@@ -1244,6 +1274,7 @@ pub async fn revise_article(
         .map_err(|e| Error::InvalidInput(e.to_string()))?;
     check_edit(&draft.text, &theirs, &removed)?;
     check_links(pool, &draft.text).await?;
+    check_self_link(subject_type, subject_id, &draft.text)?;
 
     // ── 3. The page as it stands, the edition, then only what changed ──
     //
@@ -1315,6 +1346,180 @@ async fn put_back_edition(pool: &sqlx::PgPool, article: &EditorArticle) {
     if let Err(e) = put_back {
         tracing::error!(article = %article.id, error = %e,
             "a revision that changed nothing left its edition recorded");
+    }
+}
+
+/// Refuse prose that links the article's own subject. A page does not link
+/// itself, and the link would only reopen the page you are reading.
+fn check_self_link(subject_type: &str, subject_id: &str, text: &str) -> Result<()> {
+    let Some(route) = crate::api::subjects::by_kind(subject_type).and_then(|s| s.route) else {
+        return Ok(());
+    };
+    if linked_refs(text).iter().any(|(_, r, id)| r == route && id == subject_id) {
+        return Err(Error::InvalidInput(format!(
+            "the article links to its own page, /{route}/{subject_id}. Name the subject \
+             without linking it"
+        )));
+    }
+    Ok(())
+}
+
+/// Write a subject's first article, through the create path.
+///
+/// A subject with no article has no live document, so this needs no
+/// `YjsState`: the page is made with the text as its content, and its first
+/// open builds the document from it. Only a kind with a brief gets one, and
+/// only a subject that exists. The checks are the ones a revision makes, less
+/// the owner's sentences, which a page that does not exist cannot hold.
+///
+/// The page's first version is the draft itself (`create_article`), and the
+/// edition is recorded so the first revision can tell the writer's sentences
+/// from the owner's. A request for this article is done once it exists.
+async fn create_first_article(
+    pool: &sqlx::PgPool,
+    subject_type: &str,
+    subject_id: &str,
+    new_text: &str,
+) -> Result<Revision> {
+    if brief_for(subject_type).is_none() {
+        return Err(Error::NotFound(format!(
+            "No article for {subject_type} {subject_id}, and a {subject_type} has no brief to write one from"
+        )));
+    }
+    // A story rests on the records its run was handed, and only
+    // `project_story::revise_story` holds that list.
+    if subject_type == "project" {
+        return Err(Error::InvalidInput(
+            "a project's first story is written from the records its run was handed, through `project_story::revise_story`".into(),
+        ));
+    }
+    // A year's row is made when something first needs it.
+    if subject_type == "year" {
+        let year: i32 = subject_id
+            .strip_prefix("year_")
+            .and_then(|y| y.parse().ok())
+            .ok_or_else(|| Error::InvalidInput(format!("not a year id: {subject_id}")))?;
+        crate::api::years::ensure_year(pool, year).await?;
+    }
+    let title = crate::api::wiki_articles::subject_name(pool, subject_type, subject_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("No {subject_type}: {subject_id}")))?;
+    let text = new_text.trim();
+    if text.is_empty() {
+        return Err(Error::InvalidInput("the article is empty".into()));
+    }
+    check_links(pool, text).await?;
+    check_self_link(subject_type, subject_id, text)?;
+
+    let created =
+        crate::api::wiki_articles::create_article(pool, subject_type, subject_id, &title, text).await?;
+    record_edition(pool, &created.id, text).await?;
+    sqlx::query("DELETE FROM app_article_requests WHERE subject_type = $1 AND subject_id = $2")
+        .bind(subject_type)
+        .bind(subject_id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to clear the article's request: {e}")))?;
+    Ok(Revision { change: change_line("", text), saved: true, page_id: created.page_id })
+}
+
+/// The kinds whose first article someone can ask for: the three whose page
+/// has a Write button.
+pub const REQUESTABLE: [&str; 3] = ["person", "place", "organization"];
+
+/// A first article someone asked for, which a skill run writes.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ArticleRequest {
+    pub subject_type: String,
+    pub subject_id: String,
+}
+
+/// Ask for a subject's first article. The skill's next run writes it; the
+/// caller starts that run.
+///
+/// Asking again for a subject already asked for clears its hand-over, so a
+/// run that wrote nothing can be asked again.
+pub async fn request_first_article(pool: &sqlx::PgPool, subject_type: &str, subject_id: &str) -> Result<()> {
+    if !REQUESTABLE.contains(&subject_type) {
+        return Err(Error::InvalidInput(format!(
+            "A first article can be asked for a person, place or organization, not a {subject_type}"
+        )));
+    }
+    if crate::api::wiki_articles::get_article(pool, subject_type, subject_id).await?.is_some() {
+        return Err(Error::InvalidInput(format!("This {subject_type} already has an article")));
+    }
+    if crate::api::wiki_articles::subject_name(pool, subject_type, subject_id).await?.is_none() {
+        return Err(Error::NotFound(format!("No {subject_type}: {subject_id}")));
+    }
+    sqlx::query(
+        "INSERT INTO app_article_requests (subject_type, subject_id) VALUES ($1, $2) \
+         ON CONFLICT (subject_type, subject_id) \
+         DO UPDATE SET requested_at = now(), handed_over_at = NULL",
+    )
+    .bind(subject_type)
+    .bind(subject_id)
+    .execute(pool)
+    .await
+    .map_err(|e| Error::Database(format!("Failed to ask for the article: {e}")))?;
+    // Asking for the article takes back an earlier removal of it.
+    sqlx::query("UPDATE app_subject_looks SET removed_at = NULL WHERE subject_type = $1 AND subject_id = $2")
+        .bind(subject_type)
+        .bind(subject_id)
+        .execute(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to take back the removal: {e}")))?;
+    Ok(())
+}
+
+/// The oldest request not yet handed to a run, marked handed over.
+///
+/// Marked before the run writes, as `record_pass` is for a revision: a run
+/// that fails must not take the same request every hour. A request whose
+/// subject is gone, or a person, place or organization that has an article
+/// by now, is removed on the way. A project's request is for its story,
+/// written or revised, and `project_story::revise_story` removes it.
+pub async fn take_request(pool: &sqlx::PgPool) -> Result<Option<ArticleRequest>> {
+    loop {
+        let taken: Option<ArticleRequest> = sqlx::query_as(
+            "UPDATE app_article_requests SET handed_over_at = now() \
+             WHERE (subject_type, subject_id) = ( \
+                 SELECT subject_type, subject_id FROM app_article_requests \
+                 WHERE handed_over_at IS NULL \
+                 ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED) \
+             RETURNING subject_type, subject_id",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| Error::Database(format!("Failed to take an article request: {e}")))?;
+        let Some(req) = taken else { return Ok(None) };
+
+        // A project's request asks for its story to be written or revised,
+        // so a story that exists does not answer it.
+        let due = if req.subject_type == "project" {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM app_projects WHERE id = $1 AND deleted_at IS NULL)",
+            )
+            .bind(&req.subject_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to read the requested project: {e}")))?
+        } else {
+            let has_article =
+                crate::api::wiki_articles::get_article(pool, &req.subject_type, &req.subject_id).await?.is_some();
+            let exists = crate::api::wiki_articles::subject_name(pool, &req.subject_type, &req.subject_id)
+                .await?
+                .is_some();
+            exists && !has_article
+        };
+        if due {
+            return Ok(Some(req));
+        }
+        sqlx::query("DELETE FROM app_article_requests WHERE subject_type = $1 AND subject_id = $2")
+            .bind(&req.subject_type)
+            .bind(&req.subject_id)
+            .execute(pool)
+            .await
+            .map_err(|e| Error::Database(format!("Failed to remove a spent article request: {e}")))?;
     }
 }
 
@@ -1410,7 +1615,7 @@ mod tests {
         // 0022). A kind the schema allows, the UI gives a room, and the editor
         // has no brief for is an article nothing will ever write — which is
         // how chapters sat with a seeded page and no second sentence.
-        for kind in ["year", "object", "chapter", "person", "place", "organization"] {
+        for kind in ["year", "object", "chapter", "person", "place", "organization", "project"] {
             assert!(brief_for(kind).is_some(), "{kind} has no brief");
             assert!(system_prompt(kind, &[]).is_ok(), "{kind} has no prompt");
         }
@@ -1841,6 +2046,23 @@ mod tests {
                 .unwrap();
             assert!(clean.is_empty(), "{label} -> {clean:?}");
         }
+    }
+
+    /// A day is linked by its date, the route the app opens, whatever id its
+    /// row has: older servers gave days random ids.
+    #[sqlx::test]
+    async fn a_day_link_is_checked_by_its_date(pool: sqlx::PgPool) {
+        sqlx::query("INSERT INTO wiki_days (id, date) VALUES ('day_3f9a1c', '2026-03-03')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let clean = dead_links(&pool, "on [March 3](/day/day_2026-03-03)").await.unwrap();
+        assert!(clean.is_empty(), "{clean:?}");
+
+        let missing = dead_links(&pool, "on [March 4](/day/day_2026-03-04)").await.unwrap();
+        assert!(missing[0].contains("does not exist"), "{missing:?}");
+        let by_id = dead_links(&pool, "on [March 3](/day/day_3f9a1c)").await.unwrap();
+        assert!(by_id[0].contains("linked by its date"), "{by_id:?}");
     }
 
     /// The finding is separate from the policy: the wiki refuses on the first
@@ -2400,8 +2622,122 @@ mod tests {
         assert!(err.contains("maintenance off"), "{err}");
     }
 
+    async fn person(pool: &sqlx::PgPool, id: &str, name: &str) {
+        sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
+            .bind(id)
+            .bind(name)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// The Write button's whole path, less the model: the request is taken
+    /// once, `revise_article` makes the article, records what it wrote, and
+    /// the request is done.
     #[sqlx::test]
-    async fn due_skips_what_is_switched_off_and_what_is_still_resting(pool: sqlx::PgPool) {
+    async fn an_asked_for_first_article_is_written_through_revise_article(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        let taken = take_request(&pool).await.unwrap();
+        assert_eq!(taken, Some(ArticleRequest { subject_type: "person".into(), subject_id: "person_n".into() }));
+        assert_eq!(take_request(&pool).await.unwrap(), None, "a request is handed over once");
+
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        let text = "Nick lives two doors down and waters your plants in August.";
+        let revision = revise_article(&pool, &yjs, "person", "person_n", text, "first article").await.unwrap();
+        assert!(revision.saved);
+
+        let article = crate::api::wiki_articles::get_article(&pool, "person", "person_n").await.unwrap().unwrap();
+        assert_eq!(article.page_id, revision.page_id);
+        assert_eq!(article.maintenance, "auto");
+        let (content, machine_text): (String, Option<String>) = sqlx::query_as(
+            "SELECT p.content, a.machine_text FROM app_pages p JOIN wiki_articles a ON a.page_id = p.id WHERE a.id = $1",
+        )
+        .bind(&article.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(content, text);
+        assert_eq!(machine_text.as_deref(), Some(text), "the first revision needs the edition");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app_article_requests").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0, "the request is done once the article exists");
+
+        // From here the same call revises.
+        let more = format!("{text} He also feeds the cat.");
+        revise_article(&pool, &yjs, "person", "person_n", &more, "the cat").await.unwrap();
+        assert_eq!(yjs.read_text(&revision.page_id).await.unwrap().trim(), more);
+    }
+
+    #[sqlx::test]
+    async fn a_first_article_is_refused_what_a_revision_is_refused(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        let refused = |r: Result<Revision>| r.unwrap_err().to_string();
+
+        let own = refused(revise_article(&pool, &yjs, "person", "person_n", "[Nick](/person/person_n) waves.", "x").await);
+        assert!(own.contains("its own page"), "{own}");
+        let dead = refused(revise_article(&pool, &yjs, "person", "person_n", "Nick knows [Ada](/person/person_gone).", "x").await);
+        assert!(dead.contains("does not exist"), "{dead}");
+        let empty = refused(revise_article(&pool, &yjs, "person", "person_n", "  \n", "x").await);
+        assert!(empty.contains("empty"), "{empty}");
+        let missing = refused(revise_article(&pool, &yjs, "person", "person_nobody", "Someone.", "x").await);
+        assert!(missing.contains("No person"), "{missing}");
+        // A project's first story needs the records its run was handed.
+        let project = refused(revise_article(&pool, &yjs, "project", "proj_1", "A story.", "x").await);
+        assert!(project.contains("revise_story"), "{project}");
+
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_articles").fetch_one(&pool).await.unwrap();
+        assert_eq!(none, 0, "a refused first article leaves no row behind");
+    }
+
+    /// A year's first article makes the year's row on the way.
+    #[sqlx::test]
+    async fn a_year_first_article_makes_the_year(pool: sqlx::PgPool) {
+        let yjs = crate::server::yjs::YjsState::new(pool.clone());
+        revise_article(&pool, &yjs, "year", "year_2027", "The year the lake house was finished.", "first").await.unwrap();
+        let article = crate::api::wiki_articles::get_article(&pool, "year", "year_2027").await.unwrap().unwrap();
+        assert_eq!(article.subject_id, "year_2027");
+        let year: i32 = sqlx::query_scalar("SELECT year FROM wiki_years WHERE id = 'year_2027'").fetch_one(&pool).await.unwrap();
+        assert_eq!(year, 2027);
+    }
+
+    #[sqlx::test]
+    async fn asking_again_hands_the_request_over_again(pool: sqlx::PgPool) {
+        person(&pool, "person_n", "Nick").await;
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        assert!(take_request(&pool).await.unwrap().is_some());
+        // The run wrote nothing. Pressing Write again asks again.
+        request_first_article(&pool, "person", "person_n").await.unwrap();
+        assert!(take_request(&pool).await.unwrap().is_some());
+
+        // Only the three kinds with a Write button, only a subject that
+        // exists, and only one with no article yet.
+        assert!(request_first_article(&pool, "year", "year_2026").await.is_err());
+        assert!(request_first_article(&pool, "person", "person_nobody").await.is_err());
+        crate::api::wiki_articles::create_article(&pool, "person", "person_n", "Nick", "Nick waves.").await.unwrap();
+        let has = request_first_article(&pool, "person", "person_n").await.unwrap_err().to_string();
+        assert!(has.contains("already has an article"), "{has}");
+    }
+
+    /// A subject merged away or deleted after the click leaves a request no
+    /// run can write. Taking requests removes it and moves on.
+    #[sqlx::test]
+    async fn a_request_whose_subject_is_gone_is_removed(pool: sqlx::PgPool) {
+        person(&pool, "person_a", "Ada").await;
+        person(&pool, "person_b", "Bo").await;
+        request_first_article(&pool, "person", "person_a").await.unwrap();
+        request_first_article(&pool, "person", "person_b").await.unwrap();
+        sqlx::query("DELETE FROM wiki_people WHERE id = 'person_a'").execute(&pool).await.unwrap();
+
+        let taken = take_request(&pool).await.unwrap().unwrap();
+        assert_eq!(taken.subject_id, "person_b");
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT subject_id FROM app_article_requests").fetch_all(&pool).await.unwrap();
+        assert_eq!(left, ["person_b"]);
+    }
+
+    #[sqlx::test]
+    async fn due_is_what_was_asked_for_and_is_switched_on(pool: sqlx::PgPool) {
         for (id, name) in [("person_a", "Ada"), ("person_b", "Bo"), ("person_c", "Cy")] {
             sqlx::query("INSERT INTO wiki_people (id, name) VALUES ($1, $2)")
                 .bind(id)
@@ -2411,8 +2747,13 @@ mod tests {
                 .unwrap();
         }
         let off = seed(&pool, "person_a", "never", Some(400)).await;
-        let resting = seed(&pool, "person_b", "auto", Some(3)).await;
-        let due = seed(&pool, "person_c", "auto", Some(90)).await;
+        let unasked = seed(&pool, "person_b", "auto", Some(400)).await;
+        let due = seed(&pool, "person_c", "auto", Some(3)).await;
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = now() WHERE id = ANY($1)")
+            .bind(vec![off.clone(), due.clone()])
+            .execute(&pool)
+            .await
+            .unwrap();
 
         let got: Vec<String> = due_articles(&pool, 10)
             .await
@@ -2421,8 +2762,8 @@ mod tests {
             .map(|a| a.id)
             .collect();
         assert!(!got.contains(&off), "maintenance 'never' means never");
-        assert!(!got.contains(&resting), "inside its interval");
-        assert!(got.contains(&due));
+        assert!(!got.contains(&unasked), "the night's judge decides what nobody asked for");
+        assert!(got.contains(&due), "a request needs no rest");
     }
 
     #[sqlx::test]
@@ -2431,7 +2772,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        seed(&pool, "person_f", "auto", Some(90)).await;
+        let fen = seed(&pool, "person_f", "auto", Some(90)).await;
+        sqlx::query("UPDATE wiki_articles SET update_requested_at = now() WHERE id = $1")
+            .bind(&fen)
+            .execute(&pool)
+            .await
+            .unwrap();
         // Older days than the person's last edition, so they would sort first.
         for d in 1..=3 {
             let day = format!("day_2026-01-0{d}");
@@ -2444,7 +2790,7 @@ mod tests {
             let a = crate::api::wiki_articles::create_article(&pool, "day", &day, &day, "A day.")
                 .await
                 .unwrap();
-            sqlx::query("UPDATE wiki_articles SET last_written_at = now() - interval '200 days' WHERE id = $1")
+            sqlx::query("UPDATE wiki_articles SET last_written_at = now() - interval '200 days', update_requested_at = now() - interval '1 day' WHERE id = $1")
                 .bind(&a.id)
                 .execute(&pool)
                 .await
@@ -2460,7 +2806,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn update_now_beats_the_interval_and_a_recent_human_edit_defers(pool: sqlx::PgPool) {
+    async fn update_now_is_due_and_a_recent_human_edit_defers(pool: sqlx::PgPool) {
         sqlx::query("INSERT INTO wiki_people (id, name) VALUES ('person_d', 'Di')")
             .execute(&pool)
             .await
@@ -2565,7 +2911,7 @@ mod tests {
                     .fetch_one(&pool)
                     .await
                     .expect("the lede SQL runs");
-            let from_rust = crate::api::wiki_editor::lede(case).map(str::to_string);
+            let from_rust = crate::api::wiki_maintainer::lede(case).map(str::to_string);
             assert_eq!(
                 from_sql, from_rust,
                 "the two spellings of the lede rule disagreed on {case:?}"

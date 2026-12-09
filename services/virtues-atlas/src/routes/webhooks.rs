@@ -119,20 +119,18 @@ async fn handle_webhook(
         "checkout.session.completed" | "checkout.session.async_payment_succeeded" => {
             match event.data.object.get("mode").and_then(|v| v.as_str()) {
                 Some("subscription") => finish_subscription_checkout(&state, &event.data.object).await,
-                _ => record_preorder(&state, &event.data.object).await,
+                _ => Ok(()),
             }
         }
-        // A refund or dispute touches only the pre-order it paid for. It never
-        // moves the subscription: a customer's charges include credit top-ups,
-        // and a status keyed on the customer cannot tell a refunded top-up from
-        // a refunded renewal, so refunding one top-up used to lock a paying
-        // subscriber out of the portal and top-ups. Subscription status follows
-        // the subscription's own events above (`customer.subscription.*`,
-        // `invoice.*`), which Stripe sends when a refund really ends one.
+        // A refund or dispute never moves the subscription: a customer's
+        // charges include credit top-ups, and a status keyed on the customer
+        // cannot tell a refunded top-up from a refunded renewal. Subscription
+        // status follows the subscription's own events above
+        // (`customer.subscription.*`, `invoice.*`), which Stripe sends when a
+        // refund really ends one.
         // A top-up that settled after its request returned (3-D Secure), or
         // whose credit failed there. Already-credited ones are a no-op.
         "payment_intent.succeeded" => credit_settled_topup(&state, &event.data.object).await,
-        "charge.refunded" | "charge.dispute.created" => refund_preorder(&state.pool, &event.data.object).await,
         other => {
             tracing::debug!(event_type = %other, "stripe webhook ignored");
             Ok(())
@@ -146,8 +144,7 @@ async fn handle_webhook(
             // handler failed (e.g. a transient virtues-api blip during a
             // renewal credit), release that row so Stripe's retry re-processes
             // the event instead of seeing a duplicate and skipping it. Every
-            // handler is idempotent (UPSERT period / credit `set` / preorder
-            // upsert), so re-running on retry is safe.
+            // handler is idempotent (UPSERT period / credit `set`), so re-running on retry is safe.
             let _ = sqlx::query("DELETE FROM stripe_webhook_events WHERE stripe_event_id = $1")
                 .bind(&event.id)
                 .execute(&state.pool)
@@ -237,120 +234,6 @@ async fn finish_subscription_checkout(state: &AppState, object: &Value) -> anyho
         Err(FinalizeFail::Unbound) | Err(FinalizeFail::MissingAccount) => Ok(()),
         Err(FinalizeFail::Retry) => anyhow::bail!("subscription checkout {session_id} did not finish; retrying"),
     }
-}
-
-/// Record a completed pre-order deposit. Only sessions stamped with
-/// `metadata.type == "preorder_deposit"` are handled here; subscription
-/// checkouts go to `finish_subscription_checkout`. Idempotent
-/// on the session id (the webhook-event ledger also dedups deliveries).
-async fn record_preorder(state: &AppState, object: &Value) -> anyhow::Result<()> {
-    let is_deposit = object
-        .get("metadata")
-        .and_then(|m| m.get("type"))
-        .and_then(|v| v.as_str())
-        == Some("preorder_deposit");
-    if !is_deposit {
-        return Ok(());
-    }
-    // Only record genuinely-paid deposits.
-    if object.get("payment_status").and_then(|v| v.as_str()) != Some("paid") {
-        return Ok(());
-    }
-
-    let session_id = object.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-    let payment_intent = object.get("payment_intent").and_then(|v| v.as_str());
-    let email = object
-        .get("customer_details")
-        .and_then(|d| d.get("email"))
-        .and_then(|v| v.as_str());
-    let amount_total = object.get("amount_total").and_then(|v| v.as_i64());
-    let currency = object.get("currency").and_then(|v| v.as_str());
-
-    // Shipping address. Stripe moved this under `collected_information` in
-    // newer API versions but still populates the legacy top-level
-    // `shipping_details` — try the new location first, fall back to the old.
-    // `ship_address` is stored as jsonb (bound as text, cast in SQL, so we
-    // don't need sqlx's `json` feature).
-    let shipping = object
-        .get("collected_information")
-        .and_then(|c| c.get("shipping_details"))
-        .or_else(|| object.get("shipping_details"));
-    let ship_name = shipping
-        .and_then(|s| s.get("name"))
-        .and_then(|v| v.as_str());
-    let ship_address_val = shipping.and_then(|s| s.get("address"));
-    let ship_country = ship_address_val
-        .and_then(|a| a.get("country"))
-        .and_then(|v| v.as_str());
-    let ship_address_json = ship_address_val.map(|a| a.to_string());
-
-    let res = sqlx::query(
-        r#"
-        INSERT INTO preorders
-            (stripe_session_id, stripe_payment_intent, email, amount_total, currency,
-             ship_name, ship_address, ship_country, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, 'deposit_paid')
-        ON CONFLICT (stripe_session_id) DO NOTHING
-        "#,
-    )
-    .bind(session_id)
-    .bind(payment_intent)
-    .bind(email)
-    .bind(amount_total)
-    .bind(currency)
-    .bind(ship_name)
-    .bind(ship_address_json.as_deref())
-    .bind(ship_country)
-    .execute(&state.pool)
-    .await?;
-
-    // Already recorded (replayed delivery that slipped past the event ledger,
-    // or a re-sent session): don't insert twice and don't re-send the email.
-    if res.rows_affected() == 0 {
-        tracing::info!(session_id = %session_id, "preorder deposit already recorded; skipping");
-        return Ok(());
-    }
-    tracing::info!(session_id = %session_id, "preorder deposit recorded");
-
-    // Founder thank-you note — best-effort. A Resend hiccup must not fail the
-    // webhook (that would make Stripe retry a delivery whose real work, the
-    // INSERT above, already succeeded). Skipped when RESEND_API_KEY is unset.
-    if let Some(to) = email {
-        if state.resend_api_key.is_empty() {
-            tracing::debug!("RESEND_API_KEY unset; skipping preorder thank-you email");
-        } else {
-            match crate::email::send_preorder_thanks(
-                &state.resend_api_key,
-                &state.preorder.email_from,
-                &state.preorder.email_reply_to,
-                to,
-            )
-            .await
-            {
-                Ok(()) => tracing::info!(session_id = %session_id, "preorder thank-you email sent"),
-                Err(e) => {
-                    tracing::warn!(session_id = %session_id, "preorder thank-you email failed: {e:#}")
-                }
-            }
-        }
-    } else {
-        tracing::warn!(session_id = %session_id, "preorder has no email; skipping thank-you");
-    }
-
-    Ok(())
-}
-
-/// Flip a pre-order deposit to 'refunded' when its charge is refunded or
-/// disputed. Matched on the PaymentIntent; a no-op for non-preorder charges.
-async fn refund_preorder(pool: &PgPool, object: &Value) -> anyhow::Result<()> {
-    let Some(pi) = object.get("payment_intent").and_then(|v| v.as_str()) else {
-        return Ok(());
-    };
-    sqlx::query("UPDATE preorders SET status = 'refunded' WHERE stripe_payment_intent = $1")
-        .bind(pi)
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 /// Which subscription rows an event is about: its own subscription when the

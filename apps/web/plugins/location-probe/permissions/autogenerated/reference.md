@@ -9,6 +9,7 @@ Default permissions for the location-probe plugin
 - `allow-read-rows`
 - `allow-push-status`
 - `allow-request-push`
+- `allow-take-opened-route`
 - `allow-status`
 - `allow-request-location`
 - `allow-open-settings`
@@ -253,6 +254,32 @@ Enables the status command without any pre-configured scope.
 <td>
 
 Denies the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`location-probe:allow-take-opened-route`
+
+</td>
+<td>
+
+Enables the take_opened_route command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`location-probe:deny-take-opened-route`
+
+</td>
+<td>
+
+Denies the take_opened_route command without any pre-configured scope.
 
 </td>
 </tr>

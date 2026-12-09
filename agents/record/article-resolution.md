@@ -4,7 +4,7 @@ Built 2026-09-15/16. Every subject of the wiki gets an article, one editor
 writes and maintains all of them, and the person can always overrule the
 editor without having to maintain the article themselves. This replaced the
 wiki plan's one-pen rule ([wiki-consolidation.md](wiki-consolidation.md)).
-The prompts are in [agents/build/wiki-editor.md](../build/wiki-editor.md).
+The prompts are in [agents/build/wiki-maintainer.md](../build/wiki-maintainer.md).
 
 ## A year is an article of its own
 
@@ -21,6 +21,10 @@ revision is an agent loop with tools: it must read the current article, find
 what is new, decide whether anything changes, and make a small edit, and
 none of that is known in advance.
 
+Since 2026-12-08 an entity's first article is written by the agent phase
+too, through `revise_article`, from the same dossier, when someone presses
+Write ([wiki-maintainer-plan.md](../plan/wiki-maintainer-plan.md), slice 2).
+
 A thing (called a story until 2026-11-16) is why revision needs an agent. A
 day has its events, a year its days, a person the records that mention them.
 No record points at a thing, so the only way to write about one is to search
@@ -30,6 +34,8 @@ The editor is the `wiki-editor` skill. Its subprocess (`skills/wiki-editor/src`)
 picks the article and hands over what changed. The agent phase, which has
 the live document layer, researches and writes. The subprocess has a bare
 pool and no `YjsState`, so the next CRDT save would discard an edit it made.
+On 2026-12-08 the skill was renamed `wiki-maintainer` (`skills/wiki-maintainer/`,
+migration 0169), the first slice of [wiki-maintainer-plan.md](../plan/wiki-maintainer-plan.md).
 
 The agent returns the whole revised article through `revise_article`. The
 server diffs it against the live text, checks it, and applies only what
@@ -88,7 +94,7 @@ eight kinds.
 | year | one call (`years::write_year_article`) | yes |
 | thing | the person's own sentence | yes, when asked |
 | chapter | seeded from the interview | yes |
-| person, place, organization | one call, only when someone asks (`entity_article_gen`) | yes |
+| person, place, organization | the agent phase, only when someone asks (`entity_article_gen::dossier`, through `revise_article`) | yes |
 | life (`narrative_identity`) | the interview write-up | Never. The only channel is a note. |
 
 `brief_for` returns `None` for the day and the life, so code enforces both

@@ -583,7 +583,7 @@ pub struct Restored {
     pub changed: bool,
     /// What converting a version from before the page held blocks changed.
     pub notes: Vec<virtues_document::Problem>,
-    /// What changed, counted (`wiki_editor::change_line`) between the export
+    /// What changed, counted (`wiki_maintainer::change_line`) between the export
     /// just before the restore and just after, both read under its lock.
     pub change: String,
     /// False when the restore is on the page but its save failed and waits
@@ -2034,7 +2034,7 @@ pub async fn restore_version(
         version_number: None,
         changed: false,
         notes: notes.clone(),
-        change: crate::api::wiki_editor::change_line("", ""),
+        change: crate::api::wiki_maintainer::change_line("", ""),
         saved: true,
     };
 
@@ -2088,7 +2088,7 @@ pub async fn restore_version(
         version_number,
         changed: true,
         notes,
-        change: crate::api::wiki_editor::change_line(&edit.before.text, &after.text),
+        change: crate::api::wiki_maintainer::change_line(&edit.before.text, &after.text),
         saved,
     })
 }

@@ -42,7 +42,7 @@ use tracing::Instrument;
 
 pub mod limits;
 mod run_sql;
-mod sandboxed;
+pub(crate) mod sandboxed;
 
 
 use crate::error::{Error, Result};
@@ -493,6 +493,8 @@ fn owe(skill_id: &str, channels: &[serde_json::Value]) {
 struct Again {
     /// An `after <skill>` start was skipped.
     after: bool,
+    /// A start the owner asked for ([`run_asked`]) was skipped.
+    asked: bool,
     /// Change signals that were skipped, merged ([`owe_signals`]).
     push_channels: Vec<serde_json::Value>,
 }
@@ -512,6 +514,39 @@ fn start_again(deps: &RunnerDeps, skill_id: &str, owed: Again) {
     }
     if owed.after {
         start_run(deps.clone(), skill_id.to_string(), "after", false);
+    }
+    if owed.asked {
+        start_run(deps.clone(), skill_id.to_string(), "manual", false);
+    }
+}
+
+/// Start a skill because the owner asked for something it does, such as a
+/// first article (`wiki_maintainer::request_first_article`). The work is
+/// kept by the caller, so the run finds it. A run already going would make
+/// this start a skipped run and the ask would wait for the schedule; instead
+/// the skill starts again when that run ends.
+///
+/// Returns once the run has started or is owed. A skill that is off or does
+/// not exist is an error the caller can show.
+pub async fn run_asked(deps: &RunnerDeps, skill_id: &str) -> Result<()> {
+    let result = run_skill_detached(deps, skill_id, "manual", None).await?;
+    match result.status {
+        SkillRunStatus::NotFound => Err(Error::NotFound(format!(
+            "The {skill_id} skill is off or missing. Turn it on in Skills, then try again."
+        ))),
+        SkillRunStatus::Skipped if result.summary == STILL_RUNNING => {
+            START_AGAIN.lock().expect("start-again map").entry(skill_id.to_string()).or_default().asked = true;
+            // The run may have ended between the busy check and the line
+            // above, and its end would then have found nothing to start.
+            if !skills::has_active_run(&deps.db, skill_id).await? {
+                let owed = START_AGAIN.lock().expect("start-again map").remove(skill_id);
+                if let Some(owed) = owed {
+                    start_again(deps, skill_id, owed);
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -1462,6 +1497,17 @@ async fn input_config(db: &PgPool, action: &Skill) -> Result<serde_json::Value> 
     Ok(merge_config(state, &action.config))
 }
 
+/// The skill's `websites:` from its config, when it lists any.
+fn listed_websites(config: &serde_json::Value) -> Option<Vec<String>> {
+    let list: Vec<String> = config
+        .get("websites")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
+
 fn merge_config(state: serde_json::Value, config: &serde_json::Value) -> serde_json::Value {
     let mut merged = match state {
         serde_json::Value::Object(m) => m,
@@ -1529,7 +1575,16 @@ async fn run_subprocess(
     // The run's way out: any public host, through the box's proxy, which
     // records every request on the run. Dropping it stops the proxy and
     // removes the socket.
-    let proxy = if sandbox { Some(sandboxed::start_proxy(run_id)?) } else { None };
+    let proxy = if sandbox { Some(sandboxed::start_proxy(run_id, crate::egress::Grant::new())?) } else { None };
+    // A shipped program whose file names `websites` may ask the server's
+    // browser for pages on them (`chromium::run_socket`).
+    let browser = match listed_websites(&action.config) {
+        Some(list) if shipped && crate::chromium::can_run() => Some(
+            crate::chromium::run_socket::RunSocket::start(list, credentials.clone())
+                .map_err(|e| Error::Other(format!("could not open the browser's socket for the run: {e}")))?,
+        ),
+        _ => None,
+    };
     // `_run_files` live until the run ends; dropping them removes the files.
     let (mut cmd, _run_files) = if sandbox {
         let env = sandboxed::env(run_id, declared);
@@ -1544,6 +1599,9 @@ async fn run_subprocess(
         )?
     } else {
         let mut env = env_pairs(&action.id, shipped);
+        if let Some(b) = &browser {
+            env.push((crate::chromium::run_socket::ENV.to_string(), b.path().to_string_lossy().into_owned()));
+        }
         // The run the subprocess's AI calls are recorded against, so this
         // skill's spend reaches its `max_llm_cost_per_day` (`limits.rs`).
         env.push((crate::virtues_api::client::SKILL_RUN_ENV.to_string(), run_id.to_string()));
@@ -1603,8 +1661,14 @@ async fn run_subprocess(
             tracing::error!(skill_id = %action.id, error = %e, "could not index the skill's lake folder");
         }
     }
+    let mut requests = Vec::new();
     if let Some(proxy) = proxy {
-        let requests = proxy.finish(std::time::Duration::from_secs(2)).await;
+        requests.extend(proxy.finish(std::time::Duration::from_secs(2)).await);
+    }
+    if let Some(b) = browser {
+        requests.extend(b.finish().await);
+    }
+    if !requests.is_empty() {
         if let Err(e) = sandboxed::record_requests(db, run_id, &requests).await {
             tracing::error!(skill_id = %action.id, error = %e, "could not record the run's network requests");
         }
@@ -2733,26 +2797,28 @@ mod skill_stderr_tests {
         step("UPDATE data_audio_session SET summarized_at = now()", false, "the recording is read").await;
     }
 
-    /// The spoken requests gate, as it ships, keeps only phone transcripts
-    /// with the name or a reminder phrase, or whose recording before ends
-    /// mid-sentence after one, and hands the prompt the end of the recording
-    /// before. A recording after a finished request is left out. It
-    /// runs on the reader login, so this also proves the login may read the
-    /// transcripts. Every line is invented.
+    /// The spoken requests gate, as it ships, keeps every phone transcript
+    /// with a word in it, however short, because a request said alone in a
+    /// quiet room is short. It hands the prompt the end of the recording
+    /// before, the open projects and the open tasks added in the last hour. The prompt decides what counts, so
+    /// ordinary talk passes the gate. It runs on the reader login, so this
+    /// also proves the login may read transcripts, projects and tasks. Every
+    /// line is invented.
     #[sqlx::test]
-    async fn the_spoken_requests_gate_keeps_only_requests(pool: PgPool) {
+    async fn the_spoken_requests_gate_keeps_phone_speech(pool: PgPool) {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("spoken-requests/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
         assert!(gate_reads_new_rows(Some(&gate)), "the prompt must see only the gate's rows");
 
         let said = [
-            ("tr_a", 30, "stream_ios_microphone", "Okay so the lights are fine. Virtues, remind me to renew the parking permit on Friday."),
-            ("tr_b", 25, "stream_ios_microphone", "We should leave by six if the traffic is bad."),
-            ("tr_c", 20, "stream_ios_microphone", "That reminds me of the trip, it was cold the whole time."),
-            ("tr_d", 15, "stream_ios_microphone", "Anyway, note to self, check the tire pressure. And don’t let me forget the charger"),
-            ("tr_e", 10, "stream_ios_microphone", "the charger in the blue bag. Okay."),
-            ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call."),
+            ("tr_a", 60, "stream_ios_microphone", "Okay so the lights are fine. Virtues, remind me to renew the parking permit on Friday."),
+            ("tr_b", 40, "stream_ios_microphone", "We should leave by six if the traffic is bad."),
+            ("tr_c", 25, "stream_ios_microphone", "Virtues, add oat milk."),
+            ("tr_d", 15, "stream_ios_microphone", "Anyway, note to self, check the tire pressure. And don’t let me forget the"),
+            ("tr_e", 10, "stream_ios_microphone", "charger. Okay."),
+            ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call, please."),
+            ("tr_g", 1, "stream_ios_microphone", " \n "),
         ];
         for (id, minutes_ago, table, words) in said {
             sqlx::query(
@@ -2767,6 +2833,15 @@ mod skill_stderr_tests {
             .await
             .unwrap();
         }
+        sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ('proj_house', 'House', 0), ('proj_old', 'Old', 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE app_projects SET archived_at = now() WHERE id = 'proj_old'").execute(&pool).await.unwrap();
+        let ctx = crate::tools::ToolContext::default();
+        let made = crate::tools::tasks::create(&pool, &serde_json::json!({ "tasks": [{ "title": "Call the vet" }] }), &ctx).await;
+        assert!(made.success, "{:?}", made.error);
+
         let new_rows = "WITH new_rows AS (SELECT * FROM data_communication_transcription) ";
         let r = run_sql::run(&pool, &gate, Some(new_rows), None).await.unwrap();
         let sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
@@ -2774,13 +2849,17 @@ mod skill_stderr_tests {
             sources,
             [
                 "/record/communication_transcription/tr_a",
+                "/record/communication_transcription/tr_b",
+                "/record/communication_transcription/tr_c",
                 "/record/communication_transcription/tr_d",
                 "/record/communication_transcription/tr_e",
             ],
-            "b follows a finished request, c says \"reminds me\", f is not from the phone, and e finishes d's request"
+            "f is not from the phone, and g is silence"
         );
         let e = r.rows.iter().find(|row| row["source"] == "/record/communication_transcription/tr_e").unwrap();
-        assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the charger"), "{e:?}");
+        assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the"), "{e:?}");
+        assert_eq!(e["projects"], serde_json::json!([{ "route": "/project/proj_house", "name": "House" }]), "{e:?}");
+        assert_eq!(e["tasks_last_hour"], serde_json::json!(["Call the vet"]), "{e:?}");
     }
 
     /// The transcription gate, as it ships, starts a run only while a

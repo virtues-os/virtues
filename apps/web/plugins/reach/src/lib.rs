@@ -186,7 +186,7 @@ pub(crate) fn bg_drain_due() -> bool {
   }
 }
 
-fn stamp_bg_drain() {
+pub(crate) fn stamp_bg_drain() {
   if let Ok(mut g) = LAST_BG_DRAIN.lock() {
     *g = Some(std::time::Instant::now());
   }

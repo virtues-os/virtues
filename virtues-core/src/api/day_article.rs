@@ -625,10 +625,10 @@ pub(crate) fn you_block(names: &[String]) -> String {
 /// has become a block page writes in its export to keep text from reading
 /// as markup (`R\&B`, `user\_name`, `&#32;`, a `\` ending a hard-broken
 /// line) read as the characters it stands for
-/// (`wiki_editor::unescape`), so the writer reads the words the page
+/// (`wiki_maintainer::unescape`), so the writer reads the words the page
 /// shows, as it read them before the page moved.
 fn earlier_page(md: &str) -> String {
-    crate::api::wiki_editor::unescape(&strip_footnotes(md))
+    crate::api::wiki_maintainer::unescape(&strip_footnotes(md))
 }
 
 /// Earlier pages feed the writer as prose; their footnotes and figures are

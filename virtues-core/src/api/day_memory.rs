@@ -30,7 +30,7 @@ pub fn plain(md: &str) -> String {
     let links = regex::Regex::new(r"\[((?:\\.|[^\]\\])+)\]\(/[a-z]+/[^)]+\)").expect("static regex");
     let s = footnotes.replace_all(md, "");
     let s = links.replace_all(&s, "$1");
-    crate::api::wiki_editor::unescape(&s)
+    crate::api::wiki_maintainer::unescape(&s)
         .replace(['⟦', '⟧'], "")
         .split_whitespace()
         .collect::<Vec<_>>()

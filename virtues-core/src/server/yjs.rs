@@ -1410,7 +1410,7 @@ fn apply_yjs_update(doc: &mut PageDoc, data: &[u8], writer: u32) -> Option<(Vec<
 /// So the same signal now records WHEN rather than deciding WHO: the editor
 /// skips an article somebody was in recently, and "whose sentence is this" is
 /// answered properly, by diffing the live text against what the editor itself
-/// last wrote (`api::wiki_editor::provenance`).
+/// last wrote (`api::wiki_maintainer::provenance`).
 async fn note_human_edit(pool: &PgPool, page_id: &str) {
     if let Err(e) = sqlx::query(
         "UPDATE wiki_articles SET last_human_edit_at = now() WHERE page_id = $1",
@@ -7327,7 +7327,7 @@ mod tests {
         let created = crate::api::wiki_articles::create_article(pool, "person", subject_id, "Nick", draft)
             .await
             .unwrap();
-        crate::api::wiki_editor::record_edition(pool, &created.id, draft)
+        crate::api::wiki_maintainer::record_edition(pool, &created.id, draft)
             .await
             .unwrap();
         (created.id, created.page_id)
@@ -7450,7 +7450,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        crate::api::wiki_editor::record_edition(&pool, &article_id, "You wrote here.\n").await.unwrap();
+        crate::api::wiki_maintainer::record_edition(&pool, &article_id, "You wrote here.\n").await.unwrap();
         let doc = yjs.doc_cache.get_or_create(&page_id, &pool).await.unwrap();
         assert_eq!(doc.read().await.format(), PageFormat::Tree);
         assert_eq!(converted(), 2);
@@ -7525,7 +7525,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(narrated.rows_affected(), 1, "narration found the page unopened");
-        crate::api::wiki_editor::record_edition(&pool, &article_id, "The second draft.\n").await.unwrap();
+        crate::api::wiki_maintainer::record_edition(&pool, &article_id, "The second draft.\n").await.unwrap();
         hold.rollback().await.unwrap();
         open.await.unwrap().unwrap();
 
@@ -7624,7 +7624,7 @@ mod tests {
             assert_eq!(live, shape.export, "{}", shape.name);
             let edition = edition_of_article(&pool, &article_id).await.unwrap();
             assert_eq!(edition, shape.export, "{}", shape.name);
-            assert_eq!(crate::api::wiki_editor::provenance(&edition, &live), (vec![], vec![]), "{}", shape.name);
+            assert_eq!(crate::api::wiki_maintainer::provenance(&edition, &live), (vec![], vec![]), "{}", shape.name);
 
             let before = state_vector_of(&doc).await;
             let tree = yjs.read_tree(&page_id).await.unwrap();

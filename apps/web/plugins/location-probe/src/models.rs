@@ -85,3 +85,11 @@ pub struct OpenSettingsResponse {
 pub struct PushStatusResponse {
   pub status: String,
 }
+
+/// The in-app page a tapped notification names, such as `/task/task_1`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedRouteResponse {
+  #[serde(default)]
+  pub route: Option<String>,
+}

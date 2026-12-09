@@ -17,6 +17,9 @@
 //! - `reminder`: a reminder you set on an open task, come due in the last day.
 //!
 //! Mail and insights wait for the Inbox. A notice never carries a count.
+//!
+//! On a phone your server can reach through Apple push, it sends the notices
+//! itself ([`push`]), and the list tells the phone which ones not to post.
 
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
@@ -25,6 +28,8 @@ use sqlx::{PgPool, Row};
 
 use crate::database::Database;
 use crate::error::Result;
+
+pub mod push;
 
 /// How long a message or a reminder stays worth a notification. An app that
 /// was off longer than this does not buzz for it later; the Inbox has it.
@@ -46,6 +51,17 @@ pub struct Notice {
     pub body: String,
     /// The in-app page that opens it.
     pub route: String,
+    /// Your server sends this one to the asking phone through Apple push,
+    /// so the phone does not post it ([`push::mark`]). Always false outside
+    /// [`for_device`].
+    pub pushed: bool,
+}
+
+/// The list as one device asks for it, with `pushed` set for that device.
+pub async fn for_device(db: &Database, device_id: &str) -> Result<Vec<Notice>> {
+    let mut list = notices(db).await?;
+    push::mark(db.pool(), device_id, &mut list, push::ready()).await?;
+    Ok(list)
 }
 
 pub async fn notices(db: &Database) -> Result<Vec<Notice>> {
@@ -53,7 +69,14 @@ pub async fn notices(db: &Database) -> Result<Vec<Notice>> {
     let mut out: Vec<Notice> = attention
         .into_iter()
         .filter(|a| !INFORM_ONLY.contains(&a.kind))
-        .map(|a| Notice { key: format!("attention:{}", a.key), kind: "attention", title: a.title, body: a.body, route: a.route })
+        .map(|a| Notice {
+            key: format!("attention:{}", a.key),
+            kind: "attention",
+            title: a.title,
+            body: a.body,
+            route: a.route,
+            pushed: false,
+        })
         .collect();
     out.extend(notices_at(db.pool(), Utc::now()).await?);
     Ok(out)
@@ -74,6 +97,7 @@ pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>
                 title: w.who,
                 body: clip(&w.title),
                 route: "/inbox".into(),
+                pushed: false,
             }),
             "invite" => {
                 // An all-day event is stored at midnight UTC of its date,
@@ -92,6 +116,7 @@ pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>
                     title: format!("{} invited you", w.who),
                     body: format!("{}, {when}", w.title.trim()),
                     route: "/inbox".into(),
+                    pushed: false,
                 });
             }
             _ => {}
@@ -116,6 +141,7 @@ pub async fn notices_at(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Notice>
             title: r.try_get("title")?,
             body: "You asked to be reminded.".into(),
             route: format!("/task/{task_id}"),
+            pushed: false,
         });
     }
     Ok(out)

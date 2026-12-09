@@ -118,9 +118,55 @@ fn check_v6(ip: Ipv6Addr, own: &[IpAddr]) -> Result<(), String> {
     Err(format!("{ip} is {why}."))
 }
 
+/// One entry of a skill's `websites:`: `*` for any public website, or a
+/// host name, which also covers its subdomains. A leading `*.` says the same
+/// and is dropped. Refuses IP addresses and a name with no dot (`com`), which
+/// would be every website under it.
+pub fn check_website(entry: &str) -> Result<String, String> {
+    let entry = entry.trim();
+    if entry == "*" {
+        return Ok("*".into());
+    }
+    let name = entry.strip_prefix("*.").unwrap_or(entry);
+    check_host(name).map_err(|e| format!("`{entry}` in `websites`: {e}"))
+}
+
+/// Whether `host` is one of `websites` ([`check_website`] entries): the name
+/// itself, a subdomain of it, or any host when the list holds `*`.
+pub fn website_allowed(host: &str, websites: &[String]) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    websites.iter().any(|w| {
+        w == "*" || host == *w || host.strip_suffix(w.as_str()).is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_website_covers_itself_and_its_subdomains() {
+        let list = vec!["instagram.com".to_string(), "fbcdn.net".to_string()];
+        assert!(website_allowed("instagram.com", &list));
+        assert!(website_allowed("www.instagram.com", &list));
+        assert!(website_allowed("Scontent-1.XX.fbcdn.net.", &list));
+        assert!(!website_allowed("evilinstagram.com", &list), "a suffix that is not a subdomain");
+        assert!(!website_allowed("instagram.com.example.net", &list));
+        assert!(!website_allowed("example.com", &list));
+        assert!(website_allowed("example.com", &["*".to_string()]));
+        assert!(!website_allowed("example.com", &[]));
+    }
+
+    #[test]
+    fn a_website_entry_is_a_name_or_a_star() {
+        assert_eq!(check_website("*").unwrap(), "*");
+        assert_eq!(check_website("*.CDNInstagram.com").unwrap(), "cdninstagram.com");
+        assert_eq!(check_website("instagram.com").unwrap(), "instagram.com");
+        assert!(check_website("com").is_err());
+        assert!(check_website("10.0.0.1").is_err());
+        assert!(check_website("https://instagram.com").is_err());
+        assert!(check_website("*.*.com").is_err());
+    }
 
     #[test]
     fn a_host_is_a_name() {

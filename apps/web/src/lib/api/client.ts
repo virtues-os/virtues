@@ -2086,7 +2086,22 @@ export function emptyTrash(): Promise<{ deleted_count: number }> {
 // Visits — the frecency log behind ⌘K (`api::visits` on the box)
 // ============================================================================
 
-export type VisitKind = 'chat' | 'page' | 'project' | 'skill';
+/** What a visit can be of: everything ⌘K finds. The box's `api::visits::KINDS` names the same set. */
+export type VisitKind =
+	| 'chat'
+	| 'page'
+	| 'project'
+	| 'skill'
+	| 'person'
+	| 'place'
+	| 'org'
+	| 'object'
+	| 'day'
+	| 'bookmark'
+	| 'photo'
+	| 'record'
+	| 'setting'
+	| 'command';
 
 export interface Frecency {
 	kind: VisitKind;
@@ -2105,7 +2120,7 @@ export interface RecentVisit {
 	last_visited_at: string;
 }
 
-/** GET /api/visits/recent — each record's last visit, newest first. */
+/** GET /api/visits/recent — each chat, page, project or skill's last visit, newest first. */
 export function getRecentVisits(): Promise<RecentVisit[]> {
 	return apiGet<RecentVisit[]>('/visits/recent', undefined, { priority: 'low' });
 }
@@ -2113,6 +2128,24 @@ export function getRecentVisits(): Promise<RecentVisit[]> {
 /** GET /api/visits/frecency — every visited record's score, highest first. */
 export function getFrecency(): Promise<Frecency[]> {
 	return apiGet<Frecency[]>('/visits/frecency');
+}
+
+/** A typed text in ⌘K and the row chosen for it, scored like frecency. */
+export interface SearchPick {
+	query: string;
+	kind: VisitKind;
+	record_id: string;
+	score: number;
+}
+
+/** POST /api/visits/picks — the owner chose this row in ⌘K after typing `query`. 204. */
+export function recordPick(query: string, kind: VisitKind, recordId: string): Promise<void> {
+	return apiSend<void>('POST', '/visits/picks', { query, kind, record_id: recordId });
+}
+
+/** GET /api/visits/picks — every typed text and choice, highest first. */
+export function getPicks(): Promise<SearchPick[]> {
+	return apiGet<SearchPick[]>('/visits/picks', undefined, { priority: 'low' });
 }
 
 /**

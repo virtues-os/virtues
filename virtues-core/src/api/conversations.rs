@@ -278,6 +278,12 @@ pub(crate) async fn recording_route(pool: &PgPool, at: DateTime<Utc>) -> Result<
     Ok(day_route(at, tz))
 }
 
+/// The day and part of day of `at` in that day's zone, as `fixed_label`
+/// writes it, for something with no title that started then.
+pub(crate) async fn label_at(pool: &PgPool, at: DateTime<Utc>) -> Result<String> {
+    Zones::default().label(pool, None, at).await
+}
+
 /// Day zones by local date, so a list asks once per day.
 #[derive(Default)]
 struct Zones(HashMap<NaiveDate, chrono_tz::Tz>);

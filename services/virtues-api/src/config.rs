@@ -8,6 +8,8 @@
 //! virtues-api never calls back — there is no hydration mode.
 
 use anyhow::{bail, Context, Result};
+use std::sync::Arc;
+use virtues_helpers::crypto::apns::ApnsSigner;
 
 /// Minimum secret length for security (256 bits = 32 bytes)
 /// Weak secrets enable brute-force attacks
@@ -73,6 +75,25 @@ fn maps_bucket_from(var: impl Fn(&str) -> Option<String>) -> Result<Option<MapsB
         bail!("VIRTUES_MAPS_S3_ENDPOINT must be https://<host> with no path.");
     }
     Ok(Some(bucket))
+}
+
+const APNS_VARS: [&str; 3] = ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID"];
+
+/// All three APNs variables, or none, like the map storage ones. The key is
+/// read here, so a bad paste fails boot instead of every send.
+fn apns_from(var: impl Fn(&str) -> Option<String>) -> Result<Option<ApnsSigner>> {
+    let values: Vec<Option<String>> =
+        APNS_VARS.iter().map(|name| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())).collect();
+    if values.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let missing: Vec<&str> = APNS_VARS.iter().zip(&values).filter(|(_, v)| v.is_none()).map(|(name, _)| *name).collect();
+    if !missing.is_empty() {
+        bail!("Apple push is partly configured. Set {} too, or unset every APNS_* variable.", missing.join(", "));
+    }
+    let [key, key_id, team_id] = [&values[0], &values[1], &values[2]].map(|v| v.as_deref().unwrap_or_default());
+    let signer = ApnsSigner::from_p8(key, key_id, team_id).map_err(|e| anyhow::anyhow!("APNS_KEY: {e}"))?;
+    Ok(Some(signer))
 }
 
 #[derive(Clone)]
@@ -142,6 +163,14 @@ pub struct Config {
     /// from it and never from `maps_dir`.
     pub maps_bucket: Option<MapsBucket>,
 
+    /// Signs Apple push tokens for `/v1/apns` (routes/apns.rs). Set by
+    /// `APNS_KEY` (the `.p8` file, or the base64 between its BEGIN and END
+    /// lines on one line), `APNS_KEY_ID` and `APNS_TEAM_ID`. Unset, `/v1/apns`
+    /// answers 503 and boxes send no notifications through Apple.
+    pub apns: Option<Arc<ApnsSigner>>,
+    /// `APNS_TOPIC`: the bundle id of the app the notifications are for.
+    pub apns_topic: String,
+
     // Other OAuth provider credentials (google/notion/strava/x client_id/secret)
     // are read directly from the environment in `routes/oauth.rs`.
 }
@@ -197,6 +226,12 @@ impl Config {
                 .unwrap_or_else(|| "/srv/maps".to_string())
                 .into(),
             maps_bucket: maps_bucket_from(|name| std::env::var(name).ok())?,
+            apns: apns_from(|name| std::env::var(name).ok())?.map(Arc::new),
+            apns_topic: std::env::var("APNS_TOPIC")
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "com.virtues.app".to_string()),
         })
     }
 
@@ -235,6 +270,18 @@ mod tests {
         ("VIRTUES_MAPS_S3_ACCESS_KEY", "access"),
         ("VIRTUES_MAPS_S3_SECRET_KEY", "secret"),
     ];
+
+    #[test]
+    fn apple_push_is_all_three_variables_or_none() {
+        assert!(apns_from(vars(&[])).unwrap().is_none());
+        let err = apns_from(vars(&[("APNS_KEY_ID", "ABC123DEFG")])).err().expect("an error").to_string();
+        assert!(err.contains("APNS_KEY,") && err.contains("APNS_TEAM_ID"), "{err}");
+        let err = apns_from(vars(&[("APNS_KEY", "not a key"), ("APNS_KEY_ID", "ABC123DEFG"), ("APNS_TEAM_ID", "TEAM456789")]))
+            .err()
+            .expect("a bad key fails boot")
+            .to_string();
+        assert!(err.starts_with("APNS_KEY:") && !err.contains("not a key"), "{err}");
+    }
 
     #[test]
     fn no_map_storage_variables_means_the_directory() {

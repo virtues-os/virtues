@@ -28,6 +28,12 @@ class SubscriptionStore {
 	 * this flag exists to prevent.
 	 */
 	entitlementKnown = $state(false);
+	/**
+	 * The box holds a key that atlas refused: its account was deleted, or the
+	 * box was removed from it. `linked` is false then, so the UI offers to
+	 * connect again, and this says why.
+	 */
+	keyRefused = $state(false);
 	/** The Virtues account email the box is linked to, when atlas reported one. */
 	email = $state<string | null>(null);
 	/** When Stripe bills next, when atlas reported it. */
@@ -85,6 +91,7 @@ class SubscriptionStore {
 				linked?: boolean;
 				subscribed?: boolean;
 				entitlement_known?: boolean;
+				key_refused?: boolean;
 				email?: string | null;
 				renews_at?: string | null;
 			}>(fresh);
@@ -94,6 +101,7 @@ class SubscriptionStore {
 			this.linked = data.linked ?? false;
 			this.subscribed = data.subscribed ?? data.is_active ?? false;
 			this.entitlementKnown = data.entitlement_known ?? false;
+			this.keyRefused = data.key_refused ?? false;
 			this.email = data.email ?? null;
 			this.renewsAt = data.renews_at ?? null;
 		} catch {

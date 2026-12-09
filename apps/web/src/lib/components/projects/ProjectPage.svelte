@@ -53,7 +53,8 @@
 	import { windowShellStore } from '$lib/stores/window-shell.svelte';
 	import { projectViewPrefs } from '$lib/projects/viewPrefs.svelte';
 	import { parseStory } from '$lib/projects/story';
-	import { getProjectStory, writeProjectStory, type ProjectStory } from '$lib/api/projectStory';
+	import { getProjectStory, getProjectStoryState, writeProjectStory, type ProjectStory } from '$lib/api/projectStory';
+	import { onDestroy } from 'svelte';
 	import { boxApiVersion } from '$lib/boxApi';
 	import { toast } from 'svelte-sonner';
 	import { onMount, type Snippet } from 'svelte';
@@ -131,11 +132,20 @@
 	const hasRail = $derived(TRACKING_SHOWN && !!detail?.goal);
 
 	// ── the story ────────────────────────────────────────────────────────
-	/** A project's story came with API 23. */
+	/** A project's story came with API 23, revising one with API 24, and asking the wiki maintainer for it with API 25. */
 	const STORY_MIN_API = 23;
+	const REVISE_MIN_API = 24;
 	let canStory = $state(false);
+	let canRevise = $state(false);
 	let story = $state<ProjectStory | null>(null);
 	let writingStory = $state(false);
+	let destroyed = false;
+	onDestroy(() => {
+		destroyed = true;
+	});
+	/** How often, and for how long, the page asks for a story it asked to have written. */
+	const STORY_POLL_MS = 5000;
+	const STORY_POLL_TRIES = 60;
 	$effect(() => {
 		const id = projectId;
 		story = null;
@@ -144,6 +154,7 @@
 		boxApiVersion()
 			.then((v) => {
 				canStory = (v ?? 0) >= STORY_MIN_API;
+				canRevise = (v ?? 0) >= REVISE_MIN_API;
 				return canStory ? getProjectStory(id) : null;
 			})
 			.then((found) => {
@@ -165,6 +176,10 @@
 		try {
 			const answer = await writeProjectStory(id);
 			if (id !== projectId) return;
+			if ('requested' in answer) {
+				await waitForStory(id);
+				return;
+			}
 			story = answer.story;
 			if (answer.outcome === 'nothing') {
 				toast('Nothing to write yet', { description: "This project's records show no step, decision or booking so far." });
@@ -181,6 +196,29 @@
 		} finally {
 			writingStory = false;
 		}
+	}
+
+	/**
+	 * Ask for the story until your server has finished with the request
+	 * (API 25), then show what it wrote, or say that it wrote nothing.
+	 */
+	async function waitForStory(id: string) {
+		const before = story?.updated_at ?? null;
+		for (let tries = 0; tries < STORY_POLL_TRIES; tries++) {
+			await new Promise((r) => setTimeout(r, STORY_POLL_MS));
+			if (destroyed || id !== projectId) return;
+			const state = await getProjectStoryState(id).catch(() => null);
+			if (!state || destroyed || id !== projectId) continue;
+			if (state.asking) continue;
+			story = state.story;
+			if (!state.story) {
+				toast('Nothing to write yet', { description: "This project's records show no step, decision or booking so far." });
+			} else if (state.story.updated_at === before) {
+				toast('Nothing new to add', { description: 'No record that came in since shows a step, a decision or a booking.' });
+			}
+			return;
+		}
+		toast('Your server is still writing the story', { description: 'It will be on this page when it is done.' });
 	}
 
 	// ── the look back ────────────────────────────────────────────────────
@@ -443,7 +481,7 @@
 			abstract={parsedStory?.abstract ?? []}
 			abstractAt={story?.updated_at}
 			hasStory={!!story}
-			onWriteStory={canStory && !embedded && !archived && hasRecords ? () => void writeStory() : undefined}
+			onWriteStory={canStory && (story ? canRevise : true) && !embedded && !archived && hasRecords ? () => void writeStory() : undefined}
 			{writingStory}
 		/>
 		{#if lookingBack && watching}

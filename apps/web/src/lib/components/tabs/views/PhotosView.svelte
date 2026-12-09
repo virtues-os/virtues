@@ -122,7 +122,7 @@
 				icon="mynaui:image"
 				message={query
 					? `No photo matches "${query}". Try something in it, your note, or the month.`
-					: 'No photos yet. Turn on Photo favorites in the iPhone app, then favorite a photo in Photos.'}
+					: 'No favorites yet. Turn on Photos in the Virtues app on your iPhone, then favorite a photo in the Photos app.'}
 			/>
 		{:else}
 			{#each groups as group, gi (group.label + gi)}

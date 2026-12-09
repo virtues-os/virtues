@@ -4,7 +4,7 @@
 
 **What is left of the wiki consolidation.** The rest shipped and is recorded in
 [wiki-consolidation.md](../record/wiki-consolidation.md); the note rules are in
-[wiki-editor.md](../build/wiki-editor.md). This plan is the note writer, the
+[wiki-maintainer.md](../build/wiki-maintainer.md). This plan is the note writer, the
 two columns it needs, and merge. What automated passes may not write as a note
 is [attention-plan.md](attention-plan.md) §Noting.
 

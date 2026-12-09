@@ -31,6 +31,11 @@ their records split between the rows.
 
 ## What is left
 
+Steps 1 and 4, and the undo of a merge from step 3, moved to
+[subject-cleanup-plan.md](subject-cleanup-plan.md) on 2026-12-08, which
+covers places, organizations and objects as well and undoes a merge
+without these tables. Step 2 stays here.
+
 1. **One-time cleanup.** Reclassify existing people whose every identifier is
    automated and never written to, with a dry-run count first.
    `reclassify_person_as_organization` works one row at a time.

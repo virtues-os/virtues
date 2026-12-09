@@ -1,15 +1,16 @@
 # Reminders — the box's way of reaching the owner
 
 **Status:** Phase 1 (the address) is built, and the stable tag `v0.1.1`
-carries it (tags read 2026-12-01). It is unverified on a device. **Nothing
-sends:** `aps-environment` is still absent from `virtues_iOS.entitlements`,
-so registration fails and the phone reports itself unreachable. The step is
-the owner's: enable Push Notifications on the App ID in the developer portal
-first, *then* add the entitlement. The other order breaks signing. Phases 2
-(signer) and 3 (reminders) are not built. Without push, the Mac app and the
-recording phone already show your server's notices, reminders included
-([inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md), slice 8). Push
-is meant to deliver that same list.
+carries it (tags read 2026-12-01). Phase 2 (the signer) was built on `wave`
+on 2026-12-08 and is in no release. Neither is verified on a device.
+`aps-environment` is in `virtues_iOS.entitlements`, virtues-api signs at
+`/v1/apns` once `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` are set, and
+your server sends its notice list, reminders included, to every phone with
+a push address (`virtues-core/src/api/notices/push.rs`). Until then the Mac
+app and the recording phone show the same list without push
+([inbox-tasks-threads-plan.md](inbox-tasks-threads-plan.md), slice 8), and
+the phone still does whenever push cannot reach it. Phase 3 (reminders as a
+skill) is not built.
 
 A skill can be woken, check a gate and write data. It cannot reach the owner.
 The box has a key for each device (`app_device.endpoint_id`) and, before
@@ -135,11 +136,34 @@ vocabulary: a wake is plumbing and a reminder is the owner's object.
      `PushRegistrar.swift` attaches them to tao's app-delegate class at
      runtime (`class_addMethod`). **The first device test is whether that
      hook fires.**
-   - Phase 2 needs a `UNUserNotificationCenterDelegate` with `willPresent`:
-     iOS shows nothing for a notification that arrives while the app is
-     foregrounded unless the app asks.
-2. **Signer.** Relay through `virtues-api`, `VIRTUES_PUSH_SIGNER_URL`, the
-   local-p8 path, and the response classification above. Plaintext payload.
+   - iOS shows nothing for a notification that arrives while the app is
+     in front unless a `UNUserNotificationCenterDelegate` asks with
+     `willPresent`. None does, which matches `NoticePoster`'s rule that
+     nothing posts while the app is open.
+2. **Signer.** Built 2026-12-08, not released, not tried on a device:
+   - virtues-api's `routes/apns.rs` signs an ES256 token with the key
+     (`virtues_helpers::crypto::apns`), keeps it 50 minutes, sends over
+     HTTP/2 and passes Apple's answer back. It stores nothing and logs no
+     text.
+   - The phone does not say which of Apple's servers its address belongs
+     to. The signer tries production, and sandbox only after production
+     answers `BadDeviceToken`, so a build run from Xcode costs a second
+     request per notification.
+   - Your server sends the notice list (`api::notices`), not only
+     reminders, so the four kinds the owner chose reach the phone the same
+     way. `app_notice_deliveries` records per phone and notice whether it
+     went by push or was the phone's to post; the list marks each notice
+     `pushed` for the phone asking, and `NoticePoster` posts only the rest.
+     A phone's first pass sends nothing, as the phone's own first list only
+     seeds.
+   - The answers are handled as "Silent failures" above says.
+   - `apns-expiration` is 24 hours, how long a message or reminder stays on
+     the notice list.
+   - A tap opens the notice's page. Each notification carries the notice's
+     `route` (beside `aps` in a push, in `userInfo` when the phone posts
+     it), `NotificationTaps.swift` keeps it, and the phone shell opens it
+     (`notificationTaps.ts`).
+   - Not built: `VIRTUES_PUSH_SIGNER_URL` and the local-p8 path (tier 1).
 3. **Reminders.** The skill archetype, the evaluator rules, the authoring
    loop, and the Devices and skill pages.
 
@@ -183,6 +207,7 @@ iroh credential.
 - Whether the drain cadence should tighten while a reminder depends on
   phone-sourced data. Measure the battery cost of a shorter
   `CONSTRAINED_DRAIN_SECS` on a real device first.
-- What `apns-expiration` should be. Nobody has picked a number.
+- Whether 24 hours is right for `apns-expiration`. It was set on
+  2026-12-08 to match the notice list; nobody has decided otherwise.
 - Whether a fired reminder lands in chat as something the owner can answer
   ("did it" / "remind me tomorrow"), or ends.

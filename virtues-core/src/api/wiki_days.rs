@@ -328,7 +328,7 @@ pub async fn on_this_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<OnThisDay
         GROUP BY d.id, d.date, dp.prose, d.narrated_at
         ORDER BY d.date DESC
         "#,
-        lede = crate::api::wiki_editor::lede_sql("dp.prose")
+        lede = crate::api::wiki_maintainer::lede_sql("dp.prose")
     ))
     .bind(chrono::Datelike::month(&date) as i32)
     .bind(chrono::Datelike::day(&date) as i32)

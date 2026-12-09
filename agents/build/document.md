@@ -463,7 +463,7 @@ on a markdown page, block edits on a block page
   this server writes them (`block_move::as_compared`), so a release that
   escapes differently does not make every article its owner's.
 
-The wiki editor's side is in [wiki-editor.md](wiki-editor.md).
+The wiki editor's side is in [wiki-maintainer.md](wiki-maintainer.md).
 
 **An article moves when it is first opened.** When the server first builds
 an unopened article's document (`DocCache::get_or_create`: a socket, a
@@ -523,7 +523,7 @@ references (`&#32;`, `&#124;`).
 | the day page (`lib/wiki/dayArticle.ts`, DayInline, DayFigure) | sentences and their sources. `inlineMarkdown.tokenize` reads an escape as its character, a reference as the character it names, and a backslash ending a line as a hard break. A sentence never ends on an escaped character. A veiled phrase is looked for as the page draws it (`veilMarks`) |
 | notes beside a sentence (`dayNotes.placeNotes`) | the sentence's plain words, by `tokenize`'s rules |
 | ledes (`ledeSentence` in `lede.ts`), `recordWords` | escapes read |
-| prompts (`day_memory::plain`, `day_article::earlier_page`, `day_picture`) | escapes and hard breaks read (`wiki_editor::unescape`) |
+| prompts (`day_memory::plain`, `day_article::earlier_page`, `day_picture`) | escapes and hard breaks read (`wiki_maintainer::unescape`) |
 | wiki article views | Streamdown, which reads escapes; `Markdown.svelte` draws a ref's label without its `@` |
 | search, embeddings, backlinks | `content`; a moved article re-indexes once |
 

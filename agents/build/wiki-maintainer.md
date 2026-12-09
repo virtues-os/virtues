@@ -1,4 +1,4 @@
-# The wiki editor — constitution and briefs
+# The wiki maintainer — constitution and briefs
 
 How the prompts that write the wiki's prose are organized, and what must
 stay true when you change them. The "constitution" is the shared prompt
@@ -8,7 +8,7 @@ design is [agents/record/article-resolution.md](../record/article-resolution.md)
 ## Where the prompt files live
 
 The prompts are `.md` files beside the code, compiled in with
-`include_str!` (`virtues-core/src/api/wiki_editor.rs`,
+`include_str!` (`virtues-core/src/api/wiki_maintainer.rs`,
 `api/subjects.rs`), so the text people review is the text that runs.
 
 | file | what it is |
@@ -33,24 +33,59 @@ Rules:
 - **A rule for every article goes in the constitution. A rule about what one
   kind of page looks like goes in its brief.** "Don't infer" in a brief
   belongs in the constitution.
-- **Three kinds have no brief in the registry, and `brief_for` returning
+- **Two kinds have no brief in the registry, and `brief_for` returning
   `None` enforces it in code.** Your page (`narrative_identity`) belongs to
   the person, is written in the first person, and the editor may not touch
-  it. The day has its own narrate prompt. A project's story has its own
-  writer, because each sentence rests on a record filed in the project and
-  the hourly editor is handed no such records:
-  `api::wiki_editor::project_story` puts its prompt together
-  (`system_prompt`), reads the project's records (`gather`), prints a
-  run's material (`run_task`), checks the reply (`check_story`) and keeps
-  a first story as the project's article (`first_write`). `revise` adds
-  what new records show through `revise_article`, and `pass` runs both in
-  the small hours for each project whose records have moved; the plan is
+  it. The day has its own narrate prompt. A model can weigh a prompt rule
+  against its other rules; it cannot work around a brief that does not
+  exist.
+- **A project's story is handed its records.** Each sentence rests on a
+  record filed in the project, so `api::wiki_maintainer::project_story`
+  gathers them (`gather`), and `hand_over` prints them with a mark each
+  (`agent_task`) and stores the run's list on the project (`story_marks`).
+  The `revise_article` tool sends a project to `revise_story`, which checks
+  the marks against that list (`check_story`), turns them into links and
+  writes through the same door as every article. The plan was
   [project-story-plan.md](../plan/project-story-plan.md). Its six invented
-  runs are in `virtues-core/tests/fixtures/project_story_eval.json`, and
-  the model run is `cargo test -p virtues --lib project_story -- --ignored
-  --nocapture` with a `DATABASE_URL` whose Standard slot works. A model can
-  weigh a prompt rule against its other rules; it cannot work around a
-  brief that does not exist.
+  runs are in `virtues-core/tests/fixtures/project_story_eval.json`;
+  `cargo test -p virtues --lib score_the_agent_phase -- --ignored
+  --nocapture` runs them through the skill and needs the skill reconciled
+  and a model key (`VIRTUES_API_KEY` on a dev box).
+
+## When an article is written
+
+The `wiki-maintainer` skill runs every 15 minutes from 2 to 6 am in your
+time zone, and whenever a request starts it. Each run hands its agent phase
+one article, in this order (`skills/wiki-maintainer/src/main.rs`):
+
+1. **A Write button:** a first article for a person, place or organization,
+   or a project's story (`app_article_requests`).
+2. **An article asked for:** update now, an accepted note, a new thing
+   (`wiki_articles.update_requested_at`, `due_articles`). A request whose
+   evidence has not moved since the last look writes nothing.
+3. **The night's queue**, on scheduled runs only. The first scheduled run
+   of a night judges it (`api::wiki_maintainer::night`): every article and
+   project whose fingerprint moved since its last look is one line for the
+   Lite slot (kind, title, opening line, what moved), under
+   [`judge.md`](../../virtues-core/prompts/wiki/judge.md), in calls of 40
+   with one more to rank the picks of several calls. At most 10 picks are
+   queued (`app_wiki_queue`), first articles getting up to 3 of the slots
+   before revisions. Each later run takes the top of the queue, with the
+   judge's sentence as the reason it was woken. A candidate the judge left
+   records its look, so it is judged again only when its evidence moves.
+
+The night's list also holds **nominees**: subjects with no article that
+clear their bar (`night::nominees`). A person seen on 8 days of the last 12
+months, a named place you were at on 3 days, an organization that is more
+than a shop or that you paid in 3 different months, a year with 20 days
+written up. A burst of conversations about a subject, or a trip far from
+home, brings one up below its bar. A nominee the judge left
+(`app_subject_looks`) comes back only when its count doubles, or after a
+week when a burst or trip fires again. Deleting an article records a
+removal, and a removed subject is never nominated again until you press
+Write on its page. Nothing is nominated while a source is on its first
+import. Chapters and things get their page when they are made, so they
+reach the night as revisions.
 
 ## Decisions already made
 

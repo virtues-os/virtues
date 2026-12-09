@@ -48,7 +48,15 @@ async fn create_thing_handler(
     State(state): State<AppState>,
     Json(new): Json<NewThing>,
 ) -> Response {
-    api_response(things::create_thing(state.db.pool(), &new.title).await)
+    let created = things::create_thing(state.db.pool(), &new.title).await;
+    // A new thing asks for its first article. The request is kept on the
+    // article, so a start that fails leaves it to the night.
+    if created.is_ok() {
+        if let Err(e) = super::wiki::start_maintainer(&state).await {
+            tracing::warn!(error = %e, "the wiki maintainer did not start for a new thing");
+        }
+    }
+    api_response(created)
 }
 
 async fn update_thing_handler(

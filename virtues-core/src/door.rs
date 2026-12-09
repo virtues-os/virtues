@@ -192,7 +192,7 @@ async fn supervise(pool: PgPool) {
             Some(status) => {
                 tracing::warn!(?status, "door: exited; restarting");
                 door.kill().await;
-                stop_unit().await;
+                crate::sandbox::stop_unit(UNIT).await;
                 if started.elapsed() > MAX_BACKOFF {
                     backoff = MIN_BACKOFF;
                 }
@@ -276,7 +276,7 @@ async fn start(pool: &PgPool) -> Option<Running> {
             if sb.backend() == Backend::Systemd {
                 // A unit left by a previous run of the server would make the
                 // new one fail to start under the same name.
-                stop_unit().await;
+                crate::sandbox::stop_unit(UNIT).await;
             }
             let argv = sandboxed_argv(&program, relay.as_str(), &|inside| sb.seen(inside), backend);
             let Some(mut cmd) = sb.command(&argv, &[("RUST_LOG", DOOR_LOG)]) else {
@@ -309,19 +309,10 @@ async fn start(pool: &PgPool) -> Option<Running> {
 }
 
 async fn stop(door: &mut Running) {
-    stop_unit().await;
+    crate::sandbox::stop_unit(UNIT).await;
     door.kill().await;
 }
 
-/// Stop the transient unit, if this is a Linux box and one exists.
-async fn stop_unit() {
-    if crate::skill_runner::which_systemd_run().is_some() {
-        let _ = Command::new("sudo")
-            .args(["-n", "systemctl", "stop", &format!("{UNIT}.service")])
-            .output()
-            .await;
-    }
-}
 
 /// The door's sandbox, separate so a test can hold the boundary in place:
 /// the bundles read-only, the core's socket, its key, the internet without

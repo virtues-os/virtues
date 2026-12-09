@@ -126,7 +126,7 @@ pub mod timeline;
 pub mod wiki_days;
 pub mod wiki_events;
 pub mod wiki_streams;
-pub mod wiki_editor;
+pub mod wiki_maintainer;
 pub mod wiki_notes;
 
 // Flat names still used outside this module (tools/executor.rs, extraction,

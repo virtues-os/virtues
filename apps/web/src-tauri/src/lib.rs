@@ -110,6 +110,9 @@ pub mod web_bundle;
 /// |   | words sent to the page over a channel as they are heard |
 /// | 25 | `open_inspector` (desktop): ⌥⇧⌘I opens Web Inspector on the app's
 /// |   | own window, in release builds too (the `devtools` feature) |
+/// | 26 | `plugin:location-probe|take_opened_route` (iOS): the page a tapped
+/// |   | notification names, which the phone shell opens
+/// |   | (`NotificationTaps.swift`, `notificationTaps.ts`) |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -117,7 +120,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 25;
+pub const COMMAND_SURFACE_VERSION: u32 = 26;
 
 /// What the native shell knows about itself.
 ///

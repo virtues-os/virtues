@@ -229,9 +229,9 @@ the timeline's story."
 
 ### What the wiki's editor already does
 
-One editor writes every article of the wiki (the `wiki-editor` skill and
-`virtues-core/src/api/wiki_editor.rs`; the rules for changing it are in
-[wiki-editor.md](../build/wiki-editor.md)):
+One editor writes every article of the wiki (the `wiki-maintainer` skill and
+`virtues-core/src/api/wiki_maintainer.rs`; the rules for changing it are in
+[wiki-maintainer.md](../build/wiki-maintainer.md)):
 
 - Each kind of subject has a brief, added to one shared constitution
   (`virtues-core/prompts/wiki/`, `brief_for`).
@@ -398,7 +398,7 @@ a day's events, and Records draws many kinds of record across weeks.
   documents and photo favorites (`RECORD_GROUPS`).
 - The editor has a brief for a project's story
   (`virtues-core/prompts/wiki/project.md`), and
-  `api::wiki_editor::project_story` holds what needs no storage: the
+  `api::wiki_maintainer::project_story` holds what needs no storage: the
   prompt, what one run is handed, reading the reply, and the checks a
   story passes. Each record a run hands over has a mark (`r1`, `r2`), and
   every sentence ends with the marks of the records it rests on. Code

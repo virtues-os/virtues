@@ -386,6 +386,8 @@ mod route_tests {
                 plaid_base_url: plaid_url,
                 maps_dir: std::path::PathBuf::new(),
                 maps_bucket: None,
+                apns: None,
+                apns_topic: String::new(),
             }),
             http_client: http.clone(),
             stream_client: http,

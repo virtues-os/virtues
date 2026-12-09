@@ -12,9 +12,9 @@ const PREPROCESS =
  * Legacy `entity:` links, rewritten to the one route syntax we have.
  *
  * The page tools used to teach the model `[Name](entity:page_abc)`. Nothing
- * ever parsed that scheme, and Streamdown blocks any href that isn't http(s)
- * or an absolute path — it renders the link as dead text with a `[blocked]`
- * suffix, and does so *before* our own `link` snippet runs, so the snippet
+ * ever parsed that scheme, and Streamdown blocks any href that isn't http(s),
+ * `mailto:` or an absolute path (Markdown.svelte's `LINK_PREFIXES`). It
+ * renders the link as dead text with a `[blocked]` suffix, and does so *before* our own `link` snippet runs, so the snippet
  * cannot rescue it. The tool descriptions now teach `/page/page_abc`, but
  * messages already in the database still carry the old form; rewrite on read.
  */

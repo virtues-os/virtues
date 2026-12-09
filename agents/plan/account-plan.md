@@ -9,7 +9,7 @@ record.
 - **A refunded top-up leaves its credit in the wallet.** Top-ups are now
   stamped (`metadata.kind = topup`). What is left: a refund or a lost dispute
   on a top-up should debit the wallet by that amount through virtues-api's
-  internal credit endpoint. Today those events only handle a pre-order
+  internal credit endpoint. Today atlas ignores those events
   (`services/virtues-atlas/src/routes/webhooks.rs`).
 - **Decide whether `past_due` gets a grace window** before hosted AI stops.
 

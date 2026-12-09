@@ -136,9 +136,8 @@ fn prepare_lake_folder(dir: &Path) -> Result<()> {
 
 /// The egress proxy for one run, with its socket in a folder only the box
 /// user can open.
-pub(crate) fn start_proxy(run_id: &str) -> Result<crate::egress::Proxy> {
+pub(crate) fn start_proxy(run_id: &str, grant: crate::egress::Grant) -> Result<crate::egress::Proxy> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    let grant = crate::egress::Grant::new();
     let dir = crate::paths::data_dir().join("egress");
     std::fs::DirBuilder::new()
         .recursive(true)

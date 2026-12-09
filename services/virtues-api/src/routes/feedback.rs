@@ -13,39 +13,20 @@ use axum::{
     Router,
 };
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use crate::bearer_auth::BoxKey;
+use crate::hourly_limit::HourlyLimit;
 use crate::AppState;
 
 /// A picture is the bulk of a note. The box holds it to 5 MB before base64,
 /// which is under 7 MB of JSON; this leaves room for the log and the rest.
 const MAX_FEEDBACK_BYTES: usize = 10 * 1024 * 1024;
 
-/// Notes one account may send in an hour. The box holds each device to fewer
-/// (`feedback_limiter`), so this only stops a client that talks to this
-/// service directly with a box key. It counts in this process, which is
-/// enough while one instance serves the API.
-const MAX_PER_HOUR: usize = 20;
-const WINDOW: Duration = Duration::from_secs(3600);
-static RECENT: LazyLock<Mutex<HashMap<String, Vec<Instant>>>> = LazyLock::new(Default::default);
-
-/// Records a note against `account` and says whether it is within the limit.
-fn within_limit(account: &str, now: Instant) -> bool {
-    let mut recent = RECENT.lock().expect("feedback limiter lock");
-    recent.retain(|_, sent| {
-        sent.retain(|t| now.duration_since(*t) < WINDOW);
-        !sent.is_empty()
-    });
-    let sent = recent.entry(account.to_owned()).or_default();
-    if sent.len() >= MAX_PER_HOUR {
-        return false;
-    }
-    sent.push(now);
-    true
-}
+/// Notes one account may send in an hour. The box holds each device to
+/// fewer (`feedback_limiter`).
+static NOTES_PER_HOUR: LazyLock<HourlyLimit> = LazyLock::new(|| HourlyLimit::new(20));
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new().route("/v1/feedback", post(send).layer(DefaultBodyLimit::max(MAX_FEEDBACK_BYTES)))
@@ -55,7 +36,7 @@ async fn send(State(state): State<Arc<AppState>>, key: BoxKey, Json(mut body): J
     let Some(token) = state.config.feedback_token.as_ref() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "service_not_configured", "Feedback intake is not set up");
     };
-    if !within_limit(&key.account_id, Instant::now()) {
+    if !NOTES_PER_HOUR.allow(&key.account_id, Instant::now()) {
         return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many notes in the last hour");
     }
     let Some(fields) = body.as_object_mut() else {
@@ -91,20 +72,4 @@ async fn send(State(state): State<Arc<AppState>>, key: BoxKey, Json(mut body): J
 
 fn err(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_account_is_held_to_the_hourly_limit_and_others_are_not() {
-        let now = Instant::now();
-        for _ in 0..MAX_PER_HOUR {
-            assert!(within_limit("acct_limit_test", now));
-        }
-        assert!(!within_limit("acct_limit_test", now));
-        assert!(within_limit("acct_limit_other", now));
-        assert!(within_limit("acct_limit_test", now + WINDOW));
-    }
 }

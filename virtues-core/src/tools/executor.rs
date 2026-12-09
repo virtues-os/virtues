@@ -625,11 +625,21 @@ impl ToolExecutor {
                     arg("article")?,
                     arg("summary")?,
                 );
-                match crate::api::wiki_editor::revise_article(
-                    &self._pool, yjs, &st, &sid, &article, &summary,
-                )
-                .await
-                {
+                // A project's story comes with marks that name its run's
+                // records, which `revise_story` checks and turns into links
+                // before the same door.
+                let revised = if st == "project" {
+                    crate::api::wiki_maintainer::project_story::revise_story(
+                        &self._pool, yjs, &sid, &article, &summary,
+                    )
+                    .await
+                } else {
+                    crate::api::wiki_maintainer::revise_article(
+                        &self._pool, yjs, &st, &sid, &article, &summary,
+                    )
+                    .await
+                };
+                match revised {
                     Ok(revision) if revision.saved => Ok(ToolResult::success(serde_json::json!({
                         "applied": true,
                         "saved": true,

@@ -35,6 +35,9 @@ impl<R: Runtime> Audio<R> {
   pub fn set_notify(&self, _enabled: bool) -> crate::Result<AudioStatus> {
     Ok(unavailable())
   }
+  pub fn set_wake_phrase(&self, _enabled: bool) -> crate::Result<AudioStatus> {
+    Ok(unavailable())
+  }
   pub fn set_quiet_hours(&self, _start: i32, _end: i32) -> crate::Result<AudioStatus> {
     Ok(unavailable())
   }

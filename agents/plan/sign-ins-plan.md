@@ -1,7 +1,7 @@
 # Sign-ins: keeping a site session alive
 
-**Status:** Proposed 2026-11-19. Nothing here is decided by the owner except
-the three earlier decisions under "Already decided". Three parts of slice 1
+**Status:** Proposed 2026-11-19. The owner's decisions are under "Already
+decided", three from 2026-10 and three from 2026-12-08. Three parts of slice 1
 are built; none has run against a live site. Slices 2 to 4 are not built.
 
 Some syncs have no API to use, so they act as the owner's browser: the owner
@@ -53,6 +53,17 @@ saying clearly when it ends, and signing in again with little work.
    it and stopped after, with a memory cap. It serves the sites that cannot
    be replayed, and it signs in again while the Mac is asleep. If the server
    runs on the owner's Mac, slices 2 and 3 cover most of this.
+   - It answers the same `browser_*` requests as the Mac pane
+     (`virtues-core/src/browser.rs`), so `browse` and every skill work with
+     whichever host is present: the Mac when it is connected, the server's
+     own browser when it is not.
+   - It keeps a profile on the server, so a sign-in lasts across runs, and it
+     takes cookies the Mac pane sends (slice 2) into that profile.
+   - It signs in with a saved login: the shell types the password and the
+     authenticator code into the page, and no model sees either value.
+   - The 2026-10-07 spike hung a box when Chrome ran with no memory cap, and
+     X's Cloudflare refused the `HeadlessChrome` user agent. Both are things
+     to set up, not reasons against the slice.
    - For an SMS or email code, the server first looks in the owner's mail and
      messages with an immediate fetch, because scheduled syncs deliver them
      minutes late. If it cannot find the code, the app asks the owner.
@@ -74,11 +85,46 @@ Tests to run before slice 4, untested in the 2026-10-23 record:
   or moving a Cloudflare clearance cookie between browsers (2026-10-23).
 - No browser extension for collecting sessions (2026-10-23).
 - The server's browser is never streamed to the owner as their own browser
-  (2026-10-07, [record/browser-spike.md](../record/browser-spike.md)).
+  (2026-10-07, [record/browser-spike.md](../record/browser-spike.md)). It
+  can still run unattended for syncs and skills.
+- A browser on the server is fine and is likely how unattended sign-ins have
+  to work. The owner, 2026-12-08: "this is okay! this was due to other
+  errors ... Likely this is what we'll have to do."
+- The server signs in with a saved username and password itself, as well as
+  using cookies from the Mac. The owner, 2026-12-08, on whether the server
+  should take them: "ABSOLUTELY HANDLE THIS". This answers what was open
+  decision 1 for the server browser.
+- A server at home on the owner's network shares the Mac's address, and the
+  owner reports that moving a session between them works (2026-12-08).
+- A skill may browse. The owner, 2026-12-08: "A skill should be able to
+  browse." Today `browse` and the `browser_*` tools are taken out of every
+  skill run (`tools/mod.rs`, test
+  `an_skills_allowed_tools_narrow_what_its_run_is_offered`). A skill that
+  names `browse` in `allowed-tools` gets it whenever a browser is present:
+  the Mac's, or the server's once slice 4 exists.
+- A sign-in that needs the owner becomes one Inbox item per site, and the
+  owner signs in live for the assistant (owner, 2026-12-08, answering yes to
+  this shape):
+  - The server first signs in by itself with the saved login. It raises the
+    item only for what needs a person: an SMS or email code, a "was this
+    you?" check, a captcha, or a rejected password.
+  - One item per site, under the Virtues pill, however many skills need the
+    site. It is never repeated, and a failed sign-in is never retried on a
+    schedule.
+  - The item's "Sign in here" opens the live view of the server's browser
+    at that site's login page. The item leaves by itself once the site
+    reads as signed in.
+  - A chat waits for the owner through `browser_handoff`, as it does today.
+    A scheduled skill run does not wait: it finishes the rest, reports the
+    site as not checked, and the server reruns the skill's skipped part once
+    the owner has signed in.
+  - The live view and "Sign in here" are planned in `box-browser-plan.md`,
+    which should carry these two decisions when it is committed.
 
 ## Open decisions
 
-1. Whether a sync may ever read a saved password, and if so per site.
+1. Whether the server browser may use any saved login, or only sites the
+   owner marks for it.
 2. Whether the server may store an authenticator secret beside the password.
    A server with both has every factor for that account.
 3. Whether slice 4 is built before the server runs on Windows.
