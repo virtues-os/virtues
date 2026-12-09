@@ -1,6 +1,7 @@
 # Day cover: the object from the main moment
 
-**Status:** Open. Nothing built. Directions agreed with the owner on
+**Status:** Open. Slice 1 is built on wave (painter wording, declines that
+expire), not yet in a release. Directions agreed with the owner on
 2026-12-09; three decisions below are still open.
 
 The day's cover is the oil band at the head of a day page
@@ -130,8 +131,9 @@ red collar".
 
 ## Slices
 
-1. **Painter wording and decline expiry.** `MOOD` and the tick in
-   `day_picture.rs`. Small, and judged on the next covers.
+1. **Painter wording and decline expiry.** Built: `MOOD` holds the wording
+   above, and the tick asks about a declined page again after `DECLINE_FOR`
+   (a day). Judge it on the next covers after a release.
 2. **Object from the main moment.** The scout's per-moment objects, the
    kinds trimmed, `SETTINGS` deleted, the director's order (or its removal,
    per decision 1), and the time of day in the light. Tests for kinds and

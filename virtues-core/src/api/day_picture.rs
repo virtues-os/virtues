@@ -46,8 +46,8 @@
 //!
 //! An hourly tick ([`spawn`]) paints the last few finished days that have a
 //! page and no cover, so a page the day summary writes gets its cover within
-//! the hour. A page the director found nothing in is not asked about again
-//! until its text changes. The owner asks for one from the day page's menu
+//! the hour. A page the director found nothing in is asked about again when
+//! its text changes or after [`DECLINE_FOR`]. The owner asks for one from the day page's menu
 //! (`paint_day`), which paints again over a cover the page already has.
 
 use std::collections::HashMap;
@@ -108,7 +108,11 @@ const JPEG_QUALITY: u8 = 82;
 /// the picture, and where, comes from the day, in the director's scene.
 const PAINTING: &str = "An oil painting that opens one day's page in a person's journal, painted the way a nineteenth-century academic painter would paint a small study from life: finely observed, luminous, in fresh high-key color, with light and space you can believe and everything sitting naturally where it is.";
 
-const MOOD: &str = "It should feel like the quiet of a morning: light, calm and refreshing. A spare picture, seen from a little way off, with the subject small in a wide view and a great deal of soft, empty space around it. Pale, airy color. Whatever lies beyond the subject is far, soft and simple, and there is very little else to look at.";
+/// The subject is close and painted in detail, with a few things that were
+/// there: a spare picture with the subject small in empty space read as an
+/// empty room. The model invents a view through a window when the scene
+/// leaves the background open, so the mood says not to.
+const MOOD: &str = "It should feel like the quiet of a morning: light, calm and refreshing. The subject is close and large, in the middle of the picture, painted in loving detail: its materials, its colors, the small marks of use. With it are only two or three ordinary things that were there, and behind it the place it was in, as the picture describes it, softer and simpler. Never invent a view through a window, a sea, a harbor or a distant town. Keep the whole palette light and airy, even indoors and in the evening; the calm comes from that light.";
 
 /// The app shows the picture cut to a wide band across the head of the page.
 const FORMAT: &str = "The canvas is wide, more than twice as wide as it is tall, and painted to every edge. It is shown cropped to a wide band, so what matters sits in the middle of its height.";
@@ -2208,16 +2212,30 @@ pub enum TickOutcome {
     Stopped { date: NaiveDate, outcome: PaintOutcome },
 }
 
-/// The pages the director found nothing in, by day, as their text was then.
-/// The tick does not ask about such a page again until its text changes. It
-/// lives in memory, so a restart asks once more.
-pub(crate) type Declined = HashMap<NaiveDate, String>;
+/// How long the tick leaves a page the director found nothing in. The
+/// director's answer on a short page varies from one call to the next, so one
+/// "nothing" must not cost the day its cover for good; asking once a day keeps
+/// it to a few Lite calls within [`LOOKBACK_DAYS`].
+const DECLINE_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
-/// The uncovered `days` to ask about: each one `declined` does not hold as
-/// its page reads now. A day no longer uncovered is forgotten.
-fn undeclined(days: Vec<(NaiveDate, String)>, declined: &mut Declined) -> Vec<(NaiveDate, String)> {
-    declined.retain(|date, _| days.iter().any(|(day, _)| day == date));
-    days.into_iter().filter(|(date, md)| declined.get(date) != Some(md)).collect()
+/// The pages the director found nothing in, by day: the page's text then and
+/// when. The tick does not ask about such a page again until its text changes
+/// or [`DECLINE_FOR`] has passed. It lives in memory, so a restart asks once
+/// more.
+pub(crate) type Declined = HashMap<NaiveDate, (String, std::time::Instant)>;
+
+/// The uncovered `days` to ask about at `now`: each one `declined` does not
+/// hold as its page reads now, from less than [`DECLINE_FOR`] ago. A day no
+/// longer uncovered, or declined longer ago than that, is forgotten.
+fn undeclined(
+    days: Vec<(NaiveDate, String)>,
+    declined: &mut Declined,
+    now: std::time::Instant,
+) -> Vec<(NaiveDate, String)> {
+    declined.retain(|date, (_, at)| {
+        now.duration_since(*at) < DECLINE_FOR && days.iter().any(|(day, _)| day == date)
+    });
+    days.into_iter().filter(|(date, md)| declined.get(date).is_none_or(|(seen, _)| seen != md)).collect()
 }
 
 /// One tick: when pictures are on, paint the recent finished days whose page
@@ -2231,7 +2249,8 @@ pub async fn tick(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig, declined: 
     if !pictures_on(pool).await? {
         return Ok(TickOutcome::Off);
     }
-    let days = undeclined(uncovered(pool, crate::timezone::home_today(pool).await).await?, declined);
+    let now = std::time::Instant::now();
+    let days = undeclined(uncovered(pool, crate::timezone::home_today(pool).await).await?, declined, now);
     let paid: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app_ai_calls WHERE feature = $1 AND created_at > now() - interval '1 day'",
     )
@@ -2246,7 +2265,7 @@ pub async fn tick(pool: &PgPool, yjs: &YjsState, drive: &DriveConfig, declined: 
         match paint_day(pool, yjs, drive, date, false, Choice::Director).await {
             PaintOutcome::Painted { .. } => painted.push(date),
             PaintOutcome::NothingToPaint => {
-                declined.insert(date, md);
+                declined.insert(date, (md, now));
             }
             PaintOutcome::Busy => continue,
             outcome => return Ok(TickOutcome::Stopped { date, outcome }),
@@ -2879,16 +2898,24 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_page_is_asked_about_again_only_when_its_text_changes() {
+    fn a_declined_page_is_asked_about_again_when_its_text_changes_or_a_day_passes() {
         let day = |d: u32| NaiveDate::from_ymd_opt(2026, 9, d).unwrap();
-        let mut declined = Declined::from([(day(18), "a short page".to_string()), (day(17), "old".to_string())]);
-        let days = vec![(day(19), "new page".to_string()), (day(18), "a short page".to_string())];
-        let asked: Vec<_> = undeclined(days, &mut declined).into_iter().map(|(d, _)| d).collect();
+        let start = std::time::Instant::now();
+        let short = || (day(18), "a short page".to_string());
+        let mut declined =
+            Declined::from([(day(18), ("a short page".to_string(), start)), (day(17), ("old".to_string(), start))]);
+        let days = vec![(day(19), "new page".to_string()), short()];
+        let asked: Vec<_> = undeclined(days, &mut declined, start).into_iter().map(|(d, _)| d).collect();
         assert_eq!(asked, vec![day(19)], "the declined page as it reads now is left out");
         assert!(!declined.contains_key(&day(17)), "a day no longer uncovered is forgotten");
 
         let rewritten = vec![(day(18), "a longer page after a rewrite".to_string())];
-        assert_eq!(undeclined(rewritten, &mut declined).len(), 1, "a rewritten page is asked about again");
+        assert_eq!(undeclined(rewritten, &mut declined, start).len(), 1, "a rewritten page is asked about again");
+
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(undeclined(vec![short()], &mut declined, start + 23 * hour).is_empty(), "within a day it is left out");
+        assert_eq!(undeclined(vec![short()], &mut declined, start + 24 * hour).len(), 1, "after a day it is asked again");
+        assert!(declined.is_empty(), "the old decline is forgotten");
     }
 
     #[sqlx::test]
