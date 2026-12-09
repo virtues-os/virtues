@@ -442,12 +442,9 @@ async fn activate(
             let _ = service_start(unit);
         }
         // The flip restored the binary. If the failure was the migration, the
-        // schema is still forward of it — say where the undo lives rather than
-        // leaving the operator to discover that rollback does not cover data.
-        ui::warn(&format!(
-            "if the schema is the problem, the pre-migration dump is at {}",
-            pre_dump.display()
-        ));
+        // schema is still forward of it, so say how to put the data back.
+        println!();
+        print_dump_restore(&pre_dump);
         crate::Error::Other(why)
     };
 
@@ -969,16 +966,47 @@ pub async fn rollback() -> Result<(), crate::Error> {
     // way to know the other half exists unless it is named here.
     if let Some(dump) = newest_pre_upgrade_dump() {
         println!();
-        ui::warn("the schema was NOT rolled back — migrations only roll forward.");
-        println!("  If a migration is what went wrong, restore the dump taken before the update:");
-        println!(
-            "    sudo -u {} {} --clean --if-exists --no-owner --no-acl \\\n       -d \"$DATABASE_URL\" {}",
-            crate::install_manifest::service_user(),
-            crate::database::cluster::get().tool("pg_restore").display(),
-            dump.display()
-        );
+        print_dump_restore(&dump);
     }
     Ok(())
+}
+
+/// Say how to put the database back to `dump`, the copy taken before an
+/// update. Migrations only roll forward, so neither `rollback` nor a failed
+/// update's flip back changes the schema, and both print this.
+fn print_dump_restore(dump: &Path) {
+    ui::warn("the database was not rolled back, because migrations only roll forward.");
+    println!("  If a migration is what went wrong, restore the copy taken before the update.");
+    println!("  Anything the server wrote after the update started is lost when you do.");
+    println!("    {}", crate::service::stop_command("virtues"));
+    println!("    {}", dump_restore_command(dump));
+    println!("    {}", crate::service::start_command("virtues"));
+}
+
+/// The `pg_restore` that puts `dump` back, run as the service user and
+/// connected the way the dump was taken (`Cluster::local_args`).
+fn dump_restore_command(dump: &Path) -> String {
+    let cluster = crate::database::cluster::get();
+    let mut args = vec![
+        "sudo".to_string(),
+        "-u".to_string(),
+        crate::install_manifest::service_user().to_string(),
+        cluster.tool("pg_restore").display().to_string(),
+    ];
+    let connect = cluster.local_args();
+    // Without -d, pg_restore writes SQL to the screen instead of restoring.
+    // The distro's cluster passes none, and its database is `virtues`.
+    let names_db = connect.iter().any(|a| a == "-d");
+    args.extend(connect);
+    if !names_db {
+        args.extend(["-d".to_string(), "virtues".to_string()]);
+    }
+    args.extend(["--clean", "--if-exists", "--no-owner", "--no-acl"].map(String::from));
+    args.push(dump.display().to_string());
+    args.iter()
+        .map(|a| shlex::try_quote(a).map(|q| q.into_owned()).unwrap_or_else(|_| a.clone()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The tarball's build identity, written by CI next to the binaries.
@@ -3181,7 +3209,7 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
                 "refusing to update: the pre-migration dump needs ~{} MB and {} has \
                  {} MB free. Migrations roll forward only, so updating without this \
                  dump means `virtues rollback` could not undo a migration that ate \
-                 data. Free some space, or re-run with --force to skip the guard.",
+                 data. Free some space and run the update again.",
                 need / (1024 * 1024),
                 dir.display(),
                 free / (1024 * 1024),
@@ -3319,6 +3347,18 @@ fn newest_pre_upgrade_dump() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod pre_upgrade_dump_tests {
+    /// The printed restore names the database exactly once, on either kind
+    /// of cluster, since a `pg_restore` without one writes SQL to the screen.
+    /// A path with a space stays one word.
+    #[test]
+    fn the_restore_command_names_a_database_and_quotes_the_dump() {
+        let cmd = super::dump_restore_command(std::path::Path::new("/var/lib/my backups/pre-upgrade-a-b.dump"));
+        let words = shlex::split(&cmd).expect("the command parses as shell words");
+        assert_eq!(words.iter().filter(|w| *w == "-d").count(), 1, "{cmd}");
+        assert_eq!(words.last().map(String::as_str), Some("/var/lib/my backups/pre-upgrade-a-b.dump"), "{cmd}");
+        assert_eq!(words.first().map(String::as_str), Some("sudo"), "{cmd}");
+    }
+
     use super::*;
 
     fn touch(dir: &Path, name: &str, age_secs: u64) -> PathBuf {
