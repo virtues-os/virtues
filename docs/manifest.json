@@ -9,13 +9,18 @@
 			"pages": [
 				{ "slug": "setup/prerequisites", "title": "Prerequisites" },
 				{ "slug": "setup/requirements", "title": "System requirements" },
-				{ "slug": "setup/install", "title": "Install script" },
+				{
+					"title": "Installing your server",
+					"pages": [
+						{ "slug": "setup/install", "title": "On Linux" },
+						{ "slug": "setup/install-mac-mini", "title": "On a Mac mini" },
+						{ "slug": "setup/install-macbook", "title": "On a MacBook" }
+					]
+				},
 				{
 					"title": "Connecting your devices",
 					"pages": [
-						{ "slug": "setup/devices", "title": "Overview" },
 						{ "slug": "setup/devices/mac", "title": "Mac" },
-						{ "slug": "setup/devices/windows", "title": "Windows" },
 						{ "slug": "setup/devices/iphone", "title": "iPhone" }
 					]
 				},
@@ -27,8 +32,7 @@
 						{ "slug": "setup/sources/apple-health", "title": "Apple Health", "planned": true },
 						{ "slug": "setup/sources/finance", "title": "Banks & cards", "planned": true }
 					]
-				},
-				{ "slug": "setup/meet-yourself", "title": "Meet yourself" }
+				}
 			]
 		},
 		{
@@ -53,7 +57,7 @@
 			"title": "Operate",
 			"pages": [
 				{ "slug": "operate/reach", "title": "Reaching your server" },
-				{ "slug": "operate/upgrading", "title": "Updating" },
+				{ "slug": "operate/upgrading", "title": "Updates" },
 				{ "slug": "operate/backup-and-restore", "title": "Backup & restore" },
 				{ "slug": "operate/recovery", "title": "When something breaks" },
 				{ "slug": "operate/access", "title": "Devices & access", "planned": true },
