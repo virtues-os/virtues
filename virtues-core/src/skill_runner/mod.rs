@@ -422,7 +422,7 @@ async fn new_rows_for_prompt(db: &PgPool, batch: &Batch, schema: Option<&str>) -
     if batch.names_nothing() {
         return Ok(batch.nothing());
     }
-    let result = run_sql::run(db, &batch.listing_sql()?, Some(&batch.cte()?), schema).await?;
+    let result = run_sql::run(db, &batch.listing_sql()?, Some(&batch.cte()?), None, schema).await?;
     Ok(if result.total > 0 { result.for_prompt_with(&batch.heading()) } else { batch.nothing() })
 }
 
@@ -713,6 +713,26 @@ async fn execute_prepared_inner(
         }
     }
 
+    // 5b. What a person set (`skill_templates::settings`). A required setting
+    // with no value, or a key its program needs that is not set, skips the
+    // run with a sentence that says what to set. Nothing has failed, and a
+    // skipped run adds no Inbox item.
+    let declared_settings = crate::skill_templates::declared_settings(&action.id);
+    let settings = crate::skill_templates::settings::resolve(&declared_settings, action.config.get("settings"));
+    for dropped in &settings.dropped {
+        tracing::warn!(skill_id, dropped = %dropped, "a setting's value is not used");
+    }
+    match unready_with(&deps.db, &action, &settings).await {
+        Ok(None) => {}
+        Ok(Some(summary)) => {
+            if let Err(e) = skills::complete_run(&deps.db, &run_id, "skipped", 0, None, Some(&summary)).await {
+                tracing::error!(skill_id, error = %e, "complete_run failed after a skill that is not ready");
+            }
+            return SkillRunResult { run_id: Some(run_id), status: SkillRunStatus::Skipped, summary, error: None };
+        }
+        Err(e) => return fail(&deps, &run_id, &skill_id, e.to_string()).await,
+    }
+
     // 6. Resolve credentials.
     let credentials = if let Some(cred_id) = &action.credential_id {
         match load_credentials(&deps.db, cred_id).await {
@@ -752,8 +772,9 @@ async fn execute_prepared_inner(
         let msg = "This skill runs a program, and a request said aloud may only start a skill that reads and adds rows. Nothing ran.".to_string();
         return fail(&deps, &run_id, &skill_id, msg).await;
     }
+    let settings_cte = crate::skill_templates::settings::gate_cte(&declared_settings, &settings.values);
     if let Some(sql) = action.run_sql.as_deref().filter(|s| !s.trim().is_empty()) {
-        match run_sql::run(&deps.db, sql, new_rows.as_deref(), schema.as_deref()).await {
+        match run_sql::run(&deps.db, sql, new_rows.as_deref(), settings_cte.as_ref(), schema.as_deref()).await {
             Err(e) => {
                 let msg = e.to_string();
                 tracing::error!(skill_id, error = %msg, "gate failed");
@@ -824,6 +845,7 @@ async fn execute_prepared_inner(
             credentials.clone(),
             payload.as_ref(),
             gate_rows.take(),
+            &settings.values,
             &trigger,
             &run_id,
         )
@@ -849,6 +871,7 @@ async fn execute_prepared_inner(
 
     // 8. Agent phase.
     if let Some(prompt) = action.agent.as_ref().filter(|s| !s.trim().is_empty()) {
+        let prompt = &crate::skill_templates::settings::fill(prompt, &settings.values);
         let joined: Option<String> = match (subprocess_summary.as_deref(), sql_context.as_deref()) {
             (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
             (a, b) => a.or(b).map(str::to_string),
@@ -1453,9 +1476,8 @@ fn env_pairs(skill_id: &str, shipped: bool) -> Vec<(String, String)> {
 }
 
 /// The owner's `env` secrets this skill declares, as environment variables.
-/// A declared key that is not set fails the run before it starts, with the
-/// sentence the run's status shows: the skill would otherwise start and fail
-/// somewhere less clear.
+/// [`unready`] skips a run whose key is not set before it starts; a key
+/// removed in between fails the run here with the same sentence.
 async fn declared_env_secrets(db: &PgPool, skill_id: &str) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     let mut missing = Vec::new();
@@ -1472,6 +1494,43 @@ async fn declared_env_secrets(db: &PgPool, skill_id: &str) -> Result<Vec<(String
         return Err(Error::Other(missing_secrets_sentence(&missing)));
     }
     Ok(out)
+}
+
+/// Why `skill` cannot run yet, as the sentence its skipped run records, or
+/// `None` when it can: a required setting with no value, or, for a skill
+/// with a program, a declared key that is not set. The data trigger asks
+/// this before it takes rows, so rows wait for the skill to be ready.
+pub(crate) async fn unready(db: &PgPool, skill: &Skill) -> Result<Option<String>> {
+    let declared = crate::skill_templates::declared_settings(&skill.id);
+    let settings = crate::skill_templates::settings::resolve(&declared, skill.config.get("settings"));
+    unready_with(db, skill, &settings).await
+}
+
+async fn unready_with(
+    db: &PgPool,
+    skill: &Skill,
+    settings: &crate::skill_templates::settings::Resolved,
+) -> Result<Option<String>> {
+    let mut why = Vec::new();
+    if !settings.missing.is_empty() {
+        why.push(crate::skill_templates::settings::missing_sentence(&settings.missing));
+    }
+    if skill.command.as_ref().is_some_and(|c| !c.is_empty()) {
+        let mut missing = Vec::new();
+        for name in crate::skill_templates::declared_secrets(&skill.id) {
+            let set = crate::secrets::get(db, crate::secrets::Kind::Env, &name)
+                .await
+                .map_err(|e| Error::Other(format!("reading {name}: {e:#}")))?
+                .is_some();
+            if !set {
+                missing.push(name);
+            }
+        }
+        if !missing.is_empty() {
+            why.push(missing_secrets_sentence(&missing));
+        }
+    }
+    Ok((!why.is_empty()).then(|| why.join(" ")))
 }
 
 /// "Add OPENAI_API_KEY in Settings, under Keys." Names joined
@@ -1528,6 +1587,7 @@ async fn run_subprocess(
     credentials: Option<serde_json::Value>,
     payload: Option<&serde_json::Value>,
     gate: Option<serde_json::Value>,
+    settings: &serde_json::Map<String, serde_json::Value>,
     trigger: &str,
     run_id: &str,
 ) -> Result<SubprocessOutcome> {
@@ -1567,6 +1627,7 @@ async fn run_subprocess(
         payload: payload.cloned(),
         trigger: Some(trigger.to_string()),
         gate,
+        settings: (!settings.is_empty()).then(|| serde_json::Value::Object(settings.clone())),
     };
     let stdin_bytes = serde_json::to_vec(&input)
         .map_err(|e| Error::Other(format!("failed to serialize action input: {e}")))?;
@@ -2158,6 +2219,22 @@ mod tests {
         assert_eq!(run_count(&pool, "watch").await, 1);
     }
 
+    /// A required setting with no value keeps a skill from running, with a
+    /// sentence that names it; a value lets it run.
+    #[sqlx::test]
+    async fn a_required_setting_with_no_value_is_not_ready(pool: sqlx::PgPool) {
+        gate_skill(&pool, "trip-notes", "select 1", r#"["manual"]"#, "{}").await;
+        let skill = skills::get_skill(&pool, "trip-notes").await.unwrap();
+        let declared = crate::skill_templates::settings::parse("city (text), items (number, 3)").unwrap();
+
+        let none = crate::skill_templates::settings::resolve(&declared, skill.config.get("settings"));
+        let why = unready_with(&pool, &skill, &none).await.unwrap().expect("not ready");
+        assert!(why.contains("`city`") && !why.contains("`items`"), "{why}");
+
+        let set = crate::skill_templates::settings::resolve(&declared, Some(&serde_json::json!({ "city": "Elmridge" })));
+        assert_eq!(unready_with(&pool, &skill, &set).await.unwrap(), None);
+    }
+
     /// A skill with only a gate: its run ends with as many records as the
     /// gate returns rows.
     async fn gate_skill(pool: &sqlx::PgPool, id: &str, gate: &str, triggers: &str, config: &str) {
@@ -2694,7 +2771,7 @@ mod skill_stderr_tests {
         crate::server::faces::ensure_skill_db_grants(&pool).await.unwrap();
         let text = std::fs::read_to_string(crate::skill_templates::shipped_root().join("semantic-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
-        let passes = || async { run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0 };
+        let passes = || async { run_sql::run(&pool, &gate, None, None, None).await.unwrap().total > 0 };
 
         sqlx::query(
             "INSERT INTO data_calendar_event (id, title, started_at, ended_at, source_stream_id, source_table, source_provider) \
@@ -2764,7 +2841,7 @@ mod skill_stderr_tests {
                 if !change.is_empty() {
                     sqlx::query(change).execute(&pool).await.unwrap();
                 }
-                let passes = run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0;
+                let passes = run_sql::run(&pool, &gate, None, None, None).await.unwrap().total > 0;
                 let mut due = false;
                 for kind in Kind::READ {
                     due |= !summaries::due_now(&pool, kind).await.unwrap().is_empty();
@@ -2843,7 +2920,7 @@ mod skill_stderr_tests {
         assert!(made.success, "{:?}", made.error);
 
         let new_rows = "WITH new_rows AS (SELECT * FROM data_communication_transcription) ";
-        let r = run_sql::run(&pool, &gate, Some(new_rows), None).await.unwrap();
+        let r = run_sql::run(&pool, &gate, Some(new_rows), None, None).await.unwrap();
         let sources: Vec<&str> = r.rows.iter().filter_map(|row| row.get("source").and_then(|v| v.as_str())).collect();
         assert_eq!(
             sources,
@@ -2871,7 +2948,7 @@ mod skill_stderr_tests {
         let text =
             std::fs::read_to_string(crate::skill_templates::shipped_root().join("transcription-resolution/SKILL.md")).unwrap();
         let gate = crate::skill_templates::key_value(&text, "gate").expect("a gate");
-        let passes = |pool: PgPool, gate: String| async move { run_sql::run(&pool, &gate, None, None).await.unwrap().total > 0 };
+        let passes = |pool: PgPool, gate: String| async move { run_sql::run(&pool, &gate, None, None, None).await.unwrap().total > 0 };
         assert!(!passes(pool.clone(), gate.clone()).await, "nothing recorded");
 
         sqlx::query(

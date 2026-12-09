@@ -1,8 +1,8 @@
 # Settings a skill declares
 
 **Status:** proposed 2026-12-09, revised the same day after an audit against
-the code. Slice 1 is built and not run on a server; the rest is not
-built. Two decisions are the owner's, listed at the
+the code. Slices 1 and 2 are built and not run on a server; the rest is
+not built. Two decisions are the owner's, listed at the
 end with the pick this plan assumes. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
@@ -120,7 +120,8 @@ as a PATCH writes `enabled` and `memory` today.
 The declaration (names, types, defaults) comes from the file and is read on
 every reconcile. When a run starts, the server lays the row's values over
 the file's defaults and drops any value whose name is gone or that no
-longer fits its type, noting each one dropped on the run. So:
+longer fits its type, with a sentence for each (logged today; the skill's
+page shows them in slice 3). So:
 
 - A shipped change to a setting the person did not touch reaches them.
 - A shipped change that renames or retypes a setting loses only that one
@@ -147,9 +148,12 @@ longer fits its type, noting each one dropped on the run. So:
 
 The run is recorded as skipped, with a summary that names the setting, and
 the skill's page shows it beside "Keys it needs". There is no Inbox item and
-no reminder. Slice 2 also moves a missing key from a failed run to a skipped
-one with the same sentence, because a failed run puts an item in the Inbox
-until a run succeeds, and a key nobody has added yet is not a failure.
+no reminder. A missing key is skipped the same way, with its existing
+sentence, because a failed run puts an item in the Inbox until a run
+succeeds, and a key nobody has added yet is not a failure. Both checks are
+`skill_runner::unready`. A data trigger asks it before taking rows, so the
+rows wait for the skill to be ready instead of being used up by a skipped
+run.
 
 ### The skill's page
 

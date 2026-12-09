@@ -28,29 +28,54 @@ pub(super) struct SqlResult {
 }
 
 /// Run `sql`, with `with` in front of it when given: a data trigger's
-/// `WITH new_rows AS (…) ` (`scheduler::watch::Batch::cte`). `schema` is
-/// the skill's, whose own tables the SQL names without it.
-pub(super) async fn run(pool: &sqlx::PgPool, sql: &str, with: Option<&str>, schema: Option<&str>) -> Result<SqlResult> {
+/// `WITH new_rows AS (…) ` (`scheduler::watch::Batch::cte`). `settings` is
+/// the skill's one-row `settings` table and the values its parameters bind
+/// (`skill_templates::settings::gate_cte`). `schema` is the skill's, whose
+/// own tables the SQL names without it.
+pub(super) async fn run(
+    pool: &sqlx::PgPool,
+    sql: &str,
+    with: Option<&str>,
+    settings: Option<&(String, Vec<String>)>,
+    schema: Option<&str>,
+) -> Result<SqlResult> {
     use sqlx::{Column, Row};
     let fail = |e: String| Error::Other(format!("its SQL failed: {e}"));
-    let with = with.unwrap_or_default();
+    let mut ctes: Vec<&str> = Vec::new();
+    if let Some((cte, _)) = settings {
+        ctes.push(cte);
+    }
+    if let Some(with) = with {
+        let with = with.trim();
+        ctes.push(with.strip_prefix("WITH ").ok_or_else(|| Error::Other(format!("a data trigger's rows were not a WITH: {with}")))?);
+    }
+    let with = if ctes.is_empty() { String::new() } else { format!("WITH {} ", ctes.join(", ")) };
+    let binds: &[String] = match settings {
+        Some((_, b)) => b,
+        None => &[],
+    };
     let (mut tx, zone) = crate::server::faces::reader_transaction(pool, TIMEOUT, schema).await.map_err(fail)?;
-    let total: i64 = sqlx::query_scalar(&format!("{with}SELECT count(*) FROM ({sql}) q"))
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| fail(e.to_string()))?;
+    let count_sql = format!("{with}SELECT count(*) FROM ({sql}) q");
+    let mut count = sqlx::query_scalar::<_, i64>(&count_sql);
+    for b in binds {
+        count = count.bind(b);
+    }
+    let total: i64 = count.fetch_one(&mut *tx).await.map_err(|e| fail(e.to_string()))?;
     let rows = if total == 0 {
         Vec::new()
     } else {
-        sqlx::query(&format!("{with}SELECT * FROM ({sql}) q LIMIT {MAX_ROWS}"))
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|e| fail(e.to_string()))?
+        let rows_sql = format!("{with}SELECT * FROM ({sql}) q LIMIT {MAX_ROWS}");
+        let mut query = sqlx::query(&rows_sql);
+        for b in binds {
+            query = query.bind(b);
+        }
+        query.fetch_all(&mut *tx).await.map_err(|e| fail(e.to_string()))?
     };
     tx.rollback().await.ok();
     let columns = rows
         .first()
         .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
+        // absent-ok: no rows came back, so there are no column names to list.
         .unwrap_or_default();
     let rows = crate::tools::sql_query::convert_rows_to_json(&rows, Some(&zone));
     Ok(SqlResult { columns, rows, total })
@@ -114,14 +139,35 @@ mod tests {
 
     #[sqlx::test]
     async fn it_returns_rows_and_counts_them(pool: sqlx::PgPool) {
-        let r = run(&pool, "select g as n from generate_series(1, 250) g", None, None).await.unwrap();
+        let r = run(&pool, "select g as n from generate_series(1, 250) g", None, None, None).await.unwrap();
         assert_eq!(r.total, 250);
         assert_eq!(r.rows.len(), MAX_ROWS);
         assert_eq!(r.columns, ["n"]);
-        let none = run(&pool, "select 1 where false", None, None).await.unwrap();
+        let none = run(&pool, "select 1 where false", None, None, None).await.unwrap();
         assert_eq!(none.total, 0);
-        assert!(run(&pool, "select * from no_such_table", None, None).await.unwrap_err().to_string().contains("its SQL failed"));
-        let with = run(&pool, "select n from new_rows where n > 1", Some("WITH new_rows AS (SELECT 1 AS n UNION ALL SELECT 2) "), None).await.unwrap();
+        assert!(run(&pool, "select * from no_such_table", None, None, None).await.unwrap_err().to_string().contains("its SQL failed"));
+        let with = run(&pool, "select n from new_rows where n > 1", Some("WITH new_rows AS (SELECT 1 AS n UNION ALL SELECT 2) "), None, None).await.unwrap();
         assert_eq!(with.total, 1);
+    }
+
+    /// A gate reads the skill's settings as a one-row table beside
+    /// `new_rows`, with each value bound, so text with a quote in it is
+    /// read as text.
+    #[sqlx::test]
+    async fn a_gate_reads_its_settings_beside_new_rows(pool: sqlx::PgPool) {
+        let declared = crate::skill_templates::settings::parse("most (number 1-10, 2), word (text)").unwrap();
+        let values = crate::skill_templates::settings::resolve(&declared, Some(&serde_json::json!({ "word": "it's; select 1" }))).values;
+        let settings = crate::skill_templates::settings::gate_cte(&declared, &values);
+        let r = run(
+            &pool,
+            "select n, s.word from new_rows, settings s where n <= s.most",
+            Some("WITH new_rows AS (SELECT g AS n FROM generate_series(1, 5) g) "),
+            settings.as_ref(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.total, 2);
+        assert_eq!(r.rows[0]["word"], serde_json::json!("it's; select 1"));
     }
 }

@@ -44,7 +44,7 @@ const SPEC_KEYS: &[&str] = &[
 /// The Virtues keys under `metadata`.
 const METADATA_KEYS: &[&str] = &[
     "invoke", "trigger", "gate", "run", "source", "limit", "model", "models", "enabled", "icon", "color",
-    "writes", "secrets", "forked-from", "id", "websites",
+    "writes", "secrets", "forked-from", "id", "websites", "settings",
 ];
 
 /// Shipped skills that re-encrypt stored secrets and so are given the
@@ -331,6 +331,22 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
             ));
         }
     }
+    // What a person can set, with types and defaults (`settings.rs`).
+    let settings = match meta("settings") {
+        Some(text) => super::settings::parse(text).unwrap_or_else(|problems| {
+            errors.extend(problems);
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
+    // A `{{name}}` with no setting stays as written. Setup refuses one; the
+    // reader only notes it, because a merged override with a stale name
+    // would otherwise stop the shipped skill from loading.
+    for name in agent.as_deref().map(super::settings::placeholders).unwrap_or_default() {
+        if !settings.iter().any(|s| s.name == name) {
+            notes.push(format!("`{{{{{name}}}}}` in the prompt names no setting, so it stays as written."));
+        }
+    }
     if let Ok(meta) = folder.join("view.html").metadata() {
         if meta.len() > VIEW_MAX_BYTES {
             errors.push(format!("view.html is {} KB. The limit is 48 KB.", meta.len() / 1024));
@@ -431,6 +447,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         writes,
         needs_vault_key: shipped && VAULT_KEY_SKILLS.contains(&name.as_str()),
         secrets,
+        settings,
         // Where a fork came from, `virtues@<version>`, for the source pane.
         forked_from: meta("forked-from").map(|f| f.trim().to_string()),
         invoke_chat: invoke.contains(&Invoke::Chat),
@@ -2240,6 +2257,22 @@ mod tests {
         // An override that applies whole has nothing to say.
         let fine = "---\nmetadata:\n  limit: $2 per run\n---\n";
         assert!(overlay_checked(shipped, fine, f.path(), "x").unwrap().1.is_empty());
+    }
+
+    /// `settings` reads into the template, a malformed one is refused, and
+    /// a `{{name}}` that names no setting is noted and kept.
+    #[test]
+    fn settings_are_read_and_a_stray_placeholder_is_noted() {
+        let t = ok(
+            &format!("{BASE}\nmetadata:\n  settings: items (number 1-10, 3), units (metric | imperial, metric)"),
+            "List {{items}} things in {{units}} units for {{who}}.",
+        );
+        assert_eq!(t.settings.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["items", "units"]);
+        assert_eq!(t.notes.len(), 1, "{:?}", t.notes);
+        assert!(t.notes[0].contains("`{{who}}`"), "{:?}", t.notes);
+
+        let e = refused(&format!("{BASE}\nmetadata:\n  settings: items (count)"), "Do it.");
+        assert!(e.contains("has the type \"count\""), "{e}");
     }
 
     /// A program may have a gate, and a skill may not say its gate twice.

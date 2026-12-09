@@ -18,6 +18,7 @@ use std::sync::{OnceLock, RwLock};
 
 mod convert;
 mod former_ids;
+pub(crate) mod settings;
 pub(crate) mod skill_rename;
 
 pub use convert::convert_state_root;
@@ -226,11 +227,16 @@ struct Template {
     needs_vault_key: bool,
     /// Named keys this skill needs, such as `OPENAI_API_KEY`. The runner
     /// sets each as an environment variable for the skill's runs, from the
-    /// owner's `env` secrets (`crate::secrets`), and fails a run whose key is
-    /// not set. An undeclared key is never passed. Names the box uses itself
+    /// owner's `env` secrets (`crate::secrets`), and skips a run whose key is
+    /// not set (`skill_runner::unready`). An undeclared key is never passed. Names the box uses itself
     /// are refused when the manifest loads (`reserved_env_name`).
     #[serde(default)]
     secrets: Vec<String>,
+    /// What a person can set on this skill, with types and defaults, from
+    /// its `settings` key. The person's values are in the row's
+    /// `config.settings`, which reconcile leaves alone.
+    #[serde(skip)]
+    settings: Vec<settings::Setting>,
     /// Where this folder came from, when it is a copy of something else:
     /// `<origin>@<version>` — e.g. `virtues@v0.3.0` for a forked built-in, or
     /// `https://host/owner/repo@<sha>` for an edited import.
@@ -1249,6 +1255,14 @@ pub fn declares_vault_key_need(skill_id: &str) -> bool {
         Some(dir) => template_needs_vault_key(&dir),
         None => false,
     }
+}
+
+/// The settings the skill behind this id declares. Resolves fan-out ids too.
+pub fn declared_settings(skill_id: &str) -> Vec<settings::Setting> {
+    let guard = catalog_lock().read().expect("catalog rwlock poisoned");
+    template_for_skill_id(&guard.action, skill_id)
+        .map(|t| t.settings.clone())
+        .unwrap_or_default()
 }
 
 /// The parts of the owner's override of the skill behind this id that could

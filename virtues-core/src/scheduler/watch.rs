@@ -535,6 +535,11 @@ async fn may_start(db: &PgPool, skill: &Skill, waiting: bool) -> Result<bool> {
     if !waiting || skills::has_active_run(db, &skill.id).await? {
         return Ok(false);
     }
+    // A skill missing a required setting or a key would skip the run and
+    // use up the rows, so they wait until it is ready.
+    if crate::skill_runner::unready(db, skill).await?.is_some() {
+        return Ok(false);
+    }
     let caps = limits::Limits::from_config(&skill.config);
     Ok(limits::check_pre_run(db, &skill.id, &caps, "data").await?.is_none())
 }
