@@ -416,7 +416,7 @@ measured before it ships (open item 12).
 
 Listening is on for everyone who records audio, and the Device screen's Audio
 card says so in one line (decision 25). The skill can be turned off on its
-page, and it is capped at $0.50 a day. The line's words are open.
+page, and it is capped at $3 a day. The line's words are open.
 
 ## One door
 
@@ -555,7 +555,7 @@ what you say to Virtues by name.
   in others (`api::suggestions::same_task`): the titles are one task when
   the words after the verb are the same, or the verbs match and one title's
   words are all in the other.
-- **What it shares.** The skill is held to $0.50 a day. Suggestions with no
+- **What it shares.** The skill is held to $3 a day. Suggestions with no
   thread have no daily limit: until 2026-12-02 they were held to five a day
   across speech and conversations, and one refused for the limit was never
   offered again.
