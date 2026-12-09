@@ -315,9 +315,9 @@ impl Platform for Linux {
         // Start the server on the binary that was just installed.
         //
         // `enable --now` is a NO-OP on a unit that is already active, which is
-        // the normal case for a reinstall/upgrade — so the box kept running the
+        // the normal case for a reinstall/update — so the box kept running the
         // OLD binary against a schema `run_bringup` had just migrated forward.
-        // Observed on a real upgrade: the previous process stayed alive with
+        // Observed on a real update: the previous process stayed alive with
         // its exe showing `/usr/local/bin/virtues (deleted)`, and every skill
         // query failed with `column t.supervise does not exist` (dropped by the
         // migration the new binary shipped) plus `cached plan must not change
@@ -326,7 +326,7 @@ impl Platform for Linux {
         //
         // `enable` (no --now) then `restart` is unconditional: restart starts a
         // stopped unit and replaces a running one, so both fresh installs and
-        // upgrades end up on the binary that was just installed.
+        // updates end up on the binary that was just installed.
         install::systemctl(&["enable", "virtues"], "Enable virtues service").await?;
         install::systemctl(&["restart", "virtues"], "Start virtues service on the new binary").await?;
         Ok(())

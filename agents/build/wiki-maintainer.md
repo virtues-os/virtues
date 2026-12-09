@@ -110,7 +110,7 @@ reach the night as revisions.
    `update_requested_at` path to re-edit one level of the hierarchy on
    purpose, or leave them. An article is not wrong because the rules
    improved.
-4. Every box gets the new text on upgrade and applies it to pages that
+4. Every box gets the new text on update and applies it to pages that
    already exist, so treat a prompt change like a migration.
 
 ## Articles stored as block pages

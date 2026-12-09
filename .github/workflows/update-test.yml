@@ -1,27 +1,27 @@
-name: Upgrade test
+name: Update test
 
-# Installs a published release on a runner, upgrades it to another, and runs
-# one skill program on the result (tools/upgrade-test.sh). By default: the
-# newest stable release to the newest prerelease, which is the upgrade every
+# Installs a published release on a runner, updates it to another, and runs
+# one skill program on the result (tools/update-test.sh). By default: the
+# newest stable release to the newest prerelease, which is the update every
 # stable server takes when that prerelease ships as stable.
 #
-#   direct     `virtues upgrade --version <to>`
+#   direct     `virtues upgrade --version <to>` (the old name, which <from> knows)
 #   prepared   `virtues prepare` then `virtues activate`, as Settings and the
 #              nightly pass do; only when <to> is the newest prerelease,
 #              since `prepare` takes the newest on the channel
 #
-# The upgrade is always done by <from>'s upgrader, which can't be changed
+# The update is always done by <from>'s updater, which can't be changed
 # once it's on servers and has to stage a release it has never seen. VIR-444
-# is what that missed: an upgrader from before the rename to skills staged a
+# is what that missed: an updater from before the rename to skills staged a
 # release with no skill programs, and the server still answered /health. The
-# install test never upgrades from an older release, so it couldn't see that.
+# install test never updates from an older release, so it couldn't see that.
 #
 # It runs when release-server.yml publishes a staging tag, when someone
-# dispatches it, and on a push to the throwaway branch `ci/upgrade-test`.
+# dispatches it, and on a push to the throwaway branch `ci/update-test`.
 
 on:
   push:
-    branches: [ci/upgrade-test]
+    branches: [ci/update-test]
   workflow_dispatch:
     inputs:
       from:
@@ -29,7 +29,7 @@ on:
         required: false
         type: string
       to:
-        description: 'Release to upgrade to (default: the newest prerelease)'
+        description: 'Release to update to (default: the newest prerelease)'
         required: false
         type: string
   workflow_call:
@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: upgrade-test-${{ github.ref }}-${{ inputs.to || 'newest' }}
+  group: update-test-${{ github.ref }}-${{ inputs.to || 'newest' }}
   cancel-in-progress: true
 
 jobs:
@@ -82,9 +82,9 @@ jobs:
             echo "to=$to"
             echo "paths=$paths"
           } >> "$GITHUB_OUTPUT"
-          echo "### Upgrade $from → $to by $paths" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Update $from → $to by $paths" >> "$GITHUB_STEP_SUMMARY"
 
-  upgrade:
+  update:
     name: ${{ needs.resolve.outputs.from }} → ${{ needs.resolve.outputs.to }} (${{ matrix.path }})
     needs: [resolve]
     runs-on: blacksmith-4vcpu-ubuntu-2204
@@ -108,11 +108,11 @@ jobs:
           sudo apt-get purge -y 'postgresql*' > /dev/null
           sudo rm -rf /var/lib/postgresql /etc/postgresql
 
-      - name: Install, upgrade, run a skill
+      - name: Install, update, run a skill
         env:
           FROM: ${{ needs.resolve.outputs.from }}
           TO: ${{ needs.resolve.outputs.to }}
-          UPGRADE_PATH: ${{ matrix.path }}
+          UPDATE_PATH: ${{ matrix.path }}
         run: |
           cat /etc/os-release
-          tools/upgrade-test.sh "$FROM" "$TO" "$UPGRADE_PATH"
+          tools/update-test.sh "$FROM" "$TO" "$UPDATE_PATH"

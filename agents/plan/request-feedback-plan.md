@@ -280,7 +280,7 @@ Open:
     names, and its slices 10 and 11, still need pointing here.
 29. **The daily spending limit pauses runs without a sign.** The skill now
     reads every phone recording with words, several times as many runs as
-    before, under a limit of $0.50 a day. When a limit is reached no run
+    before, under a limit of $3 a day. When a limit is reached no run
     starts and no run row says so; the recordings wait until the day's spend
     ages out, and then one run reads the backlog, with reminders late. Measure
     one real day's spend before the buzz ships.

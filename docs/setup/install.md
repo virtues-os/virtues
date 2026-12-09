@@ -101,7 +101,7 @@ commands, see [The CLI](/docs/operate/cli), or run `virtues --help`.
 To install differently, run one of these instead of the recommended command:
 
 - **A prerelease.** For what release channels are, see
-  [Upgrading](/docs/operate/upgrading).
+  [Updates](/docs/operate/upgrading).
 
   ```bash
   curl -sSL https://virtues.com/sh-pre | sudo sh

@@ -1,11 +1,11 @@
 //! Which release channel this box follows.
 //!
-//! One line in the state root. Not the database, because `virtues upgrade` has
+//! One line in the state root. Not the database, because `virtues update` has
 //! to work when the database is unhealthy — which is half the reason anyone
-//! upgrades. Not `/etc/virtues/virtues.env` either: the server runs as
-//! `virtues` and can't write that without root, and `sudo virtues upgrade`
+//! updates. Not `/etc/virtues/virtues.env` either: the server runs as
+//! `virtues` and can't write that without root, and `sudo virtues update`
 //! doesn't inherit the systemd EnvironmentFile anyway (see the hand-rolled
-//! loader in `upgrade.rs`).
+//! loader in `update.rs`).
 //!
 //! Resolution order for a target tag is `--version` > `--pre` > stored channel
 //! > stable, so `--pre` stays a one-off override and nothing that worked before
@@ -54,7 +54,7 @@ impl fmt::Display for Channel {
 
 /// The stored channel, or Stable. An unreadable or unrecognised file reads as
 /// Stable rather than failing: a box with a corrupt channel file should still
-/// upgrade, and the conservative direction is the released one.
+/// update, and the conservative direction is the released one.
 pub fn current() -> Channel {
     fs::read_to_string(channel_path())
         .ok()

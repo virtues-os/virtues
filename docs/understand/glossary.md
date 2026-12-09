@@ -19,7 +19,7 @@ only authentication, so there's no password to steal. See
 [Reaching your server](/docs/operate/reach).
 
 **Channel** - the release line your server follows, stable or prerelease. See
-[Upgrading](/docs/operate/upgrading).
+[Updating](/docs/operate/upgrading).
 
 ## What comes in
 

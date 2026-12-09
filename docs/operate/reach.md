@@ -48,7 +48,7 @@ On a Mac server, the socket is `/usr/local/var/virtues/run/console.sock`.
 
 Then open `http://localhost:8000`. This works for root and for the login that
 installed Virtues. On Linux, it also works for any login that has since run
-`sudo virtues upgrade` or `sudo virtues migrate`. Another login on the server
+`sudo virtues update` or `sudo virtues migrate`. Another login on the server
 is refused, and so is any program that connects to port 8000 from the server
 itself: the server treats it like an unpaired device.
 

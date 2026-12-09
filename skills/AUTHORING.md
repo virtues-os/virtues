@@ -198,7 +198,7 @@ A `manifest.toml` folder in the state root (an import, a restore from an older b
 
 | Field | Lives in | Wins on conflict |
 |---|---|---|
-| `description`, `gate`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `enabled` (the default), the prompt | SKILL.md | the file (shipped and assistant-made skills) / first-seed-only (your own and imports) |
+| `description`, `gate`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `enabled` (the default), the prompt | SKILL.md | the file, for every skill; `enabled` is read from it only when the row is first made |
 | current `enabled`, `memory`, `state`, `last_slot_at` / `next_due_at`, runs, `credential_id` (if fanned out), the hosts the owner allowed | SQL | always SQL |
 
 An edit to an assistant-made skill from the app writes its `SKILL.md`, so reconcile reads the edit back.

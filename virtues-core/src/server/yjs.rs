@@ -68,7 +68,7 @@ const MSG_SYNC_UPDATE: u8 = 2;
 // (it reads them as HTTP 4xx: the server decided, and retrying cannot help),
 // so a refused client stays off instead of resending what was refused.
 /// The page is written under a newer contract than the client reads, or was
-/// raised past it while the client was bound (HTTP 426, Upgrade Required).
+/// raised past it while the client was bound (HTTP 426, Update Required).
 const CLOSE_CONTRACT: u16 = 4426;
 /// The client sent an update outside the contract (HTTP 422).
 const CLOSE_REFUSED: u16 = 4422;
@@ -1313,7 +1313,7 @@ impl SaveQueue {
                 // evicted the doc ~30 minutes later and the page reverted to
                 // its last successful save. A Postgres blip (pool exhausted
                 // by the nightly narration, a restart during `virtues
-                // upgrade`, an OOM on an SBC) is enough, and the window is
+                // update`, an OOM on an SBC) is enough, and the window is
                 // exactly when someone is typing.
                 let attempts = save.attempts.saturating_add(1);
                 if attempts <= 3 {
@@ -3209,7 +3209,7 @@ async fn close_with(socket: &mut WebSocket, code: u16, reason: &str) {
 
 /// WebSocket upgrade handler for Yjs sync. The client says which document
 /// contract it reads as `?contract=N` (`apps/web/src/lib/yjs/document.ts`).
-/// A page from another origin is refused before the upgrade: the socket
+/// A page from another origin is refused before the update: the socket
 /// hands whoever opens it the whole page, everyone's carets, and a way to
 /// write.
 pub async fn yjs_websocket_handler(

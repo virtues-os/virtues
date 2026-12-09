@@ -127,7 +127,7 @@ each problem and the command to investigate it.
 For more on running a server, see the manual:
 [System requirements](docs/setup/requirements.md),
 [Install script](docs/setup/install.md),
-[Upgrading](docs/operate/upgrading.md), and
+[Updating](docs/operate/upgrading.md), and
 [When something breaks](docs/operate/recovery.md).
 
 We publish the manual at [virtues.com/docs](https://virtues.com/docs). Its source is in [`docs/`](docs/).

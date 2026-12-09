@@ -30,7 +30,7 @@ pub mod system_repairs;
 pub mod types;
 pub mod ui;
 pub mod uninstall;
-pub mod upgrade;
+pub mod update;
 
 use crate::Virtues;
 use types::{Cli, Commands};
@@ -111,10 +111,10 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
             }
         }
 
-        Commands::Upgrade { .. } => {
+        Commands::Update { .. } => {
             // Same — and intentionally does NOT touch the DB; the new
             // binary's `migrate` does that after the binary swap.
-            unreachable!("Upgrade command should be handled in main.rs");
+            unreachable!("Update command should be handled in main.rs");
         }
 
         Commands::Rollback => {
@@ -130,7 +130,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         }
 
         Commands::Activate => {
-            // Same — the staged half of an upgrade; the new binary's `migrate`
+            // Same — the staged half of an update; the new binary's `migrate`
             // touches the DB after the flip, not this process.
             unreachable!("Activate command should be handled in main.rs");
         }
@@ -191,7 +191,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
         Commands::Migrate { check } => {
             if check {
                 // Preflight: report-and-exit, applying nothing. Non-zero exit
-                // on divergence is the contract `virtues upgrade` relies on.
+                // on divergence is the contract `virtues update` relies on.
                 let report = virtues.database.migration_check().await?;
                 if !report.pending.is_empty() {
                     println!(
@@ -206,7 +206,7 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                         eprintln!(
                             "✖ divergence: migration(s) {:?} are applied in the database but \
                              missing from this binary — a branch/edge lineage this build does \
-                             not carry. Upgrading across lineages strands them; to cross \
+                             not carry. Updating across lineages strands them; to cross \
                              deliberately, reset the DB (`virtues db reset`) or restore a \
                              matching backup.",
                             report.missing
@@ -232,9 +232,9 @@ pub async fn run(cli: Cli, virtues: Virtues) -> Result<(), Box<dyn std::error::E
                 virtues.database.initialize().await?;
                 println!("Migrations completed successfully");
                 // The box's own migrations, after the schema's: `virtues
-                // upgrade` runs this as root right after the flip, which is
+                // update` runs this as root right after the flip, which is
                 // what lets a release repair the filesystem of a box that
-                // only ever upgrades in place. AFTER initialize(), so a
+                // only ever updates in place. AFTER initialize(), so a
                 // schema refusal rolls the release back without a half-run
                 // repair muddying the picture; the repairs themselves never
                 // fail this command (see the module doc), except by refusing

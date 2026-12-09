@@ -15,7 +15,6 @@ Files here:
 - `virtues-iroh-relay.service` → `/etc/systemd/system/virtues-iroh-relay.service`
 - `relay.env` (create on host, NOT in git) → `/etc/iroh-relay/relay.env`
 - `relay-limits.nft`, `relay-limits.service`, `relay-limits.conf` → per-IP limits and the relay's drop-in (step 3)
-- `reap-idle-http.sh`, `.service`, `.timer` → closes idle port-80 connections (step 3)
 
 > **Note — the OVH host is already live** (deployed 2026-07-01). It runs the
 > binary under a slightly different unit than the reference here: `iroh-relay.service`
@@ -95,30 +94,10 @@ client connection is a file and the default soft limit is 1024.
 Installed on the live host 2026-12-05. Never load a file containing
 `flush ruleset` on this host: it deletes ufw's rules.
 
-Then the idle-connection reaper, for a relay older than 1.5. Before 1.5,
-iroh-relay never times out an idle connection on port 80, so a client that
-sends a partial request and stops keeps its socket until the relay restarts.
-Relay clients use 443, and port 80 only answers short requests such as the
-captive-portal check (`/generate_204`), so `reap-idle-http.sh` closes
-port-80 connections that have received nothing for an hour, every 10
-minutes. Keep port 80 open. iroh-relay 1.5 and later close these
-connections after 30 seconds, and step 1 installs the newest 1.x, so a
-fresh host can skip the reaper. The live host's reaper went in while it ran
-an older relay; check `iroh-relay --version` there before deciding whether
-it still needs it.
-
-The reaper's unit runs it as a throwaway user that holds only
-`CAP_NET_ADMIN`, which closing another process's socket needs.
-
-```sh
-sudo install -m 0755 reap-idle-http.sh /usr/local/bin/virtues-reap-idle-http
-sudo install -m 0644 reap-idle-http.service reap-idle-http.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now reap-idle-http.timer
-journalctl -u reap-idle-http -n 5   # each run prints how many it closed
-```
-
-Installed on the live host 2026-12-05, when it closed 242 port-80
-connections from 68 addresses, all idle for more than a day.
+Keep port 80 open: it answers short requests such as the captive-portal check
+(`/generate_204`). iroh-relay 1.5 and later close a port-80 connection that
+sends nothing for 30 seconds. Older relays never closed them, so idle sockets
+piled up for weeks and used up open files. Run 1.5 or later.
 
 ## 4. Start
 
@@ -162,7 +141,7 @@ VIRTUES_RELAY_URL=https://relay.virtues.ch
    the relay; then confirm it upgrades to a hole-punched direct path when both
    ends allow UDP.
 
-## Upgrading the binary on the live host
+## Updating the binary on the live host
 
 Build into a separate root so the running binary is untouched until the
 swap. A non-interactive ssh shell has no `~/.cargo/bin` on its `PATH`.

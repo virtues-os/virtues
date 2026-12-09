@@ -1,12 +1,12 @@
 ---
 title: Updates
 description: How a Virtues server moves between releases - automatic updates, channels, rollback, and recovery.
-updated: 2026-12-08
+updated: 2026-12-09
 reviewed: 2026-12-08
 ---
 
-**Updates never lose your data.** Your server saves a full copy of your database
-before each update, and won't update if it can't save that copy first.
+Before an update changes your database, your server saves a full copy of it,
+and it won't update if it can't save that copy first.
 
 ## Automatic updates
 
@@ -24,17 +24,20 @@ The page also shows whether an update is available, with **Check again** and
 To update immediately, run this on the server:
 
 ```bash
-sudo virtues upgrade
+sudo virtues update
 ```
+
+The command used to be called `upgrade`, and that name still works. A server
+on an older release only knows `upgrade`, so use that name for its next update.
 
 ## Other commands
 
 | Command | What it does |
 |---|---|
-| `virtues upgrade --check` | Reports the version you'd get, without updating. Add `--pre` for the prerelease line. |
+| `virtues update --check` | Reports the version you'd get, without updating. Add `--pre` for the prerelease line. |
 | `sudo virtues channel pre` | Follows prereleases from now on. `sudo virtues channel stable` goes back. |
-| `sudo virtues upgrade --pre` | Installs the newest prerelease once, without changing the channel. |
-| `sudo virtues upgrade --version vX.Y.Z` | Installs a specific tag. A tag older than the one you run needs `--force`. |
+| `sudo virtues update --pre` | Installs the newest prerelease once, without changing the channel. |
+| `sudo virtues update --version vX.Y.Z` | Installs a specific tag. A tag older than the one you run needs `--force`. |
 | `sudo virtues rollback` | Returns to the previous release. Doesn't undo database changes; prints the newest pre-update database copy and the command that restores it. |
 
 ## If your install is too old
@@ -55,7 +58,8 @@ paired devices, and your update channel. It resets or wipes nothing.
 
 Release numbers started over in October 2026, so a server last updated before
 then runs a version numbered higher than the newest release. `sudo virtues
-upgrade` refuses to move it, and nightly updates stop.
+upgrade` refuses to move it, and nightly updates stop. A release that old only
+knows the command's old name, `upgrade`, so the commands in this section use it.
 
 One forced update fixes it. Check your build with `virtues --version`. If it
 shows `-staging.N`, you're on a prerelease:
@@ -101,11 +105,13 @@ failure before the switch changes nothing, and after it your server returns to
 the previous version on its own.
 
 Your database is separate. Before migrating it, your server saves an unencrypted
-copy as `pre-upgrade-<old>-<new>.dump` in `/var/lib/virtues/backups/`
+copy as `pre-update-<old>-<new>.dump` in `/var/lib/virtues/backups/`
 (`/usr/local/var/virtues/backups/` on a Mac), keeps the last two, and refuses to
-update if it can't write that copy. Migrations only move forward, so `virtues
+update if it can't write that copy. Copies made by older releases are named
+`pre-upgrade-<old>-<new>.dump`. Migrations only move forward, so `virtues
 rollback` restores the program but not the database; if a migration goes wrong,
-you restore that copy by hand.
+you restore that copy by hand. A failed update and `virtues rollback` both print
+the steps. Restoring the copy loses anything written after the update started.
 
 Each update restarts your server, so your devices drop for a minute or two and
 reconnect on their own.
@@ -113,7 +119,7 @@ reconnect on their own.
 The nightly update runs at a random time in the half hour after 3:00 in your
 home timezone. If a release fails to install, your server waits for a newer one.
 
-Your server remembers its channel, so a plain `sudo virtues upgrade` follows
+Your server remembers its channel, so a plain `sudo virtues update` follows
 whichever line it's on. The channels are **Stable** (`vX.Y.Z`, **Released** in
 the app) and **Prerelease** (`vX.Y.Z-staging.N`, **Beta**). Switching from Beta
 back to Released doesn't downgrade your server; it stays on its build until a

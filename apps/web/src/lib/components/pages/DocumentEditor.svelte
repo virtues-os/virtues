@@ -6,8 +6,8 @@
 	It drives the page's existing pieces: MentionMenu on `@`, SlashMenu on `/`,
 	SelectionToolbar on a selection (lib/document/toolbar.ts says when and
 	where; in a code block it offers Ask AI alone), AiPromptPopover on ⌘J,
-	`/ai` and Ask AI, the link panel on ⌘K (claimed from the app's own ⌘K
-	while there is a link or text to link), FindBar on ⌘F, TableMenu in a
+	`/ai` and Ask AI, the link panel from the toolbar's Link, FindBar on ⌘F,
+	TableMenu in a
 	table (Alt-F10 takes the keyboard there), SuggestionBar in a proposal.
 	It reports what the page around it shows: the status bar's counts
 	(`onDocChange`, 300 ms after the last change, saying whether any of it
@@ -40,7 +40,7 @@
 	import { pasteHandling } from "$lib/document/paste";
 	import { addFiles, mediaUploads } from "$lib/document/media";
 	import { anchorAt, anchorRange, pinAt, placeOf, resolveRange, type Anchor, type AnchoredRange, type Pinned } from "$lib/document/anchor";
-	import { canEditLinkAtSelection, editLinkAtSelection, linkContext, links, openLink, previewType } from "$lib/document/links";
+	import { editLinkAtSelection, linkContext, links, openLink, previewType } from "$lib/document/links";
 	import { cellAt, selectionForCellMenu, tableActions, tableBarAnchor, tableMenuItems } from "$lib/document/tables";
 	import { aiPresence } from "$lib/document/presence";
 	import {
@@ -614,10 +614,6 @@
 		name: "pageKeys",
 		addKeyboardShortcuts() {
 			return {
-				"Mod-k": ({ editor: e }) => {
-					const c = coordsAt(e.view, e.state.selection.from);
-					return editLinkAtSelection(e, c);
-				},
 				// The table's bar, from the keyboard (as Alt-F10 reaches a toolbar elsewhere).
 				"Alt-F10": ({ editor: e }) => {
 					if (!cellAt(e.state) || !tableMenu) return false;
@@ -754,13 +750,8 @@
 		};
 		scroller.addEventListener("scroll", onScroll, { passive: true });
 
-		// ⌘K is the app's (Ask or search) everywhere but here, where it links
-		// the selection or edits the link at the caret, when there is one.
-		const releaseLinkKey = shortcuts.claim(e.view.dom, "mod+k", () => canEditLinkAtSelection(e.state));
-
 		cleanup = () => {
 			scroller.removeEventListener("scroll", onScroll);
-			releaseLinkKey();
 			toolbarTimer?.destroy();
 			toolbarTimer = null;
 		};

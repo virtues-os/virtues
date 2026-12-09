@@ -31,7 +31,7 @@ people and agents building Virtues. Pages here are written for the people
   copies of the manual, and a reader picks one from the version picker. Stable,
   at `/docs`, is built from `main`, which moves only when a release ships.
   Prerelease, at `/docs/pre`, is built from the newest `vX.Y.Z-staging.N` tag,
-  which is what `virtues upgrade --pre` installs. A page written on `wave`
+  which is what `virtues update --pre` installs. A page written on `wave`
   reaches Prerelease at the next staging tag and Stable at the next release, so
   it may describe what `wave` builds. If a feature is half-built, its page stays
   `"planned"` in the manifest until the feature lands. In-progress design goes

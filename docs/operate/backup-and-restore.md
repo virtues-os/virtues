@@ -143,8 +143,8 @@ key.
 - **Protected only by your recovery key:** every password, sign-in and key your
   server has saved, and the key that unlocks them. Anyone with an archive and
   the recovery key can read all of them.
-- **Not encrypted:** the `pre-upgrade-*.dump` files in the backups folder,
-  which each upgrade makes. Copy only the `.tar.gz.age` files.
+- **Not encrypted:** the `pre-update-*.dump` files in the backups folder,
+  which each update makes (`pre-upgrade-*.dump` from older releases). Copy only the `.tar.gz.age` files.
 - **Not encrypted:** what a backup drive shows: the archives' timestamps, your
   server's hostname as a folder name, and a small marker file holding the
   drive's UUID.

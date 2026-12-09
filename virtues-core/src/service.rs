@@ -52,7 +52,7 @@ const UPDATER_LOG: &str = "/Library/Logs/Virtues/updater.log";
 /// (`… 'server' '--host' '[::]' '--port' '8000'`).
 ///
 /// Parsed rather than hardcoded because the probe's failure mode is
-/// asymmetric: an upgrade that probes the wrong port rolls back a perfectly
+/// asymmetric: an update that probes the wrong port rolls back a perfectly
 /// good release. An unreadable definition, or one with no `--port`, falls
 /// back to the 8000 the installer writes.
 pub fn server_port() -> u16 {
@@ -372,28 +372,43 @@ pub enum RootVerb {
     Prepare,
     AutoUpdate,
     Activate,
-    Upgrade,
+    Update,
 }
 
 impl RootVerb {
-    /// The `virtues` subcommand, and the request file's name on a Mac.
+    /// The `virtues` subcommand.
     pub fn as_str(self) -> &'static str {
         match self {
             RootVerb::Prepare => "prepare",
             RootVerb::AutoUpdate => "auto-update",
             RootVerb::Activate => "activate",
-            RootVerb::Upgrade => "upgrade",
+            RootVerb::Update => "update",
+        }
+    }
+
+    /// The request file's name on a Mac, which its result carries back.
+    ///
+    /// The Mac updater runs only the names in the list its installer wrote,
+    /// and an update never rewrites that list. A list from before the command
+    /// was renamed has `upgrade` and no `update`, so `Update` goes by its old
+    /// name unless `takes_update` says this Mac's updater has the new one.
+    // TODO(2026-12-09): migrate to `update` alone once no installed Mac has
+    // an updater without it.
+    fn request_name(self, takes_update: bool) -> &'static str {
+        match self {
+            RootVerb::Update if !takes_update => "upgrade",
+            verb => verb.as_str(),
         }
     }
 
     /// The transient unit it runs under on Linux. An activation and an
-    /// upgrade share one, since either restarts the server and they must not
+    /// update share one, since either restarts the server and they must not
     /// overlap.
     pub fn unit(self) -> &'static str {
         match self {
             RootVerb::Prepare => "virtues-prepare",
             RootVerb::AutoUpdate => "virtues-auto-update",
-            RootVerb::Activate | RootVerb::Upgrade => crate::cli::upgrade::UPGRADE_UNIT,
+            RootVerb::Activate | RootVerb::Update => crate::cli::update::UPDATE_UNIT,
         }
     }
 }
@@ -427,11 +442,24 @@ pub fn request_root_verb(verb: RootVerb, description: &str) -> crate::Result<Str
             Ok(verb.unit().to_string())
         }
         Manager::Launchd => {
-            write_request(&crate::paths::request_dir(), verb)?;
-            note_requested(&requested_path(), verb, chrono::Utc::now());
+            let name = verb.request_name(updater_takes_update());
+            write_request(&crate::paths::request_dir(), name)?;
+            note_requested(&requested_path(), name, chrono::Utc::now());
             Ok(UPDATER_LABEL.to_string())
         }
     }
+}
+
+/// Whether this Mac's updater runs `update`, from the plist its installer
+/// wrote. An unreadable plist reads as no, and the old name still works.
+fn updater_takes_update() -> bool {
+    std::fs::read_to_string(definition(UPDATER_LABEL)).is_ok_and(|plist| plist_takes_update(&plist))
+}
+
+/// Whether the updater's list of commands, `prepare|auto-update|…)` in its
+/// shell program, names `update` on its own (not `auto-update`).
+fn plist_takes_update(plist: &str) -> bool {
+    plist.contains("|update|") || plist.contains("|update)")
 }
 
 /// How a root verb the updater ran on a Mac ended, from the file it writes
@@ -466,10 +494,10 @@ fn results_dir() -> PathBuf {
     crate::paths::data_dir().join("update-results")
 }
 
-fn note_requested(path: &Path, verb: RootVerb, at: chrono::DateTime<chrono::Utc>) {
+fn note_requested(path: &Path, name: &str, at: chrono::DateTime<chrono::Utc>) {
     let mut map: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>> =
         std::fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
-    map.insert(verb.as_str().to_string(), at);
+    map.insert(name.to_string(), at);
     let Ok(body) = serde_json::to_vec(&map) else { return };
     let tmp = path.with_extension("json.tmp");
     // Best-effort: without it a result is read whatever its age, which is
@@ -487,22 +515,23 @@ pub fn last_root_result() -> Option<RootResult> {
     if manager() != Manager::Launchd {
         return None;
     }
-    last_root_result_in(&results_dir(), &requested_path())
+    last_root_result_in(&results_dir(), &requested_path(), updater_takes_update())
 }
 
-fn last_root_result_in(results: &Path, requested: &Path) -> Option<RootResult> {
+fn last_root_result_in(results: &Path, requested: &Path, takes_update: bool) -> Option<RootResult> {
     let asked: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>> =
         std::fs::read(requested).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
-    [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Upgrade]
+    [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Update]
         .into_iter()
         .filter_map(|verb| {
-            let raw = std::fs::read(results.join(format!("{}.json", verb.as_str()))).ok()?;
+            let name = verb.request_name(takes_update);
+            let raw = std::fs::read(results.join(format!("{name}.json"))).ok()?;
             let mut result: RootResult = serde_json::from_slice(&raw).ok()?;
-            if result.verb != verb.as_str() {
+            if result.verb != name {
                 return None;
             }
             // The result's time is whole seconds; the request's is not.
-            if let Some(at) = asked.get(verb.as_str()) {
+            if let Some(at) = asked.get(name) {
                 if result.finished_at.timestamp() < at.timestamp() {
                     return None;
                 }
@@ -521,7 +550,7 @@ fn last_root_result_in(results: &Path, requested: &Path) -> Option<RootResult> {
 
 /// Put the request file for `verb` into `queue`. A request already waiting
 /// is the same request, so finding the file there is success.
-fn write_request(queue: &Path, verb: RootVerb) -> crate::Result<()> {
+fn write_request(queue: &Path, name: &str) -> crate::Result<()> {
     if !queue.is_dir() {
         return Err(crate::Error::Other(format!(
             "the update request folder {} is missing, so the update can't be started. \
@@ -536,7 +565,7 @@ fn write_request(queue: &Path, verb: RootVerb) -> crate::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         open.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    open.open(queue.join(verb.as_str()))
+    open.open(queue.join(name))
         .map(drop)
         .map_err(|e| crate::Error::Other(format!("could not write the update request in {}: {e}", queue.display())))
 }
@@ -649,23 +678,36 @@ mod tests {
     #[test]
     fn the_verbs_are_the_ones_the_mac_updater_accepts() {
         let names: Vec<&str> =
-            [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Upgrade].map(RootVerb::as_str).into();
-        assert_eq!(names, ["prepare", "auto-update", "activate", "upgrade"]);
-        assert_eq!(RootVerb::Activate.unit(), RootVerb::Upgrade.unit());
+            [RootVerb::Prepare, RootVerb::AutoUpdate, RootVerb::Activate, RootVerb::Update].map(RootVerb::as_str).into();
+        assert_eq!(names, ["prepare", "auto-update", "activate", "update"]);
+        assert_eq!(RootVerb::Activate.unit(), RootVerb::Update.unit());
+    }
+
+    /// A Mac whose updater predates the rename gets the old name; one whose
+    /// installer wrote both gets the new one. `auto-update` alone is no sign.
+    #[test]
+    fn a_mac_gets_update_only_when_its_updater_runs_it() {
+        let old = "case \"$request\" in prepare|auto-update|activate|upgrade) commands=";
+        let new = "case \"$request\" in prepare|auto-update|activate|update|upgrade) commands=";
+        assert!(!plist_takes_update(old));
+        assert!(plist_takes_update(new));
+        assert_eq!(RootVerb::Update.request_name(plist_takes_update(old)), "upgrade");
+        assert_eq!(RootVerb::Update.request_name(plist_takes_update(new)), "update");
+        assert_eq!(RootVerb::AutoUpdate.request_name(false), "auto-update");
     }
 
     #[test]
     fn a_request_is_an_empty_file_named_for_its_verb() {
         let dir = tempfile::tempdir().unwrap();
         let queue = dir.path().join("requests");
-        assert!(write_request(&queue, RootVerb::Upgrade).is_err(), "no queue, no request");
+        assert!(write_request(&queue, "update").is_err(), "no queue, no request");
         std::fs::create_dir(&queue).unwrap();
-        write_request(&queue, RootVerb::Upgrade).unwrap();
-        write_request(&queue, RootVerb::Upgrade).expect("a waiting request is the same request");
+        write_request(&queue, "update").unwrap();
+        write_request(&queue, "update").expect("a waiting request is the same request");
         let names: Vec<String> =
             std::fs::read_dir(&queue).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["upgrade"]);
-        assert_eq!(std::fs::metadata(queue.join("upgrade")).unwrap().len(), 0);
+        assert_eq!(names, ["update"]);
+        assert_eq!(std::fs::metadata(queue.join("update")).unwrap().len(), 0);
     }
 
     #[cfg(unix)]
@@ -676,7 +718,7 @@ mod tests {
         std::fs::create_dir(&queue).unwrap();
         let elsewhere = dir.path().join("elsewhere");
         std::os::unix::fs::symlink(&elsewhere, queue.join("prepare")).unwrap();
-        assert!(write_request(&queue, RootVerb::Prepare).is_err());
+        assert!(write_request(&queue, "prepare").is_err());
         assert!(!elsewhere.exists());
     }
 
@@ -738,23 +780,23 @@ TimeoutStartSec=120
             let body = format!(r#"{{"verb":"{verb}","exit_status":{status},"finished_at":"{at}","output":"line one\nline two"}}"#);
             std::fs::write(results.join(format!("{verb}.json")), body).unwrap();
         };
-        assert_eq!(last_root_result_in(&results, &requested), None);
+        assert_eq!(last_root_result_in(&results, &requested, false), None);
 
         write("upgrade", 3, "2026-11-23T10:00:00Z");
-        let found = last_root_result_in(&results, &requested).expect("no request yet, so any result counts");
+        let found = last_root_result_in(&results, &requested, false).expect("no request yet, so any result counts");
         assert!(!found.succeeded());
         assert_eq!(found.output, "line one\nline two");
 
-        note_requested(&requested, RootVerb::Upgrade, chrono::Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap());
-        assert_eq!(last_root_result_in(&results, &requested), None, "the 10:00 result predates the 11:00 request");
+        note_requested(&requested, RootVerb::Update.request_name(false), chrono::Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap());
+        assert_eq!(last_root_result_in(&results, &requested, false), None, "the 10:00 result predates the 11:00 request");
 
         write("upgrade", 0, "2026-11-23T11:02:00Z");
         write("prepare", 0, "2026-11-23T09:00:00Z");
-        let found = last_root_result_in(&results, &requested).unwrap();
+        let found = last_root_result_in(&results, &requested, false).unwrap();
         assert_eq!((found.verb.as_str(), found.succeeded()), ("upgrade", true), "the newest answering result");
 
         std::fs::write(results.join("activate.json"), r#"{"verb":"upgrade","exit_status":0,"finished_at":"2026-11-23T12:00:00Z","output":""}"#).unwrap();
-        assert_eq!(last_root_result_in(&results, &requested).unwrap().finished_at.to_rfc3339(), "2026-11-23T11:02:00+00:00", "a file whose verb disagrees with its name is ignored");
+        assert_eq!(last_root_result_in(&results, &requested, false).unwrap().finished_at.to_rfc3339(), "2026-11-23T11:02:00+00:00", "a file whose verb disagrees with its name is ignored");
     }
 
     #[test]

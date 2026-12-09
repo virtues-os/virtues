@@ -1,9 +1,9 @@
 //! Update status and channel, for Settings → Box.
 //!
 //! The Mac app has self-updated on a 6h poll since it shipped; the box has
-//! never had an update path in the UI at all — `sudo virtues upgrade` typed at
+//! never had an update path in the UI at all — `sudo virtues update` typed at
 //! a terminal was the whole story, and nothing told you there was anything to
-//! upgrade to. This is the missing half.
+//! update to. This is the missing half.
 //!
 //! ## On checking in the background
 //!
@@ -65,7 +65,7 @@ pub struct UpdateStatus {
     /// The channel of the RUNNING BUILD, derived from that same tag:
     /// `stable` | `staging` | `edge` | `dev`. Compare with `channel` to see a
     /// box whose build came from a different track than its preference — the
-    /// state that made this screen offer a downgrade as an upgrade.
+    /// state that made this screen offer a downgrade as an update.
     pub running_channel: String,
     /// The running build came off a different, later track than the channel
     /// being followed — so the newest tag on that channel is probably BEHIND
@@ -78,7 +78,7 @@ pub struct UpdateStatus {
     /// A release already downloaded, verified, and preflighted — activating it
     /// is a flip, migrations, and a restart, with no transfer left to do.
     /// `None` means an update (if any) still has to be fetched first.
-    pub staged: Option<crate::cli::upgrade::StagedRelease>,
+    pub staged: Option<crate::cli::update::StagedRelease>,
     /// Set when the lookup failed, so the UI can say "couldn't check" instead
     /// of "up to date" — those are very different claims.
     pub check_error: Option<String>,
@@ -87,6 +87,10 @@ pub struct UpdateStatus {
     /// On a Mac, how the last update the server asked the updater for ended
     /// (`service::last_root_result`). Always `None` on Linux.
     pub last_request: Option<crate::service::RootResult>,
+    /// The command that updates this server by hand. The iPhone app carries
+    /// its own copy of Settings, so it can be newer than the server; a server
+    /// from before the rename sends nothing, and the app shows the old name.
+    pub update_command: &'static str,
 }
 
 /// Body of `PUT /api/system/update/channel`, which carries both update
@@ -102,11 +106,11 @@ pub struct SetChannelRequest {
 pub async fn status() -> UpdateStatus {
     let channel = channel::current();
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let staged = crate::cli::upgrade::staged_release();
+    let staged = crate::cli::update::staged_release();
 
     let latest = match channel {
-        Channel::Stable => crate::cli::upgrade::fetch_latest_tag().await,
-        Channel::Prerelease => crate::cli::upgrade::fetch_latest_prerelease().await,
+        Channel::Stable => crate::cli::update::fetch_latest_tag().await,
+        Channel::Prerelease => crate::cli::update::fetch_latest_prerelease().await,
     };
 
     match latest {
@@ -123,9 +127,9 @@ pub async fn status() -> UpdateStatus {
             // Two small requests, and only when this screen is open or the
             // scheduled check runs. The tarball that also carries this answer is
             // ~120MB, which is the entire argument for asking this way.
-            let commit = crate::cli::upgrade::fetch_tag_sha(&tag).await.ok();
-            let by_commit = match (&commit, crate::cli::upgrade::running_commit()) {
-                (Some(sha), Some(_)) => Some(!crate::cli::upgrade::is_running_commit(sha)),
+            let commit = crate::cli::update::fetch_tag_sha(&tag).await.ok();
+            let by_commit = match (&commit, crate::cli::update::running_commit()) {
+                (Some(sha), Some(_)) => Some(!crate::cli::update::is_running_commit(sha)),
                 // Either the lookup failed or this binary can't say what commit
                 // it is (a dev build). Fall through rather than guess.
                 _ => None,
@@ -133,7 +137,7 @@ pub async fn status() -> UpdateStatus {
 
             // OFF-CHANNEL BUILD. A box running `edge`/`staging` while its
             // preference says stable is normally AHEAD of the newest stable
-            // tag, so "v0.3.0 is available" offered a downgrade as an upgrade —
+            // tag, so "v0.3.0 is available" offered a downgrade as an update —
             // seen live on a box running an edge build newer than the tag it
             // was being offered (2026-08-13).
             //
@@ -168,6 +172,7 @@ pub async fn status() -> UpdateStatus {
                 check_error: None,
                 auto_update: auto_update_status(),
                 last_request: crate::service::last_root_result(),
+                update_command: UPDATE_COMMAND,
             }
         }
         Err(e) => UpdateStatus {
@@ -184,9 +189,13 @@ pub async fn status() -> UpdateStatus {
             check_error: Some(e.to_string()),
             auto_update: auto_update_status(),
             last_request: crate::service::last_root_result(),
+            update_command: UPDATE_COMMAND,
         },
     }
 }
+
+/// What a person types to update this server, without `sudo`.
+const UPDATE_COMMAND: &str = "virtues update";
 
 /// The update channel this server follows, by name ('stable', 'prerelease').
 pub fn channel_name() -> String {
@@ -196,7 +205,7 @@ pub fn channel_name() -> String {
 /// Switch channels.
 ///
 /// Note the asymmetry going back to stable: a box on `prerelease` is usually
-/// *ahead* of the newest stable tag, and `virtues upgrade`'s downgrade guard
+/// *ahead* of the newest stable tag, and `virtues update`'s downgrade guard
 /// refuses to move backwards. So switching to stable doesn't roll anything
 /// back — it means "stop taking prereleases", and the box stays where it is
 /// until stable catches up. The UI has to say that plainly, or it reads as the
@@ -234,7 +243,7 @@ const BINARY_PATH: &str = "/usr/local/bin/virtues";
 
 #[derive(Debug, Serialize)]
 pub struct ApplyResponse {
-    /// Where the upgrade runs: its transient unit on Linux, for
+    /// Where the update runs: its transient unit on Linux, for
     /// `journalctl -u`, or the updater job on a Mac.
     pub unit: String,
     /// Whether this is activating an already-staged release (seconds) or
@@ -439,13 +448,20 @@ pub struct AutoUpdateStatus {
     pub hour: u32,
     #[serde(flatten)]
     pub last: crate::cli::auto_update::LastRun,
+    /// `last.update_failed` under its old name. The iPhone app carries its
+    /// own copy of Settings, and a copy from before the rename reads only
+    /// this one.
+    // TODO(2026-12-09): migrate the apps off `upgrade_failed`, then drop it.
+    pub upgrade_failed: Option<crate::cli::auto_update::UpdateFailed>,
 }
 
 fn auto_update_status() -> AutoUpdateStatus {
+    let last = crate::cli::auto_update::last();
     AutoUpdateStatus {
         enabled: crate::cli::auto_update::enabled(),
         hour: NIGHTLY_HOUR,
-        last: crate::cli::auto_update::last(),
+        upgrade_failed: last.update_failed.clone(),
+        last,
     }
 }
 
@@ -476,16 +492,16 @@ mod tests {
     }
 }
 
-/// Start an upgrade and return immediately.
+/// Start an update and return immediately.
 ///
-/// ## Why this cannot just run `virtues upgrade` as a child
+/// ## Why this cannot just run `virtues update` as a child
 ///
-/// `upgrade` does `systemctl stop virtues` → flip → migrate →
+/// `update` does `systemctl stop virtues` → flip → migrate →
 /// `systemctl start virtues`. This server *is* `virtues.service`. A child
-/// process inherits the service's cgroup, so the moment the upgrade stops the
-/// unit, systemd kills the whole cgroup — including the upgrade itself, midway
+/// process inherits the service's cgroup, so the moment the update stops the
+/// unit, systemd kills the whole cgroup — including the update itself, midway
 /// through, with the symlink possibly already flipped and migrations not yet
-/// run. The upgrade would reliably kill itself at its most dangerous moment.
+/// run. The update would reliably kill itself at its most dangerous moment.
 ///
 /// `systemd-run` puts it in its own transient unit and therefore its own
 /// cgroup, which survives the restart of ours. That is the whole reason it is
@@ -512,29 +528,29 @@ mod tests {
 /// ## No user input reaches the command line
 ///
 /// The argv is fixed. The channel comes from the state-root file that
-/// `virtues upgrade` reads for itself, never from the request — so there is no
+/// `virtues update` reads for itself, never from the request — so there is no
 /// path from an HTTP body to a root command's arguments.
 pub fn apply() -> Result<ApplyResponse> {
     if !std::path::Path::new(BINARY_PATH).exists() {
         return Err(Error::Other(format!(
             "{BINARY_PATH} is not installed — this looks like a dev checkout \
-             rather than a box, and there is nothing to upgrade"
+             rather than a box, and there is nothing to update"
         )));
     }
 
     // Use what's already on disk. A prepared release has been downloaded,
-    // checksummed, and preflighted, so `upgrade` would spend minutes fetching a
+    // checksummed, and preflighted, so `update` would spend minutes fetching a
     // byte-identical copy of a slot it is standing next to.
     //
     // Falls back to the full path when nothing is staged, which keeps this
     // endpoint working exactly as before on a box that has never prepared —
     // including one that just switched channels and hasn't checked yet.
-    let staged = crate::cli::upgrade::staged_release().is_some();
-    let verb = if staged { RootVerb::Activate } else { RootVerb::Upgrade };
+    let staged = crate::cli::update::staged_release().is_some();
+    let verb = if staged { RootVerb::Activate } else { RootVerb::Update };
     // Surfaces the actual reason on failure. "Update failed" with nothing
     // behind it is the thing that sends someone to SSH into the box to find
     // out why.
-    let unit = crate::service::request_root_verb(verb, "virtues upgrade (started from Settings)")?;
+    let unit = crate::service::request_root_verb(verb, "virtues update (started from Settings)")?;
 
     Ok(ApplyResponse {
         unit,

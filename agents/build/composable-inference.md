@@ -17,7 +17,7 @@ decided once, at install (`InferenceMode`):
 
 | Mode | Where | Serves | Chosen by |
 |---|---|---|---|
-| **Bundled** | any machine; the default, and the picker's recommended choice | the CPU `llama-server` sidecar we build and smoke-test in CI, on `:18181`, running the model pinned as `EMBED_GGUF` at its native width, kept current by `virtues upgrade` ([model-migration.md](model-migration.md)) | the interactive picker, or `VIRTUES_INFERENCE=bundled` |
+| **Bundled** | any machine; the default, and the picker's recommended choice | the CPU `llama-server` sidecar we build and smoke-test in CI, on `:18181`, running the model pinned as `EMBED_GGUF` at its native width, kept current by `virtues update` ([model-migration.md](model-migration.md)) | the interactive picker, or `VIRTUES_INFERENCE=bundled` |
 | **Manual** | a machine with its own embedding server | whatever the user runs: llama.cpp, Ollama, LM Studio, a vendor NPU server | the picker: recipes, then URLs, a probe, and a pinned fingerprint |
 
 **There is no managed GPU or NPU mode.** We never install or look after

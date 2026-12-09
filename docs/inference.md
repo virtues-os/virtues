@@ -242,7 +242,7 @@ and removes the old one.
 ## Model change detection
 
 Updates never change the model on your own server: it's yours to keep
-running and to upgrade when you decide to.
+running and to update when you decide to.
 
 At setup the installer embeds two fixed probe strings and hashes the vectors
 that come back. That hash is the model's fingerprint, and the server recomputes

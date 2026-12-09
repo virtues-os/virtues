@@ -357,8 +357,8 @@ cmd_stage() {
   [ -x "$rel/virtues-door" ] || die "virtues-door not built at $rel/virtues-door"
   cp "$rel/virtues-door" "$server/skills-bin/virtues-door"
 
-  # BUILD.json is the tarball's build identity. `virtues upgrade` reads it to
-  # tell whether an upgrade would change anything (prerelease builds all
+  # BUILD.json is the tarball's build identity. `virtues update` reads it to
+  # tell whether an update would change anything (prerelease builds all
   # report the bare crate version, so the commit is the only identity they
   # have) and to name the release slot (<tag>-<sha7>).
   printf '{"version":"%s","sha":"%s","channel":"%s","built_at":"%s"}\n' \
@@ -486,7 +486,7 @@ cmd_pack() {
   fi
   cp "$stage/virtues-installer" "$dist/$installer_name"
   # Postgres is its own tarball, and its name carries the major instead of
-  # the tag: it unpacks outside the release slots, so an upgrade never swaps
+  # the tag: it unpacks outside the release slots, so an update never swaps
   # the Postgres under a running cluster.
   "$REPO_ROOT/tools/build-postgres.sh" pack "$stage/postgres" "$dist/$POSTGRES_ASSET"
 

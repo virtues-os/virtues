@@ -360,7 +360,7 @@ fn embed_model() -> String {
 /// That is right for the server, which systemd starts with the box
 /// `EnvironmentFile`, and wrong here: `sudo virtues doctor` inherits none of it,
 /// so a box pointed at a remote endpoint would be probed at the loopback
-/// default and reported broken. Fall back to the box env file the way `upgrade`
+/// default and reported broken. Fall back to the box env file the way `update`
 /// already does for its own paths.
 fn endpoint(key: &str, from_process_env: String) -> String {
     if std::env::var(key).is_ok() {
@@ -382,7 +382,7 @@ async fn running_relay() -> Result<RunningRelay, Unread> {
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|_| Unread::NoAnswer)?;
-    let url = format!("http://127.0.0.1:{}/api/box/health", super::upgrade::service_port());
+    let url = format!("http://127.0.0.1:{}/api/box/health", super::update::service_port());
     let res = client.get(&url).send().await.map_err(|_| Unread::NoAnswer)?;
     let health: Health = res.json().await.map_err(|_| Unread::NoAnswer)?;
     health.reach.ok_or(Unread::OlderServer)

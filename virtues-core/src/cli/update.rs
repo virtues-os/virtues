@@ -1,4 +1,4 @@
-//! `virtues upgrade` — self-update from a GitHub Release, via atomic slots.
+//! `virtues update` — self-update from a GitHub Release, via atomic slots.
 //!
 //! A release is staged whole into `releases/<slot>/`, preflighted (the STAGED
 //! binary runs `migrate --check` + a `--version` smoke before anything is
@@ -7,8 +7,8 @@
 //! the box byte-identical; any failure after flips straight back. `virtues
 //! rollback` is the same flip in reverse. See `cli/slots.rs` for the layout.
 //!
-//! Strictly opt-in. No background auto-upgrade — that lands when the
-//! upgrade path has been battle-tested.
+//! Strictly opt-in. No background auto-update — that lands when the
+//! update path has been battle-tested.
 
 use std::fs::{self, File};
 use std::io::{Seek, Write};
@@ -26,13 +26,16 @@ use super::{slots, ui};
 
 const BINARY_PATH: &str = "/usr/local/bin/virtues";
 pub(super) const RELEASE_REPO: &str = "virtues-os/virtues";
-const USER_AGENT: &str = concat!("virtues-upgrade/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("virtues-update/", env!("CARGO_PKG_VERSION"));
 
-/// Transient unit an upgrade or an activation runs under, whether Settings
+/// Transient unit an update or an activation runs under, whether Settings
 /// started it or it re-launched itself out of the service (see
 /// [`relaunched_outside_service`]). Named, so a second one while the first is
 /// running fails on the name collision instead of starting over the top of it.
-pub(crate) const UPGRADE_UNIT: &str = "virtues-upgrade";
+/// A release from before the rename runs its updates as `virtues-upgrade`.
+/// The name no longer collides with that one, so [`acquire_lock`] takes that
+/// release's lock as well as this one's.
+pub(crate) const UPDATE_UNIT: &str = "virtues-update";
 
 /// Transient unit `virtues rollback` re-launches itself under.
 const ROLLBACK_UNIT: &str = "virtues-rollback";
@@ -69,7 +72,7 @@ pub async fn run(
     let current = super::super::codename::version().trim_start_matches('v');
     let target = target_tag.trim_start_matches('v');
 
-    ui::section("Upgrade");
+    ui::section("Update");
     ui::kv("current", current);
     ui::kv("channel", channel.as_str());
     ui::kv("target", target);
@@ -78,7 +81,7 @@ pub async fn run(
     // Cheap no-op detection for any versioned tag, stable or `-staging.N`:
     // `current` is the baked release tag, so equal strings mean the same
     // release. Without this, a box already on the newest prerelease started
-    // the upgrade unit, which downloaded the tarball only to find the same SHA,
+    // the update unit, which downloaded the tarball only to find the same SHA,
     // and the person at the terminal never saw that it had nothing to do.
     // The rolling `edge` tag does not start with a digit and still falls
     // through to the SHA comparison after download. `--force` bypasses every
@@ -98,7 +101,7 @@ pub async fn run(
         if older {
             ui::ok(&format!("{target} is older than what's running ({current}) — nothing to apply"));
         } else {
-            ui::ok(&format!("{target} is available — run `virtues upgrade` to apply"));
+            ui::ok(&format!("{target} is available — run `virtues update` to apply"));
         }
         return Ok(());
     }
@@ -115,7 +118,7 @@ pub async fn run(
     //
     // `--force` is still the operator override, and unparseable versions (dev
     // builds, the rolling `edge` tag) skip rather than block — refusing to
-    // upgrade a box because its own version string is odd would be worse than
+    // update a box because its own version string is odd would be worse than
     // the risk being guarded against.
     if !force {
         if let (Ok(cur), Ok(tgt)) = (Version::parse(current), Version::parse(target)) {
@@ -131,17 +134,17 @@ pub async fn run(
     // Only root can write to /usr/local/bin or restart the service.
     if !running_as_root() {
         return Err(crate::Error::Other(
-            "virtues upgrade must run as root (try with sudo)".to_string(),
+            "virtues update must run as root (try with sudo)".to_string(),
         ));
     }
 
     // `--only` refreshes files in the live slot and never stops the service,
     // so it can run where it was typed.
-    if only.is_none() && relaunched_outside_service(UPGRADE_UNIT)? {
+    if only.is_none() && relaunched_outside_service(UPDATE_UNIT)? {
         return Ok(());
     }
 
-    // Single-flight: two concurrent upgrades interleaving binary swaps would
+    // Single-flight: two concurrent updates interleaving binary swaps would
     // corrupt the install. Held until `run` returns (RAII). A crashed prior run
     // leaves a stale lock, which we reclaim once its PID is gone.
     let _lock = acquire_lock()?;
@@ -264,7 +267,7 @@ pub async fn run(
     .await
 }
 
-/// Whether an upgrade may stop early because the box already runs the target.
+/// Whether an update may stop early because the box already runs the target.
 /// Not under `--force`, and not under `--only`, whose common use is refreshing
 /// the web/ of the release the box is already on.
 fn equality_short_circuits(force: bool, only: &Option<String>) -> bool {
@@ -335,7 +338,7 @@ fn stage_and_preflight(
 /// about the box's CURRENT schema, and a box that ran migrations from another
 /// source in the meantime can invalidate an answer given days ago. It costs
 /// about a second and is the difference between a clean refusal and a failed
-/// upgrade that has to roll itself back.
+/// update that has to roll itself back.
 fn preflight(slot: &Path, force: bool) -> Result<(), crate::Error> {
     let staged_bin = slot.join("virtues");
     ui::step("preflight: staged binary smoke test…");
@@ -409,7 +412,7 @@ async fn activate(
     // about to refuse anyway.
     let pre_dump = pre_migration_dump(current, target)?;
 
-    // Relay migration: an upgrade from a WireGuard-era release has an orphaned
+    // Relay migration: an update from a WireGuard-era release has an orphaned
     // `virtues-wireguard.service`. Best-effort; no-op on boxes that never had it.
     disable_legacy_wireguard();
 
@@ -440,12 +443,9 @@ async fn activate(
             let _ = service_start(unit);
         }
         // The flip restored the binary. If the failure was the migration, the
-        // schema is still forward of it — say where the undo lives rather than
-        // leaving the operator to discover that rollback does not cover data.
-        ui::warn(&format!(
-            "if the schema is the problem, the pre-migration dump is at {}",
-            pre_dump.display()
-        ));
+        // schema is still forward of it, so say how to put the data back.
+        println!();
+        print_dump_restore(&pre_dump);
         crate::Error::Other(why)
     };
 
@@ -461,7 +461,7 @@ async fn activate(
     // auth). The new binary runs its system repairs in that pre-demotion
     // instant; the `run()` after this match is THIS binary's own root-context
     // pass, so that once this orchestrator is the old half of a future
-    // upgrade, repairs fire even if the new binary's hook moves again.
+    // update, repairs fire even if the new binary's hook moves again.
     match Command::new(BINARY_PATH).arg("migrate").status() {
         Ok(s) if s.success() => {}
         Ok(s) => {
@@ -474,7 +474,7 @@ async fn activate(
     }
 
     // This orchestrator's own repair pass — see the comment above the migrate
-    // invocation. Never fails the upgrade: the new binary's own pass, which
+    // invocation. Never fails the update: the new binary's own pass, which
     // runs first, is the one that can refuse its release.
     if let Err(why) = crate::cli::system_repairs::run() {
         ui::warn(&why);
@@ -484,8 +484,8 @@ async fn activate(
     // hostname-rename sudoers grant from older installs. Best-effort.
     remove_stale_setup_sudoers();
 
-    // A search model change that finished since the last upgrade moves onto the
-    // usual sidecar while the server is down. Never fails the upgrade.
+    // A search model change that finished since the last update moves onto the
+    // usual sidecar while the server is down. Never fails the update.
     super::model_set::settle_finished_change(false).await;
 
     ui::step("starting the server…");
@@ -503,11 +503,11 @@ async fn activate(
     // soon as the process is SPAWNED — it proves nothing about whether the new release can actually
     // serve. A binary that panics on a migration it doesn't understand, or that
     // can't reach Postgres, "starts" cleanly and then fails every request; with
-    // `Restart=on-failure` it crash-loops while the upgrade reports success.
+    // `Restart=on-failure` it crash-loops while the update reports success.
     //
     // /health is the honest signal: it returns 200 only after a `SELECT 1`
     // against the pool succeeds, so it covers both "bound its port" and "has a
-    // working database". Not becoming healthy is a failed upgrade, and gets the
+    // working database". Not becoming healthy is a failed update, and gets the
     // same slot flip-back as a failed start.
     ui::step("waiting for the new release to serve…");
     if !wait_healthy(service_port()).await {
@@ -538,11 +538,11 @@ async fn activate(
     // the pointer before pruning, or `prune` would exempt the same slot twice
     // and quietly keep one fewer rollback target than the keep-count promises.
     //
-    // Guarded on identity because a direct `virtues upgrade` can activate
+    // Guarded on identity because a direct `virtues update` can activate
     // something OTHER than what was prepared (an explicit `--version`, a
     // channel switch). That prepared release is still downloaded, still valid,
     // and still the thing the box was about to install — dropping it because an
-    // unrelated upgrade happened to run would throw away 120MB for nothing.
+    // unrelated update happened to run would throw away 120MB for nothing.
     //
     // Unless it is no longer newer: once the box runs something at least as new
     // as the prepared release, activating that release would be a downgrade,
@@ -557,16 +557,16 @@ async fn activate(
     // Keep current + one previous; delete older slots.
     layout.prune(slots::KEEP_SLOTS - 1);
 
-    // `virtues upgrade` swaps binaries; the model files and sidecar units are
+    // `virtues update` swaps binaries; the model files and sidecar units are
     // provisioned separately. On the recommended setup the release's models
     // follow it: retire the reranker, and start a background move to a new
     // embedding model if this release recommends one (`model_set`). Never
-    // fails the upgrade. A box on its own server keeps its owner's models.
+    // fails the update. A box on its own server keeps its owner's models.
     super::model_set::start_recommended_change().await;
 
     println!();
     ui::ok(&format!(
-        "upgraded to {target_tag} (slot {slot_id}) — `virtues rollback` restores the previous release"
+        "updated to {target_tag} (slot {slot_id}) — `virtues rollback` restores the previous release"
     ));
     println!();
     Ok(())
@@ -626,7 +626,7 @@ fn stale_prepared(prepared: &Path, running: &str) -> bool {
 /// Download, verify, stage, and preflight the newest release on this box's
 /// channel — and stop there, with `current` untouched.
 ///
-/// This is the half of an upgrade that is safe to run unattended, and the split
+/// This is the half of an update that is safe to run unattended, and the split
 /// is what makes it safe: nothing below the preflight runs, so the box is
 /// byte-identical whether this succeeds or fails. What it buys is that the
 /// expensive and failure-prone work — a ~120MB transfer, an unpack, and the
@@ -697,7 +697,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     let slot_is_target = |slot: &Path| slot_build_sha(slot).is_some_and(|s| sha_eq(&s, &sha));
 
     // Unconditional — `--force` does NOT override this, and that asymmetry with
-    // `upgrade --force` is deliberate.
+    // `update --force` is deliberate.
     //
     // Slot ids are a function of the build, so re-preparing the release you are
     // already running resolves to the slot `current` points at, and staging
@@ -707,7 +707,7 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
     // `current` names a half-written release, and anything that starts in that
     // window — a restart, a skill subprocess, the health probe — reads it.
     //
-    // `upgrade --force` accepts that risk because reinstalling in place is its
+    // `update --force` accepts that risk because reinstalling in place is its
     // whole purpose and it restarts into the result. Preparation has no such
     // purpose: the release that is already running is, by definition, ready.
     if is_running_commit(&sha) || layout.current_slot().is_some_and(|s| slot_is_target(&s)) {
@@ -731,9 +731,9 @@ pub async fn prepare(force: bool) -> Result<Prepared, crate::Error> {
         ));
     }
 
-    // Same single-flight lock a manual upgrade takes. Held only for the fetch
+    // Same single-flight lock a manual update takes. Held only for the fetch
     // and stage, then released — an unattended prepare must never be the reason
-    // someone's `sudo virtues upgrade` sits there saying nothing.
+    // someone's `sudo virtues update` sits there saying nothing.
     let _lock = acquire_lock()?;
     sweep_stale_staging();
 
@@ -812,7 +812,7 @@ fn slot_name(slot: &Path) -> String {
 /// migrate, restart, and prove healthy.
 ///
 /// Everything expensive already happened, so this is the short, loud part of an
-/// upgrade — which is the entire point of having prepared. It is also the only
+/// update — which is the entire point of having prepared. It is also the only
 /// part that needed a human to say go.
 pub async fn activate_prepared() -> Result<(), crate::Error> {
     if !running_as_root() {
@@ -825,7 +825,7 @@ pub async fn activate_prepared() -> Result<(), crate::Error> {
     let layout = slots::SlotLayout::system();
     let slot = layout.prepared_slot().ok_or_else(|| {
         crate::Error::Other(
-            "no prepared release to activate — run `virtues upgrade` to fetch and \
+            "no prepared release to activate — run `virtues update` to fetch and \
              install one in a single pass"
                 .to_string(),
         )
@@ -862,7 +862,7 @@ pub async fn activate_prepared() -> Result<(), crate::Error> {
         if tgt < cur {
             return Err(crate::Error::Other(format!(
                 "the staged release {target} is older than what's running ({current}) — \
-                 refusing to downgrade. Remove it with `virtues upgrade --check` guidance \
+                 refusing to downgrade. Remove it with `virtues update --check` guidance \
                  or clear the prepared slot."
             )));
         }
@@ -889,11 +889,11 @@ pub async fn activate_prepared() -> Result<(), crate::Error> {
 }
 
 /// `virtues rollback` — flip `current` back to the previous release slot and
-/// restart. The inverse of an upgrade's activation: one atomic symlink flip
+/// restart. The inverse of an update's activation: one atomic symlink flip
 /// moves binary + web + actions together. No migrations run — schema rolls
 /// FORWARD only; a rolled-back binary boots with `ignore_missing`, so a
 /// newer-schema DB is tolerated (features that need the newer binary are
-/// simply gone until you upgrade again).
+/// simply gone until you update again).
 pub async fn rollback() -> Result<(), crate::Error> {
     ui::section("Rollback");
     let layout = slots::SlotLayout::system();
@@ -965,18 +965,49 @@ pub async fn rollback() -> Result<(), crate::Error> {
     // older binary boots against the newer schema by design. So a rollback
     // prompted by *data* damage is only half a recovery, and the operator has no
     // way to know the other half exists unless it is named here.
-    if let Some(dump) = newest_pre_upgrade_dump() {
+    if let Some(dump) = newest_pre_update_dump() {
         println!();
-        ui::warn("the schema was NOT rolled back — migrations only roll forward.");
-        println!("  If a migration is what went wrong, restore the pre-upgrade dump:");
-        println!(
-            "    sudo -u {} {} --clean --if-exists --no-owner --no-acl \\\n       -d \"$DATABASE_URL\" {}",
-            crate::install_manifest::service_user(),
-            crate::database::cluster::get().tool("pg_restore").display(),
-            dump.display()
-        );
+        print_dump_restore(&dump);
     }
     Ok(())
+}
+
+/// Say how to put the database back to `dump`, the copy taken before an
+/// update. Migrations only roll forward, so neither `rollback` nor a failed
+/// update's flip back changes the schema, and both print this.
+fn print_dump_restore(dump: &Path) {
+    ui::warn("the database was not rolled back, because migrations only roll forward.");
+    println!("  If a migration is what went wrong, restore the copy taken before the update.");
+    println!("  Anything the server wrote after the update started is lost when you do.");
+    println!("    {}", crate::service::stop_command("virtues"));
+    println!("    {}", dump_restore_command(dump));
+    println!("    {}", crate::service::start_command("virtues"));
+}
+
+/// The `pg_restore` that puts `dump` back, run as the service user and
+/// connected the way the dump was taken (`Cluster::local_args`).
+fn dump_restore_command(dump: &Path) -> String {
+    let cluster = crate::database::cluster::get();
+    let mut args = vec![
+        "sudo".to_string(),
+        "-u".to_string(),
+        crate::install_manifest::service_user().to_string(),
+        cluster.tool("pg_restore").display().to_string(),
+    ];
+    let connect = cluster.local_args();
+    // Without -d, pg_restore writes SQL to the screen instead of restoring.
+    // The distro's cluster passes none, and its database is `virtues`.
+    let names_db = connect.iter().any(|a| a == "-d");
+    args.extend(connect);
+    if !names_db {
+        args.extend(["-d".to_string(), "virtues".to_string()]);
+    }
+    args.extend(["--clean", "--if-exists", "--no-owner", "--no-acl"].map(String::from));
+    args.push(dump.display().to_string());
+    args.iter()
+        .map(|a| shlex::try_quote(a).map(|q| q.into_owned()).unwrap_or_else(|_| a.clone()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The tarball's build identity, written by CI next to the binaries.
@@ -989,7 +1020,7 @@ struct BuildManifest {
 impl BuildManifest {
     /// Directory name for this release's slot: `<tag>-<sha7>`. Unique per
     /// build (two edge cuts differ by sha), stable per artifact (re-running
-    /// an upgrade re-stages the same slot).
+    /// an update re-stages the same slot).
     fn slot_id(&self, tag: &str) -> Option<String> {
         let sha = self.sha.as_deref()?;
         Some(format!("{tag}-{}", &sha[..sha.len().min(7)]))
@@ -1017,7 +1048,7 @@ fn stage_slot(
     build_manifest: &Option<PathBuf>,
     pdfium: &Option<PathBuf>,
 ) -> Result<(), crate::Error> {
-    // Re-staging the same slot id (a retried upgrade) starts clean.
+    // Re-staging the same slot id (a retried update) starts clean.
     let _ = fs::remove_dir_all(slot);
     fs::create_dir_all(slot)
         .map_err(|e| crate::Error::Other(format!("mkdir {}: {e}", slot.display())))?;
@@ -1061,8 +1092,8 @@ fn stage_slot(
 
 /// Copy everything else at the top of the archive into the slot, under the
 /// name the archive gives it. [`stage_slot`] copies what it knows by name, and
-/// an upgrader that copied only that is how a release renamed `applets/` to
-/// `skills/` and arrived without its skill programs (VIR-444): the upgrader
+/// an updater that copied only that is how a release renamed `applets/` to
+/// `skills/` and arrived without its skill programs (VIR-444): the updater
 /// that stages a release is always the one before it, so it has to carry
 /// what it doesn't know yet. A name `stage_slot` already took is left alone.
 fn stage_rest(extracted: &Path, slot: &Path) -> Result<(), crate::Error> {
@@ -1100,7 +1131,7 @@ fn canonical(p: &Path) -> PathBuf {
 /// are not among them: they install into release slots, see `slot_*`.) The
 /// dirs follow the env vars the installer writes into the box env file,
 /// falling back to the same `/usr/local` well-known defaults
-/// `virtues-installer` uses so a manual `sudo virtues upgrade` (which doesn't
+/// `virtues-installer` uses so a manual `sudo virtues update` (which doesn't
 /// load that env file) still targets the right paths. Mirrors `InstallConfig`
 /// in the installer crate.
 struct InstallDirs {
@@ -1141,14 +1172,14 @@ fn refresh_named(label: &str, src: &Path, dst: &Path) {
 /// did, and the caller stops there: the copy in `unit` does the work.
 ///
 /// The app's Terminal is a tmux server the box server spawned, so its shells,
-/// and a `sudo virtues upgrade` typed in one, sit in the service's cgroup.
+/// and a `sudo virtues update` typed in one, sit in the service's cgroup.
 /// Stopping `virtues.service` kills that whole cgroup, this command included,
 /// between the stop and the start, and the box stays down. Settings starts
 /// these commands through `systemd-run` for the same reason
 /// (`api::updates::apply`).
 ///
 /// No `--pipe` or `--pty`: either ties the unit's output to this process,
-/// which dies with the Terminal, so the upgrade would take a SIGPIPE just
+/// which dies with the Terminal, so the update would take a SIGPIPE just
 /// after it stopped the service. At a terminal, [`follow_unit`] reads the
 /// unit's output back from the journal instead, which leaves the unit free
 /// of this process.
@@ -1158,7 +1189,7 @@ fn refresh_named(label: &str, src: &Path, dst: &Path) {
 /// which the re-launched copy has to take.
 pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Error> {
     // No cgroup file (not Linux) means no service to be inside of. On a Mac a
-    // root upgrade is typed in a login's own session or run by the
+    // root update is typed in a login's own session or run by the
     // `com.virtues.updater` job, and neither is part of the server's job, so
     // stopping the server leaves it running.
     let in_service = fs::read_to_string("/proc/self/cgroup")
@@ -1212,7 +1243,7 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 /// nothing. A failed download, a checksum mismatch or a "nothing to do"
 /// reached only the journal.
 ///
-/// A successful upgrade or rollback restarts `virtues.service`, which ends
+/// A successful update or rollback restarts `virtues.service`, which ends
 /// this process and the app's Terminal with it, as before. So if the unit
 /// ends while this process is still here, the server did not restart, and
 /// the unit's last lines say why. Ctrl-C ends this process and `journalctl`,
@@ -1222,7 +1253,7 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 /// `--collect` unloads the unit as it exits, which leaves nothing for
 /// `systemctl show -p Result` to read, so the result comes from systemd's own
 /// journal entry. The unit stays collected because Settings starts
-/// `virtues-upgrade` under the same name, and a failed unit left loaded would
+/// `virtues-update` under the same name, and a failed unit left loaded would
 /// make its next `systemd-run` fail.
 fn follow_unit(unit: &str, since_epoch: u64) -> Result<(), crate::Error> {
     let service = format!("{unit}.service");
@@ -1364,7 +1395,7 @@ pub(super) fn service_port() -> u16 {
 /// and open a Postgres pool, and the unit's `Restart=on-failure`/`RestartSec=5`
 /// means a crash-looping binary needs a few cycles before it's distinguishable
 /// from a slow-but-healthy start. 60s covers a cold start comfortably (the unit
-/// itself allows `TimeoutStartSec=120`) without hanging a broken upgrade for
+/// itself allows `TimeoutStartSec=120`) without hanging a broken update for
 /// minutes before rolling it back.
 pub(super) async fn wait_healthy(port: u16) -> bool {
     const ATTEMPTS: u32 = 30;
@@ -1397,22 +1428,34 @@ pub(super) async fn wait_healthy(port: u16) -> bool {
     false
 }
 
-/// Exclusive process lock for the duration of an upgrade. Created with
+/// Exclusive process lock for the duration of an update. Created with
 /// `create_new` (atomic O_EXCL), removed on drop. Lives in `/run` (tmpfs →
-/// auto-cleared on reboot) so a power-loss mid-upgrade never leaves a
+/// auto-cleared on reboot) so a power-loss mid-update never leaves a
 /// permanently-stuck lock. A Mac has no `/run`; its `/var/run` is root's and
 /// cleared at boot the same way, and not the service user's to fill.
-fn lock_path() -> &'static Path {
+///
+/// Two files: this release's, then the one a release from before the rename
+/// takes, `virtues-upgrade.lock`. During an update the old release's binary
+/// runs the update while the new server starts and may start a prepare of
+/// its own, so each has to see the other's lock.
+// TODO(2026-12-09): migrate off the old lock file once no supported release
+// takes it.
+fn lock_paths() -> [&'static Path; 2] {
     match crate::service::manager() {
-        crate::service::Manager::Systemd => Path::new("/run/virtues-upgrade.lock"),
-        crate::service::Manager::Launchd => Path::new("/var/run/virtues-upgrade.lock"),
+        crate::service::Manager::Systemd => [Path::new("/run/virtues-update.lock"), Path::new("/run/virtues-upgrade.lock")],
+        crate::service::Manager::Launchd => {
+            [Path::new("/var/run/virtues-update.lock"), Path::new("/var/run/virtues-upgrade.lock")]
+        }
     }
 }
 
-pub(super) struct UpgradeLock;
-impl Drop for UpgradeLock {
+/// The lock files this process holds, removed on drop.
+pub(super) struct UpdateLock(Vec<&'static Path>);
+impl Drop for UpdateLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(lock_path());
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -1429,13 +1472,23 @@ pub fn is_lock_held(err: &crate::Error) -> bool {
     err.to_string().contains(LOCK_HELD)
 }
 
-pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
-    let path = lock_path();
+pub(super) fn acquire_lock() -> Result<UpdateLock, crate::Error> {
+    // Taken in order. A refusal drops the guard, which removes the files
+    // already taken.
+    let mut held = UpdateLock(Vec::new());
+    for path in lock_paths() {
+        take_lock(path)?;
+        held.0.push(path);
+    }
+    Ok(held)
+}
+
+fn take_lock(path: &'static Path) -> Result<(), crate::Error> {
     loop {
         match fs::OpenOptions::new().write(true).create_new(true).open(path) {
             Ok(mut f) => {
                 let _ = write!(f, "{}", std::process::id());
-                return Ok(UpgradeLock);
+                return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A live holder keeps the lock; a dead one's PID no longer
@@ -1450,8 +1503,8 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
                     // Name the scheduled prepare explicitly. It is now the most
                     // likely holder by far — it runs unattended every few hours
                     // and can hold the lock for the length of a ~120MB download
-                    // — and "another upgrade is already running" would send
-                    // someone looking for an upgrade nobody started.
+                    // — and "another update is already running" would send
+                    // someone looking for an update nobody started.
                     return Err(crate::Error::Other(format!(
                         "{LOCK_HELD} (possibly the scheduled prepare — `{}`). It releases \
                          the lock when it finishes; try again shortly.",
@@ -1461,7 +1514,7 @@ pub(super) fn acquire_lock() -> Result<UpgradeLock, crate::Error> {
                 let _ = fs::remove_file(path); // stale — reclaim and retry
             }
             Err(e) => {
-                return Err(crate::Error::Other(format!("acquire upgrade lock: {e}")));
+                return Err(crate::Error::Other(format!("acquire update lock: {e}")));
             }
         }
     }
@@ -1489,7 +1542,7 @@ fn prepare_log_command() -> String {
 /// macOS's application firewall, which allows programs rather than ports.
 pub(crate) const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
 
-/// The programs upgrades let through the macOS firewall, one per line, in a
+/// The programs updates let through the macOS firewall, one per line, in a
 /// file beside the release slots that only root can write. Uninstall removes
 /// each (`cli::uninstall`).
 fn firewall_list() -> PathBuf {
@@ -1669,7 +1722,7 @@ async fn send_get_unchecked(url: &str) -> Result<reqwest::Response, crate::Error
 /// late on the Updates screen costs nothing: the nightly pass runs hours
 /// apart.
 ///
-/// The cache lives in the process. `virtues upgrade` and the nightly pass run
+/// The cache lives in the process. `virtues update` and the nightly pass run
 /// in their own processes and start empty, so they ask again every time. They
 /// ask the website's release index first ([`RELEASE_INDEX_URL`]), which has no
 /// per-address limit, and reach GitHub's API only when the index can't be read.
@@ -1784,8 +1837,8 @@ async fn github_json(url: &str) -> Result<serde_json::Value, crate::Error> {
 /// One release list carries every product: the box (`vX.Y.Z`,
 /// `vX.Y.Z-staging.N`, `edge`), the Mac, Windows and Linux desktop apps
 /// (`mac-*`, `win-*`, `linux-desktop-*`) and the model bucket (`models-1`, a
-/// prerelease). The upgrader takes the newest match, so a tag from any other
-/// product that gets through wins whenever it is newer, and the upgrade then
+/// prerelease). The updater takes the newest match, so a tag from any other
+/// product that gets through wins whenever it is newer, and the update then
 /// 404s on a box asset that release does not carry.
 ///
 /// So this says what a box tag is rather than listing what it is not: a list
@@ -1924,7 +1977,7 @@ fn is_draft(r: &serde_json::Value) -> bool {
 ///
 /// Only a release that carries this machine's tarball (`asset_for`) counts.
 /// A release ships without its macOS assets when the macOS build fails, and
-/// a Mac that took it as the newest would fail every upgrade with a 404
+/// a Mac that took it as the newest would fail every update with a 404
 /// until the next tag.
 fn newest_box_tag(rels: &[serde_json::Value], prerelease: bool, asset_for: impl Fn(&str) -> String) -> Option<String> {
     let has_asset = |r: &serde_json::Value, name: &str| {
@@ -2078,7 +2131,7 @@ pub fn staged_release() -> Option<StagedRelease> {
     // Settings treats a staged release as an available update and the update
     // button activates it, so an older one would be offered and then refused
     // as a downgrade, on every click. Falling through to "nothing staged" sends
-    // the button down the full `upgrade` path instead.
+    // the button down the full `update` path instead.
     if stale_prepared(&slot, super::super::codename::version()) {
         return None;
     }
@@ -2210,10 +2263,14 @@ fn install_web(src: &Path, dst: &Path) -> Result<(), crate::Error> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("dir");
-    let staged = parent.join(format!(".virtues-{leaf}.upgrade-tmp"));
-    let old = parent.join(format!(".virtues-{leaf}.upgrade-old"));
+    let staged = parent.join(format!(".virtues-{leaf}.update-tmp"));
+    let old = parent.join(format!(".virtues-{leaf}.update-old"));
     let _ = fs::remove_dir_all(&staged);
     let _ = fs::remove_dir_all(&old);
+    // What a release from before the rename left under its names, if a swap
+    // of its own was cut short.
+    let _ = fs::remove_dir_all(parent.join(format!(".virtues-{leaf}.upgrade-tmp")));
+    let _ = fs::remove_dir_all(parent.join(format!(".virtues-{leaf}.upgrade-old")));
     copy_dir_all(src, &staged)?;
 
     // Non-destructive swap: move the live dir ASIDE first, then move the new
@@ -2300,7 +2357,7 @@ impl AsRef<Path> for Stage {
 /// Deliberately NOT `std::env::temp_dir()`. On the boxes we ship, `/tmp` is
 /// frequently tmpfs — so the old path spooled a ~120MB tarball and its ~350MB
 /// unpacked tree through RAM, on exactly the small boards with the
-/// least of it to spare. That was survivable when an upgrade only ever ran
+/// least of it to spare. That was survivable when an update only ever ran
 /// because a human typed it and watched. It is not survivable unattended, which
 /// is what [`prepare`] does.
 fn staging_dir() -> PathBuf {
@@ -2311,7 +2368,7 @@ pub(super) fn mkstage() -> Result<Stage, crate::Error> {
     let root = staging_dir();
     private_dir(&root)?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%f");
-    let path = root.join(format!("upgrade-{stamp}"));
+    let path = root.join(format!("update-{stamp}"));
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&path)
@@ -2401,7 +2458,7 @@ fn free_bytes(_path: &Path) -> Option<u64> {
 ///
 /// An unmeasurable filesystem is allowed through. This guard exists to turn a
 /// confusing half-written failure into a clear refusal, and blocking a
-/// legitimate upgrade because `statvfs` didn't answer would be a worse bug than
+/// legitimate update because `statvfs` didn't answer would be a worse bug than
 /// the one it prevents.
 pub(super) fn ensure_space(path: &Path, need: u64, what: &str) -> Result<(), crate::Error> {
     let Some(free) = free_bytes(path) else { return Ok(()) };
@@ -2465,7 +2522,7 @@ impl NoSpace {
     }
 
     /// [`NoSpace::find`], then what is using the disk. For the records an
-    /// upgrade writes as root, which can read every folder it measures.
+    /// update writes as root, which can read every folder it measures.
     pub fn find_and_measure(error: &str) -> Option<NoSpace> {
         let mut found = Self::find(error)?;
         found.using = space_users(Path::new(&found.path), &slots::SlotLayout::system());
@@ -2585,8 +2642,8 @@ mod tests {
     #[test]
     fn a_failed_unit_is_read_from_systemds_journal_entry() {
         let export = "__CURSOR=s=1\nMESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c\n\
-                      MESSAGE=virtues-upgrade.service: Failed with result 'exit-code'.\n\
-                      UNIT=virtues-upgrade.service\nUNIT_RESULT=exit-code\n\n";
+                      MESSAGE=virtues-update.service: Failed with result 'exit-code'.\n\
+                      UNIT=virtues-update.service\nUNIT_RESULT=exit-code\n\n";
         assert_eq!(unit_result_from_export(export).as_deref(), Some("exit-code"));
         assert_eq!(unit_result_from_export(""), None);
     }
@@ -2764,7 +2821,7 @@ mod tests {
     }
 
     #[test]
-    fn box_tags_are_the_only_releases_an_upgrade_considers() {
+    fn box_tags_are_the_only_releases_an_update_considers() {
         for tag in ["v0.1.0", "v0.1.1-staging.2", "v12.0.3", "edge"] {
             assert!(is_box_tag(tag), "{tag} is a box release");
         }
@@ -2906,7 +2963,7 @@ mod tests {
 
     /// The refusal branch, which no real box has exercised: every machine this
     /// has run on had tens of gigabytes free. An unmeasurable filesystem is
-    /// allowed through on purpose — blocking a legitimate upgrade because
+    /// allowed through on purpose — blocking a legitimate update because
     /// `statvfs` didn't answer would be worse than the failure being guarded.
     #[test]
     fn ensure_space_refuses_only_when_it_can_measure_a_shortfall() {
@@ -2939,13 +2996,13 @@ mod tests {
     #[test]
     fn a_space_refusal_reads_back_its_folder_and_sizes() {
         let msg = no_space_message(
-            Path::new("/usr/local/share/virtues/staging/upgrade-1"),
+            Path::new("/usr/local/share/virtues/staging/update-1"),
             952 * 1_048_576,
             31 * 1_048_576,
             "download and unpack this release",
         );
         let want = NoSpace {
-            path: "/usr/local/share/virtues/staging/upgrade-1".into(),
+            path: "/usr/local/share/virtues/staging/update-1".into(),
             need_mb: 952,
             free_mb: 31,
             using: Vec::new(),
@@ -2970,10 +3027,10 @@ mod tests {
         write(&running, 120);
         write(&layout.slot_dir("v0.2.0-staging.19-0000000"), 90);
         write(&layout.slot_dir("v0.2.0-staging.12-0000000"), 60);
-        write(&layout.staging_dir().join("upgrade-1"), 10);
+        write(&layout.staging_dir().join("update-1"), 10);
         std::os::unix::fs::symlink(&running, layout.current_link()).unwrap();
 
-        let users = space_users(&layout.staging_dir().join("upgrade-2"), &layout);
+        let users = space_users(&layout.staging_dir().join("update-2"), &layout);
         let _ = fs::remove_dir_all(&base);
 
         let named: Vec<(&str, u64)> = users
@@ -3028,10 +3085,10 @@ mod tests {
         }
     }
 
-    /// A folder or file this upgrader has no name for still goes into the
+    /// A folder or file this updater has no name for still goes into the
     /// slot, so a release can rename or add one (VIR-444).
     #[test]
-    fn a_slot_carries_what_the_upgrader_has_no_name_for() {
+    fn a_slot_carries_what_the_updater_has_no_name_for() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("extracted");
         fs::create_dir_all(src.join("tools-next/sub")).unwrap();
@@ -3123,21 +3180,21 @@ mod tests {
     fn other_cgroups_are_not_the_service() {
         assert!(!in_unit_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n", "virtues.service"));
         // The re-launched copy itself. Matching here would re-launch forever.
-        assert!(!in_unit_cgroup("0::/system.slice/virtues-upgrade.service\n", "virtues.service"));
+        assert!(!in_unit_cgroup("0::/system.slice/virtues-update.service\n", "virtues.service"));
         assert!(!in_unit_cgroup("", "virtues.service"));
     }
 }
 
-/// Pre-upgrade dumps live beside `virtues backup`'s output: an operator hunting
+/// Pre-update dumps live beside `virtues backup`'s output: an operator hunting
 /// for "the thing that can undo this" should find both in one directory.
-fn pre_upgrade_dir() -> PathBuf {
+fn pre_update_dir() -> PathBuf {
     crate::cli::backup::default_dir()
 }
 
 /// Floor for the free-space guard when the database size cannot be measured.
 /// Filling the disk and *then* failing a migration is strictly worse than not
-/// upgrading, so an unmeasurable box gets a conservative fixed requirement.
-const PRE_UPGRADE_MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
+/// updating, so an unmeasurable box gets a conservative fixed requirement.
+const PRE_UPDATE_MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Dump the database before migrations run, and return the dump's path.
 ///
@@ -3152,16 +3209,16 @@ const PRE_UPGRADE_MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
 /// already holds the key, and this never leaves it), no manifest, no lake, and it
 /// is pruned in lockstep with the slots it corresponds to.
 ///
-/// Runs as `virtues`, not root. `upgrade` requires root and is deliberately
+/// Runs as `virtues`, not root. `update` requires root and is deliberately
 /// absent from main.rs's `DB_COMMANDS` re-exec list, so a pg_dump inheriting this
 /// process's identity would authenticate to a peer-auth cluster as `root` and be
 /// refused.
 fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
-    let dir = pre_upgrade_dir();
+    let dir = pre_update_dir();
     let existed = dir.is_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| crate::Error::Other(format!("creating {}: {e}", dir.display())))?;
-    // `upgrade` runs as root, so a directory it creates lands root-owned — but
+    // `update` runs as root, so a directory it creates lands root-owned — but
     // the dump below is written by `pg_dump` running as `virtues` (peer auth
     // requires it), which then cannot write there. Every sibling under the data
     // dir is virtues-owned for the same reason; this one has to match.
@@ -3172,14 +3229,14 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
         crate::cli::restore::give_to_service_user(&dir);
     }
 
-    let need = database_size_bytes().unwrap_or(PRE_UPGRADE_MIN_FREE);
+    let need = database_size_bytes().unwrap_or(PRE_UPDATE_MIN_FREE);
     if let Some(free) = crate::storage::lake::free_bytes_at(&dir) {
         if free < need {
             return Err(crate::Error::Other(format!(
-                "refusing to upgrade: the pre-migration dump needs ~{} MB and {} has \
-                 {} MB free. Migrations roll forward only, so upgrading without this \
+                "refusing to update: the pre-migration dump needs ~{} MB and {} has \
+                 {} MB free. Migrations roll forward only, so updating without this \
                  dump means `virtues rollback` could not undo a migration that ate \
-                 data. Free some space, or re-run with --force to skip the guard.",
+                 data. Free some space and run the update again.",
                 need / (1024 * 1024),
                 dir.display(),
                 free / (1024 * 1024),
@@ -3188,7 +3245,7 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
     }
 
     let dest = dir.join(format!(
-        "pre-upgrade-{}-{}.dump",
+        "pre-update-{}-{}.dump",
         sanitize_tag(from),
         sanitize_tag(to)
     ));
@@ -3213,12 +3270,12 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
         dest.display(),
         size as f64 / (1024.0 * 1024.0)
     ));
-    prune_pre_upgrade_dumps(slots::KEEP_SLOTS);
+    prune_pre_update_dumps(slots::KEEP_SLOTS);
     Ok(dest)
 }
 
 /// Is the directory already owned by the service user? Avoids shelling out to
-/// `chown` on every upgrade once it is correct.
+/// `chown` on every update once it is correct.
 fn dir_is_service_owned(dir: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -3263,11 +3320,17 @@ fn sanitize_tag(tag: &str) -> String {
 
 /// Keep the same number of dumps as release slots. They are two halves of one
 /// thing: a slot you can flip back to, and the data that slot expects.
-fn prune_pre_upgrade_dumps(keep: usize) {
-    prune_dumps_in(&pre_upgrade_dir(), keep)
+/// A copy taken before an update, by name. Releases from before the rename
+/// called them `pre-upgrade-*.dump`, and those are pruned and found too.
+fn is_pre_update_dump(name: &str) -> bool {
+    (name.starts_with("pre-update-") || name.starts_with("pre-upgrade-")) && name.ends_with(".dump")
 }
 
-/// Split from `prune_pre_upgrade_dumps` so it can be tested against a scratch
+fn prune_pre_update_dumps(keep: usize) {
+    prune_dumps_in(&pre_update_dir(), keep)
+}
+
+/// Split from `prune_pre_update_dumps` so it can be tested against a scratch
 /// directory. This function deletes files, and it does so in the directory that
 /// also holds `virtues backup` output — the prefix/suffix filter is the only
 /// thing standing between a prune and someone's actual backup.
@@ -3281,7 +3344,7 @@ fn prune_dumps_in(dir: &Path, keep: usize) {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("pre-upgrade-") && n.ends_with(".dump"))
+                .is_some_and(is_pre_update_dump)
         })
         .filter_map(|p| {
             let t = fs::metadata(&p).and_then(|m| m.modified()).ok()?;
@@ -3294,18 +3357,18 @@ fn prune_dumps_in(dir: &Path, keep: usize) {
     }
 }
 
-/// The newest pre-upgrade dump, if any. `rollback` surfaces it: restoring the
+/// The newest pre-update dump, if any. `rollback` surfaces it: restoring the
 /// binary while leaving a bad migration in place is exactly the case where the
 /// operator needs to know this file exists.
-fn newest_pre_upgrade_dump() -> Option<PathBuf> {
-    let entries = fs::read_dir(pre_upgrade_dir()).ok()?;
+fn newest_pre_update_dump() -> Option<PathBuf> {
+    let entries = fs::read_dir(pre_update_dir()).ok()?;
     entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("pre-upgrade-") && n.ends_with(".dump"))
+                .is_some_and(is_pre_update_dump)
         })
         .filter_map(|p| {
             let t = fs::metadata(&p).and_then(|m| m.modified()).ok()?;
@@ -3316,7 +3379,19 @@ fn newest_pre_upgrade_dump() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod pre_upgrade_dump_tests {
+mod pre_update_dump_tests {
+    /// The printed restore names the database exactly once, on either kind
+    /// of cluster, since a `pg_restore` without one writes SQL to the screen.
+    /// A path with a space stays one word.
+    #[test]
+    fn the_restore_command_names_a_database_and_quotes_the_dump() {
+        let cmd = super::dump_restore_command(std::path::Path::new("/var/lib/my backups/pre-update-a-b.dump"));
+        let words = shlex::split(&cmd).expect("the command parses as shell words");
+        assert_eq!(words.iter().filter(|w| *w == "-d").count(), 1, "{cmd}");
+        assert_eq!(words.last().map(String::as_str), Some("/var/lib/my backups/pre-update-a-b.dump"), "{cmd}");
+        assert_eq!(words.first().map(String::as_str), Some("sudo"), "{cmd}");
+    }
+
     use super::*;
 
     fn touch(dir: &Path, name: &str, age_secs: u64) -> PathBuf {
@@ -3334,11 +3409,13 @@ mod pre_upgrade_dump_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let newest = touch(&dir, "pre-upgrade-0.1.0-0.4.0.dump", 10);
+        // The two older copies have the name releases before the rename gave
+        // them, so a box that updates past the rename still prunes them.
+        let newest = touch(&dir, "pre-update-0.1.0-0.4.0.dump", 10);
         let middle = touch(&dir, "pre-upgrade-0.1.0-0.3.0.dump", 100);
         let oldest = touch(&dir, "pre-upgrade-0.1.0-0.2.0.dump", 1000);
         // Shares the directory, and is the one thing that must never be pruned
-        // by the upgrade path — it is the user's actual backup.
+        // by the update path — it is the user's actual backup.
         let backup = touch(&dir, "virtues-20260725T030000Z.tar.gz", 5000);
 
         prune_dumps_in(&dir, 2);

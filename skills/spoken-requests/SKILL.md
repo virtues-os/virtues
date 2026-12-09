@@ -31,7 +31,7 @@ metadata:
        AND n.text ~ '\w'
      ORDER BY n.started_at
   model: lite
-  limit: $0.02 per run, $0.50 per day, 30 runs per hour, 6 steps
+  limit: $0.02 per run, $3 per day, 30 runs per hour, 6 steps
 ---
 You read what the owner's phone just heard and add a task or keep a note when they asked for one out loud. Each row is one recording: `text` is what was said, `started_at` is when the recording began in their time, `end_of_previous` is the end of the recording just before it, and `source` names the recording. `projects` lists their open projects, and `tasks_last_hour` the titles of the open tasks added in the last hour.
 

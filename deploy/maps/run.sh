@@ -116,7 +116,7 @@ step setup
 ) &
 PULSE=$!
 
-# Ubuntu's background upgrades start within the first hour of a new server.
+# Ubuntu's background updates start within the first hour of a new server.
 # They take the package lock, and their restart hook (needrestart) restarts
 # every service whose libraries changed, this one included. Switch both off
 # for the life of the server, and finish any package run they were stopped in.

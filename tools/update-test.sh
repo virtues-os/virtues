@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
-# upgrade-test.sh — install one published release on this machine, upgrade
+# update-test.sh — install one published release on this machine, update
 # it to another, and check that the skills still run.
 #
-#   tools/upgrade-test.sh <from> <to> <path>
+#   tools/update-test.sh <from> <to> <path>
 #
 # <from> and <to> are release tags (v0.1.1, v0.2.0-staging.31). <path> is how
-# the upgrade is started, the two ways a server takes one:
+# the update is started, the two ways a server takes one:
 #
-#   direct     `virtues upgrade --version <to>`, what a person types
+#   direct     `virtues upgrade --version <to>`, what a person types. It uses
+#              the old name, because <from> may be a release from before
+#              the command was renamed `update`.
 #   prepared   `virtues channel prerelease`, `virtues prepare`, then
 #              `virtues activate`: what Settings and the nightly pass do. It
 #              takes the newest release on the channel, so <to> has to be
@@ -18,42 +20,42 @@
 #
 #   1. install <from> with its own installer, from its GitHub release
 #   2. the server answers /health
-#   3. upgrade by <path>, so <from>'s upgrader stages <to>
+#   3. update by <path>, so <from>'s updater stages <to>
 #   4. the server runs <to>, the skill programs' folder is there and holds
 #      weather_sync, the server answers /health, `virtues doctor` passes,
 #      and `virtues skill run weather-sync` finishes
 #
-# Step 4 is VIR-444: an upgrader from before the rename to skills staged
+# Step 4 is VIR-444: an updater from before the rename to skills staged
 # <to> without `skills/` or `skills-bin/`, every skill program then failed,
-# and the upgrade still said it worked. Health and doctor passed on such a
+# and the update still said it worked. Health and doctor passed on such a
 # server, so the run of one skill program is the check that matters.
 #
-# Only <from>'s and <to>'s published assets are used: <from>'s upgrader
+# Only <from>'s and <to>'s published assets are used: <from>'s updater
 # downloads <to> from its GitHub release and can't be pointed elsewhere, so
 # this tests releases, not a build. It CHANGES THE MACHINE it runs on, so it
-# is for a CI runner or a throwaway machine. upgrade-test.yml runs it.
+# is for a CI runner or a throwaway machine. update-test.yml runs it.
 
 set -euo pipefail
 
-from=${1:?usage: upgrade-test.sh <from> <to> <direct|prepared>}
-to=${2:?usage: upgrade-test.sh <from> <to> <direct|prepared>}
-path=${3:?usage: upgrade-test.sh <from> <to> <direct|prepared>}
-case "$path" in direct|prepared) ;; *) echo "upgrade-test: <path> is direct or prepared, not $path" >&2; exit 2 ;; esac
+from=${1:?usage: update-test.sh <from> <to> <direct|prepared>}
+to=${2:?usage: update-test.sh <from> <to> <direct|prepared>}
+path=${3:?usage: update-test.sh <from> <to> <direct|prepared>}
+case "$path" in direct|prepared) ;; *) echo "update-test: <path> is direct or prepared, not $path" >&2; exit 2 ;; esac
 for tag in "$from" "$to"; do
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "upgrade-test: '$tag' is not a release tag" >&2; exit 2; }
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "update-test: '$tag' is not a release tag" >&2; exit 2; }
 done
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) arch=x86_64 ;;
   Linux-aarch64) arch=aarch64 ;;
-  *) echo "upgrade-test: Linux only; the stable releases have no other server" >&2; exit 1 ;;
+  *) echo "update-test: Linux only; the stable releases have no other server" >&2; exit 1 ;;
 esac
 
 repo=virtues-os/virtues
 share=/usr/local/share/virtues
 bin=/usr/local/bin/virtues
 
-fail() { echo "::error::$*"; echo "upgrade-test: $*" >&2; exit 1; }
+fail() { echo "::error::$*"; echo "update-test: $*" >&2; exit 1; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi }
 
 show_logs() {
@@ -74,7 +76,7 @@ healthy() {
   fail "no answer from http://127.0.0.1:8000/health after 3 minutes"
 }
 
-# The upgrade restarts the embedding sidecar, which answers 503 until its
+# The update restarts the embedding sidecar, which answers 503 until its
 # model has loaded, and `virtues doctor` counts that as an issue. Wait for any
 # other answer: some llama-server builds have no /health route and answer 404.
 embed_loaded() {
@@ -104,17 +106,17 @@ healthy
 [ "$(running)" = "$from" ] || fail "after installing $from, current is '$(running)'"
 echo "✓ $from is running"
 
-echo "── 3. upgrade to $to ($path) ──"
+echo "── 3. update to $to ($path) ──"
 if [ "$path" = direct ]; then
-  as_root "$bin" upgrade --version "$to" 2>&1 | tee "$work/upgrade.log"
+  as_root "$bin" upgrade --version "$to" 2>&1 | tee "$work/update.log"
 else
   as_root "$bin" channel prerelease
   as_root "$bin" prepare 2>&1 | tee "$work/prepare.log"
-  as_root "$bin" activate 2>&1 | tee "$work/upgrade.log"
+  as_root "$bin" activate 2>&1 | tee "$work/update.log"
 fi
 
 echo "── 4. $to runs its skills ──"
-[ "$(running)" = "$to" ] || fail "after the upgrade, current is '$(running)', not $to"
+[ "$(running)" = "$to" ] || fail "after the update, current is '$(running)', not $to"
 echo "✓ current is $to"
 for folder in skills skills-bin; do
   as_root test -d "$share/current/$folder" || fail "the $to release folder has no $folder/ (VIR-444)"
@@ -130,4 +132,4 @@ as_root "$bin" doctor
 # and finished, which is the point.
 as_root "$bin" skill on weather-sync || true
 as_root "$bin" skill run weather-sync || fail "weather-sync did not run on $to"
-echo "✓ upgraded from $from to $to ($path), and a skill program runs"
+echo "✓ updated from $from to $to ($path), and a skill program runs"

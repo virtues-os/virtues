@@ -5,7 +5,7 @@ export const RELEASED = 'Releases that have been tested.';
 export const BETA = 'Builds before they’re released, for testing. They can break.';
 
 /** Whether an update check ended because the channel has no build for this
- *  kind of computer (cli/upgrade.rs: "no stable release for this machine
+ *  kind of computer (cli/update.rs: "no stable release for this machine
  *  found", "no prerelease for this machine found in the latest 30
  *  releases"). That is an answer, with nothing to install; a check that
  *  could not run is a failure. */

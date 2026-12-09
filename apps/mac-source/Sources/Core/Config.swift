@@ -55,7 +55,7 @@ struct Config: Codable {
             createdAt = try c.decode(Date.self, forKey: .createdAt)
         }
 
-        /// Always writes the new key, so a legacy file upgrades itself the
+        /// Always writes the new key, so a legacy file updates itself the
         /// first time anything saves. Explicit because `CodingKeys` carries a
         /// case with no matching property, which defeats synthesis.
         func encode(to encoder: Encoder) throws {

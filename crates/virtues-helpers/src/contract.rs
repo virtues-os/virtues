@@ -32,7 +32,8 @@ use serde::{Deserialize, Serialize};
 /// Input piped to the action subprocess via stdin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillInput {
-    /// Settings + code-managed state from `app_skills.config`.
+    /// The skill's config from its file (`limits`, `model_slot`, `models`)
+    /// laid over the state the code returned last run.
     pub config: serde_json::Value,
 
     /// Decrypted credentials from the `credentials` Vault, resolved by the

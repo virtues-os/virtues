@@ -22,8 +22,8 @@ name: Release server
 # Ubuntu, Arch and macOS runners, so a change to the build is tried there
 # before a tag is cut.
 #
-# upgrade-test.yml, run by the last job here for a staging tag, installs the
-# newest stable release and upgrades it to the one just published.
+# update-test.yml, run by the last job here for a staging tag, installs the
+# newest stable release and updates it to the one just published.
 #
 # Why Ubuntu 22.04 for the Linux rows: its glibc (2.35) is the oldest among
 # the systems the server supports (Jetson JetPack 6.x, Debian 13, Ubuntu
@@ -35,11 +35,11 @@ on:
   push:
     tags:
       # Stable releases: `v0.1.0` (bare semver → prerelease:false, what
-      # virtues.com/sh + `virtues upgrade` serve). Pre-1.0 staging tags
+      # virtues.com/sh + `virtues update` serve). Pre-1.0 staging tags
       # `v0.1.0-staging.N` still work (any `-` identifier → prerelease).
       - 'v*'
       # Edge channel: the rolling `edge` tag, force-pushed each test build →
-      # one prerelease release that overwrites itself (`virtues upgrade --pre`).
+      # one prerelease release that overwrites itself (`virtues update --pre`).
       - 'edge'
   workflow_dispatch:
     inputs:
@@ -417,9 +417,9 @@ jobs:
       # Channel = the GitHub `prerelease` flag, derived from the tag:
       #   • `edge` or any `-` semver identifier (e.g. v0.1.0-staging.5) → edge
       #     channel, prerelease:true. `releases/latest` skips these; they're
-      #     served by `virtues upgrade --pre` + virtues.com/sh-pre.
+      #     served by `virtues update --pre` + virtues.com/sh-pre.
       #   • bare `v0.1.0` → stable, prerelease:false → CLAIMS `releases/latest`,
-      #     served by virtues.com/sh + `virtues upgrade`.
+      #     served by virtues.com/sh + `virtues update`.
       #
       # --latest is claimed EXPLICITLY (not left to GitHub's auto algorithm) so
       # this is the sole owner of the repo-global pointer. The Mac app uploads
@@ -459,15 +459,15 @@ jobs:
             echo "::warning::the docs deploy hook failed, so virtues.com/docs still shows the release before $V"
           fi
 
-  # Every published staging tag is a candidate for stable, so upgrade the
+  # Every published staging tag is a candidate for stable, so update the
   # newest stable release to it on a runner and run a skill program
-  # (upgrade-test.yml, VIR-444). After `publish`, because the old upgrader
+  # (update-test.yml, VIR-444). After `publish`, because the old updater
   # downloads from the published release. It blocks nothing: the release is
   # out, and a failure here says not to promote it.
-  upgrade-test:
-    name: Upgrade from stable
+  update-test:
+    name: Update from stable
     needs: [prepare, publish]
     if: ${{ contains(needs.prepare.outputs.version, '-staging.') }}
-    uses: ./.github/workflows/upgrade-test.yml
+    uses: ./.github/workflows/update-test.yml
     with:
       to: ${{ needs.prepare.outputs.version }}

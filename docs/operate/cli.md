@@ -73,17 +73,17 @@ nothing extra.
 ## Releases
 
 ```bash
-sudo virtues upgrade       # move to the newest release on your channel
+sudo virtues update        # move to the newest release on your channel
 sudo virtues rollback      # flip back to the previous one
 virtues channel            # print the channel this server follows
 sudo virtues channel pre   # follow prereleases from now on
 ```
 
-Setting the channel saves it. `--pre` applies to a single upgrade only, so a
+Setting the channel saves it. `--pre` applies to a single update only, so a
 server meant to follow prereleases stops taking them the first time someone
-runs a plain `virtues upgrade`. It stays on its build until a stable release
+runs a plain `virtues update`. It stays on its build until a stable release
 is newer. Set the channel once instead.
-[Upgrading](/docs/operate/upgrading) covers the whole model, including
+[Updates](/docs/operate/upgrading) covers the whole model, including
 pinning a version.
 
 To split the work, doing the slow download now and installing later,

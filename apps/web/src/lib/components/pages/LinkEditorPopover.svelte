@@ -8,7 +8,7 @@
 	let hrefInput = $state<HTMLInputElement | null>(null);
 
 
-	// A new link (⌘K on words) has its words and needs an address: the focus
+	// A new link (Link on selected words) has its words and needs an address: the focus
 	// goes there, so a pasted URL lands in it, not over the words. An existing
 	// link's label is what the reader sees, so it is what someone usually came
 	// to fix; it is selected so a correction can just be typed over.

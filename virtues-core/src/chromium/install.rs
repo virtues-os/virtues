@@ -6,7 +6,7 @@
 //! run it (`super::can_run`), into the state root, and never updated in
 //! place: a new version is a change to [`VERSION`] and the two hashes, which
 //! ships in a release like any other code. A folder per version means an
-//! upgrade downloads the new one beside the old and the old is removed once
+//! update downloads the new one beside the old and the old is removed once
 //! the new one is unpacked.
 //!
 //! Kernel's open-source agent browser image (`kernel/kernel-images`) ships the

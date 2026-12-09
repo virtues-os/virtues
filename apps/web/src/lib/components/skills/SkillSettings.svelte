@@ -166,6 +166,13 @@
 						You've changed something that came with your server. Fixes to what you changed don't reach you.
 					</span>
 					<TextAction inline onclick={useShipped}>Use the version that ships</TextAction>
+					{#if action.override_notes?.length}
+						<ul class="override-notes">
+							{#each action.override_notes as note (note)}
+								<li>{note}</li>
+							{/each}
+						</ul>
+					{/if}
 				</div>
 			{/if}
 		</label>
@@ -358,6 +365,13 @@
 		font-size: 13px;
 		line-height: 1.5;
 		color: var(--color-foreground-subtle);
+	}
+	/* What of your change could not apply. The rest still does, so this
+	   sits under the drift line as plain text. */
+	.override-notes {
+		flex-basis: 100%;
+		margin: 0;
+		padding-left: 16px;
 	}
 	.save-row {
 		display: flex;

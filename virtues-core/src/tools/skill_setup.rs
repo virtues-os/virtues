@@ -154,7 +154,9 @@ async fn plan(pool: &PgPool, draft: &Draft) -> Result<Plan, Vec<serde_json::Valu
         SetupTarget::Shipped { dir, .. } => {
             let (shipped, over) = crate::skill_templates::shipped_and_override(dir).map_err(|e| vec![finding("name", &e.to_string(), None)])?;
             let current = match &over {
-                Some(o) => crate::skill_templates::overlay(&shipped, o).map_err(|e| vec![finding("name", &e, None)])?,
+                Some(o) => crate::skill_templates::overlay_checked(&shipped, o, &crate::skill_templates::shipped_root().join(dir), dir)
+                    .map_err(|e| vec![finding("name", &e, None)])?
+                    .0,
                 None => shipped.clone(),
             };
             for (key, param) in [("gate", "gate"), ("allowed-tools", "tools")] {

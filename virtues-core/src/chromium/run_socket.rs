@@ -35,7 +35,9 @@ const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 pub struct RunSocket {
     _dir: tempfile::TempDir,
     path: PathBuf,
-    task: tokio::task::JoinHandle<()>,
+    /// Taken by [`RunSocket::finish`]; still here on drop means the run
+    /// ended early.
+    task: Option<tokio::task::JoinHandle<()>>,
     sent: Arc<Mutex<Vec<Request>>>,
 }
 
@@ -71,7 +73,7 @@ impl RunSocket {
                 tokio::spawn(async move { serve(stream, &websites, &jar, &kept).await });
             }
         });
-        Ok(Self { _dir: dir, path, task, sent })
+        Ok(Self { _dir: dir, path, task: Some(task), sent })
     }
 
     pub fn path(&self) -> &Path {
@@ -80,18 +82,24 @@ impl RunSocket {
 
     /// Stop listening, close the tabs the run used, and hand back what the
     /// browser sent.
-    pub async fn finish(self) -> Vec<Request> {
-        self.task.abort();
+    pub async fn finish(mut self) -> Vec<Request> {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
         super::close_side_tabs().await;
         self.sent.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
     }
 }
 
 impl Drop for RunSocket {
-    /// A run that ends early (a timeout) still stops listening. Its tabs
-    /// close when the browser stops for being idle.
+    /// A run that ends early (a timeout) still stops listening, and its
+    /// tabs close once the call in progress, if any, lets go of the browser.
     fn drop(&mut self) {
-        self.task.abort();
+        let Some(task) = self.task.take() else { return };
+        task.abort();
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(super::close_side_tabs());
+        }
     }
 }
 

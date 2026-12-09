@@ -139,15 +139,15 @@ sudo tail -n 50 /usr/local/var/virtues/logs/embed.log
 | Database (new installs) | `/var/lib/virtues-postgres` | `/usr/local/var/virtues-postgres` |
 | The binary | `/usr/local/bin/virtues` | `/usr/local/bin/virtues` |
 
-The backups folder also holds the unencrypted database copies an upgrade
-saves (see [Upgrading](/docs/operate/upgrading#rolling-back)).
+The backups folder also holds the unencrypted database copies an update
+saves (see [How updates work](/docs/operate/upgrading#how-updates-work)).
 
 The binary is a symlink into the currently active release, which is what lets
-an upgrade swap versions atomically and roll back with one flip.
+an update swap versions atomically and roll back with one flip.
 
-## An upgrade went wrong
+## An update went wrong
 
-A failure before an upgrade switches releases leaves the server unchanged,
+A failure before an update switches releases leaves the server unchanged,
 and a failure after the switch rolls straight back. If the release you're on
 isn't working properly:
 
@@ -157,7 +157,7 @@ sudo virtues rollback
 
 That returns the binary, the web app, and the actions runtime together. The
 database is not rolled back - migrations only move forward, and the previous
-release tolerates a newer schema. [Upgrading](/docs/operate/upgrading) has the
+release tolerates a newer schema. [Updates](/docs/operate/upgrading) has the
 full model.
 
 ## You can't reach the server

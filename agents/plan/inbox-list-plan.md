@@ -170,7 +170,7 @@ Web paths are under `apps/web/src/lib`, server paths under
     - Triage: a task with no home, no day and no reminder, and
       `is_triaged` false (`needsTriage`, migration 0112). "Keep as is" sets
       the flag. The migration marks every existing task triaged, so an
-      upgrade moves nothing into Triage.
+      update moves nothing into Triage.
     - Table (`InboxTable.svelte`, `inbox/table.ts`). A board is not built.
     - The capture line reads one typed line (`tasks/capture.ts`). Keys: D
       day, T thread, E keep as is, X done, H remind, "/" search.

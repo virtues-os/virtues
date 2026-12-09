@@ -29,5 +29,5 @@ files yet. Delete this plan when the list below is empty.
   should be confirmed on dragon before being treated as a collector bug.
 - **Basemap version.** `@protomaps/basemaps` is pinned (`apps/web/package.json`),
   but `index.json` does not record which basemap version a build was cut for,
-  so nothing stops the two drifting. Record it, or upgrade them together by
+  so nothing stops the two drifting. Record it, or update them together by
   hand.

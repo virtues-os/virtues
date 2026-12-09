@@ -24,7 +24,7 @@
 //!
 //! Empty string counts as absent, deliberately. Shipped clients send `""`
 //! when their catalog fetch failed, and a phone's bundle cannot be corrected
-//! without an App Store round trip — so a box upgrade has to be enough to fix
+//! without an App Store round trip — so a box update has to be enough to fix
 //! them. Treating `""` as "you did not choose" is what makes that true.
 
 use sqlx::PgPool;
@@ -218,7 +218,7 @@ mod tests {
     /// The wire contract, end to end, for the three bodies that actually
     /// arrive: a current client that omits the field, a shipped client whose
     /// catalog fetch failed, and a real pick. The middle one is why a box
-    /// upgrade alone can fix a phone whose bundle cannot be corrected without
+    /// update alone can fix a phone whose bundle cannot be corrected without
     /// an App Store round trip.
     #[test]
     fn all_three_wire_shapes_parse_and_resolve() {

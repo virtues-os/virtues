@@ -582,6 +582,7 @@ async fn skill_detail(pool: &sqlx::PgPool, action: &crate::scheduler::skills::Sk
         "last_slot_at": action.last_slot_at,
         "has_face": has_view,
         "has_override": action.has_override,
+        "override_notes": crate::skill_templates::override_notes(&action.id),
         "secrets": secrets,
         "created_at": action.created_at,
         "updated_at": action.updated_at,

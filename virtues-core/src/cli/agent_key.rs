@@ -26,13 +26,13 @@ use super::ui;
 
 const AGENT_USER: &str = "virtues-agent";
 const AGENT_HOME: &str = "/var/lib/virtues-agent";
-/// The stable path `virtues upgrade` swaps in place; never a release slot.
+/// The stable path `virtues update` swaps in place; never a release slot.
 const BINARY: &str = "/usr/local/bin/virtues";
 /// Marks the lines this command owns, so `ls`/`rm` never touch a key someone
 /// added by hand.
 const COMMENT_PREFIX: &str = "virtues-agent:";
 
-/// The verbs an agent key may run. Lifecycle verbs (`upgrade`, `reset`,
+/// The verbs an agent key may run. Lifecycle verbs (`update`, `reset`,
 /// `backup`) are the owner's, at the box.
 const AGENT_VERBS: &[&str] = &["query", "search", "schema", "write", "skill", "page", "mcp"];
 
@@ -376,7 +376,7 @@ mod tests {
         assert!(matches!(run("skill put -"), Some(Commands::Skill { .. })));
         assert!(matches!(run("virtues mcp"), Some(Commands::Mcp)));
         assert!(matches!(parse_request("query --help"), Ok(Request::Help(_))));
-        for refused in ["upgrade", "reset --yes", "sh -c id", "virtues agent-key ls", "", "query 'unclosed"] {
+        for refused in ["update", "upgrade", "reset --yes", "sh -c id", "virtues agent-key ls", "", "query 'unclosed"] {
             assert!(parse_request(refused).is_err(), "{refused}");
         }
         assert!(parse_request("skill put /tmp/x").is_err(), "a box path");
