@@ -296,7 +296,7 @@
 			if (install && !install.ok && new Date(install.at).getTime() >= since) {
 				return { to: install.to, error: install.error, noSpace: install.no_space ?? null };
 			}
-			const failed = auto?.upgrade_failed;
+			const failed = auto?.update_failed ?? auto?.upgrade_failed;
 			if (failed && new Date(failed.at).getTime() >= since) {
 				return { to: null, error: failed.error, noSpace: failed.no_space };
 			}

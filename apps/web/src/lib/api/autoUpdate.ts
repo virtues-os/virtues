@@ -44,8 +44,10 @@ export interface AutoUpdateStatus {
 	install: AutoUpdateInstall | null;
 	/** Why the last pass stopped short, when it did. */
 	problem: string | null;
-	/** Absent on a server older than this field. The field keeps the
-	 *  command's old name, which every server sends. */
+	/** Absent on a server older than this field. */
+	update_failed?: UpdateFailed | null;
+	/** The same record under its old name, which every server that records
+	 *  failures sends. */
 	upgrade_failed?: UpdateFailed | null;
 }
 

@@ -70,8 +70,9 @@ pub struct LastRun {
     /// space check, preflight), and nothing else records those, so without
     /// it the page could only wait and time out. Kept apart from `install`
     /// so the night still tries the release once the cause is fixed.
-    #[serde(default)]
-    pub upgrade_failed: Option<UpdateFailed>,
+    /// Releases from before the rename wrote it as `upgrade_failed`.
+    #[serde(default, alias = "upgrade_failed")]
+    pub update_failed: Option<UpdateFailed>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,7 +210,7 @@ pub fn record_update_failure(err: &crate::Error) {
     }
     let error = err.to_string();
     let mut record = last();
-    record.upgrade_failed = Some(UpdateFailed { at: Utc::now(), no_space: update::NoSpace::find_and_measure(&error), error });
+    record.update_failed = Some(UpdateFailed { at: Utc::now(), no_space: update::NoSpace::find_and_measure(&error), error });
     save(&record);
 }
 
@@ -221,5 +222,21 @@ fn install_of(from: String, to: String, result: &Result<(), crate::Error>) -> In
         ok: result.is_ok(),
         error: result.as_ref().err().map(|e| e.to_string()),
         no_space: result.as_ref().err().and_then(|e| update::NoSpace::find_and_measure(&e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record a release from before the rename wrote still reads, and is
+    /// written back under the new name.
+    #[test]
+    fn a_failure_recorded_under_the_old_name_still_reads() {
+        let old = r#"{"upgrade_failed":{"at":"2026-12-01T10:00:00Z","error":"no space","no_space":null}}"#;
+        let run: LastRun = serde_json::from_str(old).unwrap();
+        assert_eq!(run.update_failed.as_ref().map(|f| f.error.as_str()), Some("no space"));
+        let written = serde_json::to_value(&run).unwrap();
+        assert!(written.get("update_failed").is_some() && written.get("upgrade_failed").is_none(), "{written}");
     }
 }

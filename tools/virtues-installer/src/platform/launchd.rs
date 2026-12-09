@@ -55,8 +55,11 @@ pub(crate) fn plist_path(label: &str) -> PathBuf {
 
 /// The commands the server may ask the updater for, by writing an empty file
 /// with that name into the update queue. They are the subcommands core's
-/// `api::updates` runs as root through `systemd-run` on Linux.
-pub(crate) const UPDATE_COMMANDS: [&str; 4] = ["prepare", "auto-update", "activate", "upgrade"];
+/// `api::updates` runs as root through `systemd-run` on Linux. `upgrade` is
+/// the old name of `update`: a server from before the rename sends it, and
+/// a server sends `update` only once it reads `update` in this list
+/// (`service::request_name` in core).
+pub(crate) const UPDATE_COMMANDS: [&str; 5] = ["prepare", "auto-update", "activate", "update", "upgrade"];
 
 /// A property list value.
 #[derive(Clone, Debug, PartialEq)]
@@ -503,7 +506,7 @@ mod tests {
         assert_eq!(updater.get("StandardOutPath"), Some(&string(UPDATER_LOG)));
         let program = args(&updater);
         assert_eq!(program[..2], ["/bin/sh", "-c"]);
-        assert!(program[2].contains("case \"$request\" in prepare|auto-update|activate|upgrade) "));
+        assert!(program[2].contains("case \"$request\" in prepare|auto-update|activate|update|upgrade) "));
         assert!(program[2].contains("\ncd / || exit 1\nfor command in $commands; do\n"));
         assert!(program[2].contains("\n  '/usr/local/bin/virtues' \"$command\" > \"$out\" 2>&1\n"));
         assert!(program[2].contains("results='/usr/local/var/virtues/update-results'"));

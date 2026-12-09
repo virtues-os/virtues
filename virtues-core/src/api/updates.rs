@@ -448,13 +448,20 @@ pub struct AutoUpdateStatus {
     pub hour: u32,
     #[serde(flatten)]
     pub last: crate::cli::auto_update::LastRun,
+    /// `last.update_failed` under its old name. The iPhone app carries its
+    /// own copy of Settings, and a copy from before the rename reads only
+    /// this one.
+    // TODO(2026-12-09): migrate the apps off `upgrade_failed`, then drop it.
+    pub upgrade_failed: Option<crate::cli::auto_update::UpdateFailed>,
 }
 
 fn auto_update_status() -> AutoUpdateStatus {
+    let last = crate::cli::auto_update::last();
     AutoUpdateStatus {
         enabled: crate::cli::auto_update::enabled(),
         hour: NIGHTLY_HOUR,
-        last: crate::cli::auto_update::last(),
+        upgrade_failed: last.update_failed.clone(),
+        last,
     }
 }
 

@@ -26,15 +26,16 @@ use super::{slots, ui};
 
 const BINARY_PATH: &str = "/usr/local/bin/virtues";
 pub(super) const RELEASE_REPO: &str = "virtues-os/virtues";
-const USER_AGENT: &str = concat!("virtues-upgrade/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("virtues-update/", env!("CARGO_PKG_VERSION"));
 
 /// Transient unit an update or an activation runs under, whether Settings
 /// started it or it re-launched itself out of the service (see
 /// [`relaunched_outside_service`]). Named, so a second one while the first is
 /// running fails on the name collision instead of starting over the top of it.
-/// It keeps the command's old name because a release from before the rename
-/// uses the same unit, and the collision only protects if both agree.
-pub(crate) const UPDATE_UNIT: &str = "virtues-upgrade";
+/// A release from before the rename runs its updates as `virtues-upgrade`.
+/// The name no longer collides with that one, so [`acquire_lock`] takes that
+/// release's lock as well as this one's.
+pub(crate) const UPDATE_UNIT: &str = "virtues-update";
 
 /// Transient unit `virtues rollback` re-launches itself under.
 const ROLLBACK_UNIT: &str = "virtues-rollback";
@@ -1252,7 +1253,7 @@ pub(super) fn relaunched_outside_service(unit: &str) -> Result<bool, crate::Erro
 /// `--collect` unloads the unit as it exits, which leaves nothing for
 /// `systemctl show -p Result` to read, so the result comes from systemd's own
 /// journal entry. The unit stays collected because Settings starts
-/// `virtues-upgrade` under the same name, and a failed unit left loaded would
+/// `virtues-update` under the same name, and a failed unit left loaded would
 /// make its next `systemd-run` fail.
 fn follow_unit(unit: &str, since_epoch: u64) -> Result<(), crate::Error> {
     let service = format!("{unit}.service");
@@ -1432,17 +1433,29 @@ pub(super) async fn wait_healthy(port: u16) -> bool {
 /// auto-cleared on reboot) so a power-loss mid-update never leaves a
 /// permanently-stuck lock. A Mac has no `/run`; its `/var/run` is root's and
 /// cleared at boot the same way, and not the service user's to fill.
-fn lock_path() -> &'static Path {
+///
+/// Two files: this release's, then the one a release from before the rename
+/// takes, `virtues-upgrade.lock`. During an update the old release's binary
+/// runs the update while the new server starts and may start a prepare of
+/// its own, so each has to see the other's lock.
+// TODO(2026-12-09): migrate off the old lock file once no supported release
+// takes it.
+fn lock_paths() -> [&'static Path; 2] {
     match crate::service::manager() {
-        crate::service::Manager::Systemd => Path::new("/run/virtues-upgrade.lock"),
-        crate::service::Manager::Launchd => Path::new("/var/run/virtues-upgrade.lock"),
+        crate::service::Manager::Systemd => [Path::new("/run/virtues-update.lock"), Path::new("/run/virtues-upgrade.lock")],
+        crate::service::Manager::Launchd => {
+            [Path::new("/var/run/virtues-update.lock"), Path::new("/var/run/virtues-upgrade.lock")]
+        }
     }
 }
 
-pub(super) struct UpdateLock;
+/// The lock files this process holds, removed on drop.
+pub(super) struct UpdateLock(Vec<&'static Path>);
 impl Drop for UpdateLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(lock_path());
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -1460,12 +1473,22 @@ pub fn is_lock_held(err: &crate::Error) -> bool {
 }
 
 pub(super) fn acquire_lock() -> Result<UpdateLock, crate::Error> {
-    let path = lock_path();
+    // Taken in order. A refusal drops the guard, which removes the files
+    // already taken.
+    let mut held = UpdateLock(Vec::new());
+    for path in lock_paths() {
+        take_lock(path)?;
+        held.0.push(path);
+    }
+    Ok(held)
+}
+
+fn take_lock(path: &'static Path) -> Result<(), crate::Error> {
     loop {
         match fs::OpenOptions::new().write(true).create_new(true).open(path) {
             Ok(mut f) => {
                 let _ = write!(f, "{}", std::process::id());
-                return Ok(UpdateLock);
+                return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A live holder keeps the lock; a dead one's PID no longer
@@ -2240,10 +2263,14 @@ fn install_web(src: &Path, dst: &Path) -> Result<(), crate::Error> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("dir");
-    let staged = parent.join(format!(".virtues-{leaf}.upgrade-tmp"));
-    let old = parent.join(format!(".virtues-{leaf}.upgrade-old"));
+    let staged = parent.join(format!(".virtues-{leaf}.update-tmp"));
+    let old = parent.join(format!(".virtues-{leaf}.update-old"));
     let _ = fs::remove_dir_all(&staged);
     let _ = fs::remove_dir_all(&old);
+    // What a release from before the rename left under its names, if a swap
+    // of its own was cut short.
+    let _ = fs::remove_dir_all(parent.join(format!(".virtues-{leaf}.upgrade-tmp")));
+    let _ = fs::remove_dir_all(parent.join(format!(".virtues-{leaf}.upgrade-old")));
     copy_dir_all(src, &staged)?;
 
     // Non-destructive swap: move the live dir ASIDE first, then move the new
@@ -2341,7 +2368,7 @@ pub(super) fn mkstage() -> Result<Stage, crate::Error> {
     let root = staging_dir();
     private_dir(&root)?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%f");
-    let path = root.join(format!("upgrade-{stamp}"));
+    let path = root.join(format!("update-{stamp}"));
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&path)
@@ -2615,8 +2642,8 @@ mod tests {
     #[test]
     fn a_failed_unit_is_read_from_systemds_journal_entry() {
         let export = "__CURSOR=s=1\nMESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c\n\
-                      MESSAGE=virtues-upgrade.service: Failed with result 'exit-code'.\n\
-                      UNIT=virtues-upgrade.service\nUNIT_RESULT=exit-code\n\n";
+                      MESSAGE=virtues-update.service: Failed with result 'exit-code'.\n\
+                      UNIT=virtues-update.service\nUNIT_RESULT=exit-code\n\n";
         assert_eq!(unit_result_from_export(export).as_deref(), Some("exit-code"));
         assert_eq!(unit_result_from_export(""), None);
     }
@@ -2969,13 +2996,13 @@ mod tests {
     #[test]
     fn a_space_refusal_reads_back_its_folder_and_sizes() {
         let msg = no_space_message(
-            Path::new("/usr/local/share/virtues/staging/upgrade-1"),
+            Path::new("/usr/local/share/virtues/staging/update-1"),
             952 * 1_048_576,
             31 * 1_048_576,
             "download and unpack this release",
         );
         let want = NoSpace {
-            path: "/usr/local/share/virtues/staging/upgrade-1".into(),
+            path: "/usr/local/share/virtues/staging/update-1".into(),
             need_mb: 952,
             free_mb: 31,
             using: Vec::new(),
@@ -3000,10 +3027,10 @@ mod tests {
         write(&running, 120);
         write(&layout.slot_dir("v0.2.0-staging.19-0000000"), 90);
         write(&layout.slot_dir("v0.2.0-staging.12-0000000"), 60);
-        write(&layout.staging_dir().join("upgrade-1"), 10);
+        write(&layout.staging_dir().join("update-1"), 10);
         std::os::unix::fs::symlink(&running, layout.current_link()).unwrap();
 
-        let users = space_users(&layout.staging_dir().join("upgrade-2"), &layout);
+        let users = space_users(&layout.staging_dir().join("update-2"), &layout);
         let _ = fs::remove_dir_all(&base);
 
         let named: Vec<(&str, u64)> = users
@@ -3153,7 +3180,7 @@ mod tests {
     fn other_cgroups_are_not_the_service() {
         assert!(!in_unit_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n", "virtues.service"));
         // The re-launched copy itself. Matching here would re-launch forever.
-        assert!(!in_unit_cgroup("0::/system.slice/virtues-upgrade.service\n", "virtues.service"));
+        assert!(!in_unit_cgroup("0::/system.slice/virtues-update.service\n", "virtues.service"));
         assert!(!in_unit_cgroup("", "virtues.service"));
     }
 }
@@ -3218,7 +3245,7 @@ fn pre_migration_dump(from: &str, to: &str) -> Result<PathBuf, crate::Error> {
     }
 
     let dest = dir.join(format!(
-        "pre-upgrade-{}-{}.dump",
+        "pre-update-{}-{}.dump",
         sanitize_tag(from),
         sanitize_tag(to)
     ));
@@ -3293,6 +3320,12 @@ fn sanitize_tag(tag: &str) -> String {
 
 /// Keep the same number of dumps as release slots. They are two halves of one
 /// thing: a slot you can flip back to, and the data that slot expects.
+/// A copy taken before an update, by name. Releases from before the rename
+/// called them `pre-upgrade-*.dump`, and those are pruned and found too.
+fn is_pre_update_dump(name: &str) -> bool {
+    (name.starts_with("pre-update-") || name.starts_with("pre-upgrade-")) && name.ends_with(".dump")
+}
+
 fn prune_pre_update_dumps(keep: usize) {
     prune_dumps_in(&pre_update_dir(), keep)
 }
@@ -3311,7 +3344,7 @@ fn prune_dumps_in(dir: &Path, keep: usize) {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("pre-upgrade-") && n.ends_with(".dump"))
+                .is_some_and(is_pre_update_dump)
         })
         .filter_map(|p| {
             let t = fs::metadata(&p).and_then(|m| m.modified()).ok()?;
@@ -3335,7 +3368,7 @@ fn newest_pre_update_dump() -> Option<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("pre-upgrade-") && n.ends_with(".dump"))
+                .is_some_and(is_pre_update_dump)
         })
         .filter_map(|p| {
             let t = fs::metadata(&p).and_then(|m| m.modified()).ok()?;
@@ -3352,10 +3385,10 @@ mod pre_update_dump_tests {
     /// A path with a space stays one word.
     #[test]
     fn the_restore_command_names_a_database_and_quotes_the_dump() {
-        let cmd = super::dump_restore_command(std::path::Path::new("/var/lib/my backups/pre-upgrade-a-b.dump"));
+        let cmd = super::dump_restore_command(std::path::Path::new("/var/lib/my backups/pre-update-a-b.dump"));
         let words = shlex::split(&cmd).expect("the command parses as shell words");
         assert_eq!(words.iter().filter(|w| *w == "-d").count(), 1, "{cmd}");
-        assert_eq!(words.last().map(String::as_str), Some("/var/lib/my backups/pre-upgrade-a-b.dump"), "{cmd}");
+        assert_eq!(words.last().map(String::as_str), Some("/var/lib/my backups/pre-update-a-b.dump"), "{cmd}");
         assert_eq!(words.first().map(String::as_str), Some("sudo"), "{cmd}");
     }
 
@@ -3376,7 +3409,9 @@ mod pre_update_dump_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let newest = touch(&dir, "pre-upgrade-0.1.0-0.4.0.dump", 10);
+        // The two older copies have the name releases before the rename gave
+        // them, so a box that updates past the rename still prunes them.
+        let newest = touch(&dir, "pre-update-0.1.0-0.4.0.dump", 10);
         let middle = touch(&dir, "pre-upgrade-0.1.0-0.3.0.dump", 100);
         let oldest = touch(&dir, "pre-upgrade-0.1.0-0.2.0.dump", 1000);
         // Shares the directory, and is the one thing that must never be pruned

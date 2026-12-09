@@ -19,7 +19,7 @@ when the list is empty.
   drive keeps exactly one full during every write. Keep two, and refuse when
   two will not fit.
 - **The local `/var/lib/virtues/backups` directory has no retention.** Only
-  `pre-upgrade-*.dump` files are pruned (with release slots); every manual
+  `pre-update-*.dump` files (`pre-upgrade-*.dump` from older releases) are pruned (with release slots); every manual
   `virtues backup` tarball stays forever.
 
 ## Running without a human
