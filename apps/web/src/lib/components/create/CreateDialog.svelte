@@ -1,11 +1,14 @@
 <script lang="ts">
 	/**
-	 * The frame New task opens on: you write first, and the dialog shows
-	 * what it read. A large title, a description under it once you ask for
-	 * one, then one line with the property chips and a round Add button. It
-	 * opens over a veil, as ⌘K's search does.
+	 * The frame New task and New project open on: you write first, and the
+	 * dialog shows what it read. A large title (with a glyph before it when
+	 * the owner gives one, `lead`), a description under it, then one line
+	 * with the property chips and a round Add button. It opens over a veil,
+	 * as ⌘K's search does. New task shows the description once you ask for
+	 * one; New project always shows it (`bodyAlways`).
 	 *
-	 * The words the owner of the draft read out of the title (`marks`) are
+	 * The words the owner of the draft read out of the title (`marks`) or
+	 * the description (`bodyMarks`) are
 	 * drawn in the subtle ink with a thin underline, by a copy of the text
 	 * behind a transparent field: the field keeps the caret and selection,
 	 * the copy shows the color. The title is 22px while it fits on one line
@@ -27,8 +30,11 @@
 		title = $bindable(''),
 		titlePlaceholder,
 		marks = [],
+		lead,
 		body = $bindable(''),
 		bodyPlaceholder,
+		bodyMarks = [],
+		bodyAlways = false,
 		chips,
 		note,
 		canCreate,
@@ -44,8 +50,14 @@
 		titlePlaceholder: string;
 		/** Where the words that became chips sit in the title, `[start, end)`, in order. */
 		marks?: [number, number][];
+		/** Before the title, such as a project's glyph. */
+		lead?: Snippet;
 		body?: string;
 		bodyPlaceholder: string;
+		/** As `marks`, in the description. */
+		bodyMarks?: [number, number][];
+		/** The description is always shown, and Return in the title moves to it. */
+		bodyAlways?: boolean;
 		chips: Snippet;
 		/** A line under the text, such as why nothing was guessed. */
 		note?: string | null;
@@ -59,25 +71,27 @@
 	let titleEl = $state<HTMLTextAreaElement | null>(null);
 	let bodyEl = $state<HTMLTextAreaElement | null>(null);
 	let bodyShown = $state(false);
-	const showBody = $derived(bodyShown || !!body);
+	const showBody = $derived(bodyAlways || bodyShown || !!body);
 
 	$effect(() => {
 		if (open) requestAnimationFrame(() => titleEl?.focus());
 	});
 
-	/** The title split into plain runs and the runs that were read. */
-	const runs = $derived.by(() => {
+	/** Text split into plain runs and the runs that were read. */
+	function split(text: string, read: [number, number][]) {
 		const out: { text: string; read: boolean }[] = [];
 		let at = 0;
-		for (const [start, end] of marks) {
-			if (start < at || end > title.length) continue;
-			if (start > at) out.push({ text: title.slice(at, start), read: false });
-			out.push({ text: title.slice(start, end), read: true });
+		for (const [start, end] of read) {
+			if (start < at || end > text.length) continue;
+			if (start > at) out.push({ text: text.slice(at, start), read: false });
+			out.push({ text: text.slice(start, end), read: true });
 			at = end;
 		}
-		out.push({ text: title.slice(at), read: false });
+		out.push({ text: text.slice(at), read: false });
 		return out;
-	});
+	}
+	const runs = $derived(split(title, marks));
+	const bodyRuns = $derived(split(body, bodyMarks));
 
 	// 22px while the title fits on one line, 18px once it would wrap. Measured
 	// at 22px whatever the size now, so the switch does not flicker.
@@ -111,9 +125,11 @@
 	function onTitleKey(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.isComposing) return;
 		e.preventDefault();
-		if (e.shiftKey) {
+		if (e.shiftKey || bodyAlways) {
 			bodyShown = true;
-			requestAnimationFrame(() => bodyEl?.focus());
+			// A field already on screen takes the keys at once, so fast typing does not land in the title.
+			if (bodyEl) bodyEl.focus();
+			else requestAnimationFrame(() => bodyEl?.focus());
 		} else {
 			create();
 		}
@@ -123,7 +139,7 @@
 		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
 			create();
-		} else if (e.key === 'Backspace' && !body) {
+		} else if (e.key === 'Backspace' && !body && !bodyAlways) {
 			e.preventDefault();
 			bodyShown = false;
 			titleEl?.focus();
@@ -142,6 +158,8 @@
 			<Icon icon="mynaui:x" width="12" height="12" aria-hidden="true" />
 		</button>
 
+		<div class="head" class:led={!!lead}>
+		{#if lead}<div class="lead">{@render lead()}</div>{/if}
 		<div class="title-wrap" class:small={!big}>
 			<div class="mirror" aria-hidden="true">{#each runs as run, i (i)}<span class:read={run.read}>{run.text}</span>{/each}&#8203;</div>
 			<textarea
@@ -155,18 +173,22 @@
 				onkeydown={onTitleKey}
 			></textarea>
 		</div>
+		</div>
 
 		{#if showBody}
-			<textarea
-				bind:this={bodyEl}
-				bind:value={body}
-				class="body"
-				placeholder={bodyPlaceholder}
-				aria-label={bodyPlaceholder}
-				rows="1"
-				onkeydown={onBodyKey}
-				onblur={() => (bodyShown = false)}
-			></textarea>
+			<div class="body-wrap">
+				<div class="mirror body-mirror" aria-hidden="true">{#each bodyRuns as run, i (i)}<span class:read={run.read}>{run.text}</span>{/each}&#8203;</div>
+				<textarea
+					bind:this={bodyEl}
+					bind:value={body}
+					class="body"
+					placeholder={bodyPlaceholder}
+					aria-label={bodyPlaceholder}
+					rows="1"
+					onkeydown={onBodyKey}
+					onblur={() => (bodyShown = false)}
+				></textarea>
+			</div>
 		{/if}
 
 		{#if note}
@@ -230,9 +252,20 @@
 		transition-duration: var(--motion-press);
 	}
 
+	.head {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		margin-right: 44px;
+	}
+	.lead {
+		display: flex;
+		flex: none;
+	}
 	.title-wrap {
 		position: relative;
-		margin-right: 44px;
+		flex: 1 1 auto;
+		min-width: 0;
 		font-family: var(--font-serif);
 		font-weight: 400;
 		font-size: var(--text-heading);
@@ -286,16 +319,31 @@
 		color: var(--color-foreground-subtle);
 	}
 
-	.body {
-		width: 100%;
+	.body-wrap {
+		position: relative;
 		margin-top: 4px;
+		font-size: var(--text-body);
+		line-height: 24px;
+	}
+	.head.led + .body-wrap {
+		margin-top: 12px;
+	}
+	.body-mirror {
+		color: var(--color-foreground-muted);
+	}
+	.body {
+		position: relative;
+		display: block;
+		width: 100%;
+		margin: 0;
 		padding: 0;
 		border: 0;
 		background: transparent;
 		font: inherit;
-		font-size: var(--text-body);
-		line-height: 24px;
-		color: var(--color-foreground-muted);
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+		color: transparent;
+		caret-color: var(--color-foreground);
 		resize: none;
 		field-sizing: content;
 		max-height: 240px;

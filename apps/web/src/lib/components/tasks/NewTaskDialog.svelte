@@ -24,12 +24,11 @@
 	import { ApiError, guessTask, type TaskGuess, type TaskLink, type TaskPriority } from '$lib/api/client';
 	import CreateDialog from '$lib/components/create/CreateDialog.svelte';
 	import CreateChip from '$lib/components/create/CreateChip.svelte';
+	import CreatePlus from '$lib/components/create/CreatePlus.svelte';
 	import DuePicker from '$lib/components/tasks/DuePicker.svelte';
-	import Icon from '$lib/components/Icon.svelte';
 	import HomeMenu from '$lib/components/tasks/HomeMenu.svelte';
 	import MenuItem from '$lib/components/MenuItem.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
-	import Popover from '$lib/floating/primitives/Popover.svelte';
 	import { newTaskDialog } from '$lib/stores/newTask.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
@@ -412,38 +411,21 @@
 			</CreateChip>
 		{/if}
 
-		<span class="chip-anchor" bind:this={plusEl}>
-			<Popover bind:open={plusOpen} placement="bottom-start" offset={4}>
-				{#snippet trigger({ toggle })}
-					<button
-						type="button"
-						class="plus"
-						class:open={plusOpen}
-						aria-label="Add a date, duration, priority, project or link"
-						title="Add a property"
-						aria-haspopup="menu"
-						onclick={() => toggle()}
-					>
-						<Icon icon="mynaui:plus" width="14" height="14" aria-hidden="true" />
-					</button>
-				{/snippet}
-				{#snippet children({ close })}
-					<div class="menu">
-						{#each missing as m (m.prop)}
-							<MenuItem icon={m.icon} label={m.label} onclick={() => add(m.prop)} />
-						{/each}
-						<MenuItem
-							icon="mynaui:link"
-							label="Link"
-							onclick={() => {
-								close();
-								searchUnder(plusEl, 'also');
-							}}
-						/>
-					</div>
-				{/snippet}
-			</Popover>
-		</span>
+		<CreatePlus label="Add a date, duration, priority, project or link" bind:open={plusOpen} bind:anchor={plusEl}>
+			{#snippet items({ close })}
+				{#each missing as m (m.prop)}
+					<MenuItem icon={m.icon} label={m.label} onclick={() => add(m.prop)} />
+				{/each}
+				<MenuItem
+					icon="mynaui:link"
+					label="Link"
+					onclick={() => {
+						close();
+						searchUnder(plusEl, 'also');
+					}}
+				/>
+			{/snippet}
+		</CreatePlus>
 
 		<!-- Inside the dialog, so it stacks over it as the chips' pickers do. -->
 		{#if search}
@@ -466,47 +448,5 @@
 <style>
 	.chip-anchor {
 		display: inline-flex;
-	}
-	.plus {
-		display: grid;
-		place-items: center;
-		width: 28px;
-		height: 28px;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-		transition:
-			background-color var(--motion-hover-out) var(--ease-premium),
-			transform var(--motion-release) var(--ease-premium);
-	}
-	.plus:hover,
-	.plus:focus-visible,
-	.plus.open {
-		background: var(--hover-bg);
-		color: var(--color-foreground-muted);
-		outline: none;
-		transition-duration: var(--motion-hover-in);
-	}
-	.plus:active {
-		transform: scale(0.96);
-		transition-duration: var(--motion-press);
-	}
-	/* The picker's surface, as a chip's menu draws it. */
-	.menu {
-		display: flex;
-		flex-direction: column;
-		min-width: 200px;
-		padding: 4px;
-		border-radius: var(--radius-lg);
-		background: var(--color-background);
-		box-shadow: var(--shadow-float); /* design-ok: a floating menu, as CreateChip's */
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.plus {
-			transition: none;
-		}
 	}
 </style>

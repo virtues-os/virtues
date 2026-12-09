@@ -1,34 +1,37 @@
 <script lang="ts">
 	/**
-	 * New project: a full dialog. It builds the project: its glyph and name,
-	 * then Goal and Links, the same two fields as the page's property table.
+	 * New project, write first (`CreateDialog`). You name the project, then
+	 * say in a sentence what it is for. The sentence is the project's goal,
+	 * kept as you wrote it. Under it, chips for what the dialog read or
+	 * found:
 	 *
-	 * A project needs only a name. While the app shows Virtues Tracking
-	 * (`TRACKING_SHOWN`), a second pane on the right says what it will do,
-	 * with its switch: a goal turns it on, and it can be turned off before
-	 * the project is made. While tracking is hidden there is one pane, and
-	 * the project is made with tracking off.
+	 * - **End**: a date in the sentence ("in March", "by June 12") is read
+	 *   as the project's end date (`readEnd`) and its words are marked. A date
+	 *   you pick from the chip wins over the sentence.
+	 * - **Links**: who and what it is about. The first is the main link.
+	 *   When the name is one a person, place, organization or object already
+	 *   has, that subject is a link your server found, an outline chip kept
+	 *   unless you remove it.
 	 *
-	 * When the name is one a person, place, organization or object already
-	 * has, a line under the name offers to link the project to it. The first
-	 * link is the main one.
+	 * The glyph before the name opens its icon and color. Return in the name
+	 * moves to the sentence; Return in the sentence creates. Closing keeps the
+	 * draft, so a slip does not lose what you wrote.
 	 *
-	 * Cancel and the close button throw the draft away. Escape and a click
-	 * outside keep it, so a slip does not lose what you wrote. ⌘Return
-	 * creates from anywhere in the dialog.
+	 * While the app hides Virtues Tracking (`TRACKING_SHOWN`), a project made
+	 * here has tracking off, though an older server turns it on with a goal.
 	 */
-	import Modal from '$lib/components/Modal.svelte';
-	import Icon from '$lib/components/Icon.svelte';
+	import CreateDialog from '$lib/components/create/CreateDialog.svelte';
+	import CreateChip from '$lib/components/create/CreateChip.svelte';
+	import CreatePlus from '$lib/components/create/CreatePlus.svelte';
+	import EndDatePicker from '$lib/components/projects/EndDatePicker.svelte';
 	import IconPicker from '$lib/components/IconPicker.svelte';
+	import MenuItem from '$lib/components/MenuItem.svelte';
 	import ProjectGlyph from '$lib/components/ProjectGlyph.svelte';
 	import RefPicker from '$lib/components/RefPicker.svelte';
-	import ShapeChart from '$lib/components/projects/ShapeChart.svelte';
-	import { looksForText, tasksShape } from '$lib/projects/shape';
-	import { TRACKING_SHOWN } from '$lib/projects/tracking';
-	import Switch from '$lib/components/settings/Switch.svelte';
-	import { Button, IconButton } from '$lib';
-	import TextAction from '$lib/components/TextAction.svelte';
 	import Popover from '$lib/floating/primitives/Popover.svelte';
+	import { readEnd } from '$lib/projects/readEnd';
+	import { targetLabel, type ProjectTarget } from '$lib/projects/target';
+	import { TRACKING_SHOWN } from '$lib/projects/tracking';
 	import { newProjectDialog } from '$lib/stores/newProject.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { thingsStore } from '$lib/stores/things.svelte';
@@ -46,40 +49,44 @@
 	}
 	interface Draft {
 		name: string;
-		goal: string;
+		/** What it is for, in your words: the goal. */
+		sentence: string;
 		icon: string | null;
 		color: string | null;
-		/** Who and what it is about. The first is the main link. */
+		/** A picked end date, 'none' once you took it off; null reads it from the sentence. */
+		end: ProjectTarget | 'none' | null;
+		/** Who and what it is about, as you linked them. */
 		links: Link[];
-		/** The switch as you last set it; unset, it follows the goal. */
-		tracking: boolean | null;
 	}
 
 	/** An empty draft, linked to the subject at `url` when the opener gave one. */
 	function blank(url: string | null): Draft {
 		const object = url?.startsWith('/object/') ? thingsStore.byId(url.slice('/object/'.length)) : undefined;
 		const links = url ? [{ url, name: object?.title ?? 'this page' }] : [];
-		return { name: '', goal: '', icon: null, color: null, links, tracking: null };
+		return { name: '', sentence: '', icon: null, color: null, end: null, links };
 	}
 
-	const KIND_WORD: Record<SubjectMatch['kind'], string> = {
-		person: 'a person',
-		place: 'a place',
-		organization: 'an organization',
-		object: 'an object',
-	};
-
 	let draft = $state<Draft>(blank(null));
-	const hasGoal = $derived(!!draft.goal.trim());
 
-	// A goal turns tracking on, and you can turn it off before the project is made.
-	const tracking = $derived(TRACKING_SHOWN && hasGoal && (draft.tracking ?? true));
+	// On each open, an empty draft takes the opener's subject; one with words
+	// in it is kept. Only the opening is tracked, not the draft itself.
+	$effect(() => {
+		if (!newProjectDialog.isOpen) return;
+		untrack(() => {
+			if (!draft.name.trim() && !draft.sentence.trim()) draft = blank(newProjectDialog.under);
+		});
+	});
 
-	// The hint: a subject you already have under the name typed. It is asked
-	// a moment after typing stops, and an answer for an older name is dropped.
+	// ── the end date ─────────────────────────────────────────────────────
+	const read = $derived(draft.end === null ? readEnd(draft.sentence) : null);
+	const end = $derived(draft.end === 'none' ? null : (draft.end ?? read?.target ?? null));
+	const sentenceMarks = $derived<[number, number][]>(read ? [read.mark] : []);
+
+	// ── a subject the name already belongs to ────────────────────────────
+	// Asked a moment after typing stops; an answer for an older name is dropped.
 	let match = $state<SubjectMatch | null>(null);
-	/** The name whose hint you answered "Not now" to. */
-	let passed = $state<string | null>(null);
+	/** The subjects whose match you removed. */
+	let passed = $state<string[]>([]);
 	$effect(() => {
 		const name = draft.name.trim();
 		match = null;
@@ -90,7 +97,7 @@
 				const found = await matchSubjectName(name);
 				if (!stale) match = found[0] ?? null;
 			} catch {
-				// absent-ok: the hint is an offer, and a server below API 14 has no such route.
+				// absent-ok: the match is an offer, and a server below API 14 has no such route.
 			}
 		}, 250);
 		return () => {
@@ -98,64 +105,78 @@
 			clearTimeout(timer);
 		};
 	});
-	const hint = $derived(match && match.url !== passed && !draft.links.some((l) => l.url === match!.url) ? match : null);
+	const found = $derived<Link | null>(
+		match && !passed.includes(match.url) && !draft.links.some((l) => l.url === match!.url) ? { url: match.url, name: match.name } : null,
+	);
+	/** Every link the project is made with, the main one first. */
+	const links = $derived(found ? [...draft.links, found] : draft.links);
 
-	let saving = $state(false);
+	// ── chips ────────────────────────────────────────────────────────────
+	let endOpen = $state(false);
+	let addingEnd = $state(false);
+	let plusOpen = $state(false);
+	let plusEl = $state<HTMLElement | null>(null);
 	let glyphOpen = $state(false);
-	let nameEl = $state<HTMLInputElement | null>(null);
 
-	// On each open, an empty draft takes the opener's thing; one with words
-	// in it is kept. Only the opening is tracked, not the draft itself.
+	// An End chip added from + goes again when its picker closes with nothing picked.
 	$effect(() => {
-		if (!newProjectDialog.isOpen) return;
-		untrack(() => {
-			if (!draft.name.trim() && !draft.goal.trim()) draft = blank(newProjectDialog.under);
-		});
-		requestAnimationFrame(() => nameEl?.focus());
+		if (addingEnd && !endOpen) addingEnd = false;
 	});
+
+	const LINKABLE = /^\/(person|place|org|object)\//;
+	let searchAt = $state<{ x: number; y: number } | null>(null);
+	function searchUnder(el: HTMLElement | null) {
+		const r = el?.getBoundingClientRect();
+		searchAt = { x: r?.left ?? 0, y: (r?.bottom ?? 0) + 4 };
+	}
+	function addLink(link: Link) {
+		searchAt = null;
+		if (!draft.links.some((l) => l.url === link.url)) draft.links = [...draft.links, link];
+	}
+	function removeLink(link: Link) {
+		if (found?.url === link.url) passed = [...passed, link.url];
+		else draft.links = draft.links.filter((l) => l.url !== link.url);
+	}
+	/** Make a link the main one: a found one becomes yours, at the front. */
+	function makeMain(link: Link) {
+		draft.links = [link, ...draft.links.filter((l) => l.url !== link.url)];
+	}
 
 	/** The glyph as ProjectGlyph draws it, from the draft. */
 	const glyph = $derived({ id: 'draft', name: draft.name, icon: draft.icon, accent_color: draft.color });
 
-	// ── links ────────────────────────────────────────────────────────────
-	const LINKABLE = /^\/(person|place|org|object)\//;
-	let pickerPos = $state<{ x: number; y: number } | null>(null);
-	function openPicker(e: MouseEvent) {
-		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		pickerPos = { x: box.left, y: box.bottom + 4 };
-	}
-	function addLink(link: Link) {
-		pickerPos = null;
-		if (!draft.links.some((l) => l.url === link.url)) draft.links = [...draft.links, link];
-	}
+	// ── create ───────────────────────────────────────────────────────────
+	let saving = $state(false);
 
 	async function create() {
 		const name = draft.name.trim();
 		if (!name || saving) return;
 		saving = true;
 		try {
-			const [main, ...rest] = draft.links;
+			const [main, ...rest] = links;
 			const made = await projectStore.create(name, {
 				icon: draft.icon,
 				accent_color: draft.color,
 				main_subject_url: main?.url ?? null,
-				goal: draft.goal.trim() || null,
+				goal: draft.sentence.trim() || null,
 			});
-			// The rest is the project's to keep once it exists: its other links,
-			// and tracking off when you turned it off or the app hides it (an
-			// older server turns it on with a goal). One that fails says so;
-			// the project is made either way.
+			// The rest is the project's to keep once it exists: its end date, its
+			// other links, and tracking off while the app hides it. One that fails
+			// says so; the project is made either way.
 			try {
-				if (!tracking && made.is_tracking) await projectStore.update(made.id, { is_tracking: false });
+				const patch: { target_on?: string; target_span?: ProjectTarget['span']; is_tracking?: boolean } = {};
+				if (end) Object.assign(patch, { target_on: end.on, target_span: end.span });
+				if (!TRACKING_SHOWN && made.is_tracking) patch.is_tracking = false;
+				if (Object.keys(patch).length) await projectStore.update(made.id, patch);
 				for (const link of rest) await addProjectItem(made.id, link.url);
 			} catch (e) {
 				console.error('[NewProjectDialog] finishing the new project failed:', e);
-				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: TRACKING_SHOWN ? 'Check its links and tracking on its page' : 'Check its links on its page' });
+				toast.error(`Your server made "${name}" but couldn't save all of it`, { description: 'Check its end date and links on its page' });
 			}
 			await newProjectDialog.onMade?.(made);
 			const show = newProjectDialog.onOpen ?? ((route: string, label: string) => windowShellStore.openTabFromRoute(route, { label }));
 			draft = blank(null);
-			passed = null;
+			passed = [];
 			newProjectDialog.close();
 			show(`/project/${made.id}`, made.name);
 		} catch (e) {
@@ -166,199 +187,143 @@
 			saving = false;
 		}
 	}
-
-	/** Cancel and the close button: you meant to stop, so the next open starts empty. */
-	function discard() {
-		draft = blank(null);
-		passed = null;
-		newProjectDialog.close();
-	}
-
-	function onKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-			e.preventDefault();
-			void create();
-		}
-	}
-
-	// What a tracked project counts until your server reads its goal: its
-	// tasks, week by week. The dialog sets no end date, so that is the shape.
-	const shape = tasksShape(0, null);
 </script>
 
-<Modal open={newProjectDialog.isOpen} onClose={() => newProjectDialog.close()} label="New project" width={TRACKING_SHOWN ? '2xl' : 'lg'} bare veil>
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="frame" onkeydown={onKeydown}>
-		<div class="build" class:alone={!TRACKING_SHOWN}>
-			<div class="top">
-				<span class="label">New project</span>
-				<IconButton icon="mynaui:x" label="Close" onclick={discard} />
-			</div>
+<CreateDialog
+	open={newProjectDialog.isOpen}
+	onClose={() => newProjectDialog.close()}
+	label="New project"
+	bind:title={draft.name}
+	titlePlaceholder="Name the project"
+	bind:body={draft.sentence}
+	bodyPlaceholder="What is it for? A sentence is enough."
+	bodyMarks={sentenceMarks}
+	bodyAlways
+	canCreate={!!draft.name.trim()}
+	{saving}
+	createLabel="Create project"
+	onCreate={create}
+>
+	{#snippet lead()}
+		<Popover bind:open={glyphOpen} placement="bottom-start" offset={4}>
+			{#snippet trigger({ toggle })}
+				<button
+					type="button"
+					class="glyph"
+					class:tinted={!!draft.color}
+					style={draft.color ? `--tile: ${accentCss(draft.color)}` : undefined}
+					aria-label="Choose an icon and color"
+					title="Icon and color"
+					onclick={toggle}
+				>
+					<ProjectGlyph project={glyph} size={18} inherit />
+				</button>
+			{/snippet}
+			{#snippet children({ close })}
+				<IconPicker
+					value={draft.icon}
+					onSelect={(v) => (draft.icon = v)}
+					{close}
+					color={draft.color}
+					onColorSelect={(c) => (draft.color = c)}
+					label={draft.name || 'New project'}
+					fallback={PROJECT_ICON}
+				/>
+			{/snippet}
+		</Popover>
+	{/snippet}
 
-			<div class="name-row">
-				<Popover bind:open={glyphOpen} placement="bottom-start" offset={4}>
-					{#snippet trigger({ toggle })}
-						<button
-							type="button"
-							class="glyph"
-							class:tinted={!!draft.color}
-							style={draft.color ? `--tile: ${accentCss(draft.color)}` : undefined}
-							aria-label="Choose an icon and color"
-							data-tip="Icon and color"
-							onclick={toggle}
-						>
-							<ProjectGlyph project={glyph} size={20} inherit />
-						</button>
-					{/snippet}
-					{#snippet children({ close })}
-						<IconPicker
-							value={draft.icon}
-							onSelect={(v) => (draft.icon = v)}
-							{close}
-							color={draft.color}
-							onColorSelect={(c) => (draft.color = c)}
-							label={draft.name || 'New project'}
-							fallback={PROJECT_ICON}
-						/>
-					{/snippet}
-				</Popover>
-				<input bind:this={nameEl} bind:value={draft.name} class="name" placeholder="Name the project" aria-label="Project name" />
-			</div>
-
-			{#if hint}
-				<div class="hint">
-					<span class="hint-words"><Icon icon={memberIcon(hint.url)} width="14" />You have {KIND_WORD[hint.kind]} called {hint.name}.</span>
-					<TextAction onclick={() => addLink({ url: hint.url, name: hint.name })}>Link to it</TextAction>
-					<TextAction quiet onclick={() => (passed = hint.url)}>Not now</TextAction>
-				</div>
-			{/if}
-
-			<label class="field">
-				<span class="field-label">Goal</span>
-				<textarea bind:value={draft.goal} class="box" rows="1" placeholder="What do you want done?"></textarea>
-			</label>
-			<div class="field">
-				<span class="field-label">Links</span>
-				<div class="links">
-					{#each draft.links as link, i (link.url)}
-						<span class="link" class:main={i === 0} data-tip={i === 0 ? 'Main link' : undefined}>
-							<Icon icon={memberIcon(link.url)} width="12" />{link.name}
-							<button type="button" class="unlink" aria-label={`Remove ${link.name}`} onclick={() => (draft.links = draft.links.filter((l) => l.url !== link.url))}>
-								<Icon icon="mynaui:x" width="10" />
-							</button>
-						</span>
-					{/each}
-					<IconButton icon="mynaui:plus" size="nested" variant="secondary" label="Add a link: a person, place, organization or object" onclick={openPicker} />
-				</div>
-			</div>
-
-			<div class="foot">
-				<Button variant="ghost" onclick={discard}>Cancel</Button>
-				<Button loading={saving} disabled={!draft.name.trim()} onclick={create}>Create project</Button>
-			</div>
-		</div>
-
-		{#if TRACKING_SHOWN}
-		<div class="does">
-			<section aria-label="Virtues Tracking">
-				<div class="head">
-					<h3 class:off={!tracking}>Virtues Tracking</h3>
-					<Switch small checked={tracking} label="Virtues Tracking" disabled={!hasGoal} onchange={(next) => (draft.tracking = next)} />
-				</div>
-				{#if !hasGoal}
-					<p class="line">Needs a goal. It turns on when you add one.</p>
-				{:else if !tracking}
-					<p class="line">Off. Your server does not follow this goal.</p>
-				{:else}
-					<p class="line">{looksForText(shape)} With an end date, it sets them against an even pace.</p>
-					<div class="eg-label">Example of your chart</div>
-					<div class="eg"><ShapeChart {shape} example /></div>
-				{/if}
-			</section>
-		</div>
+	{#snippet chips()}
+		{#if end || addingEnd}
+			<CreateChip bind:open={endOpen} icon="mynaui:calendar" label={end ? `Ends ${targetLabel(end)}` : 'End date'} quiet={!end}>
+				{#snippet menu({ close })}
+					<EndDatePicker
+						target={end}
+						onPick={(next) => (draft.end = next)}
+						onRemove={end
+							? () => {
+									draft.end = 'none';
+									close();
+								}
+							: undefined}
+					/>
+				{/snippet}
+			</CreateChip>
 		{/if}
 
-		<!-- Inside the dialog, so it opens over the veil and its presses are the dialog's. -->
-		{#if pickerPos}
+		{#each links as link, i (link.url)}
+			<CreateChip icon={memberIcon(link.url)} label={link.name} guessed={link.url === found?.url}>
+				{#snippet menu({ close })}
+					<MenuItem
+						role="menuitemcheckbox"
+						icon={memberIcon(link.url)}
+						checked
+						label={i === 0 ? `Main link: ${link.name}` : `Linked to ${link.name}`}
+						onclick={() => {
+							removeLink(link);
+							close();
+						}}
+					/>
+					{#if i > 0}
+						<MenuItem
+							icon="mynaui:star"
+							label="Make it the main link"
+							onclick={() => {
+								makeMain(link);
+								close();
+							}}
+						/>
+					{/if}
+				{/snippet}
+			</CreateChip>
+		{/each}
+
+		<CreatePlus label={end ? 'Add a link' : 'Add an end date or a link'} bind:open={plusOpen} bind:anchor={plusEl}>
+			{#snippet items({ close })}
+				{#if !end}
+					<MenuItem
+						icon="mynaui:calendar"
+						label="End date"
+						onclick={() => {
+							close();
+							addingEnd = true;
+							endOpen = true;
+						}}
+					/>
+				{/if}
+				<MenuItem
+					icon="mynaui:link"
+					label="Link"
+					onclick={() => {
+						close();
+						searchUnder(plusEl);
+					}}
+				/>
+			{/snippet}
+		</CreatePlus>
+
+		<!-- Inside the dialog, so it stacks over it as the chips' pickers do. -->
+		{#if searchAt}
 			<RefPicker
 				mode="single"
-				position={pickerPos}
-				placeholder="A person, place, organization or object…"
-				excludeIds={draft.links.map((l) => l.url)}
+				position={searchAt}
+				placeholder="Find a person, place, organization or object…"
+				excludeIds={links.map((l) => l.url)}
 				filter={(e) => LINKABLE.test(e.url)}
 				onSelect={(e) => addLink({ url: e.url, name: e.name })}
-				onClose={() => (pickerPos = null)}
+				onClose={() => (searchAt = null)}
 			/>
 		{/if}
-	</div>
-</Modal>
-
+	{/snippet}
+</CreateDialog>
 
 <style>
-	.frame {
-		display: flex;
-		/* Tall enough for the tracking example, so adding a goal does not resize the dialog. */
-		min-height: 400px;
-	}
-	.frame:has(.build.alone) {
-		min-height: 0;
-	}
-	.build {
-		display: flex;
-		flex-direction: column;
-		flex: 0 0 520px;
-		min-width: 0;
-		padding: 20px 32px 24px;
-	}
-	/* The only pane, while tracking is hidden. */
-	.build.alone {
-		flex: 1 1 auto;
-	}
-	.top {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		min-height: 32px;
-		margin-right: -8px;
-	}
-	.label {
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-	}
-	.name-row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		margin-top: 12px;
-	}
-	.name-row :global(.popover-trigger) {
-		display: inline-flex;
-		flex: none;
-	}
-	.name {
-		flex: 1 1 auto;
-		min-width: 0;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font-family: var(--font-serif);
-		font-weight: 400;
-		font-size: var(--text-heading);
-		line-height: 32px;
-		color: var(--color-foreground);
-		outline: none;
-	}
-	.name::placeholder,
-	.box::placeholder {
-		color: var(--color-foreground-subtle);
-	}
 	/* The project's glyph in its color at a sixth, as its tile wears it everywhere. */
 	.glyph {
 		display: grid;
 		place-items: center;
-		flex: none;
-		width: 36px;
-		height: 36px;
+		width: 32px;
+		height: 32px;
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-md);
@@ -367,171 +332,18 @@
 		cursor: pointer;
 		transition: background-color var(--motion-hover-out) var(--ease-premium);
 	}
-	.glyph:hover {
+	.glyph:hover,
+	.glyph:focus-visible {
 		background: var(--active-bg);
+		outline: none;
 		transition-duration: var(--motion-hover-in);
 	}
 	.glyph.tinted {
 		background: color-mix(in srgb, var(--tile) 16%, transparent);
 		color: var(--tile);
 	}
-	/* A subject you already have under this name, with the two answers. */
-	.hint {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin-top: 12px;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-	.hint-words {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		min-width: 0;
-		margin-right: 4px;
-	}
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		margin-top: 20px;
-	}
-	.field-label {
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-	.box {
-		width: 100%;
-		min-height: 36px;
-		max-height: 160px;
-		padding: 8px 12px;
-		border: 1px solid var(--color-border-field, var(--color-border));
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		resize: none;
-		field-sizing: content;
-		font: inherit;
-		font-size: var(--text-label);
-		line-height: 20px;
-		color: var(--color-foreground);
-		outline: none;
-		transition: border-color var(--motion-hover-out) var(--ease-premium);
-	}
-	.box:focus {
-		border-color: var(--color-primary);
-	}
-	.links {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-	}
-	.link {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 24px;
-		padding: 0 4px 0 8px;
-		border-radius: var(--radius-full);
-		background: var(--fill-bg);
-		font-size: var(--text-small);
-		color: var(--color-foreground-muted);
-	}
-	.link.main {
-		color: var(--color-foreground);
-	}
-	.unlink {
-		display: inline-grid;
-		place-items: center;
-		width: 16px;
-		height: 16px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--color-foreground-subtle);
-		cursor: pointer;
-	}
-	.unlink:hover {
-		background: var(--hover-bg);
-		color: var(--color-foreground);
-	}
-	.foot {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-		margin-top: auto;
-		padding-top: 24px;
-	}
-
-	/* What your server will do: the page's two titles, each with its switch. */
-	.does {
-		display: flex;
-		flex-direction: column;
-		gap: 32px;
-		flex: 1 1 0;
-		min-width: 0;
-		padding: 24px 32px;
-		border-left: 1px solid var(--color-border);
-		background: var(--hover-bg);
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-	}
-	h3 {
-		margin: 0;
-		font-family: var(--font-sans);
-		font-size: var(--text-small);
-		font-weight: 400;
-		line-height: 20px;
-		color: var(--color-foreground);
-	}
-	h3.off {
-		color: var(--color-foreground-muted);
-	}
-	.line {
-		margin: 8px 0 0;
-		font-size: var(--text-small);
-		line-height: 20px;
-		color: var(--color-foreground-muted);
-	}
-	.eg-label {
-		margin-top: 16px;
-		font-size: var(--text-caption);
-		line-height: 16px;
-		color: var(--color-foreground-muted);
-	}
-	.eg {
-		max-width: 268px;
-		margin-top: 8px;
-	}
-	/* Narrow (a phone): the panes stack, what your server will do under the fields. */
-	@media (max-width: 760px) {
-		.frame {
-			flex-direction: column;
-			min-height: 0;
-		}
-		.build {
-			flex-basis: auto;
-			padding: 16px 20px 20px;
-		}
-		.does {
-			padding: 20px;
-			border-top: 1px solid var(--color-border);
-			border-left: 0;
-		}
-	}
 	@media (prefers-reduced-motion: reduce) {
-		.glyph,
-		.box {
+		.glyph {
 			transition: none;
 		}
 	}
