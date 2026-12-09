@@ -360,6 +360,12 @@ fn jar(input: &SkillInput) -> Option<&Vec<serde_json::Value>> {
     input.credentials.as_ref()?.get("secrets")?.get("jar")?.as_array()
 }
 
+/// Whether the run's sign-in is a cookie jar (`secrets.jar`), which the
+/// server's browser can start a session from, rather than a header string.
+pub fn has_cookie_jar(input: &SkillInput) -> bool {
+    jar(input).is_some_and(|j| !j.is_empty())
+}
+
 /// One session cookie's value: from `secrets.jar`, else from the named field
 /// a sign-in older than the jar stored (`secrets.<name>`).
 pub fn cookie<'a>(input: &'a SkillInput, name: &str) -> Result<&'a str> {

@@ -120,7 +120,8 @@ impl Page<'_> {
     /// Make a GET request from this page with its cookies, in the isolated
     /// world so the page's script cannot change `fetch` or read the answer.
     /// A header value may be `{cookie:NAME}` or `{sessionStorage:KEY}`,
-    /// filled from the page; a header whose value is missing is left out.
+    /// filled from the page, with `|fallback` for when the page has none; a
+    /// header whose value is still missing is left out.
     /// Redirects are not followed, so a session the site ended shows as one.
     pub async fn fetch(&self, url: &str, headers: &Value) -> Result<Value, String> {
         let args = json!({ "url": url, "headers": headers, "max": FETCH_MAX_CHARS });
@@ -129,8 +130,8 @@ impl Page<'_> {
              const cookie = (n) => document.cookie.split('; ').find((c) => c.startsWith(n + '='))?.slice(n.length + 1);\n\
              const h = {{}};\n\
              for (const [k, v] of Object.entries(a.headers || {{}})) {{\n\
-               const m = /^\\{{(cookie|sessionStorage):([^}}]+)\\}}$/.exec(String(v));\n\
-               const filled = !m ? String(v) : m[1] === 'cookie' ? cookie(m[2]) : sessionStorage.getItem(m[2]);\n\
+               const m = /^\\{{(cookie|sessionStorage):([^}}|]+)(?:\\|([^}}]*))?\\}}$/.exec(String(v));\n\
+               const filled = !m ? String(v) : (m[1] === 'cookie' ? cookie(m[2]) : sessionStorage.getItem(m[2])) || m[3];\n\
                if (filled) h[k] = filled;\n\
              }}\n\
              const r = await fetch(a.url, {{ headers: h, credentials: 'include', redirect: 'manual' }});\n\

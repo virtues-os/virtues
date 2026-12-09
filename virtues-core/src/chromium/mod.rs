@@ -151,17 +151,34 @@ fn set_websites(list: Option<Vec<String>>) -> Option<Vec<String>> {
 
 /// A skill run's hold on the browser: while it lives, the browser reaches
 /// only the run's websites, and what it sent is kept for the run.
-pub struct Scope(());
+pub struct Scope {
+    id: u64,
+    finished: bool,
+}
+
+/// The [`Scope`] held now, so a scope dropped late cannot end a newer one.
+static SCOPE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How long closing the browser's connections may wait for them to be
 /// recorded.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 impl Scope {
+    /// Hold the browser to `list`. Every tab the browser had is closed and
+    /// its cache cleared first: a page an earlier task left open, or one in
+    /// the cache, would show the run a website off its list with no request
+    /// for the proxy to refuse.
     pub async fn new(list: Vec<String>) -> Self {
-        let slot = ENGINE.lock().await;
+        let mut slot = ENGINE.lock().await;
+        let id = SCOPE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         set_websites(Some(list));
-        if let Some(engine) = slot.as_ref() {
+        // Started now if it is not running: its cache is on disk and
+        // outlives a restart. A browser that cannot start fails the task's
+        // first step, which says why.
+        if let Ok(engine) = engine(&mut slot).await {
+            if let Err(e) = engine.fresh_start().await {
+                tracing::warn!(error = %e, "browser: could not clear the tabs for a skill's task");
+            }
             // A connection opened before the list narrowed would otherwise
             // stay usable for a host off it.
             engine.proxy.close_open(CLOSE_GRACE).await;
@@ -170,25 +187,51 @@ impl Scope {
         if let Ok(mut c) = collected().lock() {
             *c = Some(Vec::new());
         }
-        Scope(())
+        Scope { id, finished: false }
     }
 
     /// End the scope and hand back what the browser sent under it, the
     /// connections still open included.
-    pub async fn finish(self) -> Vec<Request> {
-        if let Some(engine) = ENGINE.lock().await.as_ref() {
+    pub async fn finish(mut self) -> Vec<Request> {
+        let slot = ENGINE.lock().await;
+        if let Some(engine) = slot.as_ref() {
             engine.proxy.close_open(CLOSE_GRACE).await;
             let _ = engine.take_requests();
         }
-        collected().lock().ok().and_then(|mut c| c.as_mut().map(std::mem::take)).unwrap_or_default()
+        self.finished = true;
+        end_scope(self.id).unwrap_or_default()
     }
 }
 
+/// Clear the list and the kept requests if scope `id` is still the one
+/// held, returning what was kept. The caller holds the engine lock, so no
+/// browser call is between steps.
+fn end_scope(id: u64) -> Option<Vec<Request>> {
+    if SCOPE_ID.load(std::sync::atomic::Ordering::SeqCst) != id {
+        return None;
+    }
+    set_websites(None);
+    collected().lock().ok().and_then(|mut c| c.take())
+}
+
 impl Drop for Scope {
+    /// A task cancelled before [`Scope::finish`]: the list is cleared once
+    /// the browser call in progress, if any, has finished with it.
     fn drop(&mut self) {
-        set_websites(None);
-        if let Ok(mut c) = collected().lock() {
-            *c = None;
+        if self.finished {
+            return;
+        }
+        let id = self.id;
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => {
+                rt.spawn(async move {
+                    let _slot = ENGINE.lock().await;
+                    end_scope(id);
+                });
+            }
+            Err(_) => {
+                end_scope(id);
+            }
         }
     }
 }
@@ -278,10 +321,13 @@ pub async fn fetch(page: &str, url: &str, headers: &Value, list: &[String]) -> R
     engine.follow_targets();
     engine.page_hosts = Some(HashSet::new());
     let out = engine.fetch_in_side_tab(&page, &url, headers).await;
+    // The list goes back before the connections close, so none opened under
+    // this call's list outlives it. What they sent is this call's alone,
+    // not a scope's that may be held beside it.
+    set_websites(before);
     engine.proxy.close_open(CLOSE_GRACE).await;
     engine.follow_targets();
-    let sent: Vec<Request> = engine.take_requests().into_iter().filter(|r| engine.pages_asked(r)).collect();
-    set_websites(before);
+    let sent: Vec<Request> = engine.proxy.take_requests().into_iter().filter(|r| engine.pages_asked(r)).collect();
     engine.last_used = Instant::now();
     out.map(|v| (v, sent))
 }
@@ -317,14 +363,30 @@ pub async fn seed_cookies(url: &str, cookies: &[Value], replace: bool, list: &[S
         if !crate::egress::policy::website_allowed(&domain, list) {
             continue;
         }
+        // The jar does not keep which cookies were host-only (the Mac app's
+        // `JarCookie`), so a `__Host-` cookie is, as its name requires, and
+        // the rest are domain cookies.
+        let host_only = name.starts_with("__Host-");
+        let path = if host_only { "/" } else { c["path"].as_str().unwrap_or("/") };
+        let flag = |snake: &str, camel: &str| c[snake].as_bool().or(c[camel].as_bool());
         let mut cookie = json!({
             "name": name,
             "value": value,
-            "domain": format!(".{domain}"),
-            "path": c["path"].as_str().unwrap_or("/"),
-            "secure": c["secure"].as_bool().unwrap_or(true),
-            "httpOnly": c["httpOnly"].as_bool().unwrap_or(false),
+            "path": path,
+            "secure": host_only || flag("secure", "secure").unwrap_or(true),
+            // A cookie the site marked HttpOnly stays out of reach of the
+            // page's scripts. One the jar says nothing about stays readable:
+            // a page echoes some back, as Instagram does its `csrftoken`.
+            "httpOnly": flag("http_only", "httpOnly").unwrap_or(false),
         });
+        if host_only {
+            cookie["url"] = json!(format!("https://{domain}/"));
+        } else {
+            cookie["domain"] = json!(format!(".{domain}"));
+        }
+        if let Some(same) = c["same_site"].as_str().or(c["sameSite"].as_str()).filter(|s| ["Strict", "Lax", "None"].contains(s)) {
+            cookie["sameSite"] = json!(same);
+        }
         if let Some(exp) = c["expires"].as_f64().filter(|e| *e > 0.0) {
             cookie["expires"] = json!(exp);
         }
@@ -615,15 +677,18 @@ impl Engine {
                     .await?;
                 let target = made["targetId"].as_str().ok_or("The browser opened no tab.")?.to_string();
                 self.pages.retain(|p| p != &target);
-                let attached = self
-                    .cdp
-                    .send(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true }))
-                    .await?;
-                let session = attached["sessionId"].as_str().ok_or("The browser could not attach to its tab.")?.to_string();
-                self.cdp.send(Some(&session), "Network.enable", json!({})).await?;
-                self.cdp.send(Some(&session), "Page.enable", json!({})).await?;
-                self.side_tabs.insert(origin.clone(), (target.clone(), session.clone()));
-                (target, session)
+                match self.attach_side_tab(&target).await {
+                    Ok(session) => {
+                        self.side_tabs.insert(origin.clone(), (target.clone(), session.clone()));
+                        (target, session)
+                    }
+                    Err(e) => {
+                        // Left open, the tab would be taken for the
+                        // assistant's own when its creation is reported.
+                        let _ = self.cdp.send(None, "Target.closeTarget", json!({ "targetId": target })).await;
+                        return Err(e);
+                    }
+                }
             }
         };
         let tab = Page { cdp: &self.cdp, session: &session, frame: &target };
@@ -637,12 +702,56 @@ impl Engine {
         Ok(out)
     }
 
+    async fn attach_side_tab(&self, target: &str) -> Result<String, String> {
+        let attached = self
+            .cdp
+            .send(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true }))
+            .await?;
+        let session = attached["sessionId"].as_str().ok_or("The browser could not attach to its tab.")?.to_string();
+        self.cdp.send(Some(&session), "Network.enable", json!({})).await?;
+        self.cdp.send(Some(&session), "Page.enable", json!({})).await?;
+        Ok(session)
+    }
+
+    /// One blank tab and an empty cache, for a skill's task: what an
+    /// earlier task left open or cached is not the run's to read.
+    async fn fresh_start(&mut self) -> Result<(), String> {
+        self.follow_targets();
+        let made = self.cdp.send(None, "Target.createTarget", json!({ "url": "about:blank" })).await?;
+        let fresh = made["targetId"].as_str().ok_or("The browser opened no tab.")?.to_string();
+        // The new tab first: closing a window's last tab can end Chrome.
+        let old: Vec<String> = self
+            .pages
+            .drain(..)
+            .chain(self.side_tabs.drain().map(|(_, (t, _))| t))
+            .filter(|t| t != &fresh)
+            .collect();
+        self.sessions.clear();
+        self.pages.push(fresh);
+        for target in old {
+            if let Err(e) = self.cdp.send(None, "Target.closeTarget", json!({ "targetId": target })).await {
+                tracing::debug!(error = %e, "browser: a tab was already gone");
+            }
+        }
+        let (_, session) = self.active().await?;
+        self.cdp.send(Some(&session), "Network.clearBrowserCache", json!({})).await?;
+        Ok(())
+    }
+
     async fn perform(&mut self, op: &str, args: &Value) -> Result<Value, String> {
         let arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
         if op == "handoff" {
             return Err(HANDOFF_UNAVAILABLE.into());
         }
         let url = if op == "open" { Some(checked_url(&arg("url").ok_or("`url` is required")?)?) } else { None };
+        // Refused here as well as at the proxy: a page in the cache would
+        // load with no request to refuse.
+        if let (Some(u), Some(list)) = (&url, websites().read().ok().and_then(|w| w.clone())) {
+            let host = url::Url::parse(u).ok().and_then(|p| p.host_str().map(str::to_string)).unwrap_or_default();
+            if !crate::egress::policy::website_allowed(&host, &list) {
+                return Err(format!("{host} is not one of the websites this task may use ({}).", list.join(", ")));
+            }
+        }
         let (target, session) = self.active().await?;
         let page = Page { cdp: &self.cdp, session: &session, frame: &target };
         match op {

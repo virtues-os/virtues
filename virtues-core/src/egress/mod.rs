@@ -115,6 +115,9 @@ pub struct Proxy {
     open: Arc<std::sync::atomic::AtomicUsize>,
     /// Bumped by [`Proxy::close_open`]; every tunnel open at the time closes.
     stop: tokio::sync::watch::Sender<u64>,
+    /// Connections being served, by the `stop` value they started under, so
+    /// [`Proxy::close_open`] waits for the ones it closed and not for new ones.
+    live: Arc<Mutex<std::collections::BTreeMap<u64, usize>>>,
     task: JoinHandle<()>,
 }
 
@@ -132,27 +135,39 @@ impl Proxy {
         let open: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
         let grant = Arc::new(grant);
         let (stop, _) = tokio::sync::watch::channel(0u64);
+        let live: Arc<Mutex<std::collections::BTreeMap<u64, usize>>> = Arc::default();
         let task = {
-            let (log, open, stop) = (log.clone(), open.clone(), stop.clone());
+            let (log, open, stop, live) = (log.clone(), open.clone(), stop.clone(), live.clone());
             tokio::spawn(async move {
                 loop {
                     let Ok((stream, _)) = listener.accept().await else { break };
-                    let (grant, log, open) = (grant.clone(), log.clone(), open.clone());
+                    let (grant, log, open, live) = (grant.clone(), log.clone(), open.clone(), live.clone());
                     // Subscribed before the request is read, so a close that
                     // comes while it is checked still reaches it.
                     let stopped = stop.subscribe();
+                    let started_under = *stopped.borrow();
+                    *live.lock().expect("egress live poisoned").entry(started_under).or_default() += 1;
                     open.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     tokio::spawn(async move {
                         let request = serve(stream, &grant, stopped).await;
                         if let Some(r) = request {
                             log.lock().expect("egress log poisoned").push(r);
                         }
+                        {
+                            let mut live = live.lock().expect("egress live poisoned");
+                            if let Some(n) = live.get_mut(&started_under) {
+                                *n -= 1;
+                                if *n == 0 {
+                                    live.remove(&started_under);
+                                }
+                            }
+                        }
                         open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
             })
         };
-        Ok(Self { path: path.to_path_buf(), log, open, stop, task })
+        Ok(Self { path: path.to_path_buf(), log, open, stop, live, task })
     }
 
     /// Close every tunnel open now, and give them up to `grace` to be
@@ -161,9 +176,14 @@ impl Proxy {
     /// [`Grant::websites`] holds only for connections opened after this; and
     /// a connection is recorded, with its bytes, only once it closes.
     pub async fn close_open(&self, grace: Duration) {
-        self.stop.send_modify(|g| *g += 1);
+        let mut now = 0;
+        self.stop.send_modify(|g| {
+            *g += 1;
+            now = *g;
+        });
         let deadline = tokio::time::Instant::now() + grace;
-        while self.open.load(std::sync::atomic::Ordering::SeqCst) > 0 && tokio::time::Instant::now() < deadline {
+        let closing = || self.live.lock().expect("egress live poisoned").range(..now).next().is_some();
+        while closing() && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }

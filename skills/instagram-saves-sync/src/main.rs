@@ -63,13 +63,26 @@ async fn main() -> Result<()> {
     let mut input = read_input()?;
     let pool = connect_from_env("virtues-action-instagram_saves_sync").await?;
 
-    let browser = virtues_skills::browser::socket().is_some();
-    if browser {
+    // The browser needs the sign-in as a cookie jar to start from; one
+    // pasted as a header string replays as before. A browser that is not
+    // ready (still downloading, or failing to start) leaves this run on
+    // replay too.
+    let browser = if virtues_skills::browser::socket().is_some() && virtues_skills::has_cookie_jar(&input) {
         // Cookies the browser already has stay: the site may have changed
         // them since the sign-in was stored.
-        let set = virtues_skills::browser::seed(HOME, false).await?;
-        tracing::info!(set, "instagram: asking from the server's browser");
-    }
+        match virtues_skills::browser::seed(HOME, false).await {
+            Ok(set) => {
+                tracing::info!(set, "instagram: asking from the server's browser");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "instagram: the server's browser is not ready; replaying the session");
+                false
+            }
+        }
+    } else {
+        false
+    };
     let cookies = if browser {
         String::new()
     } else {
@@ -271,14 +284,16 @@ async fn browser_page(max_id: Option<&str>) -> Result<Option<Value>> {
         ("x-ig-app-id", IG_APP_ID),
         ("x-csrftoken", "{cookie:csrftoken}"),
         ("x-requested-with", "XMLHttpRequest"),
-        ("x-ig-www-claim", "{sessionStorage:www-claim-v2}"),
+        // What Instagram's page sends before it has a claim of its own.
+        ("x-ig-www-claim", "{sessionStorage:www-claim-v2|0}"),
     ];
     for attempt in 0..2 {
         let got = virtues_skills::browser::fetch(HOME, &url, &headers).await?;
         let ended = got.redirected || got.status == 401 || got.page_url.contains("/accounts/login");
         if !ended {
             if !(200..300).contains(&got.status) {
-                anyhow::bail!("Instagram saves returned {} from the server's browser", got.status);
+                let said: String = got.body.chars().take(300).collect();
+                anyhow::bail!("Instagram saves returned {} from the server's browser: {said}", got.status);
             }
             return Ok(Some(serde_json::from_str(&got.body).context("instagram response was not JSON")?));
         }

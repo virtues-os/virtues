@@ -29,6 +29,9 @@ pub const ENV: &str = "VIRTUES_BROWSER_SOCKET";
 /// The largest request a program may send.
 const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 
+/// How long a connection may take to send its request.
+const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct RunSocket {
     _dir: tempfile::TempDir,
     path: PathBuf,
@@ -61,8 +64,11 @@ impl RunSocket {
         let task = tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else { return };
-                // One at a time: the browser does one thing at a time anyway.
-                serve(stream, &websites, &jar, &kept).await;
+                // Its own task, so a call in progress finishes, and puts the
+                // browser's websites list back, when the run ends mid-call.
+                // The browser takes one call at a time.
+                let (websites, jar, kept) = (websites.clone(), jar.clone(), kept.clone());
+                tokio::spawn(async move { serve(stream, &websites, &jar, &kept).await });
             }
         });
         Ok(Self { _dir: dir, path, task, sent })
@@ -93,9 +99,9 @@ async fn serve(stream: UnixStream, websites: &[String], jar: &[Value], sent: &Mu
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
     let mut reader = BufReader::new(tokio::io::AsyncReadExt::take(read, MAX_REQUEST_BYTES));
-    let answer = match reader.read_line(&mut line).await {
-        Ok(0) | Err(_) => return,
-        Ok(_) => match serde_json::from_str::<Value>(&line) {
+    let answer = match tokio::time::timeout(REQUEST_WAIT, reader.read_line(&mut line)).await {
+        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+        Ok(Ok(_)) => match serde_json::from_str::<Value>(&line) {
             Ok(req) => answer(&req, websites, jar, sent).await,
             Err(e) => Err(format!("The request was not JSON: {e}")),
         },

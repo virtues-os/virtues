@@ -50,7 +50,7 @@ pub async fn seed(page: &str, replace: bool) -> Result<u64> {
 
 /// GET `url` from a tab on `page`'s website, with that tab's cookies. A
 /// header value may be `{cookie:NAME}` or `{sessionStorage:KEY}`, which the
-/// page fills in.
+/// page fills in, with `|fallback` for when the page has none.
 pub async fn fetch(page: &str, url: &str, headers: &[(&str, &str)]) -> Result<Fetched> {
     let headers: serde_json::Map<String, Value> =
         headers.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect();
