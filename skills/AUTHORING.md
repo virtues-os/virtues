@@ -73,6 +73,8 @@ async fn main() -> Result<()> {
     // input.config holds the skill's config, its state laid under it.
     // input.credentials is populated for skills linked to a credential.
     // input.payload is the trigger body (webhook request or manual args).
+    // input.settings holds the values the owner set, over their defaults,
+    // when the SKILL.md declares `settings`.
 
     let summary = "ran ok";
     output(summary, &input.config)
@@ -198,8 +200,8 @@ A `manifest.toml` folder in the state root (an import, a restore from an older b
 
 | Field | Lives in | Wins on conflict |
 |---|---|---|
-| `description`, `gate`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `enabled` (the default), the prompt | SKILL.md | the file, for every skill; `enabled` is read from it only when the row is first made |
-| current `enabled`, `memory`, `state`, `last_slot_at` / `next_due_at`, runs, `credential_id` (if fanned out), the hosts the owner allowed | SQL | always SQL |
+| `description`, `gate`, `run`, `trigger`, `invoke`, `source`, `limit`, `model`, `settings` (what can be set), `enabled` (the default), the prompt | SKILL.md | the file, for every skill; `enabled` is read from it only when the row is first made |
+| current `enabled`, `memory`, `state`, the values of its `settings`, `last_slot_at` / `next_due_at`, runs, `credential_id` (if fanned out), the hosts the owner allowed | SQL | always SQL |
 
 An edit to an assistant-made skill from the app writes its `SKILL.md`, so reconcile reads the edit back.
 
@@ -274,6 +276,7 @@ design is in `virtues-core/src/scheduler/watch.rs`.
 - **`webhook` trigger without `source`** — the reader refuses it. Webhooks need a credential to authenticate.
 - **A prompt skill missing `invoke: none`** — without it, a skill with a prompt is offered in the `/` menu and to the assistant.
 - **Live editing `main.rs`** — reconcile doesn't trigger `cargo build`. You still need to rebuild manually for Rust changes.
+- **A setting read from `input.config`** — the owner's values arrive in `input.settings`. `config` is the skill's own state, which the program prints back.
 
 ---
 

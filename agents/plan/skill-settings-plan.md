@@ -1,8 +1,9 @@
 # Settings a skill declares
 
 **Status:** proposed 2026-12-09, revised the same day after an audit against
-the code. Slices 1 to 5 are built; slices 3 and 4 were tried on a scratch
-server, and none has run on a real server. Slice 6, the docs, is not built. Two decisions are the owner's, listed at the
+the code. All six slices are built; slices 3 and 4 were tried on a scratch
+server, and none has run on a real server. The manual page waits for a
+release. Two decisions are the owner's, listed at the
 end with the pick this plan assumes. Delete this plan when settings ship;
 what remains is the section in [skill-shape.md](../build/skill-shape.md)
 and a manual page.
@@ -217,9 +218,11 @@ writes the file, `edit` writes what the server keeps beside it.
    `/name` turn and a prompt `use_skill` loads now get their settings
    filled in too (`skill_templates::fill_settings`); before this slice only
    a run did.
-6. **Docs.** `agents/build/skill-shape.md`, `skills/AUTHORING.md` and
-   `skills/AGENTS.md`. The manual has no page about skills today, so a page
-   on changing a skill is written once this is in a release.
+6. **Docs.** Written: the `settings` section and the PATCH and setup
+   rules in `agents/build/skill-shape.md`, the key and a rule in
+   `skills/AGENTS.md`, and `input.settings` and field ownership in
+   `skills/AUTHORING.md`. The manual has no page about skills today, so a
+   page on changing a skill is written once this is in a release.
 
 Slice 1 goes first. 3 and 4 can go in either order after 2.
 

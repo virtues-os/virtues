@@ -125,6 +125,7 @@ Every value is a string, as the spec requires.
 | `enabled` | whether it starts on when first read | `true`, `false` | `true` |
 | `icon`, `color` | | an icon id; a palette name | derived |
 | `writes`, `secrets` | for code: the data tables it writes, and the named keys it needs | comma-separated names | none |
+| `settings` | the values a person can set, each with a type and an optional default | `items (number 1-10, 3), city (text)`, below | none |
 | `websites` | the websites the server's browser may reach for its runs: `browse` tasks, and a shipped program's requests through the browser | names separated by spaces or commas, each covering its subdomains, or `*` for any public website; no IP addresses or bare suffixes such as `com` | none; required with `browse` |
 | `forked-from` | the shipped skill a fork was copied from | a name | none |
 | `id` | an older id to keep, which only a converted folder carries | an id differing from the folder's former id only in hyphens and underscores | the folder's former id |
@@ -162,6 +163,49 @@ Code receives the trigger's input, and the gate's rows when there is a gate,
 as JSON on stdin, and prints `{"result": …, "config": …}`. The server keeps
 `config` as the skill's state for its next run. When a prompt follows, it is
 given the result.
+
+### `settings`
+
+A value a person would change without rewriting the skill, such as how many
+items, which city or which units. Entries are separated by commas, each a
+name and its type in parentheses, with a default after a comma inside them:
+
+```yaml
+settings: items (number 1-10, 3), city (text), units (metric | imperial, metric)
+```
+
+| Part | Rule |
+|---|---|
+| name | lowercase letters, digits and underscores, starting with a letter; the page labels `max_words` as "Max words" |
+| `number` | any number; `number 1-10` adds a range, smaller end first. A whole number reaches code as an integer |
+| `text` | one line |
+| `a \| b \| c` | one of the listed words, each without spaces |
+| default | after the comma, checked against the type. A text default with a comma is quoted: `place (text, "Elmridge, VT")` |
+
+A setting with no default is required. A run of a skill whose required
+setting has no value is recorded as skipped, with a sentence that names
+it, and adds no Inbox item. A data trigger asks first
+(`skill_runner::unready`) and leaves the rows for when the value is set.
+
+A run gets the values, the person's own over the defaults
+(`settings::resolve`):
+
+- **Code** reads `input.settings`, an object of every setting that has a
+  value. It is apart from `input.config`, which is the skill's state.
+- **A prompt** has each `{{name}}` replaced before the model reads it. This
+  holds for a scheduled run, a `/name` turn and a prompt `use_skill`
+  loads. A `{{name}}` with no setting stays as written; setup refuses one,
+  and the reader notes one on the skill's page.
+- **A gate** reads a one-row table named `settings`, put in front of its
+  SQL beside `new_rows`: `select 1 from settings where settings.items > 2`.
+  Every value is bound as a query parameter, so text settings are safe
+  there.
+
+The values are kept in the skill's row as `config.settings`, which
+reconcile leaves alone, so a shipped change to the file keeps them. A value
+whose setting was renamed, removed or given another type is not used: the
+run takes the default and logs why, and the skill's page lists it under the
+fields. A built-in skill's override cannot change its `settings`.
 
 ## Rule 1: `gate` is its own key
 
@@ -215,7 +259,9 @@ the Inbox, and nothing changes until you accept it
 1. The server reads files at start and whenever one changes, and rebuilds
    each skill's row from its file. That is the only writer of those fields.
 2. Every edit, from Settings, the assistant or an editor, rewrites the file
-   and reloads it. A PATCH writes only `enabled` and `memory` to the row.
+   and reloads it. A PATCH writes only `enabled`, `memory` and the values
+   of the skill's `settings` to the row. It checks every value against the
+   file's declaration before it writes any.
 3. A change to a shipped skill writes `<state root>/overrides/<name>.md`,
    which may change `description`, `trigger`, `limit`, `model`, `invoke` and
    the prompt. An empty value removes a key. Anything else is refused, so an
@@ -257,14 +303,18 @@ authoring instruction, so a modest model writes a skill in one call.
 
 `name` becomes the folder (`Weekly review` → `weekly-review`), `prompt` the
 body, `tools` becomes `allowed-tools`, and `trigger`, `gate`, `invoke`,
-`limit` and `model` the same keys under `metadata`. `tables` is the whole
+`limit`, `model` and `settings` the same keys under `metadata`. `tables` is the whole
 schema it wants, written as the next `tables/NNNN_schema.sql`; the server adds
 what is missing and never drops a column. `view` becomes `view.html`.
 
 Setup with an existing name changes only the keys sent. Setup with a shipped
-skill's name writes that skill's override, and `run`, `tools`, `tables` and
-`view` of a shipped skill are refused with a finding that says to give the
-skill a new name. A new skill's defaults are written into its file:
+skill's name writes that skill's override, and `run`, `tools`, `settings`,
+`tables` and `view` of a shipped skill are refused with a finding that says
+to give the skill a new name. Setup declares settings and does not set their
+values: `edit` with `patch.settings` does that, by name, with null returning
+one to its default, and `get` lists each setting with its value. `/api/mcp`
+does not offer `edit`, so an outside agent can declare settings and cannot
+set them. A new skill's defaults are written into its file:
 `invoke: assistant`, `model: lite` for an unattended prompt, and `$1 per day`
 added to a limit with no daily cap.
 

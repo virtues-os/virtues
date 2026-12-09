@@ -36,6 +36,7 @@ folder through the same setup.
 | `view` | `view.html` | one HTML page that links `virtues.css` and `virtues.js` and reads with `await virtues.query(sql)` in `<script type="module">` |
 | `limit` | `metadata.limit` | `$0.25 per run, $1 per day, 10 minutes`; a skill with a prompt gets `$1 per day` when it has no daily limit, and one with a data trigger gets `6 runs per hour` when it has no hourly limit |
 | `model` | `metadata.model` | `standard`, `deep` or `lite`; an unattended prompt starts on `lite` |
+| `settings` | `metadata.settings` | the values the owner can set, such as `items (number 1-10, 3), city (text), units (metric \| imperial, metric)`; a default after the comma, none when it is required. The prompt names each as `{{items}}`, and the gate reads them from a table named `settings` |
 
 A skill the assistant makes starts on. Its tables are in schema
 `skill_<name with underscores>`. Its prompt, its `run` and its view name
@@ -159,6 +160,12 @@ A check on new data, with no model call unless a reading is high:
   when it is made start nothing, and neither do new rows about more than a
   week ago, such as the history a new source brings in. `before` and
   `after … ends` count from each row's own start or end.
+- **A number the owner would change is a setting.** "List 5 items" is
+  `items (number 1-10, 5)` and `List {{items}} items`, so the owner changes
+  it on the skill's page, or by asking, without editing the prompt. Ask for
+  a required value, such as their city, before setup, then set it with
+  `edit` and `patch.settings`. Until it has one, the skill's runs are
+  skipped.
 - **Two cadences are two skills**, each restating what it needs.
 - **No persona skills.** "Reply to Mom as me" is not something a skill can
   do; offer one that drafts replies as pages for the owner to send.
