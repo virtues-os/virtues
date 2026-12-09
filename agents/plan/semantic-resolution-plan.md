@@ -350,8 +350,7 @@ the way you spell it. Slice 1 as built knows only "Virtues".
 There are two paths, and both hear the name (decision 37):
 
 - **The fast path** is the phone hearing "Hey" and the name: "Hey Virtues"
-  in the first version, and "Hey" and the name you chose once names can be
-  trained. The phone buzzes, cuts the recording and uploads it at once, and
+  until you choose a name of your own, then "Hey" and that name. The phone buzzes, cuts the recording and uploads it at once, and
   the request lands in seconds. Only this path can lead to an action.
 - **The slow path** is your server reading ordinary transcripts, as slice 1
   does today. "Virtues, remind me…" and "remind me…" are caught within a few
@@ -370,9 +369,9 @@ can come later, if recordings of real people show it is good enough.
 
 A wake-word model is trained for one phrase, so a new model is trained
 each time you choose a name, and the phone downloads it (decision 35).
-Until it arrives, the name works through the slow path. The first version
-ships one "Hey Virtues" model in the app and trains nothing on your
-server.
+Until it arrives, the name works through the slow path. The app ships
+with a "Hey Virtues" model, so the fast path works on the first day, and
+choosing your own name is in the first version too (decision 38).
 
 ### Choosing a name
 
@@ -391,6 +390,26 @@ mistake:
 - **The count is advice.** You can keep a name the check warns about.
 
 Where the model is trained is open (open item 8).
+
+### Saying the name a few times
+
+When you choose a name, the phone asks you to say it a few times, so the
+model learns your voice as well as synthetic ones (decision 38). The
+recordings are taken the way the phone will hear you in a day: a few aloud
+with the phone in your hand, a couple with the phone in your pocket, and
+at your normal speed and volume. The app says how many are left and asks
+again for a take that was too quiet or cut off.
+
+The takes go to your server, which mixes them, many times over and with
+noise and echo added, into the training clips for your name. They are
+your recordings and are kept with your other audio, and deleting the name
+deletes them. If training runs on your server (open item 8), they never
+leave it.
+
+This also answers the largest gap the spike found: models trained only on
+synthetic speech hear real voices least well, and these are real takes of
+the voice that matters most. How many takes, and how much they help, is
+measured before it ships (open item 12).
 
 ## On by default
 
@@ -794,13 +813,15 @@ is an estimate until the day on a phone below measures it.
 10. **Notifications**, once Push is turned on for the app in Apple's
     developer portal, which is the project owner's step: one quiet notification per request,
     one when a question's answer is ready, and one at a time you said.
-11. **The name heard on the phone.** First "Hey Virtues": one model shipped
-    in the app, the early cut, the urgent recording, the buzz and a switch
-    to turn the wake phrase off. Then "Hey" and the name you chose: a new
-    model for each name (decision 35), the advice and the check against
-    your own speech in Settings. Before the first: recordings of real people
-    saying the phrase, and a day's battery and false wakes measured on a
-    phone.
+11. **The name heard on the phone.** One slice, in the first version
+    (decision 38): a "Hey Virtues" model shipped in the app; the early cut,
+    the urgent recording, the buzz and a switch to turn the wake phrase off;
+    choosing a name, with the advice and the check against your own speech;
+    saying it a few times, in hand and in pocket; training on your server and
+    the phone downloading the model (decision 35). Before it ships:
+    recordings of real people saying the phrase, the gain from a few takes
+    measured, training that fits a box's memory, and a day's battery and
+    false wakes measured on a phone.
 12. **Research by voice.** A request to look something up starts a run that
     writes its result as a conversation in the Inbox and sends one
     notification. Needs Push (slice 10).
@@ -954,9 +975,17 @@ Found on 2026-11-30 by reading the plan and the build as a whole.
    to its recipient. Each needs a row in
    [privacy-boundary.md](../build/privacy-boundary.md) and a line in the
    manual before it ships.
-12. **Real recordings.** The synthetic-speech models hear only about 60-70%
-   of voices from an engine they were not trained on. Recordings of real
-   people saying "Hey Virtues" are the next step, kept off every repo.
+12. **Real recordings and the gain from your own takes.** The
+   synthetic-speech models hear only about 60-70% of voices from an engine
+   they were not trained on. Recordings of real people saying "Hey Virtues"
+   are needed for the shipped model, kept off every repo. For names you
+   choose, the open questions are how many takes are enough and how much
+   they lift recall for you and for others.
+13. **Training on a box.** With names in the first version, every box that
+   changes its name trains a model. The spike's recipe peaks at about 4.5 GB
+   of memory and, with the second speech engine, an estimated one to two
+   hours on one box core. Both need to come down before it ships, and the
+   training must run at low priority so the box stays responsive.
 
 ## Decisions
 
@@ -1068,6 +1097,13 @@ After the speed spike, 2026-12-08.
     (slow path)". The phone listens for "Hey" and the name; the server still
     hears the bare name in transcripts. Later, "Hey" and the name you
     chose (decision 35).
+38. **Names in the first version.** The owner: "I take it back. V1
+    includes user-wake word creation as well. We ship with 'virtues' but
+    user can change to their assistants name and train by saying it a few
+    times w phone in pocket, aloud, normally, etc." So the first version
+    ships the "Virtues" model and lets you choose a name, which you train by
+    saying it a few times. Read with decision 37, the phone listens for
+    "Hey" and the name.
 
 ## Traps
 
