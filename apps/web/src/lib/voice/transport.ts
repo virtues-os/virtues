@@ -54,6 +54,8 @@ export type TransportEvent =
 	| { type: 'level'; mic: number; out: number }
 	/** The model called a tool. `args` is the raw JSON string. */
 	| { type: 'tool'; callId: string; name: string; args: string }
+	/** You started talking. Your words arrive as `heard` once you stop. */
+	| { type: 'speech' }
 	/** The session is over: closed by either side, or failed. */
 	| { type: 'ended'; reason: 'closed' | 'idle' | 'limit' | 'error'; message?: string };
 

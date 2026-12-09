@@ -233,18 +233,32 @@ pub async fn ask_handler(
     }
 
     let user_message_id = format!("{}_{}", crate::ids::MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());
+    // The reply is read by this id, so a later turn in the chat is never
+    // taken for this request's answer.
+    let assistant_message_id = format!("{}_{}", crate::ids::MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());
     let mut chat_request = turn_request(&ask.chat_id, &user_message_id, request, ask.timezone);
+    chat_request.message_id = Some(assistant_message_id.clone());
     chat_request.active_page = ask.page.map(|page| crate::api::chat::ActivePageContext {
         page_id: Some(page.page_id),
         page_title: page.page_title,
         content: None,
     });
+    // A realtime model can call the tool twice at once. `start_turn`'s own
+    // one-turn check runs long before the turn is registered, so two asks
+    // could both pass it; the second is refused here instead.
+    let Some(_starting) = Starting::claim(&ask.chat_id) else {
+        return answer("failed", ALREADY_WORKING);
+    };
+    if live_turns.get(&ask.chat_id).is_some_and(|turn| !turn.is_done()) {
+        return answer("failed", ALREADY_WORKING);
+    }
     let turn = match crate::api::chat::start_turn(pool.clone(), yjs, cancel, live_turns.clone(), ghost, chat_request).await {
         Ok(turn) => turn,
         // The two 409s `start_turn` gives: a turn already running in the
-        // chat, or no AI to answer with.
+        // chat (`turn_in_progress`), or no AI to answer with.
         Err(refusal) if refusal.status() == StatusCode::CONFLICT => {
-            let running = live_turns.get(&ask.chat_id).is_some();
+            let body = axum::body::to_bytes(refusal.into_body(), 16 * 1024).await.unwrap_or_default();
+            let running = String::from_utf8_lossy(&body).contains("turn_in_progress");
             tracing::info!(chat_id = %ask.chat_id, running, "voice: the chat turn was refused");
             return answer("failed", if running { ALREADY_WORKING } else { NO_AI });
         }
@@ -255,14 +269,15 @@ pub async fn ask_handler(
     };
 
     attend(turn.clone());
-    let following = follow(&ask.chat_id, &user_message_id);
+    let following = follow(&ask.chat_id, &user_message_id, &assistant_message_id, turn.clone());
+    // Spawned before the wait: if this request is dropped mid-wait (a reload,
+    // the app closing), the reply still becomes a notice.
+    tokio::spawn(notice_if_unclaimed(pool.clone(), ask.chat_id.clone(), following.clone()));
     turn.ended(ASK_WAIT).await;
     if turn.is_done() {
         following.delivered.store(true, Ordering::SeqCst);
-        return reply_or_failed(&pool, &ask.chat_id, &user_message_id).await;
+        return reply_or_failed(&pool, &ask.chat_id, &assistant_message_id).await;
     }
-
-    tokio::spawn(notice_if_unclaimed(pool, ask.chat_id.clone(), turn, following));
     answer("working", STILL_WORKING)
 }
 
@@ -271,23 +286,22 @@ pub async fn ask_handler(
 /// when the turn ends, or `working` after [`WAIT_HOLD`].
 pub async fn wait_handler(
     State(pool): State<PgPool>,
-    State(live_turns): State<LiveTurns>,
     _user: AuthUser,
     Json(wait): Json<WaitRequest>,
 ) -> Response {
     let Some(following) = following(&wait.chat_id) else {
         return answer("failed", NO_REPLY);
     };
-    if let Some(turn) = live_turns.get(&wait.chat_id) {
+    if !following.turn.is_done() {
         following.waiters.fetch_add(1, Ordering::SeqCst);
         let _waiting = Waiting(following.clone());
-        turn.ended(WAIT_HOLD).await;
-        if !turn.is_done() {
+        following.turn.ended(WAIT_HOLD).await;
+        if !following.turn.is_done() {
             return answer("working", STILL_WORKING);
         }
     }
     following.delivered.store(true, Ordering::SeqCst);
-    reply_or_failed(&pool, &wait.chat_id, &following.user_message_id).await
+    reply_or_failed(&pool, &wait.chat_id, &following.assistant_message_id).await
 }
 
 /// The chat turn for one voice request: the request as the owner's message,
@@ -331,7 +345,12 @@ fn attend(turn: Arc<LiveTurn>) {
 
 /// One voice request whose reply someone may still collect.
 struct Following {
+    /// The request's row: the notice's key.
     user_message_id: String,
+    /// The reply's row, named before the turn started.
+    assistant_message_id: String,
+    /// The turn answering it, whichever turn runs in the chat later.
+    turn: Arc<LiveTurn>,
     /// `POST /api/voice/wait` calls holding now.
     waiters: AtomicUsize,
     /// The reply went back to the voice model. Set before the notice check,
@@ -344,9 +363,11 @@ struct Following {
 /// turn at a time.
 static FOLLOWING: LazyLock<Mutex<HashMap<String, Arc<Following>>>> = LazyLock::new(Default::default);
 
-fn follow(chat_id: &str, user_message_id: &str) -> Arc<Following> {
+fn follow(chat_id: &str, user_message_id: &str, assistant_message_id: &str, turn: Arc<LiveTurn>) -> Arc<Following> {
     let following = Arc::new(Following {
         user_message_id: user_message_id.to_string(),
+        assistant_message_id: assistant_message_id.to_string(),
+        turn,
         waiters: AtomicUsize::new(0),
         delivered: AtomicBool::new(false),
         started: Instant::now(),
@@ -361,6 +382,26 @@ fn following(chat_id: &str) -> Option<Arc<Following>> {
     FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).cloned()
 }
 
+/// Chats with an ask between its checks and its turn's start.
+static STARTING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Holds a chat in [`STARTING`] until dropped.
+struct Starting(String);
+
+impl Starting {
+    /// `None` when another ask in the chat is starting its turn.
+    fn claim(chat_id: &str) -> Option<Self> {
+        let mut starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+        starting.insert(chat_id.to_string()).then(|| Starting(chat_id.to_string()))
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
 /// Counts one held wait for as long as it lives.
 struct Waiting(Arc<Following>);
 
@@ -373,9 +414,9 @@ impl Drop for Waiting {
 /// After `ask_virtues` answered "still working": when the turn ends, and no
 /// wait has collected the reply within [`NOTICE_GRACE`], put the reply on the
 /// notice list.
-async fn notice_if_unclaimed(pool: PgPool, chat_id: String, turn: Arc<LiveTurn>, following: Arc<Following>) {
-    turn.ended(FOLLOW_LIMIT).await;
-    if !turn.is_done() {
+async fn notice_if_unclaimed(pool: PgPool, chat_id: String, following: Arc<Following>) {
+    following.turn.ended(FOLLOW_LIMIT).await;
+    if !following.turn.is_done() {
         tracing::info!(chat_id = %chat_id, "voice: the turn outran the follow limit; no notice");
         return;
     }
@@ -386,15 +427,15 @@ async fn notice_if_unclaimed(pool: PgPool, chat_id: String, turn: Arc<LiveTurn>,
     if following.delivered.swap(true, Ordering::SeqCst) {
         return;
     }
-    match reply_to(&pool, &chat_id, &following.user_message_id).await {
+    match reply_to(&pool, &chat_id, &following.assistant_message_id).await {
         Ok(Some(reply)) => remember_answer(&following.user_message_id, &chat_id, &reply, Utc::now()),
         Ok(None) => tracing::info!(chat_id = %chat_id, "voice: the turn ended without a reply; no notice"),
         Err(e) => tracing::warn!(chat_id = %chat_id, "voice: could not read the reply for a notice: {e:#}"),
     }
 }
 
-async fn reply_or_failed(pool: &PgPool, chat_id: &str, user_message_id: &str) -> Response {
-    match reply_to(pool, chat_id, user_message_id).await {
+async fn reply_or_failed(pool: &PgPool, chat_id: &str, assistant_message_id: &str) -> Response {
+    match reply_to(pool, chat_id, assistant_message_id).await {
         Ok(Some(reply)) => answer("done", &clip_reply(&reply)),
         Ok(None) => answer("failed", NO_REPLY),
         Err(e) => {
@@ -459,18 +500,16 @@ fn steps_in(lines: &[String]) -> Vec<Value> {
     steps
 }
 
-/// The assistant's reply to the owner's message `user_message_id`: the final
-/// answer of the latest assistant row after it. `None` when the turn wrote
-/// none, such as a turn that was stopped or failed before it said anything.
-async fn reply_to(pool: &PgPool, chat_id: &str, user_message_id: &str) -> crate::error::Result<Option<String>> {
+/// The final answer in the assistant row `assistant_message_id`, the id the
+/// voice request gave its turn. `None` when the turn wrote no row, such as a
+/// turn that was stopped or failed before it said anything.
+async fn reply_to(pool: &PgPool, chat_id: &str, assistant_message_id: &str) -> crate::error::Result<Option<String>> {
     let row: Option<(String, String, Option<Value>)> = sqlx::query_as(
-        "SELECT a.id, a.content, a.parts FROM app_chat_messages a
-         JOIN app_chat_messages u ON u.chat_id = a.chat_id AND u.id = $2
-         WHERE a.chat_id = $1 AND a.role = 'assistant' AND a.sequence_num > u.sequence_num
-         ORDER BY a.sequence_num DESC LIMIT 1",
+        "SELECT id, content, parts FROM app_chat_messages
+         WHERE chat_id = $1 AND id = $2 AND role = 'assistant'",
     )
     .bind(chat_id)
-    .bind(user_message_id)
+    .bind(assistant_message_id)
     .fetch_optional(pool)
     .await?;
     let Some((id, content, parts)) = row else { return Ok(None) };
@@ -704,6 +743,15 @@ mod tests {
     }
 
     #[test]
+    fn only_one_ask_per_chat_starts_at_a_time() {
+        let first = Starting::claim("chat_s1").expect("the first ask starts");
+        assert!(Starting::claim("chat_s1").is_none(), "a second ask in the same chat is refused");
+        assert!(Starting::claim("chat_s2").is_some(), "another chat is not held up");
+        drop(first);
+        assert!(Starting::claim("chat_s1").is_some(), "the chat is free once the turn started");
+    }
+
+    #[test]
     fn steps_follow_the_turns_tool_calls() {
         let lines: Vec<String> = [
             json!({ "type": "text-delta", "id": "t", "delta": "Looking." }).to_string(),
@@ -817,7 +865,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn the_reply_is_the_assistant_row_after_the_request(pool: PgPool) {
+    async fn the_reply_is_the_row_the_request_named(pool: PgPool) {
         chat_with(
             &pool,
             "chat_v1",
@@ -828,9 +876,9 @@ mod tests {
             ],
         )
         .await;
-        // The second request has no reply yet: the first one's is not it.
+        assert_eq!(reply_to(&pool, "chat_v1", "msg_a1").await.unwrap().as_deref(), Some("Nothing before noon."));
+        // A user row is never a reply, and a turn that wrote nothing has none.
         assert_eq!(reply_to(&pool, "chat_v1", "msg_q2").await.unwrap(), None);
-        assert_eq!(reply_to(&pool, "chat_v1", "msg_q1").await.unwrap().as_deref(), Some("Nothing before noon."));
         assert_eq!(reply_to(&pool, "chat_v1", "msg_missing").await.unwrap(), None);
     }
 
@@ -847,19 +895,19 @@ mod tests {
         let turns = LiveTurns::new();
 
         let turn = turns.start("chat_v2");
-        let following = follow("chat_v2", "msg_n1");
+        let following = follow("chat_v2", "msg_n1", "msg_n1a", turn.clone());
         turns.finish("chat_v2", &turn);
-        notice_if_unclaimed(pool.clone(), "chat_v2".into(), turn, following).await;
+        notice_if_unclaimed(pool.clone(), "chat_v2".into(), following).await;
         let listed = answers_at(Utc::now());
         let answer = listed.iter().find(|a| a.user_message_id == "msg_n1").expect("a notice");
         assert_eq!(answer.reply, "Three flights under your budget.");
         assert_eq!(answer.chat_id, "chat_v2");
 
         let turn = turns.start("chat_v2");
-        let following = follow("chat_v2", "msg_n2");
+        let following = follow("chat_v2", "msg_n2", "msg_n1a", turn.clone());
         following.delivered.store(true, Ordering::SeqCst);
         turns.finish("chat_v2", &turn);
-        notice_if_unclaimed(pool, "chat_v2".into(), turn, following).await;
+        notice_if_unclaimed(pool, "chat_v2".into(), following).await;
         assert!(answers_at(Utc::now()).iter().all(|a| a.user_message_id != "msg_n2"));
     }
 

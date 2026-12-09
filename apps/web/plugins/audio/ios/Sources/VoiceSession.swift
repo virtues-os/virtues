@@ -30,11 +30,12 @@ import Tauri
 final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   static let shared = VoiceSession()
 
-  /// The page ends a session after 8 quiet seconds and at 10 minutes
+  /// The page ends a session after 30 quiet seconds and at 10 minutes
   /// (`session.ts`). These are wider backstops for a page that has gone
   /// away, such as a reload mid-session, so the microphone and the socket do
   /// not stay open with nobody listening. A tool call the page never answers
-  /// does not hold the session open. Either ends with reason "closed": the
+  /// does not hold the session open; a reply the page is waiting for does,
+  /// up to the limit. Either ends with reason "closed": the
   /// page owns the idle and limit reasons.
   private static let idleEnd: CFTimeInterval = 60
   private static let limit: CFTimeInterval = 10 * 60 + 30
@@ -72,6 +73,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   /// Buffers scheduled on the player and not yet played.
   private var queued = 0
   private var responseActive = false
+  /// The page answered a tool call with "working" and holds a wait for the
+  /// reply, which arrives through `tell`.
+  private var awaitingReply = false
   private var currentResponse = ""
   /// A response the person talked over. Its remaining audio is dropped.
   private var interruptedResponse = ""
@@ -128,6 +132,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       guard task != nil, !ended else { return }
       pendingTools.remove(callId)
       lastActivity = CACurrentMediaTime()
+      if output.contains("\"status\":\"working\"") { awaitingReply = true }
       send([
         "type": "conversation-item-create",
         "item": ["type": "function-call-output", "callId": callId, "name": name, "output": output],
@@ -142,6 +147,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     q.async { [self] in
       guard task != nil, !ended else { return }
       lastActivity = CACurrentMediaTime()
+      awaitingReply = false
       send(["type": "response-create", "options": ["instructions": text]])
     }
   }
@@ -179,6 +185,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     self.opened = done
     startedAt = CACurrentMediaTime()
     lastActivity = startedAt
+    // From the start, so a socket that opens but never configures the
+    // session still ends.
+    startWatchdog()
     setPhase("connecting")
 
     if let failure = startAudio() {
@@ -208,6 +217,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     pendingTools = []
     queued = 0
     responseActive = false
+    awaitingReply = false
     currentResponse = ""
     interruptedResponse = ""
   }
@@ -525,6 +535,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       // open, which is with headphones: the person is talking over it.
       if queued > 0 { interrupt() }
       setPhase("listening")
+      emit(["type": "speech"])
     case "speech-stopped":
       lastActivity = now
       setPhase("thinking")
@@ -580,7 +591,7 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
         self.finish(reason: "closed", message: nil)
         return
       }
-      let waiting = self.responseActive || self.queued > 0
+      let waiting = self.responseActive || self.queued > 0 || self.awaitingReply
       if !waiting, now - self.lastActivity > Self.idleEnd {
         self.finish(reason: "closed", message: nil)
       }

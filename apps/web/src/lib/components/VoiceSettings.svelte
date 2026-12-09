@@ -7,7 +7,7 @@
 	 * and renders the first time a voice is asked for
 	 * (`GET /api/voice/greetings`).
 	 */
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { getAssistantProfile, request, updateAssistantProfile } from '$lib/api/client';
 
@@ -64,12 +64,23 @@
 		playing = null;
 	}
 
+	// Each sample gets a number; one that finishes after another started, or
+	// after Settings closed, is dropped instead of played.
+	let sampleN = 0;
+	let gone = false;
+	onDestroy(() => {
+		gone = true;
+		sampleN++;
+	});
+
 	async function sample(voice: string) {
+		if (preparing === voice) return;
 		if (playing === voice) {
 			stop();
 			return;
 		}
 		stop();
+		const n = ++sampleN;
 		preparing = voice;
 		try {
 			const set = await request<Greetings>('/voice/greetings', { query: { voice } });
@@ -79,16 +90,19 @@
 			// download is; the object URL plays on every platform.
 			const res = await fetch(clip.url);
 			if (!res.ok) throw new Error(res.statusText);
-			audioUrl = URL.createObjectURL(await res.blob());
+			const blob = await res.blob();
+			if (n !== sampleN || gone) return;
+			audioUrl = URL.createObjectURL(blob);
 			audio = new Audio(audioUrl);
 			audio.onended = stop;
 			playing = voice;
 			await audio.play();
 		} catch {
+			if (n !== sampleN || gone) return;
 			stop();
 			toast.error(`Your server couldn't play a sample of ${voice}. Try again in a moment.`);
 		} finally {
-			preparing = null;
+			if (n === sampleN) preparing = null;
 		}
 	}
 </script>

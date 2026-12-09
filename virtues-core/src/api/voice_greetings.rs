@@ -227,9 +227,25 @@ async fn render(
         .buffered(RENDERS_AT_ONCE)
         .collect()
         .await;
-    let clips = rendered.into_iter().collect::<Result<Vec<_>, _>>()?;
+    // Each rendered line is already paid for, so a line that failed is
+    // dropped and the rest are kept: a retry would pay for all of them again.
+    let mut kept = Vec::new();
+    let mut clips = Vec::new();
+    let mut refusal = None;
+    for (line, clip) in lines.into_iter().zip(rendered) {
+        match clip {
+            Ok(bytes) => {
+                kept.push(line);
+                clips.push(bytes);
+            }
+            Err(e) => refusal = Some(e),
+        }
+    }
+    if clips.is_empty() {
+        return Err(refusal.unwrap_or_else(|| refuse(StatusCode::BAD_GATEWAY, NOT_MADE)));
+    }
 
-    let manifest = Manifest { version: version.to_string(), voice: voice.to_string(), lines };
+    let manifest = Manifest { version: version.to_string(), voice: voice.to_string(), lines: kept };
     store(dir, &manifest, &clips).map_err(|e| {
         tracing::warn!(dir = %dir.display(), "greetings: could not store the set: {e:#}");
         refuse(StatusCode::INTERNAL_SERVER_ERROR, NOT_MADE)

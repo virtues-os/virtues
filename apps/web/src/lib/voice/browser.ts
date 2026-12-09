@@ -139,6 +139,7 @@ export function createBrowserTransport(): VoiceTransport {
 				return;
 			case 'speech-started':
 				interrupt();
+				emit({ type: 'speech' });
 				return;
 			case 'input-transcription-completed':
 				if (ev.transcript.trim()) emit({ type: 'heard', text: ev.transcript.trim() });

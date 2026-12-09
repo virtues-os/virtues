@@ -30,8 +30,9 @@ export interface VoiceReply {
 export interface SessionDeps {
 	/** `POST /api/voice/session`. Rejects with a sentence (`VoiceError`) or anything else. */
 	start(body: { chat_id: string; timezone: string; voice?: string }): Promise<VoiceSession>;
-	ask(body: { chat_id: string; request: string; timezone: string; page?: LookedAtPage }): Promise<VoiceReply>;
-	wait(body: { chat_id: string }): Promise<VoiceReply>;
+	/** `signal` aborts when the session ends or the request passes its deadline. */
+	ask(body: { chat_id: string; request: string; timezone: string; page?: LookedAtPage }, signal: AbortSignal): Promise<VoiceReply>;
+	wait(body: { chat_id: string }, signal: AbortSignal): Promise<VoiceReply>;
 	/** `POST /api/voice/steps`: the tool calls of the turn running in the chat. */
 	steps?(body: { chat_id: string }): Promise<{ steps: VoiceStep[]; done: boolean }>;
 	transport(): Promise<VoiceTransport>;
@@ -113,6 +114,17 @@ export const LONGEST_MS = 10 * 60_000;
 export const GOODBYE_MS = 6_000;
 /** And how long it may take to start. */
 const GOODBYE_GRACE_MS = 1_500;
+/**
+ * How long `/ask` and `/wait` may take before the session gives up on them:
+ * a little longer than your server holds each (20 and 25 seconds).
+ */
+export const ASK_DEADLINE_MS = 30_000;
+export const WAIT_DEADLINE_MS = 35_000;
+/**
+ * Once you start talking, the silence clock gives you this long to finish:
+ * your words arrive only when you stop.
+ */
+const TALKING_MS = 2 * IDLE_MS;
 /** A wait that fails without an answer is tried again after this long, a few times. */
 const WAIT_RETRY_MS = 2_000;
 const WAIT_TRIES = 3;
@@ -202,6 +214,10 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	let asking = 0;
 	let waiting = false;
 	let ending = false;
+	/** Aborts the open session's requests to your server when it ends. */
+	let requests = new AbortController();
+	/** A late reply that arrived while someone was speaking: said once the line is free. */
+	let pendingTell: string | null = null;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	let limit: ReturnType<typeof setTimeout> | undefined;
 	let goodbye: ReturnType<typeof setTimeout> | undefined;
@@ -229,6 +245,8 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		clearTimeout(idle);
 		clearTimeout(limit);
 		clearTimeout(goodbye);
+		requests.abort();
+		pendingTell = null;
 		const t = transport;
 		transport = null;
 		t?.close();
@@ -246,7 +264,38 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		}
 		// The goodbye has finished playing.
 		if (ending && next === 'listening') finish(id, 'closed');
-		else rearmIdle(id);
+		else {
+			if (next === 'listening' && pendingTell !== null) {
+				const text = pendingTell;
+				pendingTell = null;
+				transport?.tell(text);
+			}
+			rearmIdle(id);
+		}
+	}
+
+	/**
+	 * Say a late reply. While a response plays, a second one could be refused,
+	 * so the reply waits for the line to be free.
+	 */
+	function tell(text: string) {
+		if (heard === 'speaking') pendingTell = text;
+		else transport?.tell(text);
+	}
+
+	/** One request to your server, ended by the session's end or `ms`, whichever comes first. */
+	async function withDeadline<T>(ms: number, send: (signal: AbortSignal) => Promise<T>): Promise<T> {
+		const one = new AbortController();
+		const stop = () => one.abort();
+		const timer = setTimeout(stop, ms);
+		const session = requests.signal;
+		session.addEventListener('abort', stop);
+		try {
+			return await send(one.signal);
+		} finally {
+			clearTimeout(timer);
+			session.removeEventListener('abort', stop);
+		}
 	}
 
 	async function askVirtues(id: number, chatId: string, timezone: string, callId: string, name: string, args: string) {
@@ -265,12 +314,14 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		void readSteps(id, chatId);
 		let reply: VoiceReply;
 		try {
-			reply = await deps.ask({ chat_id: chatId, request, timezone, ...(looking.page ? { page: looking.page } : {}) });
+			const body = { chat_id: chatId, request, timezone, ...(looking.page ? { page: looking.page } : {}) };
+			reply = await withDeadline(ASK_DEADLINE_MS, (signal) => deps.ask(body, signal));
 		} catch {
 			reply = { status: 'failed', reply: NOT_REACHED };
 		}
-		asking--;
+		// A newer session reset the count when it started.
 		if (id !== current) return;
+		asking--;
 		transport?.toolResult(callId, name, JSON.stringify(reply));
 		if (reply.status === 'working') void waitForReply(id, chatId);
 		else deps.onTurn?.(chatId, true);
@@ -315,8 +366,9 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		while (id === current) {
 			let reply: VoiceReply;
 			try {
-				reply = await deps.wait({ chat_id: chatId });
+				reply = await withDeadline(WAIT_DEADLINE_MS, (signal) => deps.wait({ chat_id: chatId }, signal));
 			} catch {
+				if (id !== current) return;
 				// Your server keeps the reply for a moment and then sends it as a
 				// notice, so giving up here loses nothing.
 				if (++failures >= WAIT_TRIES) break;
@@ -326,7 +378,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			failures = 0;
 			if (reply.status === 'working') continue;
 			if (id !== current) return;
-			transport?.tell(reply.reply);
+			tell(reply.reply);
 			deps.onTurn?.(chatId, true);
 			break;
 		}
@@ -361,6 +413,11 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				return;
 			case 'level':
 				deps.onLevel?.(event.mic, event.out);
+				return;
+			case 'speech':
+				if (waiting || ending || asking > 0) return;
+				clearTimeout(idle);
+				idle = setTimeout(() => finish(id, 'idle'), TALKING_MS);
 				return;
 			case 'tool':
 				if (event.name === 'ask_virtues') {
@@ -398,6 +455,8 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			asking = 0;
 			waiting = false;
 			ending = false;
+			requests = new AbortController();
+			pendingTell = null;
 			Object.assign(state, {
 				phase: 'connecting',
 				chatId,

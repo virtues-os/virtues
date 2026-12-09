@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	GOODBYE_MS,
+	ASK_DEADLINE_MS,
 	IDLE_MS,
 	LONGEST_MS,
 	NOT_STARTED,
@@ -146,7 +147,10 @@ describe('ask_virtues', () => {
 		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"Remind me at 5"}' });
 		expect(controller.state.phase).toBe('thinking');
 		await flush();
-		expect(deps.ask).toHaveBeenCalledWith({ chat_id: 'chat_abc123', request: 'Remind me at 5', timezone: 'UTC' });
+		expect(deps.ask).toHaveBeenCalledWith(
+			{ chat_id: 'chat_abc123', request: 'Remind me at 5', timezone: 'UTC' },
+			expect.any(AbortSignal),
+		);
 		expect(transport.results).toEqual([
 			{ callId: 'c1', name: 'ask_virtues', output: JSON.stringify({ status: 'done', reply: 'Added.' }) },
 		]);
@@ -192,6 +196,77 @@ describe('ask_virtues', () => {
 		expect(controller.state.phase).toBe('idle');
 	});
 
+	it('a request from an ended session does not change the next session', async () => {
+		const first = deferred<VoiceReply>();
+		const ask = vi
+			.fn<SessionDeps['ask']>()
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(new Promise(() => {}));
+		const { controller, transport } = setup({ ask });
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"x"}' });
+		controller.end();
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		first.resolve({ status: 'done', reply: 'Late.' });
+		await flush();
+		transport.emit({ type: 'tool', callId: 'c2', name: 'ask_virtues', args: '{"request":"y"}' });
+		await flush();
+		expect(controller.state.phase).toBe('thinking');
+	});
+
+	it('ending the session aborts the request and the wait it was holding', async () => {
+		const signals: AbortSignal[] = [];
+		const { controller, transport } = setup({
+			ask: vi.fn(async (): Promise<VoiceReply> => ({ status: 'working', reply: 'Still working.' })),
+			wait: vi.fn((_body, signal) => {
+				signals.push(signal);
+				return new Promise<VoiceReply>(() => {});
+			}),
+		});
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"x"}' });
+		await flush();
+		expect(signals[0].aborted).toBe(false);
+		controller.end();
+		expect(signals[0].aborted).toBe(true);
+	});
+
+	it('a request your server never answers is given up after its deadline', async () => {
+		const { controller, transport } = setup({
+			ask: vi.fn(
+				(_body, signal) =>
+					new Promise<VoiceReply>((_res, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))),
+			),
+		});
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"x"}' });
+		await vi.advanceTimersByTimeAsync(ASK_DEADLINE_MS);
+		expect(JSON.parse(transport.results[0].output).status).toBe('failed');
+		expect(controller.state.phase).toBe('listening');
+	});
+
+	it('a late reply that lands while the assistant speaks is said once it stops', async () => {
+		const later = deferred<VoiceReply>();
+		const { controller, transport } = setup({
+			ask: vi.fn(async (): Promise<VoiceReply> => ({ status: 'working', reply: 'Still working.' })),
+			wait: vi.fn(() => later.promise),
+		});
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"x"}' });
+		await flush();
+		transport.emit({ type: 'phase', phase: 'speaking' });
+		later.resolve({ status: 'done', reply: 'Found it.' });
+		await flush();
+		expect(transport.told).toEqual([]);
+		transport.emit({ type: 'phase', phase: 'listening' });
+		expect(transport.told).toEqual(['Found it.']);
+	});
+
 	it('answers a tool it does not know with an error', async () => {
 		const { controller, transport } = setup();
 		await controller.start('chat_abc123', 'UTC');
@@ -201,6 +276,20 @@ describe('ask_virtues', () => {
 });
 
 describe('ending', () => {
+	it('does not end while you are still talking', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		await vi.advanceTimersByTimeAsync(IDLE_MS - 1_000);
+		// You start a long sentence; your words arrive only when you stop.
+		transport.emit({ type: 'speech' });
+		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		expect(controller.state.phase).toBe('listening');
+		transport.emit({ type: 'heard', text: 'And one more thing about Friday' });
+		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		expect(controller.state.phase).toBe('idle');
+	});
+
 	it('ends after the silence limit while listening', async () => {
 		const { controller, transport } = setup();
 		await controller.start('chat_abc123', 'UTC');
@@ -398,11 +487,9 @@ describe('looking at', () => {
 		controller.lookAt(PAGE);
 		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"Summarize this page"}' });
 		await flush();
-		expect(deps.ask).toHaveBeenCalledWith({
-			chat_id: 'chat_abc123',
-			request: 'Summarize this page',
-			timezone: 'UTC',
-			page: PAGE.page,
-		});
+		expect(deps.ask).toHaveBeenCalledWith(
+			{ chat_id: 'chat_abc123', request: 'Summarize this page', timezone: 'UTC', page: PAGE.page },
+			expect.any(AbortSignal),
+		);
 	});
 });

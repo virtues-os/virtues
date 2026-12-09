@@ -10,7 +10,7 @@
 	 * the tab on screen (`shown`). On any other tab or page the small view
 	 * (`MiniLive.svelte`) carries the session.
 	 */
-	import { onDestroy } from "svelte";
+	import { onDestroy, untrack } from "svelte";
 	import { fade } from "svelte/transition";
 	import Icon from "$lib/components/Icon.svelte";
 	import DotCloud from "./DotCloud.svelte";
@@ -53,7 +53,9 @@
 		if (!wasActive) return;
 		wasActive = false;
 		closing = true;
-		const timer = setTimeout(() => (closing = false), reduced ? 0 : ENDING_MS);
+		// Untracked: a change of the motion setting mid-close must not restart
+		// this effect, whose early return would leave `closing` set.
+		const timer = setTimeout(() => (closing = false), untrack(() => reduced) ? 0 : ENDING_MS);
 		return () => clearTimeout(timer);
 	});
 
@@ -89,8 +91,15 @@
 		if (shown && active && endButton) endButton.focus({ preventScroll: true });
 	});
 
+	let liveEl = $state<HTMLDivElement | null>(null);
+
+	// Escape ends the session only when nothing else took it: a menu, a
+	// palette or text being composed in another pane keeps it.
 	function onKey(e: KeyboardEvent) {
-		if (shown && active && e.key === "Escape") {
+		if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+		const focused = document.activeElement;
+		if (focused && focused !== document.body && liveEl && !liveEl.contains(focused)) return;
+		if (shown && active) {
 			e.preventDefault();
 			voice.end();
 		}
@@ -101,9 +110,9 @@
 
 {#if open}
 	<div
+		bind:this={liveEl}
 		class="live-mode"
 		role="dialog"
-		aria-modal="true"
 		aria-label="Talking live"
 		transition:fade={{ duration: reduced ? 0 : 360 }}
 	>

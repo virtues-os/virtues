@@ -818,6 +818,10 @@ public final class AudioRecorder: NSObject {
       if !hasOutput { engine.stop() }
       if player.engine == nil { engine.attach(player) }
       engine.connect(player, to: engine.mainMixerNode, format: format)
+      // The engine wires the mixer to the output only the first time
+      // `mainMixerNode` is read, and detaching cuts that wire, so every
+      // attach makes it again.
+      if !hasOutput { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil) }
       if !hasOutput {
         engine.prepare()
         do {

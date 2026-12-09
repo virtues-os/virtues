@@ -9,7 +9,7 @@
 	 * are looking at (`$lib/voice/looking.ts`), so "this page" means the
 	 * page you have open.
 	 */
-	import { onDestroy } from "svelte";
+	import { onDestroy, untrack } from "svelte";
 	import { fly } from "svelte/transition";
 	import Icon from "$lib/components/Icon.svelte";
 	import DotCloud from "./DotCloud.svelte";
@@ -52,8 +52,25 @@
 		return last.text;
 	});
 
+	// The tab the session started in. A new chat's tab keeps its new-chat
+	// route until its first turn, so looking it up by route would open a
+	// second tab on the same chat.
+	let startedIn: string | null = null;
+	let wasIdle = true;
+	$effect(() => {
+		const idle = vs.phase === "idle";
+		if (wasIdle && !idle) startedIn = untrack(() => windowShellStore.activeTabId);
+		wasIdle = idle;
+	});
+
 	function back() {
-		if (vs.chatId) windowShellStore.openOrFocusChat(vs.chatId);
+		if (!vs.chatId) return;
+		const chatId = vs.chatId;
+		const byRoute = windowShellStore.findTab((t) => t.route === `/chat/${chatId}`);
+		const started = startedIn ? windowShellStore.findTab((t) => t.id === startedIn) : undefined;
+		const tab = byRoute ?? started;
+		if (tab) windowShellStore.setActiveTab(tab.tab.id);
+		else windowShellStore.openOrFocusChat(chatId);
 	}
 </script>
 

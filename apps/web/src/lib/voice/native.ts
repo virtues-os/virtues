@@ -10,6 +10,7 @@ import { isIOS, isTauri } from '$lib/utils/platform';
 import { shellSupports } from '$lib/tauri/bridge';
 import { VoiceError } from './session';
 import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
+import { tellInstructions } from './wire';
 
 /** The surface that added `plugin:audio|voice_open` and its siblings. */
 export const PHONE_VOICE_SURFACE = 27;
@@ -66,7 +67,7 @@ export default function createNativeTransport(): VoiceTransport {
 		},
 
 		tell(text: string) {
-			fireAndForget('voice_tell', { text });
+			fireAndForget('voice_tell', { text: tellInstructions(text) });
 		},
 
 		// TODO(2026-12-09): migrate to a `voice_mute` command in VoiceSession.swift

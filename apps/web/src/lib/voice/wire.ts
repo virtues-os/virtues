@@ -57,15 +57,19 @@ export function toolOutput(callId: string, name: string, output: string): string
  * its voice and what it says joins the conversation.
  */
 export function tellFrame(text: string): string {
-	return JSON.stringify({
-		type: 'response-create',
-		options: {
-			instructions:
-				'The answer to the earlier request has just arrived from ask_virtues. ' +
-				'Tell the person, briefly, in your own words:\n\n' +
-				text,
-		},
-	});
+	return JSON.stringify({ type: 'response-create', options: { instructions: tellInstructions(text) } });
+}
+
+/**
+ * A late reply as news to pass on. Sent bare, a reply such as "Move it to
+ * Friday" would reach the model as an instruction to act on.
+ */
+export function tellInstructions(text: string): string {
+	return (
+		'The answer to the earlier request has just arrived from ask_virtues. ' +
+		'Tell the person, briefly, in your own words:\n\n' +
+		text
+	);
 }
 
 /** A server event, narrowed to the fields this code reads. */

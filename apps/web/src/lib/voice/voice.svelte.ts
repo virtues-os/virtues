@@ -5,7 +5,12 @@
  */
 
 import { untrack } from 'svelte';
-import { apiSend } from '$lib/api/client';
+import { apiSend, request } from '$lib/api/client';
+
+/** A JSON POST that ends when `signal` aborts (`apiSend` takes no signal). */
+function post<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+	return request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+}
 import { toast } from 'svelte-sonner';
 import { pickTransport } from './pick';
 import {
@@ -79,8 +84,8 @@ class Voice {
 				if (!answer?.token) throw new VoiceError(answer?.error || "Voice didn't start. Try again in a moment.");
 				return answer;
 			},
-			ask: (body) => apiSend<VoiceReply>('POST', '/voice/ask', body),
-			wait: (body) => apiSend<VoiceReply>('POST', '/voice/wait', body),
+			ask: (body, signal) => post<VoiceReply>('/voice/ask', body, signal),
+			wait: (body, signal) => post<VoiceReply>('/voice/wait', body, signal),
 			steps: (body) => apiSend<{ steps: VoiceStep[]; done: boolean }>('POST', '/voice/steps', body),
 			transport: pickTransport,
 			onLevel: (mic, out) => {
