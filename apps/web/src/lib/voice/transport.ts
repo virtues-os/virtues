@@ -71,11 +71,12 @@ export interface VoiceTransport {
 	toolResult(callId: string, name: string, output: string): void;
 	/**
 	 * Have the model say something it was not asked for in this turn, such as a
-	 * reply that arrived after "still working": one `response-create` whose
-	 * `options.instructions` carry the text to say. This is the frame slice 0
-	 * and the browser transport tested live; a user-side item was never tried.
+	 * reply that arrived after "still working" or the check-in after a quiet
+	 * stretch: one `response-create` whose `options.instructions` are
+	 * `instructions` as given. The session writes them. This is the frame slice
+	 * 0 and the browser transport tested live; a user-side item was never tried.
 	 */
-	tell(text: string): void;
+	tell(instructions: string): void;
 	/** Whether `setMuted` works here. Live mode offers Mute only when it does. */
 	readonly canMute: boolean;
 	/** Stop sending the microphone, or start again. The socket stays open. */

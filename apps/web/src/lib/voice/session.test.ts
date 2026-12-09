@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	GOODBYE_MS,
 	ASK_DEADLINE_MS,
+	CHECK_IN_MS,
 	IDLE_MS,
 	LONGEST_MS,
 	NOT_STARTED,
@@ -15,6 +16,7 @@ import {
 	type VoiceReply,
 	type VoiceState,
 } from './session';
+import { tellInstructions } from './wire';
 import type { TransportEvent, VoiceSession, VoiceTransport } from './transport';
 
 const SESSION: VoiceSession = {
@@ -86,6 +88,9 @@ function setup(overrides: Partial<SessionDeps> = {}) {
 	const controller = createVoiceController(deps, (s) => states.push(s));
 	return { controller, transport, states, turns, deps };
 }
+
+/** A quiet stretch until the session ends: the check-in, the wait after it, and the goodbye's grace. */
+const UNTIL_GONE = IDLE_MS + CHECK_IN_MS + 1_500;
 
 /** Let the promise callbacks run. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -190,9 +195,9 @@ describe('ask_virtues', () => {
 		expect(controller.state.phase).toBe('listening');
 		later.resolve({ status: 'done', reply: 'Three flights found.' });
 		await flush();
-		expect(transport.told).toEqual(['Three flights found.']);
+		expect(transport.told).toEqual([tellInstructions('Three flights found.')]);
 		// Once it is said, silence ends the session again.
-		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		await vi.advanceTimersByTimeAsync(UNTIL_GONE);
 		expect(controller.state.phase).toBe('idle');
 	});
 
@@ -264,7 +269,7 @@ describe('ask_virtues', () => {
 		await flush();
 		expect(transport.told).toEqual([]);
 		transport.emit({ type: 'phase', phase: 'listening' });
-		expect(transport.told).toEqual(['Found it.']);
+		expect(transport.told).toEqual([tellInstructions('Found it.')]);
 	});
 
 	it('answers a tool it does not know with an error', async () => {
@@ -286,22 +291,63 @@ describe('ending', () => {
 		await vi.advanceTimersByTimeAsync(IDLE_MS);
 		expect(controller.state.phase).toBe('listening');
 		transport.emit({ type: 'heard', text: 'And one more thing about Friday' });
-		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		await vi.advanceTimersByTimeAsync(UNTIL_GONE);
 		expect(controller.state.phase).toBe('idle');
 	});
 
-	it('ends after the silence limit while listening', async () => {
+	it('asks whether you are still there, then says goodbye and ends', async () => {
 		const { controller, transport } = setup();
 		await controller.start('chat_abc123', 'UTC');
 		transport.emit({ type: 'phase', phase: 'listening' });
 		await vi.advanceTimersByTimeAsync(IDLE_MS - 100);
 		transport.emit({ type: 'heard', text: 'Hello' });
 		await vi.advanceTimersByTimeAsync(IDLE_MS - 100);
-		expect(controller.state.phase).toBe('listening');
+		expect(transport.told).toEqual([]);
 		await vi.advanceTimersByTimeAsync(200);
+		expect(transport.told).toHaveLength(1);
+		expect(transport.told[0]).toContain('still there');
+		// The check-in plays, then nobody answers.
+		transport.emit({ type: 'phase', phase: 'speaking' });
+		transport.emit({ type: 'phase', phase: 'listening' });
+		await vi.advanceTimersByTimeAsync(CHECK_IN_MS);
+		expect(transport.told).toHaveLength(2);
+		expect(transport.told[1]).toContain('goodbye');
+		expect(controller.state.phase).toBe('listening');
+		transport.emit({ type: 'phase', phase: 'speaking' });
+		transport.emit({ type: 'phase', phase: 'listening' });
 		expect(controller.state.phase).toBe('idle');
 		expect(controller.state.error).toBeNull();
 		expect(transport.closed).toBe(1);
+	});
+
+	it('an answer to the check-in starts the clock over', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		expect(transport.told).toHaveLength(1);
+		transport.emit({ type: 'heard', text: 'Yes, still here' });
+		await vi.advanceTimersByTimeAsync(CHECK_IN_MS + 1_000);
+		// No goodbye: the next quiet stretch is a full one, ending in a new check-in.
+		expect(transport.told).toHaveLength(1);
+		// A full quiet stretch after the answer.
+		await vi.advanceTimersByTimeAsync(IDLE_MS - CHECK_IN_MS - 1_000);
+		expect(transport.told).toHaveLength(2);
+		expect(transport.told[1]).toContain('still there');
+	});
+
+	it('talking over the goodbye keeps the session', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'phase', phase: 'listening' });
+		await vi.advanceTimersByTimeAsync(IDLE_MS + CHECK_IN_MS);
+		expect(transport.told).toHaveLength(2);
+		transport.emit({ type: 'phase', phase: 'speaking' });
+		transport.emit({ type: 'speech' });
+		transport.emit({ type: 'phase', phase: 'listening' });
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(controller.state.phase).toBe('listening');
+		expect(transport.closed).toBe(0);
 	});
 
 	it('does not count silence while the assistant speaks', async () => {

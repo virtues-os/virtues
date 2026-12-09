@@ -814,6 +814,12 @@ public final class AudioRecorder: NSObject {
   func attachVoicePlayer(_ player: AVAudioPlayerNode, format: AVAudioFormat) -> Bool {
     q.sync {
       guard recording, engine.isRunning else { return false }
+      // A player left from a session that ended in the background goes now.
+      // It is stopped, and the output stays wired for the new one.
+      if let old = parkedPlayer, old !== player {
+        parkedPlayer = nil
+        if old.engine === engine { engine.detach(old) }
+      }
       let hasOutput = engine.inputConnectionPoint(for: engine.outputNode, inputBus: 0) != nil
       if !hasOutput { engine.stop() }
       if player.engine == nil { engine.attach(player) }
@@ -839,10 +845,22 @@ public final class AudioRecorder: NSObject {
 
   /// Take the voice player off the recorder's engine and disconnect the
   /// output again, so the engine goes back to capture only.
+  ///
+  /// That needs an engine stop and start, and iOS refuses a microphone start
+  /// in the background, which would leave the recorder off until the app is
+  /// opened. So a session that ends in the background only stops its player;
+  /// the player is taken off when the app comes to the foreground, or when
+  /// the next session attaches its own.
   func detachVoicePlayer(_ player: AVAudioPlayerNode) {
     q.async { [self] in
       guard player.engine === engine else { return }
       player.stop()
+      if inBackground, engine.isRunning {
+        parkedPlayer = player
+        diag("voice player parked until the foreground")
+        return
+      }
+      if parkedPlayer === player { parkedPlayer = nil }
       let running = engine.isRunning
       if running { engine.stop() }
       engine.detach(player)
@@ -862,6 +880,27 @@ public final class AudioRecorder: NSObject {
   /// Set by the wake phrase when a spoken request has ended; the next tap
   /// buffer cuts the recording there and uploads it at once.
   private var wakeCutPending = false
+
+  /// Whether the app is in the background, mirrored onto `q` for
+  /// `detachVoicePlayer`, which may not read `UIApplication` off the main thread.
+  private var inBackground = false
+  /// A voice player whose session ended in the background, still attached
+  /// and stopped (`detachVoicePlayer`). On `q`.
+  private var parkedPlayer: AVAudioPlayerNode?
+
+  @objc private func appEnteredBackground() {
+    q.async { [self] in inBackground = true }
+  }
+
+  @objc private func appEnteringForeground() {
+    q.async { [self] in
+      inBackground = false
+      if let player = parkedPlayer {
+        parkedPlayer = nil
+        detachVoicePlayer(player)
+      }
+    }
+  }
 
   private func feedSinks(_ buf: AVAudioPCMBuffer) {
     sinkLock.lock()
@@ -910,6 +949,10 @@ public final class AudioRecorder: NSObject {
       name: Notification.Name.AVAudioEngineConfigurationChange, object: engine)
     nc.addObserver(self, selector: #selector(handleForeground),
       name: UIApplication.didBecomeActiveNotification, object: nil)
+    nc.addObserver(self, selector: #selector(appEnteredBackground),
+      name: UIApplication.didEnterBackgroundNotification, object: nil)
+    nc.addObserver(self, selector: #selector(appEnteringForeground),
+      name: UIApplication.willEnterForegroundNotification, object: nil)
   }
 
   /// An event for the phone's rolling diagnostics log as well as the console:

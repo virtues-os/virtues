@@ -442,8 +442,12 @@ the composer. Built for the Mac and the browser:
   shows a small cloud, one caption line and End above every page; clicking
   it reopens the chat. The voice model gets a `Looking at:` line naming
   what is open, and a request made on a page carries the page to the turn.
-- The silence limit is 30 seconds, so a session outlasts a look at another
-  page; the 10-minute limit stays.
+- After 30 quiet seconds the assistant asks whether you are still there;
+  15 more and it says goodbye and the session ends. Your code keeps the
+  clock and the model only says the line. Speech resets it, a request in
+  flight holds it, and the 10-minute limit stays. The session keeps running
+  with the phone locked; one that ends there leaves the recorder's engine
+  running and takes its player off when the app comes back.
 - Settings has a voice picker (six voices, a greeting clip as each one's
   sample), stored as `app_assistant_profile.voice` (migration 0177), which
   sessions and greetings use when a request names none.
@@ -474,9 +478,11 @@ Each has a proposed answer.
    headphones", for people who use the phone in shared spaces.
 6. **The voice.** Proposed: a voice picker in Settings with a sample of
    each, defaulting to one chosen by the owner.
-7. **Limits.** A session ends after 30 seconds with no speech from either
-   side (8 seconds was too short once a session followed you between
-   pages), and at 10 minutes in any case.
+7. **Limits.** After 30 seconds with no speech from either side the
+   assistant asks whether you are still there, and after 15 more it says
+   goodbye and the session ends (8 seconds was too short once a session
+   followed you between pages and kept running with the phone locked). It
+   ends at 10 minutes in any case.
 8. **Billing.** The gateway charges by session length and by client
    message. Proposed: `api.virtues.com` charges a fixed block of seconds per
    token, as dictation does, and the phone fetches a new token for each

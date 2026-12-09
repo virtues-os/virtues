@@ -56,8 +56,8 @@ export function toolOutput(callId: string, name: string, output: string): string
  * instructions, the frame the spike's greeting used, so the model says it in
  * its voice and what it says joins the conversation.
  */
-export function tellFrame(text: string): string {
-	return JSON.stringify({ type: 'response-create', options: { instructions: tellInstructions(text) } });
+export function tellFrame(instructions: string): string {
+	return JSON.stringify({ type: 'response-create', options: { instructions } });
 }
 
 /**

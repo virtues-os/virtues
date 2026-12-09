@@ -30,7 +30,8 @@ import Tauri
 final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   static let shared = VoiceSession()
 
-  /// The page ends a session after 30 quiet seconds and at 10 minutes
+  /// The page asks whether you are still there after 30 quiet seconds, ends
+  /// the session 15 seconds after that, and ends it at 10 minutes
   /// (`session.ts`). These are wider backstops for a page that has gone
   /// away, such as a reload mid-session, so the microphone and the socket do
   /// not stay open with nobody listening. A tool call the page never answers

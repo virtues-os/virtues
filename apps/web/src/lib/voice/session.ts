@@ -20,6 +20,7 @@
  */
 
 import type { TransportEvent, VoicePhase, VoiceSession, VoiceTransport } from './transport';
+import { tellInstructions } from './wire';
 
 /** What `/api/voice/ask` and `/api/voice/wait` answer. */
 export interface VoiceReply {
@@ -103,11 +104,17 @@ export interface VoiceState {
 export class VoiceError extends Error {}
 
 /**
- * A session ends after this long without speech from either side (decision
- * 7). It follows you around the app, so it has to outlast a look at another
- * page.
+ * After this long without speech from either side, the assistant asks
+ * whether you are still there (decision 7). A session follows you around the
+ * app and keeps running with the phone locked, so it has to outlast a look
+ * at another page or a pause in the conversation.
  */
 export const IDLE_MS = 30_000;
+/** After the check-in, this long more without speech and the assistant says goodbye. */
+export const CHECK_IN_MS = 15_000;
+const CHECK_IN =
+	'It has been quiet for a while. Ask, in a few words, whether the person is still there. Do not mention any task or request.';
+const SIGN_OFF = 'Nobody answered. Say a short goodbye in a few words. The conversation is ending.';
 /** And after this long in all. */
 export const LONGEST_MS = 10 * 60_000;
 /** After `end_session`, how long the goodbye may play before the session closes anyway. */
@@ -216,8 +223,12 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	let ending = false;
 	/** Aborts the open session's requests to your server when it ends. */
 	let requests = new AbortController();
-	/** A late reply that arrived while someone was speaking: said once the line is free. */
+	/** Instructions that arrived while someone was speaking: sent once the line is free. */
 	let pendingTell: string | null = null;
+	/** The assistant asked whether you are still there and nobody has spoken since. */
+	let checkedIn = false;
+	/** The goodbye after an unanswered check-in is playing. Speech cancels it. */
+	let signingOff = false;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	let limit: ReturnType<typeof setTimeout> | undefined;
 	let goodbye: ReturnType<typeof setTimeout> | undefined;
@@ -236,8 +247,42 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	function rearmIdle(id: number) {
 		clearTimeout(idle);
 		if (phase() !== 'listening' || waiting || ending) return;
-		idle = setTimeout(() => finish(id, 'idle'), IDLE_MS);
+		idle = setTimeout(() => quiet(id), checkedIn ? CHECK_IN_MS : IDLE_MS);
 	}
+
+	/**
+	 * A quiet stretch ran out. The first time, the assistant asks whether you
+	 * are still there; after that, it says goodbye and the session ends. Your
+	 * code keeps the clock, and the model only says the line.
+	 */
+	function quiet(id: number) {
+		if (id !== current) return;
+		if (!checkedIn) {
+			checkedIn = true;
+			say(CHECK_IN);
+			rearmIdle(id);
+			return;
+		}
+		signingOff = true;
+		say(SIGN_OFF);
+		endAfterGoodbye(id, 'idle');
+	}
+
+	/**
+	 * Close once the goodbye has played: when the assistant goes back to
+	 * listening, or after `GOODBYE_MS` at most. A goodbye that has already
+	 * played, or never came, leaves nothing to wait for.
+	 */
+	function endAfterGoodbye(id: number, reason: 'closed' | 'idle') {
+		ending = true;
+		endReason = reason;
+		clearTimeout(idle);
+		goodbye = setTimeout(() => finish(id, reason), GOODBYE_MS);
+		setTimeout(() => {
+			if (id === current && ending && heard !== 'speaking') finish(id, reason);
+		}, GOODBYE_GRACE_MS);
+	}
+	let endReason: 'closed' | 'idle' = 'closed';
 
 	function finish(id: number, reason: 'closed' | 'idle' | 'limit' | 'error', message?: string) {
 		if (id !== current || state.phase === 'idle') return;
@@ -263,7 +308,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			changed();
 		}
 		// The goodbye has finished playing.
-		if (ending && next === 'listening') finish(id, 'closed');
+		if (ending && next === 'listening') finish(id, endReason);
 		else {
 			if (next === 'listening' && pendingTell !== null) {
 				const text = pendingTell;
@@ -278,9 +323,23 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 	 * Say a late reply. While a response plays, a second one could be refused,
 	 * so the reply waits for the line to be free.
 	 */
-	function tell(text: string) {
-		if (heard === 'speaking') pendingTell = text;
-		else transport?.tell(text);
+	function say(instructions: string) {
+		if (heard === 'speaking') pendingTell = instructions;
+		else transport?.tell(instructions);
+	}
+
+	/**
+	 * You said something: the check-in is answered, and a goodbye after an
+	 * unanswered one is called off.
+	 */
+	function youSpoke(id: number) {
+		checkedIn = false;
+		if (signingOff) {
+			signingOff = false;
+			ending = false;
+			clearTimeout(goodbye);
+			rearmIdle(id);
+		}
 	}
 
 	/** One request to your server, ended by the session's end or `ms`, whichever comes first. */
@@ -378,7 +437,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			failures = 0;
 			if (reply.status === 'working') continue;
 			if (id !== current) return;
-			tell(reply.reply);
+			say(tellInstructions(reply.reply));
 			deps.onTurn?.(chatId, true);
 			break;
 		}
@@ -394,6 +453,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				setPhase(id, event.phase);
 				return;
 			case 'heard':
+				youSpoke(id);
 				state.heard = event.text;
 				state.lines = finishCaption(state.lines, 'you', event.text);
 				state.spoken = [...state.spoken, 'you'];
@@ -415,9 +475,10 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				deps.onLevel?.(event.mic, event.out);
 				return;
 			case 'speech':
+				youSpoke(id);
 				if (waiting || ending || asking > 0) return;
 				clearTimeout(idle);
-				idle = setTimeout(() => finish(id, 'idle'), TALKING_MS);
+				idle = setTimeout(() => quiet(id), TALKING_MS);
 				return;
 			case 'tool':
 				if (event.name === 'ask_virtues') {
@@ -425,14 +486,8 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				} else if (event.name === 'end_session') {
 					// The goodbye comes in the same response as the call, so the
 					// call gets no answer: one would make the model speak again.
-					ending = true;
-					clearTimeout(idle);
-					goodbye = setTimeout(() => finish(id, 'closed'), GOODBYE_MS);
-					// A goodbye that has already played, or never came, leaves
-					// nothing to wait for.
-					setTimeout(() => {
-						if (heard !== 'speaking') finish(id, 'closed');
-					}, GOODBYE_GRACE_MS);
+					signingOff = false;
+					endAfterGoodbye(id, 'closed');
 				} else {
 					transport?.toolResult(event.callId, event.name, JSON.stringify({ error: 'There is no such tool.' }));
 				}
@@ -457,6 +512,9 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			ending = false;
 			requests = new AbortController();
 			pendingTell = null;
+			checkedIn = false;
+			signingOff = false;
+			endReason = 'closed';
 			Object.assign(state, {
 				phase: 'connecting',
 				chatId,

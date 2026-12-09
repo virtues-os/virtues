@@ -9,6 +9,7 @@ import {
 	parseServerEvent,
 	sessionUpdate,
 	tellFrame,
+	tellInstructions,
 	toolOutput,
 } from './wire';
 
@@ -49,9 +50,10 @@ describe('frames sent', () => {
 	});
 
 	it('carries a late reply in a response of its own', () => {
-		const frame = JSON.parse(tellFrame('Three flights found.'));
+		const frame = JSON.parse(tellFrame(tellInstructions('Three flights found.')));
 		expect(frame.type).toBe('response-create');
 		expect(frame.options.instructions).toContain('Three flights found.');
+		expect(frame.options.instructions).toContain('Tell the person');
 	});
 
 	it('sends audio as base64 little-endian samples', () => {
