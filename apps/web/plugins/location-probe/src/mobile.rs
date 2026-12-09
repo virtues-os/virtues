@@ -53,6 +53,13 @@ impl<R: Runtime> LocationProbe<R> {
       .map_err(Into::into)
   }
 
+  pub fn take_opened_route(&self) -> crate::Result<OpenedRouteResponse> {
+    self
+      .0
+      .run_mobile_plugin("takeOpenedRoute", StartRequest {})
+      .map_err(Into::into)
+  }
+
   pub fn status(&self) -> crate::Result<LocationStatusResponse> {
     self
       .0

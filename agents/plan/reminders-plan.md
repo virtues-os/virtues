@@ -159,8 +159,11 @@ vocabulary: a wake is plumbing and a reminder is the owner's object.
    - The answers are handled as "Silent failures" above says.
    - `apns-expiration` is 24 hours, how long a message or reminder stays on
      the notice list.
-   - Not built: `VIRTUES_PUSH_SIGNER_URL` and the local-p8 path (tier 1),
-     and a tap that opens the notice's page.
+   - A tap opens the notice's page. Each notification carries the notice's
+     `route` (beside `aps` in a push, in `userInfo` when the phone posts
+     it), `NotificationTaps.swift` keeps it, and the phone shell opens it
+     (`notificationTaps.ts`).
+   - Not built: `VIRTUES_PUSH_SIGNER_URL` and the local-p8 path (tier 1).
 3. **Reminders.** The skill archetype, the evaluator rules, the authoring
    loop, and the Devices and skill pages.
 

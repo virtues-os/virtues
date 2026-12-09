@@ -4,11 +4,11 @@
 //!
 //! The key can reach every phone that runs the app, so it stays here and a
 //! box never holds it. Per send this service sees the box's key, the phone's
-//! push address and the notification's title and body. It stores none of
-//! them and logs none of the text.
+//! push address, the notification's title and body, and the in-app page a
+//! tap opens. It stores none of them and logs none of the text.
 //!
 //! - `GET /v1/apns`: `{ "ready": bool }`, whether this service can sign.
-//! - `POST /v1/apns`: `{ address, title, body, id? }`. A 200 carries Apple's
+//! - `POST /v1/apns`: `{ address, title, body, id?, route? }`. A 200 carries Apple's
 //!   answer as `{ status, reason, timestamp, environment }`, whatever Apple
 //!   said; the box decides what a refusal means for the phone. Any other
 //!   status is this service's own: 400 for a bad request, 429 over the
@@ -49,6 +49,7 @@ const ID_MAX_BYTES: usize = 64;
 /// Ours, well inside Apple's 4 KB payload.
 const TITLE_MAX_BYTES: usize = 256;
 const BODY_MAX_BYTES: usize = 1024;
+const ROUTE_MAX_BYTES: usize = 256;
 
 /// Notifications one account may send in an hour. A box sends a handful an
 /// hour and folds more than three at once into one, so this only stops a
@@ -85,6 +86,12 @@ struct Notification {
     /// Notifications with the same id replace each other on the phone.
     #[serde(default)]
     id: Option<String>,
+    /// The in-app page a tap opens, such as `/task/task_1`. It goes beside
+    /// `aps` as `route`, where the app reads it (`NotificationTaps.swift`).
+    /// One that is not an in-app path is left out rather than refused: the
+    /// notification still matters without it, and a tap then opens the app.
+    #[serde(default)]
+    route: Option<String>,
 }
 
 /// Apple's answer to one send.
@@ -147,6 +154,12 @@ fn check(n: &Notification) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A path inside the app: one leading slash, then printable ASCII with no
+/// spaces. `//` would be a link to another host.
+fn is_route(r: &str) -> bool {
+    r.len() <= ROUTE_MAX_BYTES && r.starts_with('/') && !r.starts_with("//") && r.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Sends `n` to the first server, and to the next only when the first says
 /// the address is not its own. Apple keeps separate servers for builds run
 /// from Xcode (sandbox) and for TestFlight and App Store builds (production),
@@ -159,9 +172,12 @@ async fn deliver(
     topic: &str,
     n: &Notification,
 ) -> Result<Answer, Unsent> {
-    let payload = json!({
+    let mut payload = json!({
         "aps": { "alert": { "title": n.title, "body": n.body }, "sound": "default" },
     });
+    if let Some(route) = n.route.as_deref().filter(|r| is_route(r)) {
+        payload["route"] = json!(route);
+    }
     let expires = chrono::Utc::now().timestamp() + EXPIRES_AFTER_SECS;
     let mut answer = None;
     for &(base, environment) in servers {
@@ -248,7 +264,13 @@ mod tests {
     }
 
     fn note(address: &str) -> Notification {
-        Notification { address: address.into(), title: "Buy stamps".into(), body: "You asked to be reminded.".into(), id: Some("notice:reminder:r1".into()) }
+        Notification {
+            address: address.into(),
+            title: "Buy stamps".into(),
+            body: "You asked to be reminded.".into(),
+            id: Some("notice:reminder:r1".into()),
+            route: Some("/task/task_stamps".into()),
+        }
     }
 
     /// A stand-in for one Apple server. It answers each address as `answers`
@@ -268,6 +290,7 @@ mod tests {
                     assert!(headers["authorization"].to_str().unwrap().starts_with("bearer "));
                     let v: Value = serde_json::from_str(&body).unwrap();
                     assert_eq!(v["aps"]["alert"]["title"], "Buy stamps");
+                    assert_eq!(v["route"], "/task/task_stamps");
                     let (_, status, reply) = answers.iter().find(|(a, _, _)| *a == address).copied().unwrap_or(("", 200, ""));
                     (StatusCode::from_u16(status).unwrap(), reply.to_string())
                 }
@@ -329,5 +352,14 @@ mod tests {
         assert!(check(&Notification { title: " ".into(), ..note("aa") }).is_err());
         assert!(check(&Notification { body: "x".repeat(1025), ..note("aa") }).is_err());
         assert!(check(&Notification { id: Some("x".repeat(65)), ..note("aa") }).is_err());
+    }
+
+    #[test]
+    fn only_an_in_app_path_is_a_route() {
+        assert!(is_route("/task/task_1") && is_route("/inbox"));
+        for bad in ["task/t1", "//evil.example.com", "/a b", "/\u{e9}", ""] {
+            assert!(!is_route(bad), "{bad:?}");
+        }
+        assert!(!is_route(&format!("/{}", "x".repeat(256))));
     }
 }

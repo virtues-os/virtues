@@ -216,7 +216,7 @@ Open:
     at 12:30 am unless the phone's own Focus holds it. Decided as is; look
     again after a month of use.
 14. **A reminder has no actions.** A notification cannot be marked done or
-    put off from the lock screen, and a tap does not yet open the task.
+    put off from the lock screen. A tap opens the task.
 15. **The day page does not list what it heard**, so nobody can check a day's
     requests in one place (decision 15 of the older plan, not drawn).
 16. **A switch.** Open: is the buzz on for everyone who records, and where is

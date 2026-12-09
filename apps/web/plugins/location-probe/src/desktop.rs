@@ -36,6 +36,11 @@ impl<R: Runtime> LocationProbe<R> {
     Ok(PushStatusResponse { status: "unavailable".into() })
   }
 
+  /// The Mac shows its own notices (main.rs), with no page to open.
+  pub fn take_opened_route(&self) -> crate::Result<OpenedRouteResponse> {
+    Ok(OpenedRouteResponse { route: None })
+  }
+
   pub fn status(&self) -> crate::Result<LocationStatusResponse> {
     Ok(LocationStatusResponse { status: "unavailable".into() })
   }

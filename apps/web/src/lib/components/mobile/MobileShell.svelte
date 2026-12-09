@@ -38,6 +38,7 @@
 	import DoorBar from "$lib/components/mobile/DoorBar.svelte";
 	import ProjectChip from "$lib/components/ProjectChip.svelte";
 	import { windowShellStore } from "$lib/stores/window-shell.svelte";
+	import { startNotificationTaps } from "$lib/tauri/notificationTaps";
 	import { paneActions } from "$lib/stores/paneActions.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { reachability } from "$lib/stores/reachability.svelte";
@@ -50,6 +51,10 @@
 	// in — a desktop browser dragged below the mobile breakpoint mid-session,
 	// which is how this shell gets exercised without a phone.
 	onMount(() => windowShellStore.collapseToSingleWindow());
+
+	// A tapped notification opens its page, here because this shell is what
+	// is up once the phone can show one (notificationTaps.ts).
+	onMount(() => void startNotificationTaps());
 
 	const tab = $derived(windowShellStore.activeTab);
 	const open = $derived(mobileLayout.drawerOpen);
