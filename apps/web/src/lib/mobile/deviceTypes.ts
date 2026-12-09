@@ -63,6 +63,8 @@ export interface AudioStatus {
 	/** The recorder is capturing right now. */
 	recording: boolean;
 	notify: boolean;
+	/** Listening for "Hey Virtues". Absent on a native build that predates it. */
+	wakePhrase?: boolean;
 	/** Chunks shipped metadata-only because they measured silent. */
 	silentDropped?: number;
 	/** Quiet-hours window, minutes since local midnight; -1 or absent = off.

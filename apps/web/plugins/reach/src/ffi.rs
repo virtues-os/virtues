@@ -192,6 +192,23 @@ pub extern "C" fn virtues_app_background(backgrounded: i32) {
 /// Safe to call from any non-tokio thread (it drives its own block_on).
 #[no_mangle]
 pub extern "C" fn virtues_drain_blocking(timeout_secs: i32) -> i32 {
+  drain_with_timeout(timeout_secs, false)
+}
+
+/// Drain now for a request the owner just spoke after the wake phrase ("Hey
+/// Virtues"). The same drain as `virtues_drain_blocking` without the
+/// constrained-radio holdoff: the owner is waiting on this one, so it goes on
+/// cellular and in Low Power Mode too. It still stamps the holdoff clock, so
+/// the batched drains wait their window after it.
+///
+/// # Safety
+/// Safe to call from any non-tokio thread (it drives its own block_on).
+#[no_mangle]
+pub extern "C" fn virtues_drain_urgent(timeout_secs: i32) -> i32 {
+  drain_with_timeout(timeout_secs, true)
+}
+
+fn drain_with_timeout(timeout_secs: i32, urgent: bool) -> i32 {
   let store = crate::FileStore::new();
   let Some(rec) = store.load().ok().flatten() else {
     return -1;
@@ -210,7 +227,9 @@ pub extern "C" fn virtues_drain_blocking(timeout_secs: i32) -> i32 {
   // batched dial. First call after launch always runs (a cold sig-loc relaunch
   // may not live long enough to wait out a window). After the due check, so an
   // empty call never stamps the clock and holds back the next real upload.
-  if !crate::bg_drain_due() {
+  if urgent {
+    crate::stamp_bg_drain();
+  } else if !crate::bg_drain_due() {
     return 0;
   }
   let timeout = std::time::Duration::from_secs(timeout_secs.clamp(1, 60) as u64);

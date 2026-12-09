@@ -39,6 +39,15 @@ pub(crate) async fn set_notify<R: Runtime>(
   app.audio().set_notify(enabled)
 }
 
+/// Turn listening for the wake phrase ("Hey Virtues") on or off (default on).
+#[command]
+pub(crate) async fn set_wake_phrase<R: Runtime>(
+  app: AppHandle<R>,
+  enabled: bool,
+) -> Result<AudioStatus> {
+  app.audio().set_wake_phrase(enabled)
+}
+
 /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
 /// Mute-don't-release: the capture graph stays armed, chunk writing pauses.
 #[command]

@@ -17,6 +17,7 @@ class AudioPlugin: Plugin {
       "enabled": r.isEnabled(),
       "recording": r.recording,
       "notify": r.notifyEnabled(),
+      "wakePhrase": WakePhrase.shared.isEnabled(),
       "silentDropped": r.silentDroppedCount(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,
@@ -81,6 +82,12 @@ class AudioPlugin: Plugin {
 
   /// Set the quiet-hours window (minutes since local midnight; -1/-1 = off).
   /// Mute-don't-release: the mic stays hot, chunks stop being written.
+  @objc public func setWakePhrase(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(NotifyArgs.self)
+    WakePhrase.shared.setEnabled(args.enabled)
+    invoke.resolve(AudioPlugin.fullStatus())
+  }
+
   @objc public func setQuietHours(_ invoke: Invoke) throws {
     let args = (try? invoke.parseArgs(QuietHoursArgs.self))
     AudioRecorder.shared.setQuietHours(start: args?.start ?? -1, end: args?.end ?? -1)
