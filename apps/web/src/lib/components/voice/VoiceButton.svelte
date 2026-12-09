@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
-	 * The composer's voice button: starts talking to your assistant in this
-	 * chat, and ends it while it runs here. Drawn like the composer's other
-	 * round buttons (ChatInput's `.pill-btn`), since it sits among them.
+	 * The composer's voice button: opens live mode in this chat, where you
+	 * talk to your assistant out loud. Live mode covers the chat while it
+	 * runs and ends there, so the button only ever starts a session. Drawn
+	 * like the composer's other round buttons (ChatInput's `.pill-btn`).
 	 */
-	import Icon from "$lib/components/Icon.svelte";
+	import VoiceMark from "./VoiceMark.svelte";
 	import { voice } from "$lib/voice/voice.svelte";
 
 	let {
@@ -18,13 +19,7 @@
 		onstart?: () => void;
 	} = $props();
 
-	const active = $derived(voice.activeIn(chatId));
-
-	function toggle() {
-		if (active) {
-			voice.end();
-			return;
-		}
+	function start() {
 		onstart?.();
 		void voice.start(chatId);
 	}
@@ -33,14 +28,12 @@
 <button
 	type="button"
 	class="voice-btn"
-	class:active
-	onclick={toggle}
+	onclick={start}
 	{disabled}
-	aria-label={active ? "End voice" : "Talk to your assistant"}
-	aria-pressed={active}
-	title={active ? "End voice" : "Talk"}
+	aria-label="Talk live"
+	title="Talk live"
 >
-	<Icon icon={active ? "mynaui:stop-solid" : "mynaui:waves"} width={active ? 15 : 17} style="color: inherit" />
+	<VoiceMark />
 </button>
 
 <style>
@@ -73,13 +66,6 @@
 		color: var(--color-foreground-subtle);
 		cursor: not-allowed;
 	}
-	/* Talking: a stop in send's fill, as the mic is while it listens. */
-	.voice-btn.active,
-	.voice-btn.active:hover:not(:disabled) {
-		background: var(--color-primary);
-		color: var(--color-surface);
-	}
-
 	/* A finger aims at 44pt, so the hit area grows and the button does not. */
 	@media (max-width: 768px), (pointer: coarse) {
 		.voice-btn {

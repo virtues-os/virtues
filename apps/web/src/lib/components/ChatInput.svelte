@@ -22,10 +22,8 @@
 	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
 	import { canDictateInBrowser } from "$lib/dictation/browserSupport";
-	import VoiceBar from "$lib/components/voice/VoiceBar.svelte";
 	import VoiceButton from "$lib/components/voice/VoiceButton.svelte";
 	import { canTalk } from "$lib/voice/pick";
-	import { voice } from "$lib/voice/voice.svelte";
 	import { inComposition } from "$lib/utils/ime";
 	import { dndManager, MENTION_DROP_ATTR, MENTION_DROP_EVENT } from "$lib/stores/dndManager.svelte";
 	import { droppedMention, isMentionDrag } from "$lib/utils/projectActions";
@@ -476,16 +474,17 @@
 	let phoneMic = $state(false);
 	let session = 0;
 	// Talking to the assistant out loud ($lib/voice), where this device can.
-	// Its button shows while the box is empty, like the mic, and stays while
-	// a session runs in this chat, as a place to end it.
+	// Its button shows while the box is empty, like the mic, and opens live
+	// mode, which covers the chat while the session runs (LiveMode.svelte).
 	let canTalkHere = $state(false);
-	// While you talk, the field shows what the session is doing.
-	const voiceHere = $derived(voice.activeIn(voiceChatId));
 	const showVoice = $derived(
 		!!voiceChatId &&
 			canTalkHere &&
 			!reachability.unreachable &&
-			(voiceHere || (trailingMode === "send" && inputIsEmpty && !isBusy && !listening)),
+			trailingMode === "send" &&
+			inputIsEmpty &&
+			!isBusy &&
+			!listening,
 	);
 	// A tab's listening code loads on the first press of the mic, so it is not
 	// part of what loads before the composer first paints.
@@ -665,10 +664,7 @@
 				/>
 			{/if}
 
-			<div class="field-row" class:voice-on={voiceHere} style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
-				{#if voiceHere}
-					<VoiceBar />
-				{/if}
+			<div class="field-row" style:--skill-indent="{skill ? skillChipWidth + 6 : 0}px">
 				{#if listening && !phone}
 					<span class="bars" aria-hidden="true" transition:barsRoom><span></span><span></span><span></span><span></span></span>
 				{/if}
@@ -1003,9 +999,6 @@
 		align-items: flex-start;
 		gap: 0.25rem;
 		min-width: 0;
-	}
-	.field-row.voice-on .chat-input {
-		visibility: hidden;
 	}
 
 	/* Over the start of the first line (the field's padding plus the

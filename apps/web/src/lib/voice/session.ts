@@ -10,9 +10,13 @@
  * and the model says the reply. `end_session` closes the session once the
  * goodbye has played.
  *
+ * While a request is with your server, the session reads the steps the
+ * chat turn takes (`POST /api/voice/steps`), so live mode can light one ring
+ * per step. It keeps the last few caption lines from both transcripts.
+ *
  * Plain TypeScript with its dependencies passed in, so the rules can be
  * tested without a browser. `voice.svelte.ts` holds the one session the app
- * runs and its state for the composer.
+ * runs and its state for live mode.
  */
 
 import type { TransportEvent, VoicePhase, VoiceSession, VoiceTransport } from './transport';
@@ -26,14 +30,54 @@ export interface VoiceReply {
 export interface SessionDeps {
 	/** `POST /api/voice/session`. Rejects with a sentence (`VoiceError`) or anything else. */
 	start(body: { chat_id: string; timezone: string; voice?: string }): Promise<VoiceSession>;
-	ask(body: { chat_id: string; request: string; timezone: string }): Promise<VoiceReply>;
+	ask(body: { chat_id: string; request: string; timezone: string; page?: LookedAtPage }): Promise<VoiceReply>;
 	wait(body: { chat_id: string }): Promise<VoiceReply>;
+	/** `POST /api/voice/steps`: the tool calls of the turn running in the chat. */
+	steps?(body: { chat_id: string }): Promise<{ steps: VoiceStep[]; done: boolean }>;
 	transport(): Promise<VoiceTransport>;
+	/** The levels, about 30 times a second. Kept out of `state`, which changes far less often. */
+	onLevel?(mic: number, out: number): void;
 	/** A turn in this chat began or ended, so a chat on screen can read it again. */
 	onTurn?(chatId: string, ended: boolean): void;
 }
 
-/** What the composer shows. `idle` before a session and after it ends. */
+/** One tool call of the turn a spoken request started, as `/api/voice/steps` reports it. */
+export interface VoiceStep {
+	id: string;
+	tool: string;
+	input: Record<string, unknown> | null;
+	state: 'running' | 'done' | 'failed';
+}
+
+/** A page open in the app, sent with a spoken request so the turn can read and edit it. */
+export interface LookedAtPage {
+	page_id: string;
+	page_title?: string;
+}
+
+/**
+ * What you have open in the app. `line` ends the voice model's instructions
+ * ("Looking at: task "Order the cake""), and `page` goes with each request
+ * while a page is open.
+ */
+export interface LookingAt {
+	line: string | null;
+	page: LookedAtPage | null;
+}
+
+/** The instructions with the "Looking at:" line last, when there is one. */
+export function withLookingAt(instructions: string, line: string | null): string {
+	return line ? `${instructions}\n\n${line}` : instructions;
+}
+
+/** One caption line. `final` once the transcript of that line is complete. */
+export interface CaptionLine {
+	who: 'you' | 'assistant';
+	text: string;
+	final: boolean;
+}
+
+/** What live mode shows. `idle` before a session and after it ends. */
 export interface VoiceState {
 	phase: VoicePhase | 'idle';
 	chatId: string | null;
@@ -41,6 +85,15 @@ export interface VoiceState {
 	heard: string;
 	/** What the assistant said last. */
 	said: string;
+	/** The last few caption lines, oldest first. */
+	lines: CaptionLine[];
+	/** Who said each finished line of the session, in order: the row it ends in. */
+	spoken: ('you' | 'assistant')[];
+	/** The steps of the request with your server now, or of the last one. */
+	steps: VoiceStep[];
+	muted: boolean;
+	/** Whether this device can mute (`VoiceTransport.canMute`). */
+	canMute: boolean;
 	/** Why the last session could not start or stopped, as a sentence. */
 	error: string | null;
 }
@@ -48,8 +101,12 @@ export interface VoiceState {
 /** A failure with a sentence to show as it is. */
 export class VoiceError extends Error {}
 
-/** A session ends after this long without speech from either side (decision 7). */
-export const IDLE_MS = 8_000;
+/**
+ * A session ends after this long without speech from either side (decision
+ * 7). It follows you around the app, so it has to outlast a look at another
+ * page.
+ */
+export const IDLE_MS = 30_000;
 /** And after this long in all. */
 export const LONGEST_MS = 10 * 60_000;
 /** After `end_session`, how long the goodbye may play before the session closes anyway. */
@@ -59,6 +116,10 @@ const GOODBYE_GRACE_MS = 1_500;
 /** A wait that fails without an answer is tried again after this long, a few times. */
 const WAIT_RETRY_MS = 2_000;
 const WAIT_TRIES = 3;
+/** How often the steps of a request are read while your server works on it. */
+export const STEPS_MS = 600;
+/** How many caption lines are kept. Live mode shows the last three or so. */
+const CAPTION_LINES = 6;
 
 export const NOT_STARTED = "Voice didn't start. Try again in a moment.";
 const OLD_SERVER = 'Update your server to talk to your assistant here.';
@@ -84,15 +145,59 @@ export interface VoiceController {
 	start(chatId: string, timezone: string, voice?: string): Promise<void>;
 	/** End the session now. */
 	end(): void;
+	/** Stop sending the microphone, or start again. */
+	setMuted(muted: boolean): void;
+	/** What you have open now. Sent to the voice model when its line changes. */
+	lookAt(looking: LookingAt): void;
+}
+
+/**
+ * Add a piece of a transcript to the lines: it joins the open line of the
+ * same speaker, or starts one.
+ */
+export function addCaption(lines: CaptionLine[], who: CaptionLine['who'], delta: string): CaptionLine[] {
+	const last = lines[lines.length - 1];
+	if (last && last.who === who && !last.final) {
+		return [...lines.slice(0, -1), { ...last, text: last.text + delta }];
+	}
+	return [...lines, { who, text: delta.trimStart(), final: false }].slice(-CAPTION_LINES);
+}
+
+/**
+ * Finish a line with its whole transcript. It replaces the speaker's open
+ * line when there is one, so a transport that streamed the pieces and one
+ * that sends only the whole line end the same.
+ */
+export function finishCaption(lines: CaptionLine[], who: CaptionLine['who'], text: string): CaptionLine[] {
+	for (let i = lines.length - 1; i >= 0; i--) {
+		if (lines[i].who === who && !lines[i].final) {
+			return lines.map((line, j) => (j === i ? { who, text, final: true } : line));
+		}
+	}
+	return [...lines, { who, text, final: true }].slice(-CAPTION_LINES);
 }
 
 export function createVoiceController(deps: SessionDeps, onChange: (state: VoiceState) => void): VoiceController {
-	const state: VoiceState = { phase: 'idle', chatId: null, heard: '', said: '', error: null };
+	const state: VoiceState = {
+		phase: 'idle',
+		chatId: null,
+		heard: '',
+		said: '',
+		lines: [],
+		spoken: [],
+		steps: [],
+		muted: false,
+		canMute: false,
+		error: null,
+	};
 	const changed = () => onChange({ ...state });
 
 	// Each start gets a number; anything from an older session is ignored.
 	let current = 0;
 	let transport: VoiceTransport | null = null;
+	let looking: LookingAt = { line: null, page: null };
+	/** The open session's instructions without the "Looking at:" line, once it is configured. */
+	let base: string | null = null;
 	let heard: VoicePhase = 'connecting';
 	let asking = 0;
 	let waiting = false;
@@ -154,11 +259,13 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			// the request was empty, and the model asks again.
 		}
 		asking++;
+		state.steps = [];
 		setPhase(id, heard);
 		deps.onTurn?.(chatId, false);
+		void readSteps(id, chatId);
 		let reply: VoiceReply;
 		try {
-			reply = await deps.ask({ chat_id: chatId, request, timezone });
+			reply = await deps.ask({ chat_id: chatId, request, timezone, ...(looking.page ? { page: looking.page } : {}) });
 		} catch {
 			reply = { status: 'failed', reply: NOT_REACHED };
 		}
@@ -168,6 +275,35 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		if (reply.status === 'working') void waitForReply(id, chatId);
 		else deps.onTurn?.(chatId, true);
 		setPhase(id, heard);
+	}
+
+	/**
+	 * Read the turn's steps while your server works on a request. The turn
+	 * leaves the server's list when it ends, so an empty answer then means
+	 * every step it had has finished: the steps already shown are kept.
+	 */
+	async function readSteps(id: number, chatId: string) {
+		if (!deps.steps) return;
+		while (id === current && (asking > 0 || waiting)) {
+			try {
+				const answer = await deps.steps({ chat_id: chatId });
+				if (id !== current) return;
+				if (answer.steps.length > 0) {
+					state.steps = answer.steps;
+					changed();
+				} else if (answer.done && state.steps.some((step) => step.state === 'running')) {
+					state.steps = state.steps.map((step) => (step.state === 'running' ? { ...step, state: 'done' } : step));
+					changed();
+				}
+			} catch {
+				// A missed read leaves the rings as they were; the next one catches up.
+			}
+			await new Promise((r) => setTimeout(r, STEPS_MS));
+		}
+		if (id === current && state.steps.some((step) => step.state === 'running')) {
+			state.steps = state.steps.map((step) => (step.state === 'running' ? { ...step, state: 'done' } : step));
+			changed();
+		}
 	}
 
 	/** Hold `/api/voice/wait` until the turn ends, then have the model say the reply. */
@@ -207,13 +343,24 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 				return;
 			case 'heard':
 				state.heard = event.text;
+				state.lines = finishCaption(state.lines, 'you', event.text);
+				state.spoken = [...state.spoken, 'you'];
 				changed();
 				rearmIdle(id);
 				return;
 			case 'said':
 				state.said = event.text;
+				state.lines = finishCaption(state.lines, 'assistant', event.text);
+				state.spoken = [...state.spoken, 'assistant'];
 				changed();
 				rearmIdle(id);
+				return;
+			case 'caption':
+				state.lines = addCaption(state.lines, event.who, event.delta);
+				changed();
+				return;
+			case 'level':
+				deps.onLevel?.(event.mic, event.out);
 				return;
 			case 'tool':
 				if (event.name === 'ask_virtues') {
@@ -247,10 +394,22 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			if (state.phase !== 'idle') finish(current, 'closed');
 			const id = ++current;
 			heard = 'connecting';
+			base = null;
 			asking = 0;
 			waiting = false;
 			ending = false;
-			Object.assign(state, { phase: 'connecting', chatId, heard: '', said: '', error: null });
+			Object.assign(state, {
+				phase: 'connecting',
+				chatId,
+				heard: '',
+				said: '',
+				lines: [],
+				spoken: [],
+				steps: [],
+				muted: false,
+				canMute: false,
+				error: null,
+			});
 			changed();
 			let session: VoiceSession;
 			let opened: VoiceTransport;
@@ -265,8 +424,18 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			}
 			if (id !== current) return;
 			transport = opened;
+			state.canMute = opened.canMute;
+			changed();
 			try {
-				await opened.open(session, (event) => onEvent(id, session.chat_id, timezone, event));
+				const sent = looking.line;
+				await opened.open({ ...session, instructions: withLookingAt(session.instructions, sent) }, (event) =>
+					onEvent(id, session.chat_id, timezone, event),
+				);
+				if (id === current) {
+					base = session.instructions;
+					// You may have moved while the socket opened.
+					if (looking.line !== sent) opened.updateInstructions(withLookingAt(base, looking.line));
+				}
 			} catch (e) {
 				if (id === current) finish(id, 'error', sentenceFor(e));
 				else opened.close();
@@ -281,6 +450,17 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 		},
 		end() {
 			finish(current, 'closed');
+		},
+		lookAt(next) {
+			const moved = next.line !== looking.line;
+			looking = next;
+			if (moved && base !== null && state.phase !== 'idle') transport?.updateInstructions(withLookingAt(base, next.line));
+		},
+		setMuted(muted) {
+			if (state.phase === 'idle' || !state.canMute) return;
+			transport?.setMuted(muted);
+			state.muted = muted;
+			changed();
 		},
 	};
 }

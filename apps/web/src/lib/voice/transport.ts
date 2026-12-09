@@ -2,7 +2,7 @@
  * The contract between a voice session's logic and the thing that moves its
  * audio. `session.ts` asks your server for a session, dispatches the voice
  * model's tool calls to `POST /api/voice/ask` and `/wait`, and keeps the
- * state the composer shows. A transport opens the gateway's realtime
+ * state live mode shows. A transport opens the gateway's realtime
  * WebSocket with the session's token, streams the microphone, plays the
  * model's voice, and reports what happens.
  *
@@ -14,8 +14,9 @@
  * The wire is the gateway's normalized realtime events (`session-update`,
  * `input-audio-append`, `conversation-item-create`, `response-create`;
  * `session-updated`, `speech-started`, `input-transcription-completed`,
- * `audio-delta`, `audio-transcript-done`, `function-call-arguments-done`,
- * `response-done`). See `agents/plan/voice-agent-plan.md`.
+ * `audio-delta`, `audio-transcript-delta`, `audio-transcript-done`,
+ * `function-call-arguments-done`, `response-done`). See
+ * `agents/plan/voice-agent-plan.md`.
  */
 
 /** What `POST /api/voice/session` answers. */
@@ -40,6 +41,17 @@ export type TransportEvent =
 	| { type: 'heard'; text: string }
 	/** What the assistant said, from the model's output transcript. */
 	| { type: 'said'; text: string }
+	/**
+	 * A piece of a transcript as it streams, before its `heard` or `said`.
+	 * A transport that has no pieces sends only the finished line.
+	 */
+	| { type: 'caption'; who: 'you' | 'assistant'; delta: string }
+	/**
+	 * How loud the microphone and the assistant's voice are right now, each
+	 * 0 to 1, about 30 times a second. Live mode's dots follow it. A transport
+	 * without levels sends none, and the dots move by phase alone.
+	 */
+	| { type: 'level'; mic: number; out: number }
 	/** The model called a tool. `args` is the raw JSON string. */
 	| { type: 'tool'; callId: string; name: string; args: string }
 	/** The session is over: closed by either side, or failed. */
@@ -62,6 +74,16 @@ export interface VoiceTransport {
 	 * and the browser transport tested live; a user-side item was never tried.
 	 */
 	tell(text: string): void;
+	/** Whether `setMuted` works here. Live mode offers Mute only when it does. */
+	readonly canMute: boolean;
+	/** Stop sending the microphone, or start again. The socket stays open. */
+	setMuted(muted: boolean): void;
+	/**
+	 * Replace the session's instructions mid-session: `session-update` again
+	 * with the rest of the config as `open` sent it. The session uses it to
+	 * keep the "Looking at:" line current as you move around the app.
+	 */
+	updateInstructions(instructions: string): void;
 	/** Stop the microphone and playback and close the socket. Emits `ended` once. */
 	close(): void;
 }

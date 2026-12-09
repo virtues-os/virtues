@@ -42,6 +42,7 @@ export default function createNativeTransport(): VoiceTransport {
 	};
 
 	return {
+		canMute: false,
 		async open(session: VoiceSession, emit: (event: TransportEvent) => void) {
 			if (!(await canTalkOnPhone())) {
 				throw new VoiceError('To talk, update the Virtues app.');
@@ -67,6 +68,16 @@ export default function createNativeTransport(): VoiceTransport {
 		tell(text: string) {
 			fireAndForget('voice_tell', { text });
 		},
+
+		// TODO(2026-12-09): migrate to a `voice_mute` command in VoiceSession.swift
+		// that stops sending the recorder's tap frames. Until then the phone keeps
+		// sending while muted, and live mode's Mute is hidden on the phone.
+		setMuted() {},
+
+		// TODO(2026-12-09): migrate to a `voice_update` command in
+		// VoiceSession.swift that sends `session-update` with new instructions.
+		// Until then the phone's session keeps the "Looking at:" line it opened with.
+		updateInstructions() {},
 
 		close() {
 			if (ended) return;

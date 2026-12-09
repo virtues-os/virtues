@@ -96,7 +96,7 @@ const NO_AI: &str = "Your server has no AI connected. Connect a subscription or 
 
 #[derive(Debug, Default, Deserialize)]
 pub struct SessionRequest {
-    /// One of [`VOICES`]. Absent: the first.
+    /// One of [`VOICES`]. Absent: the one chosen in Settings, else the first.
     #[serde(default)]
     pub voice: Option<String>,
     /// The device's IANA time zone, e.g. `America/Chicago`. Absent or not
@@ -120,17 +120,16 @@ pub async fn session_handler(
     if request.chat_id.as_deref().is_some_and(|id| !is_chat_id(id)) {
         return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, "That is not a chat.");
     }
-    let voice = match pick_voice(request.voice.as_deref()) {
-        Ok(voice) => voice,
-        Err(sentence) => return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, &sentence),
-    };
-
     let profile = match crate::api::assistant_profile::get_assistant_profile(&pool).await {
         Ok(profile) => profile,
         Err(e) => {
             tracing::warn!("voice: could not read the assistant profile: {e:#}");
             return crate::api::stream_token::refuse(StatusCode::INTERNAL_SERVER_ERROR, NOT_STARTED);
         }
+    };
+    let voice = match pick_voice(request.voice.as_deref().or(profile.voice.as_deref())) {
+        Ok(voice) => voice,
+        Err(sentence) => return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, &sentence),
     };
     let assistant_name = profile
         .assistant_name
@@ -187,6 +186,17 @@ pub struct AskRequest {
     /// The device's IANA time zone, as for the session.
     #[serde(default)]
     pub timezone: Option<String>,
+    /// The page open in the app, if any: the turn reads it and may edit it,
+    /// as a typed chat turn does with its bound page.
+    #[serde(default)]
+    pub page: Option<AskPage>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AskPage {
+    pub page_id: String,
+    #[serde(default)]
+    pub page_title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,7 +233,12 @@ pub async fn ask_handler(
     }
 
     let user_message_id = format!("{}_{}", crate::ids::MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());
-    let chat_request = turn_request(&ask.chat_id, &user_message_id, request, ask.timezone);
+    let mut chat_request = turn_request(&ask.chat_id, &user_message_id, request, ask.timezone);
+    chat_request.active_page = ask.page.map(|page| crate::api::chat::ActivePageContext {
+        page_id: Some(page.page_id),
+        page_title: page.page_title,
+        content: None,
+    });
     let turn = match crate::api::chat::start_turn(pool.clone(), yjs, cancel, live_turns.clone(), ghost, chat_request).await {
         Ok(turn) => turn,
         // The two 409s `start_turn` gives: a turn already running in the
@@ -389,6 +404,61 @@ async fn reply_or_failed(pool: &PgPool, chat_id: &str, user_message_id: &str) ->
     }
 }
 
+/// `GET /api/voice/voices`: `{ voices: [...] }`, the names a session and the
+/// voice setting accept, the first being the default.
+pub async fn voices_handler(_user: AuthUser) -> Response {
+    Json(json!({ "voices": VOICES })).into_response()
+}
+
+/// `POST /api/voice/steps` with `{ chat_id }`: the tool calls of the turn
+/// running in that chat, so live mode can light one ring per real step.
+/// Answers `{ steps: [{ id, tool, input, state }], done }`, where `state` is
+/// `running`, `done` or `failed`; the page words each step with the chat's
+/// own tool labels. No turn running: `{ steps: [], done: true }`.
+pub async fn steps_handler(
+    State(live_turns): State<crate::api::live_turn::LiveTurns>,
+    _user: AuthUser,
+    Json(request): Json<WaitRequest>,
+) -> Response {
+    if !is_chat_id(&request.chat_id) {
+        return crate::api::stream_token::refuse(StatusCode::BAD_REQUEST, "That is not a chat.");
+    }
+    let Some(turn) = live_turns.get(&request.chat_id) else {
+        return Json(json!({ "steps": [], "done": true })).into_response();
+    };
+    Json(json!({ "steps": steps_in(&turn.lines()), "done": turn.is_done() })).into_response()
+}
+
+/// The tool calls in a turn's stream lines, in the order they started.
+fn steps_in(lines: &[String]) -> Vec<Value> {
+    let mut steps: Vec<Value> = Vec::new();
+    for line in lines {
+        // absent-ok: `[DONE]` and other non-JSON lines carry no step.
+        let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
+        let id = event.get("toolCallId").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+        let found = steps.iter().position(|s| s["id"] == id);
+        match (kind, found) {
+            ("tool-input-start" | "tool-input-available", None) => steps.push(json!({
+                "id": id,
+                "tool": event.get("toolName").cloned().unwrap_or(Value::Null),
+                "input": event.get("input").cloned().unwrap_or(Value::Null),
+                "state": "running",
+            })),
+            ("tool-input-available", Some(i)) => {
+                steps[i]["input"] = event.get("input").cloned().unwrap_or(Value::Null);
+            }
+            ("tool-output-available", Some(i)) => steps[i]["state"] = json!("done"),
+            ("tool-output-error", Some(i)) => steps[i]["state"] = json!("failed"),
+            _ => {}
+        }
+    }
+    steps
+}
+
 /// The assistant's reply to the owner's message `user_message_id`: the final
 /// answer of the latest assistant row after it. `None` when the turn wrote
 /// none, such as a turn that was stopped or failed before it said anything.
@@ -548,6 +618,7 @@ When to call ask_virtues:
 - Say a few words first, such as "On it" or "Let me look", then call it.
 - Send the whole request in one call, with what you have learned in this conversation. Do not split one request into several calls.
 - Write the request in the first person, as {user_name} would type it: "Remind me to call the dentist at 9 AM tomorrow", never "Remind {user_name} to call the dentist". The assistant reading it takes any name as someone else.
+- A line starting "Looking at:" at the end of these instructions says what {user_name} has open in the app. When a request is about it ("this task", "this page", "what am I looking at"), name it in the request, such as "Move my task Order the cake to Friday".
 - Answer small talk and your own clarifying questions yourself.
 
 What you may say about {user_name}'s life:
@@ -630,6 +701,28 @@ mod tests {
         for bad in ["", "chat_", "chat", "task_0a1b", "chat_0a1b; drop", "chat_../x"] {
             assert!(!is_chat_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn steps_follow_the_turns_tool_calls() {
+        let lines: Vec<String> = [
+            json!({ "type": "text-delta", "id": "t", "delta": "Looking." }).to_string(),
+            json!({ "type": "tool-input-start", "toolCallId": "c1", "toolName": "sql_query" }).to_string(),
+            json!({ "type": "tool-input-available", "toolCallId": "c1", "toolName": "sql_query", "input": { "q": "tasks" } }).to_string(),
+            json!({ "type": "tool-output-available", "toolCallId": "c1", "output": {} }).to_string(),
+            json!({ "type": "tool-input-start", "toolCallId": "c2", "toolName": "web_search" }).to_string(),
+            json!({ "type": "tool-input-start", "toolCallId": "c3", "toolName": "web_search" }).to_string(),
+            json!({ "type": "tool-output-error", "toolCallId": "c3", "errorText": "no" }).to_string(),
+            "[DONE]".to_string(),
+        ]
+        .into();
+        let steps = steps_in(&lines);
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0]["tool"], "sql_query");
+        assert_eq!(steps[0]["input"]["q"], "tasks");
+        assert_eq!(steps[0]["state"], "done");
+        assert_eq!(steps[1]["state"], "running");
+        assert_eq!(steps[2]["state"], "failed");
     }
 
     #[test]

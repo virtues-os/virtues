@@ -92,6 +92,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/session", post(crate::api::voice::session_handler))
         .route("/api/voice/ask", post(crate::api::voice::ask_handler))
         .route("/api/voice/wait", post(crate::api::voice::wait_handler))
+        .route("/api/voice/steps", post(crate::api::voice::steps_handler))
+        .route("/api/voice/voices", get(crate::api::voice::voices_handler))
         .route("/api/voice/greetings", get(crate::api::voice_greetings::greetings_handler))
         .route("/api/voice/greetings/:voice/:index", get(crate::api::voice_greetings::clip_handler))
         // Assistant Profile API

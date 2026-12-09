@@ -94,7 +94,9 @@ struct Manifest {
 
 #[derive(Deserialize)]
 pub struct GreetingsQuery {
-    voice: String,
+    /// Absent: the voice chosen in Settings.
+    #[serde(default)]
+    voice: Option<String>,
 }
 
 /// `GET /api/voice/greetings?voice=Ara`: `{ version, voice, clips: [{ index,
@@ -105,15 +107,16 @@ pub async fn greetings_handler(
     _user: AuthUser,
     Query(query): Query<GreetingsQuery>,
 ) -> Response {
-    let Some(voice) = voice_name(&query.voice) else {
-        return refuse(StatusCode::BAD_REQUEST, "That is not a voice.");
-    };
     let profile = match crate::api::assistant_profile::get_assistant_profile(&pool).await {
         Ok(profile) => profile,
         Err(e) => {
             tracing::warn!("greetings: could not read the assistant profile: {e:#}");
             return refuse(StatusCode::INTERNAL_SERVER_ERROR, NOT_MADE);
         }
+    };
+    let requested = query.voice.as_deref().or(profile.voice.as_deref()).unwrap_or_default();
+    let Some(voice) = voice_name(requested) else {
+        return refuse(StatusCode::BAD_REQUEST, "That is not a voice.");
     };
     let name = profile
         .assistant_name

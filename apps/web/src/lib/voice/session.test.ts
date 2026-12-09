@@ -4,8 +4,11 @@ import {
 	IDLE_MS,
 	LONGEST_MS,
 	NOT_STARTED,
+	STEPS_MS,
 	VoiceError,
+	addCaption,
 	createVoiceController,
+	finishCaption,
 	sentenceFor,
 	type SessionDeps,
 	type VoiceReply,
@@ -30,9 +33,19 @@ class FakeTransport implements VoiceTransport {
 	told: string[] = [];
 	closed = 0;
 	opened = false;
-	async open(_session: VoiceSession, emit: (event: TransportEvent) => void) {
+	canMute = true;
+	muted: boolean[] = [];
+	instructions: string[] = [];
+	setMuted(muted: boolean) {
+		this.muted.push(muted);
+	}
+	updateInstructions(instructions: string) {
+		this.instructions.push(instructions);
+	}
+	async open(session: VoiceSession, emit: (event: TransportEvent) => void) {
 		this.emit = emit;
 		this.opened = true;
+		this.instructions.push(session.instructions);
 	}
 	toolResult(callId: string, name: string, output: string) {
 		this.results.push({ callId, name, output });
@@ -268,5 +281,128 @@ describe('sentenceFor', () => {
 		expect(sentenceFor('The microphone is in use.')).toBe('The microphone is in use.');
 		expect(sentenceFor({ status: 404 })).toMatch(/Update your server/);
 		expect(sentenceFor(new Error('boom'))).toBe(NOT_STARTED);
+	});
+});
+
+describe('captions', () => {
+	it('joins pieces into the open line and finishes it with the whole transcript', () => {
+		let lines = addCaption([], 'you', 'What tasks');
+		lines = addCaption(lines, 'you', ' do I have?');
+		expect(lines).toEqual([{ who: 'you', text: 'What tasks do I have?', final: false }]);
+		lines = finishCaption(lines, 'you', 'What tasks do I have open?');
+		expect(lines).toEqual([{ who: 'you', text: 'What tasks do I have open?', final: true }]);
+		lines = addCaption(lines, 'assistant', 'You have');
+		expect(lines.map((l) => l.who)).toEqual(['you', 'assistant']);
+	});
+
+	it('takes a whole line from a transport that sends no pieces', () => {
+		expect(finishCaption([], 'assistant', 'Done.')).toEqual([{ who: 'assistant', text: 'Done.', final: true }]);
+	});
+
+	it('keeps the last six lines', () => {
+		let lines: ReturnType<typeof addCaption> = [];
+		for (let i = 0; i < 9; i++) lines = finishCaption(lines, i % 2 ? 'you' : 'assistant', `line ${i}`);
+		expect(lines).toHaveLength(6);
+		expect(lines[5].text).toBe('line 8');
+	});
+
+	it('records who said each finished line for the row the session ends in', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'caption', who: 'you', delta: 'Hello' });
+		transport.emit({ type: 'heard', text: 'Hello there.' });
+		transport.emit({ type: 'said', text: 'Hi.' });
+		expect(controller.state.lines.map((l) => [l.who, l.text, l.final])).toEqual([
+			['you', 'Hello there.', true],
+			['assistant', 'Hi.', true],
+		]);
+		expect(controller.state.spoken).toEqual(['you', 'assistant']);
+	});
+});
+
+describe('steps', () => {
+	it('reads the steps while your server works, and marks them done when the turn ends', async () => {
+		const asked = deferred<VoiceReply>();
+		const steps = vi
+			.fn()
+			.mockResolvedValueOnce({ steps: [], done: true })
+			.mockResolvedValueOnce({
+				steps: [{ id: 'c1', tool: 'sql_query', input: {}, state: 'running' }],
+				done: false,
+			})
+			.mockResolvedValue({ steps: [], done: true });
+		const { controller, transport } = setup({ ask: vi.fn(() => asked.promise), steps });
+		await controller.start('chat_abc123', 'UTC');
+		transport.emit({ type: 'tool', callId: 'call_1', name: 'ask_virtues', args: '{"request":"Tasks?"}' });
+		await flush();
+		await vi.advanceTimersByTimeAsync(STEPS_MS);
+		expect(controller.state.steps).toEqual([{ id: 'c1', tool: 'sql_query', input: {}, state: 'running' }]);
+		asked.resolve({ status: 'done', reply: 'Three.' });
+		await vi.advanceTimersByTimeAsync(STEPS_MS * 2);
+		expect(controller.state.steps.map((s) => s.state)).toEqual(['done']);
+		const reads = steps.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(STEPS_MS * 5);
+		expect(steps.mock.calls.length).toBe(reads);
+	});
+});
+
+describe('mute', () => {
+	it('stops sending the microphone on a transport that can mute', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		expect(controller.state.canMute).toBe(true);
+		controller.setMuted(true);
+		expect(transport.muted).toEqual([true]);
+		expect(controller.state.muted).toBe(true);
+	});
+
+	it('passes levels on without changing the state', async () => {
+		const onLevel = vi.fn();
+		const { controller, transport, states } = setup({ onLevel });
+		await controller.start('chat_abc123', 'UTC');
+		const before = states.length;
+		transport.emit({ type: 'level', mic: 0.4, out: 0 });
+		expect(onLevel).toHaveBeenCalledWith(0.4, 0);
+		expect(states.length).toBe(before);
+	});
+});
+
+describe('looking at', () => {
+	const TASK = { line: 'Looking at: task "Order the cake"', page: null };
+	const PAGE = { line: 'Looking at: page "Trip"', page: { page_id: 'page_trip', page_title: 'Trip' } };
+
+	it('opens with the line last in the instructions', async () => {
+		const { controller, transport } = setup();
+		controller.lookAt(TASK);
+		await controller.start('chat_abc123', 'UTC');
+		expect(transport.instructions).toEqual([`${SESSION.instructions}\n\n${TASK.line}`]);
+	});
+
+	it('sends the new line when you move, and nothing when it is the same', async () => {
+		const { controller, transport } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		controller.lookAt(PAGE);
+		controller.lookAt({ ...PAGE });
+		expect(transport.instructions).toEqual([SESSION.instructions, `${SESSION.instructions}\n\n${PAGE.line}`]);
+	});
+
+	it('sends nothing while no session runs', () => {
+		const { controller, transport } = setup();
+		controller.lookAt(TASK);
+		expect(transport.instructions).toEqual([]);
+	});
+
+	it('sends the open page with a spoken request', async () => {
+		const { controller, transport, deps } = setup();
+		await controller.start('chat_abc123', 'UTC');
+		controller.lookAt(PAGE);
+		transport.emit({ type: 'tool', callId: 'c1', name: 'ask_virtues', args: '{"request":"Summarize this page"}' });
+		await flush();
+		expect(deps.ask).toHaveBeenCalledWith({
+			chat_id: 'chat_abc123',
+			request: 'Summarize this page',
+			timezone: 'UTC',
+			page: PAGE.page,
+		});
 	});
 });
