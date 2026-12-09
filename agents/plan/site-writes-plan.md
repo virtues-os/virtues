@@ -1,7 +1,7 @@
 # Sites that save your answers
 
 **Status:** Proposed 2026-12-08. The owner asked for this plan the same day
-("Yes, plan it") and decided three of its five questions (below). Nothing is
+("Yes, plan it") and decided all five of its questions (below). Nothing is
 built.
 
 A site is a skill with a view (`agents/build/skill-shape.md`, "What a row
@@ -61,19 +61,30 @@ The owner chose SQL over structured calls (2026-12-08: "ai models know sql
 better than 'virtues speak'"). A site sends an `INSERT`, `UPDATE` or `DELETE`
 and gets back the affected rows (`RETURNING` works).
 
-- **Each skill gets its own login,** `virtues_skill_<name>`, whose grants
-  allow DML in `skill_<name>` and nothing else. The database refuses a
-  statement that names another skill's schema, `public` or a `data_*` table;
-  the server does not parse the SQL to decide. This is what makes raw SQL
-  safe here. A site often shows text written by strangers (posts, emails,
-  page titles), and a script injected through that text can reach only that
-  skill's own tables. The shared `virtues_skill_writer` cannot be used for
-  this, because its grants cover every skill's schema.
-- **Creating the login needs a superuser on a box.** The server has
-  `CREATEROLE` only in dev and CI (`database/restricted.rs`). On a box, logins
-  are made by the root `db-logins` repair (`cli/system_repairs.rs`). So a
-  skill installed or authored after setup has no login until a root step
-  runs. Decision 4 below picks how that happens.
+- **Each skill gets its own login,** `virtues_skill_<name>`. Its grants are
+  a list of permissions the skill declares in `SKILL.md`, the way a phone app
+  lists what it may use: DML in `skill_<name>` always, plus any `data_*`
+  table under `writes`. The skill's page in Settings shows the list. The
+  database refuses a statement that names another skill's schema, `public`
+  or an undeclared table; the server does not parse the SQL to decide. This
+  is what makes raw SQL safe here. A site often shows text written by
+  strangers (posts, emails, page titles), and a script injected through that
+  text can reach only what its own skill declared.
+- **One login per skill, not one for all skills,** because the login is the
+  wall. The shared `virtues_skill_writer` reaches every skill's schema, so a
+  script injected into one site could change another skill's tables, and
+  the only defense left would be parsing SQL. One login that switches to a
+  per-skill role (`SET ROLE`) is weaker too: the site's own SQL can switch
+  back with `set_config('role', …)`.
+- **The server creates the login** when a skill with a view is installed or
+  authored. It needs `CREATEROLE` on a box, which today it has only in dev
+  and CI (`database/restricted.rs`). On Postgres 16 and later, which every
+  box runs, a role with `CREATEROLE` manages only the roles it created and
+  cannot grant a privilege it lacks, so it cannot change the owner's login
+  or the read-only one. The `db-logins` repair grants it once.
+- **No separate database, container or SQLite file.** A site's most useful
+  query joins your records with its skill's tables, and data triggers,
+  backups and deletions all live in the one Postgres.
 - **One statement, in a transaction,** with a statement timeout and
   `search_path` set to the skill's schema. Multiple statements in one call
   are refused.
@@ -82,6 +93,13 @@ and gets back the affected rows (`RETURNING` works).
   because nobody is answering on those surfaces. A page open longer than the
   token's hour gets a new one quietly from the app (`FaceFrame` mints again
   and posts it to the iframe), so a review left open over lunch still saves.
+- **Has a rate limit:** 120 statements a minute per skill, counting
+  statements, not rows, and at most 10,000 rows per statement. There is no
+  daily cap, so a page that imports a spreadsheet of past entries still
+  works. A site over the limit gets a sentence saying so and can retry. A
+  high-volume signal such as heart rate does not come through a page: it is
+  your data, so it lands in a `data_*` record type from a source or the
+  skill's scheduled script, which this limit does not cover.
 - **Is recorded.** Each write is logged with the skill, the statement's
   command and table, the rows affected and the time. The skill's page in
   Settings shows a site's writes the way it shows a run's network requests.
@@ -110,10 +128,12 @@ tool call changed.
 
 ## Slices
 
-1. **Per-skill logins.** `virtues_skill_<name>` created with the skill's
-   schema, grants limited to it, password derived from the box secret like
-   the other restricted logins. Tests: the login cannot write another skill's
-   schema, `public` or a `data_*` table, and cannot create a function.
+1. **Per-skill logins.** `CREATEROLE` for the server through the
+   `db-logins` repair; `virtues_skill_<name>` created with the skill's
+   schema, granted what `SKILL.md` declares, password derived from the box
+   secret like the other restricted logins. Tests: the login cannot write
+   another skill's schema, `public` or an undeclared `data_*` table, and
+   cannot create a function.
 2. **`POST /api/view/write?vt=…`** with `{sql}`. One statement, the skill's
    login, timeout, the surface check, the rate limit, the write log. Tests: a
    write from a `panel` token, a second statement, and a write to another
@@ -144,15 +164,13 @@ tool call changed.
 3. **Whether a site's writes start a run.** Decided: yes (owner,
    2026-12-08), through the existing `new <table>` data trigger, which is
    how "approve" can lead to a follow-up run.
-4. **How a per-skill login gets made on a box.** Pick: the server asks the
-   root helper to run the `db-logins` repair when a skill with a view is
-   installed or authored, so it happens without the owner doing anything.
-   The alternative is giving the server `CREATEROLE` on a box, which is a
-   wider grant than this needs.
-5. **A limit on writes.** The per-token caps were dropped (the owner was
-   worried by them). Pick: a rate limit of 60 writes a minute per skill,
-   which a person clicking never reaches and which stops a broken page that
-   loops. A site that hits it gets a sentence saying so and can retry.
+4. **How a skill's data is kept apart.** Decided (owner, 2026-12-08):
+   Postgres, with "an IAM permissions Postgres like list of permissions" per
+   skill, on its own login the server creates ("We def have over pg 16").
+   No separate service, container or SQLite.
+5. **A limit on writes.** Decided (owner, 2026-12-08): "maybe 120 writes a
+   minute instead", counted per statement, with a 10,000-row cap per
+   statement and no daily cap.
 
 ## What each persona gets
 
