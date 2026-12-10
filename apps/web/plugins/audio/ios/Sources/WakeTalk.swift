@@ -32,9 +32,12 @@ final class WakeTalk {
   private static let pauseToGreet: TimeInterval = 0.6
   /// Louder than this after the wake is you talking (dBFS).
   private static let speechDb: Float = -38
-  /// The wake fires about this long after the name ends; louder audio inside
-  /// it is the tail of the name.
-  private static let nameTail: TimeInterval = 0.15
+  /// Audio this soon after the wake is the tap the phone plays (0.19 s) and
+  /// its echo in the room, so it says nothing about whether you kept talking.
+  private static let tapTail: TimeInterval = 0.4
+  /// Speech has to stay above `speechDb` this long in total to count; one
+  /// loud buffer is a knock or a cough.
+  private static let speechFor: TimeInterval = 0.25
   /// Audio kept from the wake on, at most.
   private static let prerollSeconds: Double = 10
   /// The recognizer gets this long before it counts as a failed check.
@@ -57,6 +60,8 @@ final class WakeTalk {
   /// nil until decided: true when you paused, false when you kept talking.
   private var paused: Bool?
   private var quietFrom: Date?
+  private var loudFor: TimeInterval = 0
+  private var lastLevelAt: Date?
   private var greeted = false
   private var greeter: AVAudioPlayer?
   private var lastGreetings: [Int] = []
@@ -151,6 +156,8 @@ final class WakeTalk {
       claimed = false
       paused = nil
       quietFrom = nil
+      loudFor = 0
+      lastLevelAt = nil
       greeted = false
       locked {
         _preroll = []
@@ -241,9 +248,16 @@ final class WakeTalk {
   private func listenForPause(level: Float, at: Date) {
     guard active != nil, paused == nil, let start = heardAt else { return }
     let since = at.timeIntervalSince(start)
-    if level > Self.speechDb, since > Self.nameTail {
-      paused = false
-      diag?("wake: you kept talking, so no greeting")
+    let step = lastLevelAt.map { at.timeIntervalSince($0) } ?? 0
+    lastLevelAt = at
+    guard since > Self.tapTail else { return }
+    if level > Self.speechDb {
+      loudFor += step
+      quietFrom = nil
+      if loudFor >= Self.speechFor {
+        paused = false
+        diag?(String(format: "wake: you kept talking (%.0f dB), so no greeting", level))
+      }
       return
     }
     if quietFrom == nil { quietFrom = at }
