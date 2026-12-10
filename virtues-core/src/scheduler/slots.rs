@@ -156,6 +156,52 @@ pub async fn claim_slot(
     Ok(claimed > 0)
 }
 
+/// Record when a claimed slot's run starts, for a schedule that waits inside
+/// a window. The row keeps it so a restart during the wait can still start
+/// the run; see [`pending_runs`].
+pub async fn set_pending_run(db: &PgPool, skill_id: &str, at: DateTime<Utc>) -> Result<()> {
+    sqlx::query("UPDATE app_skills SET pending_run_at = $2 WHERE id = $1")
+        .bind(skill_id)
+        .bind(at)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Clear the waiting run at `at` and say whether this call did. The task
+/// that waited and a task started after a restart can both reach the same
+/// run, and only the one that clears it starts the run.
+pub async fn take_pending_run(db: &PgPool, skill_id: &str, at: DateTime<Utc>) -> Result<bool> {
+    let taken = sqlx::query(
+        "UPDATE app_skills SET pending_run_at = NULL WHERE id = $1 AND pending_run_at = $2",
+    )
+    .bind(skill_id)
+    .bind(at)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(taken > 0)
+}
+
+/// Runs that were waiting inside their window when the process stopped.
+pub async fn pending_runs(db: &PgPool) -> Result<Vec<(String, DateTime<Utc>)>> {
+    let rows = sqlx::query_as(
+        "SELECT id, pending_run_at FROM app_skills
+          WHERE pending_run_at IS NOT NULL AND enabled = TRUE AND archived_at IS NULL
+          ORDER BY pending_run_at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Whether a waiting run found after a restart still starts. One that is
+/// more than an hour late is dropped: a window exists so the run happens
+/// inside it, and the next window runs as usual.
+pub fn pending_run_still_due(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now <= at + GRACE_MAX
+}
+
 /// Set the owed slot without claiming any slot was handled. Used when a
 /// schedule is first seen or has just been edited: there is no history to
 /// honour, so the skill starts owing its next future occurrence and nothing
@@ -377,6 +423,14 @@ mod tests {
             SlotAction::Skip { slot: due },
             "the next tick covers it; a backfill burst would not"
         );
+    }
+
+    #[test]
+    fn a_waiting_run_starts_after_a_restart_unless_it_is_an_hour_late() {
+        let at = utc("2026-08-05T08:51:00Z");
+        assert!(pending_run_still_due(at, utc("2026-08-05T07:40:00Z")), "restart before the start");
+        assert!(pending_run_still_due(at, utc("2026-08-05T09:20:00Z")), "half an hour late");
+        assert!(!pending_run_still_due(at, utc("2026-08-05T10:00:00Z")), "past the hour");
     }
 
     #[test]
