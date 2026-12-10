@@ -129,8 +129,10 @@ No records, people, places or summaries go into the instructions.
 `skills/voice/SKILL.md` is a shipped skill with a prompt and nothing to run.
 It holds who the assistant is when it speaks and how it talks: one or two
 short sentences a turn, the answer first, spoken words only, "you" and never
-the owner's name. It is listed under Skills, where the owner can read it,
-change it and reset it, and the assistant can change it when asked in chat.
+the owner's name. Its file says `trigger: never`, so nothing starts it: it
+has no Run now, no schedule, no message box and no switch. It is listed
+under Skills, and its page is the text, with Save and a way back to the
+version that ships. The assistant can change it when asked in chat.
 An edit is kept in the skill's override, as for any shipped skill, and takes
 effect in the next session.
 

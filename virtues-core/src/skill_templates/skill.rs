@@ -253,6 +253,12 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     if invoke.contains(&Invoke::Assistant) && !has_prompt && command.is_none() && run_sql.is_none() {
         errors.push("`invoke: assistant` lets the assistant start it, but it has no prompt, no `run` and no `gate`, so a run would do nothing.".into());
     }
+    if triggers.never && (!has_prompt || command.is_some() || run_sql.is_some() || !invoke.is_empty()) {
+        errors.push(
+            "`trigger: never` is for a prompt your server reads and nothing runs, so it needs a prompt, `invoke: none`, and no `run` or `gate`."
+                .into(),
+        );
+    }
     let starts_alone =
         triggers.schedule.is_some() || triggers.webhook || triggers.watch.is_some() || !triggers.after.is_empty();
     if starts_alone && !has_prompt && command.is_none() && run_sql.is_none() {
@@ -379,12 +385,13 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
     let name = name.expect("checked above");
 
     // The run's triggers. Run now, and the thread for a prompt, are always
-    // there; a webhook-only skill starts only from its posts.
+    // there; a webhook-only skill starts only from its posts, and a `never`
+    // skill has none, so the runner refuses every start.
     let mut trigger_list: Vec<String> = Vec::new();
-    if (has_prompt || command.is_some() || run_sql.is_some()) && !(triggers.webhook && triggers.schedule.is_none()) {
+    if (has_prompt || command.is_some() || run_sql.is_some()) && !(triggers.webhook && triggers.schedule.is_none()) && !triggers.never {
         trigger_list.push("manual".into());
     }
-    if has_prompt {
+    if has_prompt && !triggers.never {
         trigger_list.push("message".into());
     }
     if invoke.contains(&Invoke::Assistant) {
@@ -454,6 +461,7 @@ pub(super) fn parse(text: &str, folder: &Path, dir: &str, shipped: bool) -> Resu
         // Where a fork came from, `virtues@<version>`, for the source pane.
         forked_from: meta("forked-from").map(|f| f.trim().to_string()),
         invoke_chat: invoke.contains(&Invoke::Chat),
+        never_runs: triggers.never,
         icon: meta("icon").map(|i| i.trim().to_string()),
         folder: Some(folder.to_path_buf()),
         files: readable_files(folder),
@@ -647,7 +655,7 @@ pub(crate) fn limit_from_config(limits: &serde_json::Map<String, serde_json::Val
 ///
 /// - `agent` is the body; null empties it.
 /// - `schedule` replaces `trigger`'s time entry with `cron <expr>`; null
-///   removes it. A `webhook` entry stays.
+///   removes it. A `webhook` entry stays. A `never` skill refuses one.
 /// - `enabled` is `metadata.enabled`.
 /// - `triggers`: `tool` is `invoke`'s `assistant`; `manual` and `message`
 ///   need no key; `cron` follows `schedule`; `webhook` is kept as it is.
@@ -672,6 +680,12 @@ pub(crate) fn apply_patch(text: &str, patch: &serde_json::Map<String, serde_json
             "agent" => body = value.as_str().unwrap_or_default().trim().to_string(),
             "schedule" => {
                 let entries = trigger_entries(&text_of(&meta, "trigger"));
+                if entries.iter().any(|t| t == NEVER) {
+                    if value.as_str().is_some_and(|c| !c.trim().is_empty()) {
+                        return Err("Nothing runs this skill, so it takes no schedule. Your server reads its text when it needs it.".into());
+                    }
+                    continue;
+                }
                 let mut kept: Vec<String> = entries
                     .iter()
                     .filter(|t| *t == "webhook" || is_watch_entry(t) || after_entry(t).is_some())
@@ -1242,6 +1256,9 @@ struct Triggers {
     watch: Option<Watch>,
     /// `after <skill>`: the skills whose finished runs start this one.
     after: Vec<String>,
+    /// `never`: nothing starts it, by hand or otherwise. Its prompt is text
+    /// another part of the server reads, such as how the assistant talks.
+    never: bool,
 }
 
 /// `trigger`'s entries. A comma separates two entries, except inside a
@@ -1271,7 +1288,15 @@ fn trigger_entries(value: &str) -> Vec<String> {
 
 fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
     let mut out = Triggers::default();
-    for part in trigger_entries(value).iter().map(String::as_str) {
+    let entries = trigger_entries(value);
+    if entries.iter().any(|e| e == NEVER) {
+        if entries.len() > 1 {
+            errors.push("`trigger: never` means nothing starts the skill, so it takes no other entry.".into());
+        }
+        out.never = true;
+        return out;
+    }
+    for part in entries.iter().map(String::as_str) {
         if part == "webhook" {
             out.webhook = true;
             continue;
@@ -1322,6 +1347,9 @@ fn parse_triggers(value: &str, errors: &mut Vec<String>) -> Triggers {
     }
     out
 }
+
+/// The `trigger` entry for a skill nothing starts.
+const NEVER: &str = "never";
 
 /// The data trigger in a `trigger` value, when it has one that reads.
 pub(crate) fn watch_in(trigger: &str) -> Option<Watch> {
@@ -1920,6 +1948,31 @@ mod tests {
         assert!(e[0].contains("must start with frontmatter"), "{e:?}");
         let e = parse("---\nname: [\n---\n", f.path(), "weekly-review", false).unwrap_err();
         assert!(e[0].contains("not valid YAML"), "{e:?}");
+    }
+
+    /// `trigger: never` is a prompt nothing starts: no Run now, no message
+    /// box, no schedule. It takes nothing that would start or run it.
+    #[test]
+    fn a_never_trigger_is_a_prompt_nothing_starts() {
+        let f = folder();
+        let text = "---\nname: weekly-review\ndescription: x\nmetadata:\n  invoke: none\n  trigger: never\n---\nSpeak plainly.\n";
+        let t = parse(text, f.path(), "weekly-review", false).unwrap();
+        assert!(t.triggers.is_empty() && t.never_runs && t.schedule.is_none(), "{:?}", t.triggers);
+        assert_eq!(t.agent.as_deref(), Some("Speak plainly."));
+
+        let head = "name: weekly-review\ndescription: x\nmetadata:\n  trigger: never";
+        for (extra, body) in [("\n  invoke: none", ""), ("\n  invoke: assistant", "Do it."), ("\n  invoke: none\n  gate: select 1", "Do it."), ("", "Do it.")] {
+            let e = refused(&format!("{head}{extra}"), body);
+            assert!(e.contains("`trigger: never` is for a prompt"), "{extra:?} {body:?}: {e}");
+        }
+        let e = refused("name: weekly-review\ndescription: x\nmetadata:\n  invoke: none\n  trigger: never, every day at 07:00", "Do it.");
+        assert!(e.contains("takes no other entry"), "{e}");
+
+        let schedule = serde_json::json!({ "schedule": "0 0 9 * * *" });
+        assert!(apply_patch(text, schedule.as_object().unwrap()).unwrap_err().contains("Nothing runs this skill"));
+        let cleared = serde_json::json!({ "schedule": null, "agent": "Speak slowly." });
+        let edited = apply_patch(text, cleared.as_object().unwrap()).unwrap();
+        assert!(parse(&edited, f.path(), "weekly-review", false).unwrap().never_runs, "{edited}");
     }
 
     #[test]

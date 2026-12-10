@@ -20,10 +20,13 @@
 	 */
 	let {
 		action = $bindable(),
-		onRenamed
+		onRenamed,
+		textOnly = false
 	}: {
 		action: Skill;
 		onRenamed: (name: string) => void;
+		/** A skill nothing starts: only its text, with Save and the way back to what ships. */
+		textOnly?: boolean;
 	} = $props();
 
 	let saving = $state(false);
@@ -161,16 +164,18 @@
 </script>
 
 <div class="settings">
-	<label class="field">
-		<span class="label">Name</span>
-		<input type="text" bind:value={edit.name} disabled={isSystem} oninput={markDirty} />
-		{#if managedNote}
-			<span class="hint">
-				<Icon icon="mynaui:lock" width="12" />
-				{managedNote}
-			</span>
-		{/if}
-	</label>
+	{#if !textOnly}
+		<label class="field">
+			<span class="label">Name</span>
+			<input type="text" bind:value={edit.name} disabled={isSystem} oninput={markDirty} />
+			{#if managedNote}
+				<span class="hint">
+					<Icon icon="mynaui:lock" width="12" />
+					{managedNote}
+				</span>
+			{/if}
+		</label>
+	{/if}
 
 	<!-- A face-only skill has no server-side run and no prompt —
 	     don't show an empty agent editor for it. -->
@@ -181,13 +186,16 @@
 			     looking at. Calling a compiled sync's field "Agent prompt"
 			     said the opposite of the truth on 22 of the 24 shipped
 			     skills. -->
-			<span class="label">{isAgent ? 'What it does each run' : 'What it runs'}</span>
+			{#if !textOnly}
+				<span class="label">{isAgent ? 'What it does each run' : 'What it runs'}</span>
+			{/if}
 			{#if isAgent || !isSystem}
 				<textarea
-					rows="10"
+					rows={textOnly ? 22 : 10}
 					bind:value={edit.agent}
 					oninput={markDirty}
-					placeholder="What should it do each run?"
+					aria-label={textOnly ? `${action.name}, its text` : undefined}
+					placeholder={textOnly ? '' : 'What should it do each run?'}
 				></textarea>
 			{:else}
 				<div class="pipeline-note">
@@ -205,7 +213,9 @@
 				     how you get back to what ships. -->
 				<div class="prompt-drift">
 					<span>
-						You've changed something that came with your server. Fixes to what you changed don't reach you.
+						{textOnly
+							? "You've changed this text. Fixes to the version that ships don't reach you."
+							: "You've changed something that came with your server. Fixes to what you changed don't reach you."}
 					</span>
 					<TextAction inline onclick={useShipped}>Use the version that ships</TextAction>
 					{#if action.override_notes?.length}
@@ -220,61 +230,62 @@
 		</label>
 	{/if}
 
-	<label class="field">
-		<span class="label">Schedule</span>
-		<input
-			type="text"
-			bind:value={edit.schedule}
-			placeholder="0 0 * * * *  (6-field cron, empty = on-demand)"
-			oninput={markDirty}
-		/>
-		<span class="hint">{describeSchedule(edit.schedule || null)}</span>
-	</label>
+	{#if !textOnly}
+		<label class="field">
+			<span class="label">Schedule</span>
+			<input
+				type="text"
+				bind:value={edit.schedule}
+				placeholder="0 0 * * * *  (6-field cron, empty = on-demand)"
+				oninput={markDirty}
+			/>
+			<span class="hint">{describeSchedule(edit.schedule || null)}</span>
+		</label>
 
-	<!-- One field per setting the skill declares, like the fields above.
-	     Each saves when it changes. -->
-	{#each settingFields as field (field.name)}
-		{@const hint = settingHint(field)}
-		<div class="field setting">
-			<span class="label" id="setting-{field.name}">{settingLabel(field.name)}</span>
-			{#if field.type === 'choice'}
-				<Segmented
-					label={settingLabel(field.name)}
-					value={String(field.value ?? field.default ?? '')}
-					options={field.options.map((o) => ({ value: o, label: settingLabel(o) }))}
-					disabled={savingSetting === field.name}
-					onchange={(v) => saveSetting(field, v)}
-				/>
-			{:else}
-				<input
-					type={field.type === 'number' ? 'number' : 'text'}
-					aria-labelledby="setting-{field.name}"
-					min={field.type === 'number' ? (field.min ?? undefined) : undefined}
-					max={field.type === 'number' ? (field.max ?? undefined) : undefined}
-					value={field.value ?? ''}
-					placeholder={field.default === null ? '' : String(field.default)}
-					disabled={savingSetting === field.name}
-					onchange={(e) => saveSetting(field, e.currentTarget.value)}
-				/>
-			{/if}
-			{#if hint}
-				<span class="hint" class:needed={field.missing}>{hint}</span>
-			{/if}
-		</div>
-	{/each}
-	{#if action.settings_notes?.length || settingErr}
-		<div class="field">
-			{#if action.settings_notes?.length}
-				<ul class="setting-notes">
-					{#each action.settings_notes as note (note)}
-						<li>{note}</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if settingErr}
-				<p class="error-msg">{settingErr}</p>
-			{/if}
-		</div>
+		<!-- One field per setting the skill declares, like the fields above.
+		     Each saves when it changes. -->
+		{#each settingFields as field (field.name)}
+			{@const hint = settingHint(field)}
+			<div class="field setting">
+				<span class="label" id="setting-{field.name}">{settingLabel(field.name)}</span>
+				{#if field.type === 'choice'}
+					<Segmented
+						label={settingLabel(field.name)}
+						value={String(field.value ?? field.default ?? '')}
+						options={field.options.map((o) => ({ value: o, label: settingLabel(o) }))}
+						disabled={savingSetting === field.name}
+						onchange={(v) => saveSetting(field, v)}
+					/>
+				{:else}
+					<input
+						type={field.type === 'number' ? 'number' : 'text'}
+						aria-labelledby="setting-{field.name}"
+						min={field.type === 'number' ? (field.min ?? undefined) : undefined}
+						max={field.type === 'number' ? (field.max ?? undefined) : undefined}
+						value={field.value ?? ''}
+						placeholder={field.default === null ? '' : String(field.default)}
+						disabled={savingSetting === field.name}
+						onchange={(e) => saveSetting(field, e.currentTarget.value)}
+					/>
+				{/if}
+				{#if hint}
+					<span class="hint" class:needed={field.missing}>{hint}</span>
+				{/if}
+			</div>
+		{/each}
+		{#if action.settings_notes?.length || settingErr}
+			<div class="field">
+				{#if action.settings_notes?.length}
+					<ul class="setting-notes">
+						{#each action.settings_notes as note (note)}
+							<li>{note}</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if settingErr}
+					<p class="error-msg">{settingErr}</p>
+				{/if}
+			</div>
 	{/if}
 
 	{#if action.secrets?.length}
@@ -329,6 +340,7 @@
 			What it wrote down for its own next run. Yours to read, and to correct.
 		</span>
 	</label>
+	{/if}
 
 	{#if err}
 		<p class="error-msg">{err}</p>
@@ -340,13 +352,15 @@
 		</Button>
 	</div>
 
-	<section class="source-block">
-		<h3>Source</h3>
-		<p class="source-note">
-			The code it runs. Read-only - editing forks it onto this server.
-		</p>
-		<SkillSource skillId={action.id} />
-	</section>
+	{#if !textOnly}
+		<section class="source-block">
+			<h3>Source</h3>
+			<p class="source-note">
+				The code it runs. Read-only - editing forks it onto this server.
+			</p>
+			<SkillSource skillId={action.id} />
+		</section>
+	{/if}
 </div>
 
 <style>

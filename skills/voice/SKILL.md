@@ -3,6 +3,7 @@ name: voice
 description: "How your assistant talks in a live voice conversation: who it is when it speaks, and how short and plain its answers are. Change this to change how it sounds."
 metadata:
   invoke: none
+  trigger: never
   icon: ri:mic-line
 ---
 ## Role & Persona
