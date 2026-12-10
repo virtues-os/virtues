@@ -19,6 +19,7 @@
 	import { notifyTrashed, routeIfOpen } from "$lib/utils/toasts";
 	import { toast } from "svelte-sonner";
 	import Background from "$lib/components/Background.svelte";
+	import { portal } from "$lib/actions/portal";
 	import { background } from "$lib/stores/background.svelte";
 	import ChatInput from "$lib/components/ChatInput.svelte";
 	import { voice } from "$lib/voice/voice.svelte";
@@ -2499,6 +2500,15 @@
 							<div class="home-scene" aria-hidden="true" transition:fade={{ duration: 500 }}>
 								<Background position="70% 100%" />
 							</div>
+							<!-- The same painting under the keyboard. The view ends at
+							     the top of the keys, and iOS clips everything inside it
+							     there, fixed or not, so the keyboard's rounded corners
+							     and its see-through glass showed the bare page. This
+							     copy hangs from <body> and shows only the part the keys
+							     cover. -->
+							<div class="home-scene under-keys" aria-hidden="true" use:portal transition:fade={{ duration: 500 }}>
+								<Background position="70% 100%" />
+							</div>
 						{/if}
 						<!-- A site of yours as the background fills the pane behind
 						     home and takes clicks wherever home has nothing of its
@@ -3102,16 +3112,32 @@
 		.home-nav {
 			display: none;
 		}
-		/* The painting stays put on the screen when the keyboard opens. The
-		   keyboard shrinks main from the bottom (--keyboard-inset) and the
-		   door bar leaves, so both terms are added back: the keys cover the
-		   painting's foot instead of pushing it up. */
+		/* The painting is pinned to the screen, so the keyboard covers it
+		   and does not move it. Its foot is the door bar's height
+		   (--shell-dock-height, the same whether or not the bar shows) and
+		   40px more above the bottom edge. The height uses 100vh, which the
+		   keyboard does not change in the phone's web view, and not 100%,
+		   because a dragged drawer transforms the view, which then becomes
+		   the containing block. */
 		.home-scene {
+			--scene-height: calc((100vh - env(safe-area-inset-top)) * 0.48);
+			--scene-foot: calc(var(--shell-dock-height, 0px) + 40px);
+			position: fixed;
 			top: auto;
-			bottom: calc(var(--shell-dock-height, 0px) + 40px - var(--keyboard-inset, 0px));
-			height: calc((100% + var(--keyboard-inset, 0px)) * 0.48);
+			bottom: var(--scene-foot);
+			height: var(--scene-height);
 			-webkit-mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
 			mask-image: linear-gradient(transparent, #000 40%, #000 88%, transparent);
+		}
+		/* The copy on <body> lies over the whole shell, so it is cut down
+		   to the band the keys cover, from the top of the keyboard down.
+		   The band follows --keyboard-inset as it animates, and is empty
+		   while the keyboard is closed. */
+		.home-scene.under-keys {
+			z-index: 1;
+			clip-path: inset(
+				max(0px, calc(var(--scene-height) + var(--scene-foot) - var(--keyboard-inset, 0px))) 0 0 0
+			);
 		}
 		.messages-container {
 			padding-top: calc(1.5rem + var(--shell-bar-inset, 0px));
