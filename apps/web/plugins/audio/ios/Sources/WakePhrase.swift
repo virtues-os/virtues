@@ -12,7 +12,8 @@ import Foundation
 /// phrase is heard, the phone taps and buzzes at once, then waits for the
 /// request to end and asks the recorder to cut the recording and upload it,
 /// so the request reaches the server in seconds instead of at the next
-/// five-minute cut.
+/// five-minute cut. With talk back on, `WakeTalk` also hands the wake to a
+/// live voice session.
 ///
 /// Nothing here leaves the phone. Muted audio never reaches `feed`.
 final class WakePhrase {
@@ -53,6 +54,9 @@ final class WakePhrase {
   private var featArr: MLMultiArray?
 
   private var pending: [Float] = []
+  /// The last two seconds, for talk back's on-device check (`WakeTalk`).
+  private var history: [Float] = []
+  private static let historyLen = 32000
   private var raw = [Float](repeating: 0, count: rawLen)
   private var melBuf = [Float](repeating: 1, count: 76 * 32)
   private var feat = [Float](repeating: 0, count: 16 * 96)
@@ -86,7 +90,17 @@ final class WakePhrase {
   func feed(_ buf: AVAudioPCMBuffer) {
     guard cachedEnabled, !loadFailed, let ch = buf.floatChannelData?[0] else { return }
     let samples = Array(UnsafeBufferPointer(start: ch, count: Int(buf.frameLength)))
+    WakeTalk.shared.collect(buf)
     q.async { [weak self] in self?.consume(samples) }
+  }
+
+  /// Talk back took the wake: the request is a voice session now, so it is
+  /// not cut and uploaded as a spoken request.
+  func handedOver() {
+    q.async { [weak self] in
+      self?.requestStart = nil
+      self?.quietSince = nil
+    }
   }
 
   /// The recorder stopped or muted: the next audio starts a fresh stream.
@@ -96,6 +110,7 @@ final class WakePhrase {
 
   private func reset() {
     pending.removeAll()
+    history.removeAll()
     raw = [Float](repeating: 0, count: Self.rawLen)
     melBuf = [Float](repeating: 1, count: 76 * 32)
     feat = [Float](repeating: 0, count: 16 * 96)
@@ -114,6 +129,8 @@ final class WakePhrase {
     guard cachedEnabled else { return }
     if models == nil && !load() { return }
     pending.append(contentsOf: samples)
+    history.append(contentsOf: samples)
+    if history.count > Self.historyLen { history.removeFirst(history.count - Self.historyLen) }
     while pending.count >= Self.chunk {
       let c = Array(pending[0..<Self.chunk])
       pending.removeFirst(Self.chunk)
@@ -144,6 +161,7 @@ final class WakePhrase {
     playTap()
     playBuzz()
     diag?(String(format: "wake: heard the phrase (%.2f)", score))
+    WakeTalk.shared.heard(before: history, at: now)
     // A second wake inside an open request extends it.
     requestStart = now
     quietSince = nil
@@ -162,6 +180,9 @@ final class WakePhrase {
     }
     let long = now.timeIntervalSince(start)
     let quietLongEnough = quietSince.map { now.timeIntervalSince($0) >= Self.quietToEnd } ?? false
+    // While talk back is handing the wake over, the request waits: it either
+    // becomes a voice session (`handedOver`) or ends here once dropped.
+    if WakeTalk.shared.handingOver, long < Self.maxRequest { return }
     if long >= Self.maxRequest || (long >= Self.minRequest && quietLongEnough) {
       requestStart = nil
       quietSince = nil

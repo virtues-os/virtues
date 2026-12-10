@@ -65,6 +65,10 @@ export interface AudioStatus {
 	notify: boolean;
 	/** Listening for "Hey Virtues". Absent on a native build that predates it. */
 	wakePhrase?: boolean;
+	/** A wake opens a live voice session. Absent on a native build that predates it. */
+	wakeTalkBack?: boolean;
+	/** The version of the greetings stored on the phone. Absent when none are. */
+	greetingsVersion?: string;
 	/** Chunks shipped metadata-only because they measured silent. */
 	silentDropped?: number;
 	/** Quiet-hours window, minutes since local midnight; -1 or absent = off.

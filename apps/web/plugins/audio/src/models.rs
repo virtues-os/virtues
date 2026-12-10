@@ -33,6 +33,19 @@ pub struct VoiceTellRequest {
   pub text: String,
 }
 
+/// Claim one wake for a voice session (`WakeTalk.swift`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct WakeClaimRequest {
+  pub id: u64,
+}
+
+/// The greetings your server wrote: a version and the audio files, base64.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct GreetingsRequest {
+  pub version: String,
+  pub clips: Vec<String>,
+}
+
 /// Empty payload for the mobile-plugin calls.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EmptyRequest {}
@@ -116,6 +129,12 @@ pub struct AudioStatus {
   /// native build that predates it.
   #[serde(default)]
   pub wake_phrase: Option<bool>,
+  /// A wake opens a live voice session. Absent on a native build that predates it.
+  #[serde(default)]
+  pub wake_talk_back: Option<bool>,
+  /// The version of the greetings stored on the phone. Absent when none are.
+  #[serde(default)]
+  pub greetings_version: Option<String>,
   /// Quiet-hours window in minutes since local midnight. Only the `status`
   /// command reports these; None elsewhere (and on desktop).
   #[serde(default)]

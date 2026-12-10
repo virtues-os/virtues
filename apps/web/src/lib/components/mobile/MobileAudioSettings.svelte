@@ -22,6 +22,7 @@
 <script lang="ts">
 	import { invoke } from "@tauri-apps/api/core";
 	import { untrack } from "svelte";
+	import { syncGreetings } from "$lib/voice/wake";
 	import Icon from "$lib/components/Icon.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import Segmented from "$lib/components/Segmented.svelte";
@@ -77,6 +78,12 @@
 	// ── Wake phrase ──────────────────────────────────────────────────────
 	function toggleWakePhrase() {
 		void call("set_wake_phrase", { enabled: !audio.wakePhrase });
+	}
+
+	async function toggleTalkBack() {
+		const on = !audio.wakeTalkBack;
+		await call("set_wake_talk_back", { enabled: on });
+		if (on) void syncGreetings();
 	}
 
 	// ── Recording hours ─────────────────────────────────────────────────
@@ -348,6 +355,12 @@
 			<span class="r-label">Listen for "Hey Virtues"</span>
 			<span class="switch" class:on={audio.wakePhrase} aria-hidden="true"></span>
 		</button>
+		{#if audio.wakePhrase && audio.wakeTalkBack !== undefined}
+			<button class="row" type="button" onclick={toggleTalkBack}>
+				<span class="r-label">Answer out loud</span>
+				<span class="switch" class:on={audio.wakeTalkBack} aria-hidden="true"></span>
+			</button>
+		{/if}
 	{/if}
 	<button class="row" type="button" onclick={() => (aboutOpen = true)}>
 		<div class="r-icon"><Icon icon="mynaui:info-circle" width={16} /></div>

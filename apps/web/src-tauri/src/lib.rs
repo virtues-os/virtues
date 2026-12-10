@@ -116,6 +116,9 @@ pub mod web_bundle;
 /// | 27 | `plugin:audio|voice_open` / `voice_tool_result` / `voice_tell` /
 /// |   | `voice_close` (iOS): a live voice session on the phone, with events
 /// |   | sent to the page over a channel (`VoiceSession.swift`, `voice/native.ts`) |
+/// | 28 | `plugin:audio|wake_listen` / `wake_claim` / `set_wake_talk_back` /
+/// |   | `set_greetings` (iOS): talk back after "Hey Virtues", where a checked
+/// |   | wake opens a live voice session (`WakeTalk.swift`, `voice/wake.ts`) |
 ///
 /// `bundle-contract.json` requires 9. No shell below it has ever run a box
 /// bundle (they all boot white), so requiring it strands no client: they keep
@@ -123,7 +126,7 @@ pub mod web_bundle;
 ///
 /// Lives here rather than in main.rs so mobile can see it: main.rs is the
 /// desktop bin and is never compiled for iOS/Android.
-pub const COMMAND_SURFACE_VERSION: u32 = 27;
+pub const COMMAND_SURFACE_VERSION: u32 = 28;
 
 /// What the native shell knows about itself.
 ///

@@ -106,6 +106,9 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
     return body()
   }
 
+  /// Whether a session holds the microphone now. A wake during one is not handed over again.
+  var isActive: Bool { locked { _capturing } }
+
   // MARK: Commands
 
   /// Start a session. `done` gets nil once the socket is open, or a sentence
@@ -256,6 +259,11 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       self.locked { self._headphones = on }
     }
 
+    // A session a wake started sends what you said since the wake first
+    // (`WakeTalk`); it waits in `pending` until the session is configured.
+    // WakeTalk already left out the audio under its greeting.
+    for buffer in WakeTalk.shared.takePreroll() { feed(buffer, preroll: true) }
+
     if AudioRecorder.shared.recording {
       // A second engine on the microphone beside a running recorder fights
       // it for the shared session, so a refused attach ends the session here.
@@ -340,11 +348,15 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
   }
 
   /// Called on the tap thread with every input buffer, in the hardware format.
-  private func feed(_ buf: AVAudioPCMBuffer) {
+  private func feed(_ buf: AVAudioPCMBuffer, preroll: Bool = false) {
     lock.lock()
     guard _capturing else { lock.unlock(); return }
-    // On the speaker, nothing is sent while the assistant speaks.
-    if !_headphones, _speaking || CACurrentMediaTime() < _quietSince + Self.echoTail {
+    // On the speaker, nothing is sent while the assistant speaks, a wake's
+    // greeting included.
+    let now = CACurrentMediaTime()
+    if !preroll, !_headphones,
+      _speaking || now < _quietSince + Self.echoTail || now < WakeTalk.shared.greetingEnds() + Self.echoTail
+    {
       lock.unlock()
       return
     }

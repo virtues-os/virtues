@@ -10,6 +10,7 @@
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
+	import { listenForWake } from "$lib/voice/wake";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import Background from "$lib/components/Background.svelte";
@@ -195,6 +196,7 @@
 	// A link to the web opens in the Browser tab or the default browser, in
 	// the app on a computer (`webLinks.ts`).
 	onMount(() => listenForWebLinks());
+	onMount(() => listenForWake());
 
 	// Time spent on a project's tabs, for its week (`lib/projects/timeTracker`).
 	onMount(() => startProjectTime());

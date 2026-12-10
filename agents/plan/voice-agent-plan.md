@@ -459,8 +459,37 @@ started from the composer talks in the open chat (`chat_id` on
   of the speech model, voice, name and style notes, and it is rewritten the
   next time a phone asks after one changes. A new `Speech` slot names the
   model. The gateway rendered a one-second MP3 in about half a second, and
-  refused `openai/tts-1` with zero retention pinned. The phone does not
-  download or play them yet; that is slice 4.
+  refused `openai/tts-1` with zero retention pinned. The phone downloads
+  and plays them (slice 4).
+
+## What slice 4 built
+
+Written 2026-12-09. Command surface 28.
+
+- **The switch.** "Answer out loud" under "Listen for \"Hey Virtues\"" in the
+  phone's recording settings, off by default (decision 4). Turning it on asks
+  for speech recognition and copies the greetings to the phone.
+- **The hand-over** (`WakeTalk.swift`). On a wake, Apple's on-device
+  recognizer reads the two seconds before it and must hear "Virtues" (gap 9).
+  The phone then sends `{type: "wake", id}` on the channel the page
+  registered (`wake_listen`). The page claims it (`wake_claim`) and opens a
+  session in a new chat (`voice/wake.ts`). A wake the page does not claim
+  within a second stays on the silent path: buzz, cut, upload.
+- **Audio from the wake on** is kept in memory, up to ten seconds, and
+  `VoiceSession` sends it first when the session opens. Audio under a
+  greeting played on the speaker is left out.
+- **Greetings.** The page copies your server's clips to the phone
+  (`set_greetings`, stored under Application Support) when the stored
+  version differs. The phone plays one, never one of the last two, after
+  0.6 seconds of quiet following the wake, once the page has claimed it.
+  Speech above -38 dBFS after the name means no greeting.
+- **The span** (gap 8). A claimed wake is not cut and uploaded as a spoken
+  request, and every chunk a voice session ran in carries `voice: true`,
+  which `ios-ingest` copies into the stream row's metadata.
+  `skills/spoken-requests` does not read it yet.
+
+What is not built: a native session request over reach (gap 10), so a
+locked phone whose web view is asleep keeps the silent path.
 
 ## Live mode, as built on 2026-12-09
 
@@ -646,11 +675,11 @@ Each has a proposed answer.
    plugin, reading the recorder's tap like dictation, the native call over
    reach (gap 10), the composer button and the status bar. In the
    foreground only.
-4. **Talk back after "Hey Virtues".** The wake flow above, the on-device
-   check (gap 9), the span marked on the chunk and skipped by
-   `spoken-requests` (gap 8), and the Settings switch.
-5. **Greetings.** Built 2026-12-09 on your server and `api.virtues.com`;
-   the phone's download is slice 4. Written and rendered on your server, downloaded to the
+4. **Talk back after "Hey Virtues".** Written 2026-12-09 ("What slice 4
+   built"). Left: `spoken-requests` skipping chunks marked `voice`, and
+   the locked phone (gap 10).
+5. **Greetings.** Built 2026-12-09 on your server, `api.virtues.com` and
+   the phone (slice 4). Written and rendered on your server, downloaded to the
    phone, and rewritten when the name, style notes or voice change.
 6. **Lock Screen and Dynamic Island** (gap 13).
 7. **Mac and browser**, over a browser WebSocket. Built 2026-12-09.

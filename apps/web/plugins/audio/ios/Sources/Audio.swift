@@ -947,6 +947,18 @@ public final class AudioRecorder: NSObject {
   /// buffer cuts the recording there and uploads it at once.
   private var wakeCutPending = false
 
+  /// A live voice session was on during the current chunk. Its words are a
+  /// conversation already answered, so the chunk says so (`voice`) and spoken
+  /// requests can leave it alone. Guarded by `sinkLock`.
+  private var voiceInChunk = false
+
+  /// A voice session started or is running: mark the current chunk. Any thread.
+  func markVoice() {
+    sinkLock.lock()
+    voiceInChunk = true
+    sinkLock.unlock()
+  }
+
   /// Whether the app is in the background, mirrored onto `q` for
   /// `detachVoicePlayer`, which may not read `UIApplication` off the main thread.
   private var inBackground = false
@@ -978,6 +990,7 @@ public final class AudioRecorder: NSObject {
   private override init() {
     super.init()
     WakePhrase.shared.diag = { [weak self] line in self?.diag(line) }
+    WakeTalk.shared.diag = { [weak self] line in self?.diag(line) }
     WakePhrase.shared.onRequestEnded = { [weak self] in self?.wakeCutPending = true }
     let d = UserDefaults.standard
     cachedEnabled = d.bool(forKey: enabledKey)
@@ -1791,9 +1804,14 @@ public final class AudioRecorder: NSObject {
     if restart { try? openChunk() }
 
     let silent = avgDb < -60 && peakDb < -50
+    sinkLock.lock()
+    let voice = voiceInChunk || VoiceSession.shared.isActive
+    voiceInChunk = false
+    sinkLock.unlock()
     q.async { [weak self] in
       guard let self = self else { return }
-      let rc = self.finalizeAndEnqueue(url: url, start: start, end: end, avgDb: avgDb, silent: silent, wake: urgent)
+      let rc = self.finalizeAndEnqueue(
+        url: url, start: start, end: end, avgDb: avgDb, silent: silent, wake: urgent, voice: voice)
       if urgent && rc == 0 { self.uploadNow() }
     }
   }
@@ -1819,7 +1837,7 @@ public final class AudioRecorder: NSObject {
   /// serialization failed (file kept). rotate() ignores the value.
   @discardableResult
   private func finalizeAndEnqueue(
-    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool, wake: Bool = false
+    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool, wake: Bool = false, voice: Bool = false
   ) -> Int32 {
     // NO blanket `defer { removeItem }` here. Every other stream this app
     // collects re-reads a source that persists — chat.db, HealthKit, Contacts —
@@ -1846,6 +1864,8 @@ public final class AudioRecorder: NSObject {
     // The wake phrase cut this chunk: it ends with a spoken request, so the
     // server transcribes it and reads it for requests at once.
     if wake { rec["wake"] = true }
+    // A live voice session ran during this chunk (`markVoice`).
+    if voice { rec["voice"] = true }
     // Silent chunks (avg < -60 dBFS AND peak < -50 — an empty room) ship
     // metadata only: the timeline still shows the period was covered, but the
     // ~900 KB of measured silence never rides the radio. The box inserts a NULL

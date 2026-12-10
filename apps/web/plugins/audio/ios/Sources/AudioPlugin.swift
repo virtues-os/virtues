@@ -18,6 +18,7 @@ class AudioPlugin: Plugin {
       "recording": r.recording,
       "notify": r.notifyEnabled(),
       "wakePhrase": WakePhrase.shared.isEnabled(),
+      "wakeTalkBack": WakeTalk.shared.isEnabled(),
       "silentDropped": r.silentDroppedCount(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,
@@ -27,6 +28,7 @@ class AudioPlugin: Plugin {
       "places": r.placesJSON(),
     ]
     if let why = r.mutedBy() { status["mutedBy"] = why }
+    if let v = WakeTalk.shared.greetingsVersion() { status["greetingsVersion"] = v }
     // Absent when there is no reason. Rust's Option<String> would decode a
     // JSON null just as well; absent keeps the common payload identical to
     // what shipped before the field existed.
@@ -86,6 +88,37 @@ class AudioPlugin: Plugin {
     let args = try invoke.parseArgs(NotifyArgs.self)
     WakePhrase.shared.setEnabled(args.enabled)
     invoke.resolve(AudioPlugin.fullStatus())
+  }
+
+  /// Talk back after "Hey Virtues" (default off): a wake opens a live voice session.
+  @objc public func setWakeTalkBack(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(NotifyArgs.self)
+    WakeTalk.shared.setEnabled(args.enabled)
+    invoke.resolve(AudioPlugin.fullStatus())
+  }
+
+  /// The page's channel for wakes it may answer out loud (`WakeTalk`).
+  @objc public func wakeListen(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(DictationArgs.self)
+    WakeTalk.shared.listen(args.onEvent)
+    invoke.resolve()
+  }
+
+  /// The page is starting a session for this wake.
+  @objc public func wakeClaim(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(WakeClaimArgs.self)
+    WakeTalk.shared.claim(args.id)
+    invoke.resolve()
+  }
+
+  /// Store the greetings your server wrote, to play the moment you pause.
+  @objc public func setGreetings(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(GreetingsArgs.self)
+    if let failure = WakeTalk.shared.setGreetings(version: args.version, clips: args.clips) {
+      invoke.reject(failure)
+    } else {
+      invoke.resolve(AudioPlugin.fullStatus())
+    }
   }
 
   @objc public func setQuietHours(_ invoke: Invoke) throws {
@@ -185,6 +218,15 @@ struct VoiceToolResultArgs: Decodable {
 
 struct VoiceTellArgs: Decodable {
   let text: String
+}
+
+struct WakeClaimArgs: Decodable {
+  let id: Int
+}
+
+struct GreetingsArgs: Decodable {
+  let version: String
+  let clips: [String]
 }
 
 struct DictationArgs: Decodable {
