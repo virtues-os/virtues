@@ -762,19 +762,11 @@ const REPAIRS: &[(&str, fn(&std::path::Path) -> Outcome)] = &[
 const DATA_DISK_SCRIPT: &str = include_str!("../../../tools/move-releases-to-data-disk.sh");
 #[cfg(any(target_os = "linux", test))]
 const DATA_DISK_SCRIPT_PATH: &str = "/usr/local/lib/virtues/move-releases-to-data-disk.sh";
-/// The one-off job that runs it. Not enabled: the repair starts it.
+/// The job that runs it, and the unit that runs it again at boot while a
+/// move is unfinished. The script writes and starts both
+/// (`write_job`, `write_boot_unit`), so there is one definition of each.
 pub const DATA_DISK_JOB: &str = "virtues-data-disk.service";
-#[cfg(any(target_os = "linux", test))]
-const DATA_DISK_JOB_UNIT: &str = "[Unit]
-Description=Virtues: move the data disk to the layout where updates fit (VIR-457)
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh /usr/local/lib/virtues/move-releases-to-data-disk.sh --wait
-# It waits for the update that started it to finish, then stops the
-# services for seconds. Copying the releases off the card can take minutes.
-TimeoutStartSec=2h
-";
+pub const DATA_DISK_BOOT_UNIT: &str = "virtues-data-disk-boot.service";
 
 /// Which layout `/etc/fstab` gives a hardware server's data disk, the one
 /// the old installer labeled `virtues-data`.
@@ -809,13 +801,14 @@ fn disk_layout(fstab: &str) -> DiskLayout {
 /// service account can't change its programs (VIR-457).
 ///
 /// The old installer mounted the whole disk at `/var/lib/virtues` and left
-/// the releases on a 7.5 GB card, which updates outgrow. The move stops
+/// the releases on a 7.5 GB system disk, which updates outgrow. The move stops
 /// Postgres and the services, so it can't run here: under `migrate --check`
 /// the release may never activate, and under `migrate` the update is still
-/// going. This writes the script and a one-off job and starts it; the job
-/// waits for the update's lock, then moves the disk to `/srv/virtues` with
-/// `state` and `releases` bind-mounted at the old paths. Once the disk is
-/// in the new layout, the job and script are removed.
+/// going. This writes the script and runs it. The script hands the move to
+/// its own job and returns at once; the job waits for the update's lock,
+/// then moves the disk to `/srv/virtues` with `state` and `releases`
+/// bind-mounted at the old paths. Once the disk is in the new layout, the
+/// units and the script are removed.
 #[cfg(target_os = "linux")]
 fn data_disk_layout(data_dir: &std::path::Path) -> Outcome {
     use std::os::unix::fs::PermissionsExt;
@@ -824,48 +817,49 @@ fn data_disk_layout(data_dir: &std::path::Path) -> Outcome {
     if data_dir != std::path::Path::new(crate::paths::DEFAULT_DATA_DIR) {
         return Outcome::Converged;
     }
-    let job_path = format!("/etc/systemd/system/{DATA_DISK_JOB}");
     match disk_layout(&std::fs::read_to_string("/etc/fstab").unwrap_or_default()) {
         DiskLayout::None => Outcome::Converged,
         DiskLayout::New => {
-            let job = std::path::Path::new(&job_path);
-            let script = std::path::Path::new(DATA_DISK_SCRIPT_PATH);
-            if !job.exists() && !script.exists() {
+            let left: Vec<String> = [DATA_DISK_JOB, DATA_DISK_BOOT_UNIT]
+                .iter()
+                .map(|unit| format!("/etc/systemd/system/{unit}"))
+                .chain([DATA_DISK_SCRIPT_PATH.to_string()])
+                .filter(|path| std::path::Path::new(path).exists())
+                .collect();
+            if left.is_empty() {
                 return Outcome::Converged;
             }
-            let _ = std::fs::remove_file(job);
-            let _ = std::fs::remove_file(script);
+            for path in &left {
+                let _ = std::fs::remove_file(path);
+            }
             crate::service::reload_definitions();
             Outcome::Repaired("the data disk is in its new layout; removed the job that moved it".to_string())
         }
         DiskLayout::Old if std::env::args().any(|a| a == "--check") => Outcome::Converged,
         DiskLayout::Old => {
-            let write = |path: &str, body: &str, mode: u32| -> std::io::Result<()> {
-                if std::fs::read_to_string(path).ok().as_deref() != Some(body) {
-                    if let Some(dir) = std::path::Path::new(path).parent() {
+            let write = || -> std::io::Result<()> {
+                if std::fs::read_to_string(DATA_DISK_SCRIPT_PATH).ok().as_deref() != Some(DATA_DISK_SCRIPT) {
+                    if let Some(dir) = std::path::Path::new(DATA_DISK_SCRIPT_PATH).parent() {
                         std::fs::create_dir_all(dir)?;
                     }
-                    std::fs::write(path, body)?;
+                    std::fs::write(DATA_DISK_SCRIPT_PATH, DATA_DISK_SCRIPT)?;
                 }
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                std::fs::set_permissions(DATA_DISK_SCRIPT_PATH, std::fs::Permissions::from_mode(0o755))
             };
-            if let Err(e) = write(DATA_DISK_SCRIPT_PATH, DATA_DISK_SCRIPT, 0o755) {
+            if let Err(e) = write() {
                 return Outcome::Failed(format!("writing {DATA_DISK_SCRIPT_PATH}: {e}"));
             }
-            if let Err(e) = write(&job_path, DATA_DISK_JOB_UNIT, 0o644) {
-                return Outcome::Failed(format!("writing {job_path}: {e}"));
+            // The script says in its first line what it did: it started the
+            // job, or it left the server alone and why.
+            let run = match Command::new("/bin/sh").arg(DATA_DISK_SCRIPT_PATH).output() {
+                Ok(run) => run,
+                Err(e) => return Outcome::Failed(format!("running {DATA_DISK_SCRIPT_PATH}: {e}")),
+            };
+            let first_line = |bytes: &[u8]| String::from_utf8_lossy(bytes).lines().next().unwrap_or_default().to_string();
+            if !run.status.success() {
+                return Outcome::Failed(first_line(&run.stderr));
             }
-            crate::service::reload_definitions();
-            let started = Command::new("systemctl")
-                .args(["start", "--no-block", DATA_DISK_JOB])
-                .status()
-                .is_ok_and(|s| s.success());
-            if !started {
-                return Outcome::Failed(format!("could not start {DATA_DISK_JOB}"));
-            }
-            Outcome::Repaired(format!(
-                "the data disk moves to its new layout once this update finishes (`journalctl -u {DATA_DISK_JOB}`)"
-            ))
+            Outcome::Repaired(format!("{} (`journalctl -u {DATA_DISK_JOB}`)", first_line(&run.stdout)))
         }
     }
 }
@@ -1682,8 +1676,14 @@ mod tests {
     }
 
     #[test]
-    fn the_data_disk_job_runs_the_built_in_script_whole() {
-        assert!(DATA_DISK_JOB_UNIT.contains(&format!("ExecStart=/bin/sh {DATA_DISK_SCRIPT_PATH} --wait")));
+    fn the_data_disk_script_names_the_units_and_path_the_repair_uses() {
+        for line in [
+            format!("SELF_UNIT={DATA_DISK_JOB}"),
+            format!("BOOT_UNIT={DATA_DISK_BOOT_UNIT}"),
+            format!("SCRIPT_PATH={DATA_DISK_SCRIPT_PATH}"),
+        ] {
+            assert!(DATA_DISK_SCRIPT.lines().any(|l| l == line), "the script has no line `{line}`");
+        }
         assert!(DATA_DISK_SCRIPT.starts_with("#!/bin/sh"));
         // Everything runs from main(), called last, so a cut-off copy runs nothing.
         assert_eq!(DATA_DISK_SCRIPT.trim_end().lines().last(), Some("main \"$@\""));
