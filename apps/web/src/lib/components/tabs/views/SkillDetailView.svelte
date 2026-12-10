@@ -32,7 +32,7 @@
 	import SiteSwitch from '$lib/components/skills/SiteSwitch.svelte';
 	import FaceFrame from '$lib/components/skills/FaceFrame.svelte';
 	import { readAddress } from '$lib/skills/routes';
-	import { isPlainSite, optionsOf, pageOf } from '$lib/skills/kind';
+	import { isPlainSite, neverRuns, optionsOf, pageOf } from '$lib/skills/kind';
 	import { isLate, problemOf, sentence } from '$lib/skills/standing';
 	import AtlasIcon from '$lib/components/sidebar/AtlasIcon.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -68,7 +68,8 @@
 	// model themselves (transcription, the day summary), and the skill
 	// record does not say which.
 	usePageStatus(() => {
-		if (!action?.agent) return null;
+		// A skill nothing starts runs on no model of its own.
+		if (!action?.agent || neverRuns(action)) return null;
 		const asked = typeof action.config?.model_slot === 'string' ? action.config.model_slot : 'lite';
 		const slot = SLOTS.find((s) => s.key === (asked === 'chat' ? 'standard' : asked)) ?? SLOTS.find((s) => s.key === 'lite');
 		const name = slot ? `${slot.mark[0].toUpperCase()}${slot.mark.slice(1)} model` : 'Background model';
@@ -106,7 +107,9 @@
 	const asked = $derived(address?.open ?? null);
 	// A server task is one page: when it runs, how its runs went, and its
 	// technical details. A second side would list the same runs again.
-	const onePage = $derived(action?.kind === 'server_task');
+	// A skill nothing starts is one page too: its text.
+	const textOnly = $derived(action ? neverRuns(action) : false);
+	const onePage = $derived(action?.kind === 'server_task' || textOnly);
 	// A site that only shows something has nothing to run, so no switch and
 	// no Options side in its toolbar. Its More menu still reaches Options.
 	const plain = $derived(action ? isPlainSite(action) : false);
@@ -540,7 +543,7 @@
 		{#if hasMore}
 			<IconButton icon="mynaui:dots" label="More" haspopup="menu" onclick={openMore} />
 		{/if}
-		{#if plain}
+		{#if plain || textOnly}
 			<!-- Nothing runs, so there is nothing to switch. -->
 		{:else if action.archived_at}
 			<Button variant="secondary" onclick={() => setEnabled(true)} disabled={saving}>
@@ -634,29 +637,39 @@
 							{@render fixAction()}
 						</p>
 					{/if}
-					<Card list>
-						<div class="fact"><span>When it runs</span><span class="fact-value">{describeTriggers(action)}</span></div>
-						<div class="fact"><span>Next run</span><span class="fact-value">{nextRunText}</span></div>
-						<div class="fact"><span>Cost</span><span class="fact-value">{costText}</span></div>
-					</Card>
-					<SkillInfo
-						bind:action
-						bind:historyOpen
-						bind:technicalOpen
-						label={problem && (fix || canRunNow) ? 'Its last runs' : undefined}
-					>
-						{#snippet history()}
-							{#if action}<RunHistory {log} {collectorDenied} />{/if}
-						{/snippet}
-						{#snippet technical()}
-							{#if action}
-								<SkillSettings
-									bind:action
-									onRenamed={(name) => windowShellStore.updateTab(tab.id, { label: name })}
-								/>
-							{/if}
-						{/snippet}
-					</SkillInfo>
+					{#if textOnly}
+						<!-- Nothing starts it, so there are no runs, times or cost to
+						     show: the page is its text. -->
+						<SkillSettings
+							bind:action
+							textOnly
+							onRenamed={(name) => windowShellStore.updateTab(tab.id, { label: name })}
+						/>
+					{:else}
+						<Card list>
+							<div class="fact"><span>When it runs</span><span class="fact-value">{describeTriggers(action)}</span></div>
+							<div class="fact"><span>Next run</span><span class="fact-value">{nextRunText}</span></div>
+							<div class="fact"><span>Cost</span><span class="fact-value">{costText}</span></div>
+						</Card>
+						<SkillInfo
+							bind:action
+							bind:historyOpen
+							bind:technicalOpen
+							label={problem && (fix || canRunNow) ? 'Its last runs' : undefined}
+						>
+							{#snippet history()}
+								{#if action}<RunHistory {log} {collectorDenied} />{/if}
+							{/snippet}
+							{#snippet technical()}
+								{#if action}
+									<SkillSettings
+										bind:action
+										onRenamed={(name) => windowShellStore.updateTab(tab.id, { label: name })}
+									/>
+								{/if}
+							{/snippet}
+						</SkillInfo>
+					{/if}
 				</div>
 			{:else}
 				<header class="head">

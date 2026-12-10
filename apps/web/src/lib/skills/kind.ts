@@ -34,6 +34,16 @@ export function isPlainSite(a: Pick<Skill, 'kind' | 'schedule' | 'triggers' | 'a
 	return a.kind === 'site' && !startsItself(a) && !a.agent?.trim() && !a.command?.length;
 }
 
+/**
+ * A skill nothing starts (`trigger: never` in its file): its text is read by
+ * another part of your server, such as how the assistant talks in a voice
+ * conversation. It has no way to start, so there is nothing to run, switch
+ * or schedule, and its page is the text.
+ */
+export function neverRuns(a: Pick<Skill, 'kind' | 'triggers' | 'agent'>): boolean {
+	return a.kind === 'skill' && !!a.agent?.trim() && (a.triggers?.length ?? 0) === 0;
+}
+
 /** The word a person sees for each kind. */
 export const KIND_WORD: Record<SkillKind, 'Site' | 'Task' | 'Skill'> = {
 	site: 'Site',

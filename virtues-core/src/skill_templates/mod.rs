@@ -253,6 +253,10 @@ struct Template {
     /// `chat`. A `manifest.toml` has no way to say so.
     #[serde(skip)]
     invoke_chat: bool,
+    /// `trigger: never`: nothing starts it, and its prompt is text another
+    /// part of the server reads. Its `triggers` list is empty on purpose.
+    #[serde(skip)]
+    never_runs: bool,
     /// A `SKILL.md`'s `icon`, an `ri:` id, for the `/` menu.
     #[serde(skip)]
     icon: Option<String>,
@@ -1196,6 +1200,13 @@ pub fn assistant_skills() -> Vec<UsableSkill> {
     usable_skills().into_iter().filter(|a| seen.insert(a.name.clone())).filter(|a| a.for_assistant).collect()
 }
 
+/// The prompt of a `SKILL.md` text: what follows its frontmatter. For a
+/// shipped skill's file compiled into the server, read when the catalog does
+/// not hold the skill.
+pub(crate) fn prompt_of(skill_md: &str) -> Option<&str> {
+    skill::split_frontmatter(skill_md).ok().map(|(_, body)| body.trim()).filter(|body| !body.is_empty())
+}
+
 /// The skill named `name` that has a prompt, shipped first.
 pub fn usable_skill_named(name: &str) -> Option<UsableSkill> {
     usable_skills().into_iter().find(|a| a.name == name)
@@ -1614,7 +1625,9 @@ pub async fn reconcile_templates(db: &PgPool) -> Result<usize> {
         let runs_server_side = template.command.as_ref().is_some_and(|c| !c.is_empty())
             || template.run_sql.is_some()
             || template.agent.as_deref().is_some_and(|a| !a.trim().is_empty());
-        if template.triggers.is_empty() && runs_server_side {
+        // A `trigger: never` skill says so itself: its prompt is text another
+        // part of the server reads, and its empty list is what was asked for.
+        if template.triggers.is_empty() && runs_server_side && !template.never_runs {
             return Err(Error::Other(format!(
                 "template {id_prefix} has an empty triggers list but does run (it has a \
                  command or an agent prompt) — give it at least one of: cron, manual, \
@@ -2344,6 +2357,31 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             missing.is_empty(),
             "shipped skills with no description on the row: {missing:?}"
         );
+    }
+
+    /// The `voice` skill is a prompt the server reads for a voice session.
+    /// It loads, it is offered neither in `/` nor to the assistant, nothing
+    /// starts it, and an edit to its prompt is an override like any other.
+    #[test]
+    fn the_shipped_voice_skill_is_a_prompt_nothing_starts() {
+        let overrides = tempfile::tempdir().unwrap();
+        let scan = |overrides| scan_root(&shipped_root(), true, overrides).into_iter().find(|t| t.dir == "voice").expect("skills/voice loads");
+        let t = scan(None);
+        assert!(t.agent.as_deref().is_some_and(|a| a.contains("## Voice & Communication Style")));
+        assert!(!t.invoke_chat && t.triggers.is_empty(), "nothing starts it: {:?}", t.triggers);
+        assert!(t.schedule.is_none() && t.command.is_none());
+
+        let text = std::fs::read_to_string(shipped_root().join("voice").join(SKILL_FILE)).unwrap();
+        let patch = serde_json::json!({ "agent": "Talk like a ship's captain." });
+        let over = edit_shipped(&text, None, patch.as_object().unwrap(), &shipped_root().join("voice"), "voice").unwrap().expect("an override");
+        std::fs::write(override_in(overrides.path(), "voice"), over).unwrap();
+        let changed = scan(Some(overrides.path()));
+        assert_eq!(changed.agent.as_deref(), Some("Talk like a ship's captain."));
+        assert!(changed.triggers.is_empty(), "an edit to its text leaves it a skill nothing starts");
+
+        let schedule = serde_json::json!({ "schedule": "0 0 9 * * *" });
+        let refused = edit_shipped(&text, None, schedule.as_object().unwrap(), &shipped_root().join("voice"), "voice");
+        assert!(refused.is_err_and(|e| e.to_string().contains("Nothing runs this skill")));
     }
 
     /// A change to a shipped skill is an override: the catalog reads it on

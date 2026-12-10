@@ -1,7 +1,7 @@
 // Where a skill opens and where it is listed, from the kind the server
 // gives it. Every name is invented.
 import { describe, expect, it } from 'vitest';
-import { inSitesDoor, isPlainSite, optionsOf, pageOf } from './kind';
+import { inSitesDoor, isPlainSite, neverRuns, optionsOf, pageOf } from './kind';
 
 const parts = (over: Record<string, unknown> = {}) =>
 	({ kind: 'skill', schedule: null, watch: null, triggers: ['manual', 'message'], command: null, agent: null, ...over }) as Parameters<typeof isPlainSite>[0];
@@ -40,5 +40,13 @@ describe('the kind of a skill', () => {
 		expect(isPlainSite(parts({ kind: 'site', command: ['refresh'] }))).toBe(false);
 		expect(isPlainSite(parts({ kind: 'site', triggers: ['webhook'] }))).toBe(false);
 		expect(isPlainSite(parts({ kind: 'skill' }))).toBe(false);
+	});
+
+	it('says nothing runs a skill only when it has text and no way to start', () => {
+		expect(neverRuns(parts({ agent: 'Speak plainly.', triggers: [] }))).toBe(true);
+		expect(neverRuns(parts({ agent: 'Speak plainly.' }))).toBe(false);
+		expect(neverRuns(parts({ agent: 'Speak plainly.', triggers: ['tool'] }))).toBe(false);
+		expect(neverRuns(parts({ agent: null, triggers: [] }))).toBe(false);
+		expect(neverRuns(parts({ kind: 'site', agent: 'Add a glass.', triggers: [] }))).toBe(false);
 	});
 });

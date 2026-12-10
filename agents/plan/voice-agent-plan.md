@@ -103,23 +103,63 @@ It does not get `create_task`, `sql_query` or the rest of the chat's tools.
 
 ### What the voice model is told
 
-Your server writes the instructions for each session from:
+Your server writes the instructions for each session in the order the voice
+model's vendor asks for, as `##` sections in the second person:
 
-- the assistant's name and the owner's style notes
-  (`app_assistant_profile.style_notes`, "how to be spoken to"), which set the
-  personality;
-- the date, the time and the time zone;
-- to speak only what `ask_virtues` returned about the owner's life, and to
-  say so when it found nothing;
-- voice rules: speak in short plain sentences; never read out a table, a
-  link, markdown or a long list; say "it's in the chat" for a chart or a long
-  answer; ask one short question when a request is unclear; say a few words
-  before calling `ask_virtues`;
-- when to call `ask_virtues`: anything about the owner's life, records,
-  tasks, calendar, the web, or any change. Small talk and clarifying
-  questions it answers itself.
+- **Role & Persona.** The assistant's name, that the owner is talking out
+  loud, the persona half of the `voice` skill, the owner's style notes
+  (`app_assistant_profile.style_notes`), and the date, time and time zone.
+- **Objective.** Help by talking; `ask_virtues` is how it looks something up
+  or makes a change.
+- **Conversation Flow.** When to call `ask_virtues` (anything about the
+  owner's life, records, tasks, calendar, the web, or any change), one short
+  varied line before the call, one call per request, the request written in
+  the first person, what to do with `reply` and `notes`, one short question
+  when a request is unclear, and when to call `end_session`.
+- **Guardrails.** Say only what `ask_virtues` returned about the owner's
+  life, say so when it found nothing, and never read the notes out or
+  mention the tool.
+- **Voice & Communication Style.** The style half of the `voice` skill,
+  last, where the model weighs it most.
 
 No records, people, places or summaries go into the instructions.
+
+### The `voice` skill
+
+`skills/voice/SKILL.md` is a shipped skill with a prompt and nothing to run.
+It holds who the assistant is when it speaks and how it talks: one or two
+short sentences a turn, the answer first, spoken words only, "you" and never
+the owner's name. Its file says `trigger: never`, so nothing starts it: it
+has no Run now, no schedule, no message box and no switch. It is listed
+under Skills, and its page is the text, with Save and a way back to the
+version that ships. The assistant can change it when asked in chat.
+An edit is kept in the skill's override, as for any shipped skill, and takes
+effect in the next session.
+
+Everything the session depends on stays in the server's code: the tool
+rules, the first-person request, `end_session` and the guardrails. An edit
+to the skill cannot remove them.
+
+The skill's text is split at its `## Voice` heading. What comes before is
+the persona and what follows is the style. A text without that heading is
+all persona.
+
+### What `ask_virtues` returns
+
+The chat turn writes its answer for the page, and a voice model reads out
+what a tool hands it. So a finished turn goes back as two fields:
+
+- `reply`: one or two sentences to say, about 30 words. A Lite-slot call
+  writes them from the request, the written answer and the skill's style
+  lines. A written answer of 200 characters or fewer on one line is the
+  `reply` as it is, with no call.
+- `notes`: the written answer, up to 4,000 characters, for follow-up
+  questions. The model is told never to read it out.
+
+If the Lite call fails or takes more than eight seconds, `reply` is empty
+and the model says the one thing in `notes` that answers the question. The
+written answer in the chat is unchanged. A reply that arrives after the
+session ended becomes a notice showing `reply`.
 
 ### "Find out and let me know"
 

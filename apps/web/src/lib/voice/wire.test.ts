@@ -56,6 +56,15 @@ describe('frames sent', () => {
 		expect(frame.options.instructions).toContain('Tell the person');
 	});
 
+	it('gives a late reply its notes for follow-ups, and falls back to them', () => {
+		const both = tellInstructions('Three flights found.', '- AA 12, 9 AM\n- UA 7, noon');
+		expect(both).toContain('Tell the person this, as it is or shorter:\n\nThree flights found.');
+		expect(both).toContain('for follow-up questions only');
+		const notesOnly = tellInstructions('', '- AA 12, 9 AM\n- UA 7, noon');
+		expect(notesOnly).toContain('the one thing in them that answers the request');
+		expect(notesOnly).toContain('- AA 12, 9 AM');
+	});
+
 	it('sends audio as base64 little-endian samples', () => {
 		const frame = JSON.parse(audioAppend(new Int16Array([1, -2])));
 		expect(frame).toEqual({ type: 'input-audio-append', audio: 'AQD+/w==' });

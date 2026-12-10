@@ -62,13 +62,24 @@ export function tellFrame(instructions: string): string {
 
 /**
  * A late reply as news to pass on. Sent bare, a reply such as "Move it to
- * Friday" would reach the model as an instruction to act on.
+ * Friday" would reach the model as an instruction to act on. `reply` is the
+ * words to say and `notes` the written answer, as `ask_virtues` returns
+ * them; with no `reply`, the model picks what matters out of the notes.
  */
-export function tellInstructions(text: string): string {
+export function tellInstructions(reply: string, notes?: string): string {
+	const arrived = 'The answer to the earlier request has just arrived. ';
+	if (!reply && notes) {
+		return (
+			arrived +
+			'These are your notes on it. Tell the person the one thing in them that answers the request, in one or two short sentences. Do not read them out:\n\n' +
+			notes
+		);
+	}
 	return (
-		'The answer to the earlier request has just arrived from ask_virtues. ' +
-		'Tell the person, briefly, in your own words:\n\n' +
-		text
+		arrived +
+		'Tell the person this, as it is or shorter:\n\n' +
+		reply +
+		(notes ? '\n\nYour fuller notes, for follow-up questions only. Do not read them out:\n\n' + notes : '')
 	);
 }
 

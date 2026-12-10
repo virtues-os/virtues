@@ -114,4 +114,36 @@ describe('skill settings', () => {
 		await tick();
 		expect(target.textContent).toContain('40 is outside 1 to 10');
 	});
+
+	// A skill nothing starts: the page is its text, with Save and the way
+	// back to what ships, and none of the fields about running.
+	it('shows only the text of a skill nothing starts', async () => {
+		const voice = skill({ id: 'voice', name: 'Voice', owner: 'system', agent: 'Speak plainly.', triggers: [], settings: [], has_override: true } as Partial<Skill>);
+		patchSkill.mockImplementation(async (_id: string, patch: { agent?: string; reset?: boolean }) =>
+			patch.reset ? { ...voice, has_override: false } : { ...voice, agent: patch.agent }
+		);
+		mounted = mount(SkillSettings, { target, props: { action: voice, onRenamed: vi.fn(), textOnly: true } });
+		flushSync();
+
+		expect(target.querySelectorAll('input').length).toBe(0);
+		const texts = target.querySelectorAll('textarea');
+		expect(texts.length).toBe(1);
+		expect(texts[0].getAttribute('aria-label')).toBe('Voice, its text');
+		expect(texts[0].value).toBe('Speak plainly.');
+		for (const gone of ['Schedule', 'What wakes it', 'Lifecycle', 'Notes it keeps', 'Source', 'each run']) {
+			expect(target.textContent).not.toContain(gone);
+		}
+		expect(target.textContent).toContain("You've changed this text.");
+
+		texts[0].value = 'Speak slowly.';
+		texts[0].dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		[...target.querySelectorAll('button')].find((b) => b.textContent?.includes('Save changes'))!.click();
+		await tick();
+		expect(patchSkill).toHaveBeenCalledWith('voice', { agent: 'Speak slowly.' });
+
+		[...target.querySelectorAll('button')].find((b) => b.textContent?.includes('Use the version that ships'))!.click();
+		await tick();
+		expect(patchSkill).toHaveBeenCalledWith('voice', { reset: true });
+	});
 });
