@@ -15,12 +15,15 @@
 	let {
 		suggestion,
 		compact = false,
+		docked = false,
 		onStart,
 		onNotNow,
 	}: {
 		suggestion: ProjectSuggestion;
 		/** Under the suggestion's own row, which already says its name. */
 		compact?: boolean;
+		/** The host shows the two answers under the page, so the page leaves them out. */
+		docked?: boolean;
 		onStart: () => void;
 		onNotNow: () => void;
 	} = $props();
@@ -51,10 +54,12 @@
 			</ul>
 		</div>
 	{/if}
-	<div class="replies">
-		<Button variant="secondary" onclick={onStart}>Start this project</Button>
-		<span class="later"><TextAction quiet onclick={onNotNow}>Don't suggest this</TextAction></span>
-	</div>
+	{#if !docked}
+		<div class="replies">
+			<Button variant="secondary" onclick={onStart}>Start this project</Button>
+			<span class="later"><TextAction quiet onclick={onNotNow}>Don't suggest this</TextAction></span>
+		</div>
+	{/if}
 </div>
 
 <style>

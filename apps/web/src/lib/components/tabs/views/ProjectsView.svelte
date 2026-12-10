@@ -298,7 +298,7 @@
 	}
 	/* Graph is a pill like the tabs beside it. */
 	.vt {
-		height: 24px;
+		height: 28px;
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--radius-full);
@@ -307,10 +307,10 @@
 		font-size: var(--text-small);
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background-color var(--motion-hover-out) var(--ease-premium);
+		transition: color var(--motion-hover-out) var(--ease-premium);
 	}
 	.vt:hover {
-		background: var(--hover-bg);
+		color: var(--color-foreground);
 		transition-duration: var(--motion-hover-in);
 	}
 

@@ -22,6 +22,7 @@
 	let {
 		change,
 		compact = false,
+		docked = false,
 		onAccept,
 		onAnswer,
 		onNotNow,
@@ -29,6 +30,8 @@
 		change: Suggestion;
 		/** Under the suggestion's own row, which already says what it is. */
 		compact?: boolean;
+		/** The host shows Add task and Not now under the page, so the page leaves them out. */
+		docked?: boolean;
 		onAccept: () => void;
 		/** For a `who` question: the person chosen, or null for someone else. */
 		onAnswer: (personId: string | null) => void;
@@ -97,8 +100,8 @@
 				>
 			</button>
 		</div>
-		<div class="replies"><TextAction quiet onclick={onNotNow}>Not now</TextAction></div>
-	{:else}
+		{#if !docked}<div class="replies"><TextAction quiet onclick={onNotNow}>Not now</TextAction></div>{/if}
+	{:else if !docked}
 		<div class="replies">
 			<Button variant="primary" onclick={onAccept}>{stops ? 'Stop adding them' : 'Add task'}</Button>
 			<TextAction quiet onclick={onNotNow}>Not now</TextAction>

@@ -34,6 +34,14 @@ addIcon('virtues:logo', {
 	height: 24,
 });
 
+// The small star that marks what your server did or suggests
+// (VirtuesMark.svelte), for a surface that takes an icon by name.
+addIcon('virtues:star', {
+	body: '<path d="M7 1.5 8.4 5.6 12.5 7 8.4 8.4 7 12.5 5.6 8.4 1.5 7 5.6 5.6Z" fill="currentColor"/>',
+	width: 14,
+	height: 14,
+});
+
 // Atlas — the shell's names for its own things (AtlasIcon.svelte), for
 // surfaces that take an icon by name: tabs, menus, ⌘K, a pin's stored icon.
 // Each draws the Myna icon its row in the table names, registered with

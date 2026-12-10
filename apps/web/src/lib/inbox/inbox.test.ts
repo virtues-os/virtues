@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem, Note, Task, TaskLink, Waiting } from '$lib/api/client';
 import type { TimelineDay } from '$lib/timeline/day';
-import { allTaskItems, buildItems, changeItem, doneItem, inboxItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
+import { buildItems, changeItem, doneItem, earlierStart, goneStart, inboxItems, laterItems, listSections, pillOf, waitingItem, noteRing, questionItem, reorderValues, SECTION_SHOWN, suggestionItem, taskRing, type Arrangement, type InboxItem } from './items';
 import { placeQuestion, reasonLine, type PlaceQuestion } from './questions';
 import { fitLabels, labelWidth, markBox } from './labels';
 import { CLOCK_X0, MAP_H, MAP_W, buildRoute, clockScale, dayBars, dayBounds, entriesAhead, geoBox, itemTime, stack } from './route';
@@ -682,7 +682,7 @@ describe('the Inbox holds only what waits on you now', () => {
 		...over,
 	});
 
-	it('lists today and earlier, Triage, people waiting, then what your server raised, and nothing later', () => {
+	it('lists today and Triage, people waiting, what your server raised, then earlier days, and nothing later', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'today', title: 'Call the plumber', due_on: '2026-03-12', is_triaged: true }),
@@ -696,8 +696,67 @@ describe('the Inbox holds only what waits on you now', () => {
 			now: NOW,
 		});
 		const maya = waitingItem(waiting({}), new Set());
-		const list = inboxItems({ items, questions: [], suggestions: [], waiting: [maya] });
-		expect(list.map((it) => it.key)).toEqual(['task:late', 'task:today', 'task:loose', 'waiting:message:c_run:m2']);
+		const list = inboxItems({ items, questions: [], suggestions: [], waiting: [maya] }, NOW);
+		expect(list.map((it) => it.key)).toEqual(['task:today', 'task:loose', 'waiting:message:c_run:m2', 'task:late']);
+	});
+
+	it('lists earlier days with the most recent first', () => {
+		const items = buildItems({
+			tasks: [
+				task({ id: 'mon', title: 'Send the lease', due_on: '2026-03-09', is_triaged: true }),
+				task({ id: 'wed', title: 'Measure the windows', due_on: '2026-03-11', is_triaged: true }),
+			],
+			notes: [],
+			attention: [],
+			active: new Set(),
+			now: NOW,
+		});
+		expect(inboxItems({ items, questions: [], suggestions: [], waiting: [] }, NOW).map((it) => it.key)).toEqual(['task:wed', 'task:mon']);
+	});
+
+	it('moves a task that asked for a week with no answer to Later, and lists it in Now on the day it left', () => {
+		// Due Thursday the 5th: it asks through Wednesday the 11th and leaves overnight.
+		const late = task({ id: 'late', title: 'Start on the present', due_on: '2026-03-05', updated_at: '2026-03-01T15:00:00Z', is_triaged: true });
+		const older = task({ id: 'older', title: 'Cancel the old plan', due_on: '2026-03-02', updated_at: '2026-03-01T15:00:00Z', is_triaged: true });
+		const fresh = task({ id: 'fresh', title: 'Measure the windows', due_on: '2026-03-06', updated_at: '2026-03-01T15:00:00Z', is_triaged: true });
+		const items = buildItems({ tasks: [late, older, fresh], notes: [], attention: [], active: new Set(), showReminded: true, now: NOW });
+		const now = inboxItems({ items, questions: [], suggestions: [], waiting: [] }, NOW);
+		expect(now.map((it) => [it.key, !!it.gone])).toEqual([['task:fresh', false], ['task:late', true]]);
+		expect(goneStart(now)).toBe('task:late');
+		expect(earlierStart(now, NOW)).toBe('task:fresh');
+		expect(laterItems(items).map((it) => it.key).sort()).toEqual(['task:late', 'task:older']);
+	});
+
+	it('keeps a late task in Now for a week from the day it last changed or came back', () => {
+		const touched = task({ id: 'touched', title: 'Call about the quote', due_on: '2026-02-20', updated_at: '2026-03-08T15:00:00Z', is_triaged: true });
+		const back = task({
+			id: 'back', title: 'Order tape', due_on: '2026-02-20', updated_at: '2026-02-20T15:00:00Z', is_triaged: true,
+			reminders: [{ id: 'r1', remind_at: '2026-03-09T15:00:00Z', created_at: '2026-03-01T15:00:00Z' }],
+		});
+		const items = buildItems({ tasks: [touched, back], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(items.map((it) => it.setAside)).toEqual([undefined, undefined]);
+	});
+
+	it('never moves a task that repeats, and reads a daily one as for today', () => {
+		const daily = task({ id: 'dog', title: 'Walk the dog', due_on: '2026-02-20', updated_at: '2026-02-20T15:00:00Z', recur_every: 1, recur_unit: 'day', is_triaged: true });
+		const items = buildItems({ tasks: [daily], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(items[0].setAside).toBeUndefined();
+		expect(earlierStart(inboxItems({ items, questions: [], suggestions: [], waiting: [] }, NOW), NOW)).toBeNull();
+	});
+
+	it('asks about a task once it has come back three times', () => {
+		const at = (day: number) => ({ id: `r${day}`, remind_at: `2026-03-${String(day).padStart(2, '0')}T15:00:00Z`, created_at: `2026-03-${String(day - 1).padStart(2, '0')}T15:00:00Z` });
+		const twice = task({ id: 'twice', title: 'Think about a desk', project_id: 'thr_home', reminders: [at(8), at(10)] });
+		const thrice = task({ id: 'thrice', title: 'Think about a lamp', project_id: 'thr_home', reminders: [at(6), at(8), at(10)] });
+		const items = buildItems({ tasks: [twice, thrice], notes: [], attention: [], active: new Set(), now: NOW });
+		expect(items.map((it) => [it.key, !!it.asking])).toEqual([['task:twice', false], ['task:thrice', true]]);
+	});
+
+	it('names the first row left from an earlier day, and none when every row is for today', () => {
+		const one = (id: string, due_on: string) => task({ id, title: id, due_on, is_triaged: true });
+		const rows = (tasks: Task[]) => inboxItems({ items: buildItems({ tasks, notes: [], attention: [], active: new Set(), now: NOW }), questions: [], suggestions: [], waiting: [] }, NOW);
+		expect(earlierStart(rows([one('today', '2026-03-12'), one('mon', '2026-03-09'), one('wed', '2026-03-11')]), NOW)).toBe('task:wed');
+		expect(earlierStart(rows([one('today', '2026-03-12')]), NOW)).toBeNull();
 	});
 
 	it('homes a waiting item in its project only while the project is active', () => {
@@ -717,13 +776,14 @@ describe('the Inbox holds only what waits on you now', () => {
 		expect(pillOf(ask)).toBe('virtues');
 	});
 
-	it('lists every open task under All tasks, the ones with a day first in day order, set-for-later ones too', () => {
+	it('lists under Later what is set for later and what is for a day to come, soonest first, a task with no day last', () => {
 		const items = buildItems({
 			tasks: [
 				task({ id: 'none', title: 'Buy stamps', is_triaged: true }),
-				task({ id: 'fri', title: 'Book the movers', due_on: '2026-03-13' }),
-				task({ id: 'mon', title: 'Send the lease', due_on: '2026-03-09' }),
-				task({ id: 'away', title: 'Renew the passport', reminders: [{ id: 'r1', remind_at: '2026-03-20T09:00:00Z' }] as never }),
+				task({ id: 'sat', title: 'Book the movers', due_on: '2026-03-14' }),
+				task({ id: 'today', title: 'Call the plumber', due_on: '2026-03-12' }),
+				task({ id: 'away', title: 'Renew the passport', due_on: '2026-03-10', reminders: [{ id: 'r1', remind_at: '2026-03-13T09:00:00', created_at: '2026-03-12T08:00:00' }] }),
+				task({ id: 'loose', title: 'Fix the gate', is_triaged: false }),
 			],
 			notes: [],
 			attention: [],
@@ -731,7 +791,7 @@ describe('the Inbox holds only what waits on you now', () => {
 			showReminded: true,
 			now: NOW,
 		});
-		expect(allTaskItems(items).map((it) => it.key)).toEqual(['task:mon', 'task:fri', 'task:none', 'task:away']);
+		expect(laterItems(items).map((it) => it.key)).toEqual(['task:away', 'task:sat', 'task:none']);
 	});
 
 	it('lists a finished task under Done with the day it was finished', () => {

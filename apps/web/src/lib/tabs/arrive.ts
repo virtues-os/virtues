@@ -15,9 +15,12 @@
  * Closing the tab you are on is a switch to its neighbour: the closed page
  * goes at once and its neighbour is simply there.
  *
- * Two cases keep still. Home and a new chat stand on glass cards over the
- * window's painting, and a fading ancestor cuts glass off from what it
+ * Three cases keep still. Home and a new chat stand on glass cards over
+ * the window's painting, and a fading ancestor cuts glass off from what it
  * frosts. A tab moving between panes has its own motion (`data-motion`).
+ * And a page whose address changes only after the `?` is the same page
+ * showing another view of itself (the Inbox's Table, its Later), so it has
+ * not arrived.
  */
 import { reducedMotion } from '$lib/stores/motion.svelte';
 import { isNewChat } from '$lib/components/chat/state/chatRoute';
@@ -32,6 +35,9 @@ export interface Arrival {
 const WEIGHTED = springEasing(260, 26);
 /** How long the page waits for the search card to start dropping. */
 const WEIGHTED_DELAY_MS = 50;
+
+/** The page an address names, without the view or tab it is showing. */
+export const pageOf = (route: string): string => route.split('?')[0];
 
 export function arrive(node: HTMLElement, params: Arrival) {
 	let last = params;
@@ -69,7 +75,7 @@ export function arrive(node: HTMLElement, params: Arrival) {
 			// A switch plays only as search's hand-off, which opens a page that
 			// was already in a tab and expects it to come up as the card drops.
 			const switched = next.active && !last.active;
-			const navigated = next.active && last.active && next.route !== last.route;
+			const navigated = next.active && last.active && pageOf(next.route) !== pageOf(last.route);
 			if (navigated || (switched && document.documentElement.classList.contains('search-handoff'))) play(next.route);
 			last = next;
 		},

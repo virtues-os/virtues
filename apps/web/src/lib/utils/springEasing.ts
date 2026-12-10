@@ -38,3 +38,12 @@ export function springEasing(stiffness: number, damping: number, mass = 1): Spri
 	points[points.length - 1] = 1;
 	return { duration, easing: `linear(0, ${points.join(', ')})` };
 }
+
+/**
+ * A control answering a press: a selector's fill, a list's highlight. It
+ * gets there quickly and passes its mark by a hair before it settles.
+ */
+export const SNAPPY = springEasing(450, 32);
+
+/** `SNAPPY` as custom properties, for a rule's `transition`: `var(--spring-ms) var(--spring)`. */
+export const SNAPPY_STYLE = `--spring: ${SNAPPY.easing}; --spring-ms: ${SNAPPY.duration}ms`;

@@ -6,6 +6,10 @@
 	 * first lines, an invite's time and place. Nothing your server wrote sits
 	 * above it.
 	 *
+	 * Its answers are Open, Done and Later. Beside the Inbox's list they are
+	 * the steps under the page (`docked`); under its own row they are buttons
+	 * here.
+	 *
 	 * Open answers it where it lives (Messages, Gmail, the calendar). Done is
 	 * for an answer your server cannot see, given in person or by phone.
 	 * Later takes it out until a time you pick. The ⋯ menu at the top right
@@ -21,22 +25,25 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { openExternal } from '$lib/tauri/bridge';
 	import { dontBringChoices } from '$lib/inbox/rules';
+	import { WAITING_OPEN } from '$lib/inbox/items';
 	import { waitingStore } from '$lib/stores/waiting.svelte';
 
 	let {
 		waiting,
 		compact = false,
+		docked = false,
 		onDone,
 		onLater,
 	}: {
 		waiting: Waiting;
 		/** Drawn under its row in a narrow pane, as on a phone: tighter, with its buttons free to wrap. */
 		compact?: boolean;
+		/** The host shows the answers under the page, so the page leaves them out. */
+		docked?: boolean;
 		onDone: () => void;
 		onLater: (when: Date) => void;
 	} = $props();
 
-	const OPEN_IN: Record<Waiting['kind'], string> = { message: 'Open in Messages', email: 'Open in Mail', invite: 'Open in Calendar' };
 	const project = $derived(waiting.project_id ? (projectStore.projects.find((p) => p.id === waiting.project_id) ?? null) : null);
 
 	let whyOpen = $state(false);
@@ -112,10 +119,11 @@
 		</dl>
 	{/if}
 
+	{#if !docked}
 	<div class="acts">
 		{#if waiting.open_url}
 			{@const url = waiting.open_url}
-			<Button variant="primary" onclick={() => void openExternal(url)}>{OPEN_IN[waiting.kind]}</Button>
+			<Button variant="primary" onclick={() => void openExternal(url)}>{WAITING_OPEN[waiting.kind]}</Button>
 		{/if}
 		<Button variant="secondary" onclick={onDone}>Done</Button>
 		<Popover bind:open={laterOpen} placement="bottom-start" offset={4}>
@@ -134,6 +142,7 @@
 			{/snippet}
 		</Popover>
 	</div>
+	{/if}
 </article>
 
 <style>

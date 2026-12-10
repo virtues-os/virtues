@@ -73,7 +73,9 @@
 		background: none;
 		color: var(--color-foreground-muted);
 		cursor: pointer;
-		transition: background var(--motion-hover-out) var(--ease-premium);
+		transition:
+			background var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-premium);
 	}
 
 	.filter:hover:not(.selected) {
@@ -91,11 +93,19 @@
 		background: var(--press-bg);
 	}
 
+	/* A chip you can press gives under the press, as a key does. */
+	.filter:active,
+	.step:active:not(:disabled) {
+		transform: scale(var(--press-scale));
+		transition-duration: var(--motion-press);
+	}
+
 	.step {
 		cursor: pointer;
 		transition:
 			background var(--motion-hover-out) var(--ease-premium),
-			color var(--motion-hover-out) var(--ease-premium);
+			color var(--motion-hover-out) var(--ease-premium),
+			transform var(--motion-release) var(--ease-premium);
 	}
 
 	.step:disabled {
