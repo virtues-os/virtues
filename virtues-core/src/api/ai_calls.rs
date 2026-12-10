@@ -19,6 +19,7 @@
 
 use serde::Serialize;
 use sqlx::PgPool;
+use virtues_registry::models::ModelSlot;
 
 /// One paid AI call to record. Cost is micros-USD from the gateway `usage.cost`.
 #[derive(Debug, Clone, Default)]
@@ -37,6 +38,9 @@ pub struct AiCall {
     pub cost_micros: i64,
     /// Which purse paid: `wallet`, `byo` or `chatgpt_plan`. See [`Route`].
     pub route: Route,
+    /// The role the call was made for. The caller's own slot when it has
+    /// one, else [`slot_of`] the model it asked for. `None` is unknown.
+    pub slot: Option<ModelSlot>,
     /// The chat the call was made for. A request's cost is the sum over its
     /// work chat. `None` for a temporary chat, which leaves no trace.
     pub chat_id: Option<String>,
@@ -96,8 +100,9 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
         r#"
         INSERT INTO app_ai_calls
             (id, feature, model, prompt_tokens, completion_tokens,
-             reasoning_tokens, cost_micros, route, chat_id, skill_run_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             reasoning_tokens, cost_micros, route, chat_id, skill_run_id,
+             model_slot)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(id)
@@ -110,6 +115,7 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
     .bind(call.route.as_str())
     .bind(&call.chat_id)
     .bind(&call.skill_run_id)
+    .bind(call.slot.map(|slot| slot.as_str()))
     .execute(pool)
     .await?;
 
@@ -134,6 +140,41 @@ pub async fn record_ai_call(pool: &PgPool, call: &AiCall) -> Result<(), sqlx::Er
         "ai call recorded"
     );
     Ok(())
+}
+
+/// The role a call asking for `model` was made for: the slot whose model in
+/// use (the owner's pin, else the default) is `model`.
+///
+/// `None` when no slot uses the model, when more than one does, or when the
+/// owner's pins cannot be read. One model can fill several slots, and then
+/// the model does not say which one asked. A caller that knows its slot
+/// passes it and does not ask here.
+pub async fn slot_of(pool: &PgPool, model: &str) -> Option<ModelSlot> {
+    let profile = match crate::api::assistant_profile::get_assistant_profile(pool).await {
+        Ok(profile) => profile,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not read the model pins; recording this call with no role");
+            return None;
+        }
+    };
+    let in_use = |slot: ModelSlot| {
+        let pin = match slot {
+            ModelSlot::Lite => profile.lite_model_id.as_deref(),
+            ModelSlot::Standard => profile.standard_model_id.as_deref(),
+            ModelSlot::Deep => profile.deep_model_id.as_deref(),
+            ModelSlot::Image => profile.image_model_id.as_deref(),
+            _ => None,
+        };
+        match pin.filter(|id| !id.trim().is_empty()) {
+            Some(id) => id == model,
+            None => crate::api::model_catalog::model_for_slot(slot) == model,
+        }
+    };
+    let mut using = ModelSlot::all().into_iter().filter(|slot| in_use(*slot));
+    match (using.next(), using.next()) {
+        (Some(slot), None) => Some(slot),
+        _ => None,
+    }
 }
 
 /// Spend grouped by feature since `month_start` (a SQL timestamp boundary),
@@ -239,6 +280,37 @@ pub async fn spend_by_model(
         WHERE created_at >= $1
         GROUP BY COALESCE(model, 'unknown')
         ORDER BY cost_micros DESC
+        "#,
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await
+}
+
+/// How many calls one model answered for one role.
+#[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
+pub struct RoleCalls {
+    pub model: String,
+    /// A [`ModelSlot`] name. `None` for calls recorded with no role.
+    pub slot: Option<String>,
+    pub calls: i64,
+}
+
+/// Calls since `since`, counted per model and role. The Data dashboard sums
+/// these by role for a role's count, and by model where two roles share one.
+pub async fn calls_by_role(
+    pool: &PgPool,
+    since: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<RoleCalls>, sqlx::Error> {
+    sqlx::query_as::<_, RoleCalls>(
+        r#"
+        SELECT COALESCE(model, 'unknown') AS model,
+               model_slot                 AS slot,
+               COUNT(*)                   AS calls
+        FROM app_ai_calls
+        WHERE created_at >= $1
+        GROUP BY 1, 2
+        ORDER BY 1, 2
         "#,
     )
     .bind(since)
@@ -380,6 +452,7 @@ mod tests {
                 reasoning_tokens: 0,
                 cost_micros: 5_000,
                 route: Route::Wallet,
+                slot: Some(ModelSlot::Standard),
                 chat_id: None,
                 skill_run_id: None,
             },
@@ -397,6 +470,7 @@ mod tests {
                 // A BYO row: its tokens count, its price does not.
                 cost_micros: 0,
                 route: Route::Byo,
+                slot: None,
                 chat_id: None,
                 skill_run_id: None,
             },
@@ -422,5 +496,76 @@ mod tests {
 
         let to = chrono::Utc::now() + chrono::Duration::minutes(1);
         assert_eq!(wallet_spend_between(&pool, since, to).await.unwrap(), 5_000);
+    }
+
+    /// Calls are counted per model and role, with a row of their own for
+    /// calls that carry no role, and nothing from before the window.
+    #[sqlx::test]
+    async fn calls_are_counted_per_model_and_role(pool: PgPool) {
+        let since = chrono::Utc::now() - chrono::Duration::days(1);
+        assert!(calls_by_role(&pool, since).await.unwrap().is_empty());
+
+        let call = |model: &str, slot| AiCall { feature: "chat".into(), model: model.into(), slot, ..Default::default() };
+        for c in [
+            call("m1", Some(ModelSlot::Standard)),
+            call("m1", Some(ModelSlot::Standard)),
+            call("m1", Some(ModelSlot::Lite)),
+            call("m1", None),
+            call("plan-model", Some(ModelSlot::Standard)),
+        ] {
+            record_ai_call(&pool, &c).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app_ai_calls (id, feature, model, model_slot, created_at) \
+             VALUES ('aic_old', 'chat', 'm1', 'standard', now() - interval '3 days')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let row = |model: &str, slot: Option<&str>, calls| RoleCalls {
+            model: model.into(),
+            slot: slot.map(str::to_string),
+            calls,
+        };
+        assert_eq!(
+            calls_by_role(&pool, since).await.unwrap(),
+            vec![
+                row("m1", Some("lite"), 1),
+                row("m1", Some("standard"), 2),
+                row("m1", None, 1),
+                row("plan-model", Some("standard"), 1),
+            ]
+        );
+    }
+
+    /// A model's role is the one slot using it: the owner's pin when a slot
+    /// has one, else the slot's default. A model two slots use, or none, has
+    /// no role to name.
+    #[sqlx::test]
+    async fn a_models_role_is_the_one_slot_using_it(pool: PgPool) {
+        use crate::api::model_catalog::model_for_slot;
+        let standard = model_for_slot(ModelSlot::Standard);
+        let lite = model_for_slot(ModelSlot::Lite);
+        assert_eq!(slot_of(&pool, &standard).await, Some(ModelSlot::Standard));
+        assert_eq!(slot_of(&pool, "example/in-no-slot").await, None);
+
+        // Chat pinned to its own model: the pin has the role, and the
+        // default it replaced has none.
+        sqlx::query("UPDATE app_assistant_profile SET standard_model_id = 'example/pinned'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(slot_of(&pool, "example/pinned").await, Some(ModelSlot::Standard));
+        assert_eq!(slot_of(&pool, &standard).await, None);
+
+        // Chat pinned to the model the background role uses: two slots on
+        // one model.
+        sqlx::query("UPDATE app_assistant_profile SET standard_model_id = $1")
+            .bind(&lite)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(slot_of(&pool, &lite).await, None);
     }
 }

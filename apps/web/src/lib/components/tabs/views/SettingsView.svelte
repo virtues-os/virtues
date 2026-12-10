@@ -64,6 +64,7 @@
 	import SharedLinksView from '$lib/components/tabs/views/SharedLinksView.svelte';
 	import KeysView from '$lib/components/tabs/views/KeysView.svelte';
 	import StreamsView from '$lib/components/tabs/views/StreamsView.svelte';
+	import DataDashboard from '$lib/components/settings/DataDashboard.svelte';
 	import DeveloperSqlView from '$lib/components/tabs/views/DeveloperSqlView.svelte';
 	import ServerTasksPage from '$lib/components/settings/ServerTasksPage.svelte';
 	import SkillsPage from '$lib/components/settings/SkillsPage.svelte';
@@ -238,6 +239,8 @@
 				<SharedLinksView />
 			{:else if sub === 'keys'}
 				<KeysView />
+			{:else if sub === 'dashboard'}
+				<DataDashboard />
 			{:else if sub === 'streams'}
 				<StreamsView />
 			{:else if sub === 'query'}

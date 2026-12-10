@@ -133,6 +133,8 @@ pub async fn run_headless_with(
         }
     };
 
+    let slot = crate::api::ai_calls::slot_of(pool, &job.model).await;
+
     tracing::info!(label, model = %job.model, chat_id = ?chat_id, "starting headless run");
     let mut stream = agent_loop.run(job.model.clone(), llm_messages, job.tools, job.tool_context, None);
 
@@ -175,6 +177,7 @@ pub async fn run_headless_with(
                     reasoning_tokens: reasoning_tokens.unwrap_or(0) as i64,
                     cost_micros: cost,
                     route: answered.route,
+                    slot,
                     chat_id: chat_id.clone(),
                     skill_run_id: job.skill_run_id.clone(),
                 };

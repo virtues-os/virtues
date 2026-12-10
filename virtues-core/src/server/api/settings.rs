@@ -146,6 +146,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/billing/usage", get(billing_usage_handler))
         // Box-local AI spend breakdown (app_ai_calls) for the Usage tab.
         .route("/api/usage/summary", get(usage_summary_handler))
+        // AI calls per model and role over the last N days, for the Data dashboard.
+        .route("/api/usage/models", get(usage_models_handler))
         // Paged individual AI calls (app_ai_calls) for the Usage page's log.
         .route("/api/telemetry/ai-calls", get(ai_calls_handler))
         // Device-authorization link flow (web "Connect subscription").
@@ -475,13 +477,30 @@ pub struct StreamDaysQuery {
     /// and a stoppage without the cells becoming unreadably thin.
     #[serde(default)]
     pub days: Option<i64>,
+    /// Cut each day in the server's home timezone. Without it days are UTC.
+    #[serde(default)]
+    pub home: Option<bool>,
 }
 
 pub async fn stream_days_handler(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<StreamDaysQuery>,
 ) -> Response {
-    api_response(crate::api::stream_health::stream_days(&state.db, q.days.unwrap_or(84)).await)
+    let days = q.days.unwrap_or(84);
+    if !q.home.unwrap_or(false) {
+        return api_response(crate::api::stream_health::stream_days(&state.db, days).await);
+    }
+    let zone = home_zone(state.db.pool()).await;
+    api_response(crate::api::stream_health::stream_days_in(&state.db, days, zone).await)
+}
+
+/// The server's home timezone, or UTC when it is unset or not a zone chrono
+/// knows. The same fallback as [`crate::timezone::home_today`].
+async fn home_zone(pool: &sqlx::PgPool) -> chrono_tz::Tz {
+    crate::timezone::home_timezone_or_utc(pool, chrono::Utc::now().date_naive())
+        .await
+        .parse()
+        .unwrap_or(chrono_tz::UTC)
 }
 
 // =============================================================================
@@ -895,6 +914,33 @@ pub async fn usage_summary_handler(State(state): State<AppState>) -> Response {
         })),
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsageModelsQuery {
+    /// How many days, ending with today. One by default.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+/// GET /api/usage/models?days=N: calls per model and role over the last N
+/// days, today included, with each day cut in the server's home timezone.
+/// That is the span `/api/streams/days?home=true` counts arrivals over, so
+/// the Data dashboard's two "today" numbers cover the same hours.
+/// `/api/usage/summary` has spend per model for the calendar month, which is
+/// the billing page's span.
+pub async fn usage_models_handler(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<UsageModelsQuery>,
+) -> Response {
+    let days = q.days.unwrap_or(1).clamp(1, 365);
+    let zone = home_zone(state.db.pool()).await;
+    let first = chrono::Utc::now().with_timezone(&zone).date_naive() - chrono::Duration::days(days - 1);
+    let (since, _) = crate::api::day_summary::day_bounds(first, Some(zone.name()));
+    match crate::api::ai_calls::calls_by_role(state.db.pool(), since).await {
+        Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+        Err(e) => error_response(e.into()),
+    }
 }
 
 /// GET /api/telemetry/ai-calls — one page of the AI-call log for the Usage page

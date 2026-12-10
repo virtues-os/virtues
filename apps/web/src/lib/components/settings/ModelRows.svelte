@@ -50,22 +50,14 @@
 	const roles = $derived(modelSlots.slots.filter((s) => s.language));
 	const pinnedPicture = $derived(modelSlots.slots.find((s) => !s.language && modelSlots.chosen[s.key]));
 
-	/** The model a role runs on now: the one you chose, else the recommendation. */
-	function inUse(slot: SlotConfig): string | undefined {
-		return modelSlots.chosen[slot.key] ?? modelSlots.recommended[slot.key];
-	}
-
 	function nameOf(slot: SlotConfig): string {
-		const onPlanModel = onPlan ? modelSlots.planModels[slot.key] : undefined;
-		if (onPlanModel) return onPlanModel.name;
-		const id = inUse(slot);
-		return id ? modelSlots.nameOf(id) : 'The recommended model';
+		return modelSlots.nameInUse(slot.key) || 'The recommended model';
 	}
 
 	/** "About $0.0030 a call this month", from calls paid through Virtues. A
 	 *  model whose calls all ran on another key has no price to show. */
 	function costLine(slot: SlotConfig): string | null {
-		const id = inUse(slot);
+		const id = modelSlots.inUse(slot.key);
 		if (!byModel || !id) return null;
 		const b = byModel.find((m) => m.label === id);
 		if (!b || b.calls === 0) return 'not used this month';
