@@ -1,7 +1,10 @@
 # Sites that save your answers
 
 **Status:** Proposed 2026-12-08. The owner asked for this plan the same day
-("Yes, plan it") and decided all five of its questions (below). Nothing is
+("Yes, plan it") and decided all five of its questions (below). On
+2026-12-10 the owner asked for the site to open in the Inbox's right side
+and for that to be written up ("Yes, write it up"); see "Where a site opens".
+Its one question, when the item leaves, was decided the same day. Nothing is
 built.
 
 A site is a skill with a view (`agents/build/skill-shape.md`, "What a row
@@ -126,6 +129,78 @@ Deleting one of your records still goes through the `delete_data` card and
 can ask for the card; it cannot skip it. The write log names the record a
 tool call changed.
 
+## Where a site opens: the Inbox's right side
+
+The owner asked for one Inbox item a day "that opens the app view in the
+[right] preview panel" (2026-12-10), so a day's queue is worked through
+without leaving the Inbox. This part needs none of the writes above: a site
+that only reads works in it today, and it can ship before slice 1.
+
+### What happens today
+
+- A scheduled run that says something or writes a page raises one
+  `skill_new` item per skill, keyed by the run, so the Mac app notifies once
+  per run (`api::attention`, `new_from_skills`).
+- Choosing it in a wide Inbox shows its title, the run's first line and an
+  Open button on the right (`InboxView.svelte`, the `current?.attention`
+  branch). Open loads `/site/{id}` in another tab.
+- Opening the skill's page sets `seen_at`, and that clears the item
+  (`scheduler::skills::mark_seen`).
+
+### The change
+
+- **The right side draws the site.** For a `skill_new` item whose skill has
+  a view, the right side shows the site in `FaceFrame`, filling the pane,
+  with the item's title above it as the heading. "Open on its own" (↵) stays
+  in the toolbar and opens `/site/{id}` as it does now. A skill with no view
+  keeps today's title, line and Open button.
+- **The item says which site.** `AttentionItem` gets `site: Option<String>`,
+  the skill id when the skill has a view, so the web app neither parses the
+  route nor asks again.
+- **The site is told where it is.** The frame passes `surface=inbox`. A site
+  reads `virtues.surface` and leaves out its own title and date controls
+  there, because the Inbox draws the heading. Once slice 2 is built, `inbox`
+  may write, as `''` may (see "Needs a token minted for the pane").
+- **A narrow pane opens the page,** as an item with a page of its own does
+  on a phone today.
+- **Notifications do not change:** one per run.
+
+### A site built for this
+
+A site that prepares things to judge looks right in the pane when it shows
+one entry at a time: what the entry is about, quoted, at the top; the
+answer under it, editable where it is text; the actions; and progress such
+as "3 of 10". After an answer the next entry takes its place, and answered
+entries sit small below with Undo. It draws no card per entry and no page
+frame of its own, because the Inbox gives it the frame. The `skill` tool's description
+learns this shape with slice 4, so a site the assistant writes looks the
+same.
+
+### When the item leaves
+
+Decided (owner, 2026-12-10): when the last entry is answered ("Yes, last
+draft").
+
+Today opening the skill's page clears the item. If showing the site in the
+Inbox counted as opening it, the item would leave the list the moment it
+was chosen, partway through the queue.
+
+So showing a site in the Inbox does not set `seen_at`. The item
+leaves when the site says nothing is left to answer (`virtues.done()`, a new
+call in `virtues.js` that sets `seen_at`), when you mark it Done from its
+row (attention items get Done beside Open), or when the next run's item
+replaces it. Opening the page on its own still clears it, as today.
+
+### Building it
+
+1. `site` on `AttentionItem`, set from the skill's view. Test: a skill with
+   a view gets it and one without does not.
+2. The right side of `InboxView.svelte` draws `FaceFrame` with
+   `surface=inbox` for an item with `site`, and Done on the row calls
+   `mark_seen`.
+3. `virtues.done()` in `virtues.js`, through a face-token route that sets
+   that skill's `seen_at` and nothing else.
+
 ## Slices
 
 1. **Per-skill logins.** `CREATEROLE` for the server through the
@@ -171,17 +246,24 @@ tool call changed.
 5. **A limit on writes.** Decided (owner, 2026-12-08): "maybe 120 writes a
    minute instead", counted per statement, with a 10,000-row cap per
    statement and no daily cap.
+6. **When a site's Inbox item leaves.** Decided (owner, 2026-12-10): when
+   the site's last entry is answered ("Yes, last draft"), through
+   `virtues.done()`, or when you mark it Done, or when the next run's item
+   replaces it.
 
 ## What each persona gets
 
 - **Narrative seeker:** a site can ask a question about your day and keep the
-  answer, without a chat turn for each one.
+  answer, without a chat turn for each one, and it opens in the Inbox
+  beside everything else that waits on you.
 - **Quantified self:** a check-in or logging site where one tap saves the
-  number, feeding the skill's charts.
+  number, feeding the skill's charts, answered from the Inbox's right side.
 - **Tech prosumer:** sites the assistant writes can do real work in one
   page, and the write log shows what each did.
 - **Recovery:** nothing here adds a count or a streak. A site that logs
-  something is still subject to the design rules against them.
+  something is still subject to the design rules against them. "3 of 10"
+  counts within one day's item; nothing counts days you did not open it, and
+  the next run's item replaces an unanswered one quietly.
 - **Data sovereign:** answers stay on your server, every write is logged
   and names what it changed, a site cannot reach another skill's tables, and
   nothing a site does deletes one of your records without the delete card.
