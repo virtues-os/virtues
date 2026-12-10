@@ -613,7 +613,7 @@ fn show_tool() -> ToolConfig {
         description: "Show a chart, numbers, a table, a map or a timeline in a reply".to_string(),
         llm_description: r#"Put something in front of the owner inside your reply: a chart, a few numbers, a table, a map, a timeline, or a next step. Before your first chart in a chat, load the charts skill (use_skill): which chart fits, and the columns each reads. A next step needs no skill. Give `chart` and `sql`, one read-only SELECT; data is never typed in. It draws the rows where you call it and returns them to you; say what they show, and quote no figure that is not in them. Use it when seeing beats reading or the owner asks to see something, once or twice a reply at most. Make one call per figure: if show refuses it, call once more with the fix the refusal names; never draw a figure again once it has drawn. If show is closed for the turn, say in words what it would have shown; don't draw it another way, such as with shell. One number belongs in a sentence.
 
-A next step is `chart: "choices"`: a card at the end of your reply with a question (`title`), a sentence on why it comes up now (`context`), and buttons (`options`) that answer it, such as "Text Nick", "Research more", "Add the task" or "Not now"; the question and context carry the detail, so a label never restates them. Offer one when the reply leaves the owner something you could do next with your tools: write to someone the answer is about, look further or wider, research it on the web, make the task or the page, or ask the next question about the same numbers. Skip it for small talk, a hard moment, or a reply that already asks them something. Don't repeat its question in words. Never use it to count, remind, or say what the owner hasn't done."#.to_string(),
+A next step is `chart: "choices"`: two or three small buttons under your reply (`options`), each one something you could do next with your tools, such as "Text Nick", "Research more" or "Add the task". Nothing is written above them, so each label says what it does by itself; "Yes" and "Not now" do not. Offer them when the reply leaves the owner something you could do next: write to someone the answer is about, look further or wider, research it on the web, make the task or the page, or ask the next question about the same numbers. Skip them for small talk, a hard moment, or a reply that already asks them something. Don't list the same steps in words. Never use them to count, remind, or say what the owner hasn't done."#.to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -624,7 +624,7 @@ A next step is `chart: "choices"`: a card at the end of your reply with a questi
                         crate::chart_marks::PURPOSES.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")
                     )
                 },
-                "title": { "type": "string", "description": "A few words for what is shown. choices: the question the buttons answer" },
+                "title": { "type": "string", "description": "A few words for what is shown" },
                 "sql": { "type": "string", "description": "Its columns named as the charts skill says" },
                 "finding": { "type": "string", "description": "scatter" },
                 "split_at": { "type": "string", "description": "interrupted" },
@@ -642,9 +642,8 @@ A next step is `chart: "choices"`: a card at the end of your reply with a questi
                 "options": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "choices only: 1-3 button labels in the owner's voice, 1-3 words each (at most 24 characters), the main action first; a tap sends the label as their message, read against the question"
-                },
-                "context": { "type": "string", "description": "choices only: why this next step comes up now, in one or two sentences from what you found" }
+                    "description": "choices only: 2-3 labels in the owner's voice, 1-3 words each (at most 24 characters), the main step first; a tap sends the label as their message"
+                }
             }
         }),
         tool_type: ToolType::Builtin,

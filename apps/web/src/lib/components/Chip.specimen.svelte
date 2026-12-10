@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Chip as a row of filters, as links and as labels. */
+	/** Chip as a row of filters, as steps, as links and as labels. */
 	import Chip from './Chip.svelte';
 
 	const FILTERS = ['All', 'Instagram', 'X', 'Browser'] as const;
@@ -11,6 +11,11 @@
 		{#each FILTERS as f (f)}
 			<Chip selected={picked === f} onclick={() => (picked = f)}>{f}</Chip>
 		{/each}
+	</div>
+	<div class="row">
+		<Chip variant="primary" onclick={() => {}}>Text Nick</Chip>
+		<Chip variant="secondary" onclick={() => {}}>Research more</Chip>
+		<Chip variant="secondary" onclick={() => {}}>Add the task</Chip>
 	</div>
 	<div class="row">
 		<Chip href="#chip">Kitchen remodel</Chip>

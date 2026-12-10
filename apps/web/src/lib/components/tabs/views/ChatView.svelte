@@ -112,6 +112,7 @@
 		setChatTitle,
 		declineProjectSuggestion,
 		cancelChat,
+		createPage,
 	} from "$lib/api/client";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import type { Chat } from "@ai-sdk/svelte";
@@ -131,6 +132,8 @@
 	import TaskCard from "$lib/components/chat/TaskCard.svelte";
 	import ConnectionReceiptCard from "$lib/components/chat/ConnectionReceiptCard.svelte";
 	import Show from "$lib/components/chat/show/Show.svelte";
+	import ReplyFoot from "$lib/components/chat/ReplyFoot.svelte";
+	import { canTryAgain, nextSteps, replyMarkdown } from "$lib/components/chat/state/replyFoot";
 	import SkillProposalCard from '$lib/components/chat/SkillProposalCard.svelte';
 	import CompactionCheckpoint from "$lib/components/chat/CompactionCheckpoint.svelte";
 	import MessageFile from "$lib/components/chat/MessageFile.svelte";
@@ -1888,6 +1891,31 @@
 		}
 	}
 
+	/**
+	 * Keep a reply as a page of its own, named after the chat, and open it
+	 * as a page the assistant made opens: beside the chat in split view,
+	 * otherwise in a new tab.
+	 */
+	async function saveReplyAsPage(markdown: string) {
+		try {
+			const page = await createPage(chatTitle || "From a chat", markdown);
+			windowShellStore.openRouteInSplitOrActive(`/page/${page.id}`);
+		} catch (error) {
+			console.error("[ChatView] could not save the reply as a page:", error);
+			toast.error("Your server couldn't save the page. Try again in a moment.");
+		}
+	}
+
+	/**
+	 * Ask for the newest reply again. Offered only for a reply whose tools
+	 * all read (state/replyFoot.ts), because the turn runs again in full.
+	 */
+	function tryReplyAgain() {
+		if (chat.status !== "ready" || turnPhase.working) return;
+		danglingTurn = false;
+		void chat.regenerate();
+	}
+
 	// Track C: drain the queue when the assistant goes idle.
 	$effect(() => {
 		if (
@@ -2247,20 +2275,18 @@
 												     one falls through to the error branch below. -->
 												<Show
 													part={part as any}
-													active={isLastMessage && !isStreaming}
 													working={isStreaming}
-													onChoose={sendChoice}
 													onOpenRows={(ref) => windowShellStore.openRouteBeside(ref, (part as any).output?.title || "Query")}
 												/>
 											{:else if part.type === "tool-offer_skill" && (part as any).state === "output-available" && (part as any).output?.message}
 												<!-- A skill chat suggests: one button, which sends the
 												     skill's `/name` and the request as your next message. -->
 												{@const offerOut = (part as any).output}
-												{#await import("$lib/components/chat/show/ShowChoices.svelte") then { default: ShowChoices }}
-													<ShowChoices
+												{#await import("$lib/components/chat/SkillOfferCard.svelte") then { default: SkillOfferCard }}
+													<SkillOfferCard
 														title={offerOut.title}
 														context={offerOut.context}
-														options={[offerOut.button]}
+														button={offerOut.button}
 														active={isLastMessage && !isStreaming}
 														onChoose={() => sendChoice(offerOut.message)}
 													/>
@@ -2377,6 +2403,23 @@
 											{@const stop = stopReason(messageMetadata.get(message.id))}
 											{#if stop}
 												<StoppedNotice reason={stop} />
+											{/if}
+											<!-- The newest reply, once it has finished: its next
+											     steps and what you can do with it. The interview
+											     shows none of the assistant's workings, so not there. -->
+											{#if isLastMessage && !turnPhase.working && !inInterview && !chat.error}
+												{@const replyText = replyMarkdown(message.parts)}
+												{@const next = nextSteps(message.parts)}
+												{#if replyText || next}
+													<ReplyFoot
+														steps={next?.options}
+														question={next?.question}
+														text={replyText}
+														onStep={sendChoice}
+														onSavePage={replyText ? () => saveReplyAsPage(replyText) : undefined}
+														onTryAgain={canTryAgain(message.parts) ? tryReplyAgain : undefined}
+													/>
+												{/if}
 											{/if}
 
 										{:else}
@@ -3385,9 +3428,7 @@
 	.page-container.essay .message-wrapper[data-role="assistant"] :global(.page-edit-result .result-label) {
 		color: var(--color-foreground-muted);
 	}
-	/* Not around a choice card: it draws its own panel, and a frame around
-	   it made three nested boxes. */
-	.page-container.essay .message-wrapper[data-role="assistant"] :global(> .show:not(.choices)) {
+	.page-container.essay .message-wrapper[data-role="assistant"] :global(> .show) {
 		background: var(--color-surface);
 		border-radius: var(--radius-xl);
 		padding: 1rem 1.125rem 0.75rem;
