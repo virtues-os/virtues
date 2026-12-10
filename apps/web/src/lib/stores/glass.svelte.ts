@@ -1,44 +1,39 @@
 /**
- * Glass: how much of the painting shows through the shell's glass (the
- * sidebar and rail, the selected tab, the corner buttons, the home cards),
- * set in Settings · Appearance.
+ * Glass: whether the painting shows through the shell's glass (the sidebar
+ * and rail, the selected tab, the corner buttons, the home cards), set in
+ * Settings · Appearance.
  *
  * Kept per browser, like Reduce motion, since it is about the screen in
- * front of you. The root carries `data-glass` for every level but Medium,
- * the default, and app.css turns Low and High into `--lq-see`, which the
- * glass tokens in themes.css scale their fills by, and None into the plain
- * surface. app.html sets the attribute before the first paint so the
- * glass does not change after the page loads.
+ * front of you. Glass is on by default. When it is off the root carries
+ * `data-glass="none"` and app.css turns the glass into the plain surface.
+ * app.html sets the attribute before the first paint so the glass does not
+ * change after the page loads.
  */
 
-export type GlassLevel = 'none' | 'low' | 'medium' | 'high';
-
 const STORAGE_KEY = 'virtues-glass';
-const LEVELS: readonly GlassLevel[] = ['none', 'low', 'medium', 'high'];
-
-function readSaved(): GlassLevel {
-	try {
-		const saved = localStorage.getItem(STORAGE_KEY);
-		return LEVELS.includes(saved as GlassLevel) ? (saved as GlassLevel) : 'medium';
-	} catch {
-		return 'medium';
-	}
-}
+const OFF = 'none';
 
 class Glass {
-	level = $state<GlassLevel>('medium');
+	on = $state(true);
 
 	constructor() {
 		if (typeof window === 'undefined') return;
-		this.level = readSaved();
+		try {
+			const saved = localStorage.getItem(STORAGE_KEY);
+			this.on = saved !== OFF;
+			// A level kept from before glass was a switch is the default now.
+			if (saved !== null && saved !== OFF) localStorage.removeItem(STORAGE_KEY);
+		} catch {
+			// No storage: glass stays on.
+		}
 		this.#apply();
 	}
 
-	set(next: GlassLevel) {
-		this.level = next;
+	set(next: boolean) {
+		this.on = next;
 		try {
-			if (next === 'medium') localStorage.removeItem(STORAGE_KEY);
-			else localStorage.setItem(STORAGE_KEY, next);
+			if (next) localStorage.removeItem(STORAGE_KEY);
+			else localStorage.setItem(STORAGE_KEY, OFF);
 		} catch {
 			// No storage: the choice lasts until the page reloads.
 		}
@@ -47,8 +42,8 @@ class Glass {
 
 	#apply() {
 		const root = document.documentElement;
-		if (this.level === 'medium') root.removeAttribute('data-glass');
-		else root.setAttribute('data-glass', this.level);
+		if (this.on) root.removeAttribute('data-glass');
+		else root.setAttribute('data-glass', OFF);
 	}
 }
 

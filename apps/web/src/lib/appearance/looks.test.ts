@@ -60,7 +60,7 @@ describe('looks', () => {
 	});
 
 	it('reads back the file it exports', () => {
-		const look = nameLook('Evening desk', { ...light, accent: 'teal', glass: 'low' }, []);
+		const look = nameLook('Evening desk', { ...light, accent: 'teal', glass: false }, []);
 		expect(look).not.toBeNull();
 		const again = importLook(exportLook(look!), []);
 		expect(again).toEqual(look);

@@ -85,7 +85,6 @@ const ACCENTS: &[(&str, &str)] = &[
     ("teal", "teal"),
     ("graphite", "graphite gray"),
 ];
-const GLASS: &[(&str, &str)] = &[("none", "none, solid"), ("low", "low"), ("medium", "medium"), ("high", "high")];
 const SIZES: &[(&str, &str)] = &[("s", "small"), ("m", "medium"), ("l", "large")];
 const FONTS: &[(&str, &str)] = &[("sans", "sans serif"), ("serif", "serif"), ("mono", "monospace")];
 
@@ -122,7 +121,7 @@ pub const FIELDS: &[Field] = &[
     f("capabilities.calendar", "capabilities", Kind::Switch, Store::Capability, "whether the assistant may add and change events in the owner's Google calendar"),
     f("theme", "theme", Kind::Choice(THEMES), Store::App, "the app's theme"),
     f("accent", "accent", Kind::Choice(ACCENTS), Store::App, "the app's accent color"),
-    f("glass", "glass", Kind::Choice(GLASS), Store::App, "how much of the painting shows through the sidebar, tabs and buttons"),
+    f("glass", "glass", Kind::Switch, Store::App, "whether the painting shows through the sidebar, tabs and buttons"),
     f("text_size", "text-size", Kind::Choice(SIZES), Store::App, "the size of text on pages"),
     f("reading_font", "reading-font", Kind::Choice(FONTS), Store::App, "the body font for pages, chats and projects"),
     f("reduce_motion", "reduce-motion", Kind::Switch, Store::App, "whether the app keeps still instead of sliding and fading"),
@@ -681,9 +680,9 @@ mod tests {
 
     #[test]
     fn options_open_and_answer_each_make_their_own_card() {
-        let current = json!({ "text_size": "m", "glass": "medium" });
+        let current = json!({ "text_size": "m", "glass": true });
         let d = validate_reply(
-            r#"{"options": [{"field": "text_size", "value": "l"}, {"field": "glass", "value": "none"}, {"field": "glass", "value": "none"}]}"#,
+            r#"{"options": [{"field": "text_size", "value": "l"}, {"field": "glass", "value": false}, {"field": "glass", "value": false}]}"#,
             &current,
         );
         assert_eq!(d.kind, "choose");

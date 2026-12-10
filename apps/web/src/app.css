@@ -214,22 +214,11 @@
 }
 
 /* Settings · Appearance · Glass (stores/glass.svelte.ts): how much the
-   glass fills thin the surface (themes.css). Medium, the default, has no
-   attribute; it outranks themes.css's base value of 1 here. None is a plain
+   glass fills thin the surface (themes.css). On, the default, has no
+   attribute; it outranks themes.css's base value of 1 here. Off is a plain
    surface with its rim and lift, and nothing behind it shows through. */
-:root[data-glass="low"] {
-	--lq-see: 0.75;
-}
-
 :root:not([data-glass]) {
 	--lq-see: 2.1;
-}
-
-:root[data-glass="high"] {
-	--lq-see: 3.7;
-	--lq-filter: var(--lq-filter-high);
-	--lq-rim: var(--lq-rim-high);
-	--lq-lift: var(--lq-lift-high);
 }
 
 :root[data-glass="none"] {

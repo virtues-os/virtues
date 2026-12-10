@@ -836,10 +836,9 @@
 		   settles the opacity below can transition. */
 		transform-origin: 70% 100%;
 		animation: scene-settle 1100ms var(--ease-premium) backwards;
-		/* Behind a page or a chat the painting fades to the strength set in
-		   Settings · Appearance (stores/pageBackground), and comes back in
-		   full when a pane shows home. */
-		opacity: var(--page-scene-opacity, 0.5);
+		/* Behind a page or a chat the painting fades to half, and comes back
+		   in full when a pane shows home. */
+		opacity: 0.5;
 		transition: opacity 700ms var(--ease-premium);
 	}
 

@@ -3534,7 +3534,7 @@ export interface SettingsDraft {
 export interface AppearanceValues {
 	theme: string;
 	accent: string;
-	glass: string;
+	glass: boolean;
 	text_size: string;
 	reading_font: string;
 	reduce_motion: boolean;
