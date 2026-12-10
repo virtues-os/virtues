@@ -83,7 +83,7 @@
 	import { mobileLayout } from '$lib/stores/mobileLayout.svelte';
 	import { reducedMotion } from '$lib/stores/motion.svelte';
 	import { motionMs } from '$lib/utils/motion';
-	import { setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
+	import { closeUp, setAside, slide, type TransitionConfig } from '$lib/utils/transitions';
 	import InboxMark from './InboxMark.svelte';
 	import VirtuesMark from '$lib/components/projects/VirtuesMark.svelte';
 
@@ -104,6 +104,7 @@
 		onLater,
 		later = $bindable(null),
 		sweeping = null,
+		finishing = null,
 		moving = null,
 		onDone,
 		actsOf,
@@ -144,7 +145,9 @@
 		/** The row whose clock hand is turning, as it is set for later. */
 		sweeping?: string | null;
 		/** The row leaving for later, or coming back by Undo: it slides as it goes or comes. */
-		moving?: string | null;
+		moving?: { key: string; aside: boolean } | null;
+		/** The task whose check is drawn before its row leaves. */
+		finishing?: string | null;
 		/** Finish a task from its check. The host can then offer the way back. */
 		onDone?: (it: InboxItem) => void;
 		/**
@@ -432,12 +435,13 @@
 	}
 
 	/**
-	 * A row easing in or out. Only the first section does it: an answered
-	 * question leaves one row at a time. The other sections change by the
-	 * dozen when the arrangement does, and stay instant.
+	 * A row easing in or out. Only a row you just acted on does it (`moving`):
+	 * one set for later slides aside, and any other answer fades it while the
+	 * rows below close up. Rows that change for another reason, such as a
+	 * search or a reload, change by the dozen and stay instant.
 	 */
-	const rowEase = (node: Element, how: { triage: boolean; later: boolean }): TransitionConfig =>
-		how.later ? setAside(node) : how.triage ? slide(node) : { duration: 0 };
+	const rowEase = (node: Element, how: { triage: boolean; moving: boolean; aside: boolean }): TransitionConfig =>
+		how.moving ? (how.aside ? setAside(node) : closeUp(node)) : how.triage ? slide(node) : { duration: 0 };
 
 	/** The time the pointer or the typing is on in a row's Later times, shown in the row before you pick. */
 	let preview = $state<{ key: string; when: Date } | null>(null);
@@ -567,6 +571,7 @@
 							class:done={!!it.done}
 							class:later-open={laterOpen(it.key)}
 							class:sweeping={sweeping === it.key}
+							class:finishing={finishing === it.key}
 							class:pulled={!!pulled}
 							class:settling={pulled?.settling}
 							style:--pull={pulled ? `${pulled.dx}px` : undefined}
@@ -577,7 +582,7 @@
 								swipeStart(e, it, canLater);
 							}}
 							onclick={(e) => !justDragged && !justSwiped() && onPick(it.key, e.currentTarget)}
-							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, later: it.key === moving }}
+							transition:rowEase={{ triage: s.name === TRIAGE_SECTION, moving: it.key === moving?.key, aside: !!moving?.aside }}
 							use:cameBack={it}
 						>
 							{#if pulled}
@@ -596,7 +601,8 @@
 									<!-- A finished task's check reopens it. -->
 									<TaskCheck done label={`Reopen ${it.title}`} glyph onclick={() => finish(it)} />
 								{:else if mine}
-									<TaskCheck done={false} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
+									<!-- Its check is drawn first, so you see it done before the row goes. -->
+									<TaskCheck done={finishing === it.key} label={`Complete ${it.title}`} glyph onclick={() => !justSwiped() && finish(it)} />
 								{:else}
 									<InboxMark kind={it.kind} glyph={it.glyph} />
 								{/if}
@@ -1039,7 +1045,8 @@
 		display: inline-flex;
 		flex: none;
 	}
-	.row.done .title {
+	.row.done .title,
+	.row.finishing .title {
 		color: var(--color-foreground-muted);
 	}
 

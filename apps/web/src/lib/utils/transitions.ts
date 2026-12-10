@@ -144,6 +144,21 @@ export function setAside(node: Element): TransitionConfig {
 }
 
 /**
+ * For a row that leaves a list because you answered it: it fades, and the
+ * rows below close up over the space it leaves.
+ */
+export function closeUp(node: Element): TransitionConfig {
+	if (reducedMotion()) return reducedFade(node);
+	const height = (node as HTMLElement).offsetHeight;
+	return {
+		duration: 240,
+		easing: easePremium,
+		// The row is gone by halfway, so the rows below close over nothing.
+		css: (t) => `overflow: hidden; height: ${t * height}px; opacity: ${Math.max(0, t * 2 - 1)}`,
+	};
+}
+
+/**
  * For a see-through layer that only catches clicks (a menu's backdrop): it
  * stays while what it holds plays its exit, and stops taking the pointer at
  * once so the next click reaches the page.

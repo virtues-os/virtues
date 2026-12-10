@@ -60,14 +60,14 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-function show(): HTMLElement {
+function show(more: Record<string, unknown> = {}): HTMLElement {
 	const rows = [waitingItem(message, new Set()), changeItem(suggested), daily];
 	const sections: ListSection[] = [{ key: 'now', name: '', rows, total: rows.length }];
 	const target = document.createElement('div');
 	document.body.append(target);
 	mounted = mount(InboxList, {
 		target,
-		props: { sections, folded: new Set<string>(), projectOf: () => null, projectById: () => null, onPick: () => {}, onProject: () => {} },
+		props: { sections, folded: new Set<string>(), projectOf: () => null, projectById: () => null, onPick: () => {}, onProject: () => {}, ...more },
 	});
 	flushSync();
 	return target;
@@ -86,6 +86,16 @@ describe('the Inbox list', () => {
 		const list = show();
 		expect(list.querySelector('[data-inbox-key="task:dog"] .again')?.textContent?.trim()).toBe('Every day');
 		expect(list.querySelector('[data-inbox-key="change:s1"] .again')).toBeNull();
+	});
+
+	it('draws the check on a task you are finishing, before its row leaves', () => {
+		const before = show();
+		expect(before.querySelector('[data-inbox-key="task:dog"] [role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+		void unmount(mounted!);
+		const list = show({ finishing: 'task:dog' });
+		const row = list.querySelector('[data-inbox-key="task:dog"]');
+		expect(row?.classList.contains('finishing')).toBe(true);
+		expect(row?.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('true');
 	});
 
 	it('marks a task your server suggests with the star', () => {

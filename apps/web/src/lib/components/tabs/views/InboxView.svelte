@@ -33,7 +33,8 @@
 	import { inboxDot } from '$lib/stores/inboxDot.svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Tab } from '$lib/tabs/types';
-	import type { Note, ProjectSummary, Task } from '$lib/api/client';
+	import type { Note, ProjectSuggestion, ProjectSummary, Suggestion, Task } from '$lib/api/client';
+	import { SNAPPY } from '$lib/utils/springEasing';
 	import { getAssistantProfile, updateUiPreferences } from '$lib/api/client';
 	import { Button, IconButton, Page, TextAction } from '$lib';
 	import Icon from '$lib/components/Icon.svelte';
@@ -172,7 +173,9 @@
 		})(),
 	);
 	function rememberView(next: View) {
-		if (next === defaultView) return;
+		// A view picked on a phone is for that visit: the choice your server
+		// keeps is the one for a wide window.
+		if (mobileLayout.isMobile || next === defaultView) return;
 		defaultView = next;
 		try {
 			localStorage.setItem(DEFAULT_VIEW_KEY, next);
@@ -183,7 +186,9 @@
 	}
 	const view = $derived.by<View>(() => {
 		const v = new URLSearchParams(tab.route.split('?')[1] ?? '').get('view');
-		return isView(v) ? v : defaultView;
+		if (isView(v)) return v;
+		// A phone opens on the first view. The others are drawn for a wide window.
+		return mobileLayout.isMobile ? VIEWS[0].id : defaultView;
 	});
 	function setView(next: View) {
 		// A search belongs to the List; another view has no field to clear it.
@@ -515,17 +520,49 @@
 	function askLater(key: string, keys = true) {
 		later = { key, keys };
 	}
-	/** The row whose clock hand turns, and the row that slides as it leaves or comes back. */
+	/**
+	 * The row whose clock hand turns, the task whose check is being drawn,
+	 * and the row that moves as it leaves or comes back.
+	 */
 	let sweeping = $state<string | null>(null);
-	let moving = $state<string | null>(null);
-	/** The hand turns before the row goes, so you see what happened to it. */
+	let finishing = $state<string | null>(null);
+	let moving = $state<{ key: string; aside: boolean } | null>(null);
+	/** The hand turns, or the check is drawn, before the row goes, so you see what happened to it. */
 	const SWEEP_MS = 300;
-	/** Mark a row to slide while it leaves or comes back, then stop. */
-	function slideRow(key: string) {
-		moving = key;
+	const CHECK_MS = 260;
+	/**
+	 * Mark a row to move while it leaves or comes back, then stop. A row set
+	 * for later slides aside. Any other answer fades it and the rows below
+	 * close up.
+	 */
+	function slideRow(key: string, aside = false) {
+		moving = { key, aside };
 		setTimeout(() => {
-			if (moving === key) moving = null;
+			if (moving?.key === key) moving = null;
 		}, 600);
+	}
+	/** Put a task away from the Inbox, with its row closing up. */
+	function putAway(task: Task) {
+		slideRow(`task:${task.id}`);
+		void putAwayTask(task);
+	}
+	/** Take or leave a change your server suggests, with its row closing up. */
+	function acceptChange(c: Suggestion) {
+		slideRow(`change:${c.id}`);
+		void suggestionsStore.accept(c);
+	}
+	function changeNotNow(c: Suggestion) {
+		slideRow(`change:${c.id}`);
+		void suggestionsStore.setAside(c);
+	}
+	/** Start or leave a project your server suggests, with its row closing up. */
+	function startSuggested(p: ProjectSuggestion) {
+		slideRow(`suggest:${p.id}`);
+		void projectSuggestionsStore.start(p);
+	}
+	function suggestedNotNow(p: ProjectSuggestion) {
+		slideRow(`suggest:${p.id}`);
+		void projectSuggestionsStore.setAside(p);
 	}
 	/** Set a task for later, at `when`. It leaves the list, and the toast is the way back. */
 	async function laterAt(it: InboxItem, when: Date) {
@@ -537,7 +574,7 @@
 			sweeping = it.key;
 			await new Promise((r) => setTimeout(r, SWEEP_MS));
 		}
-		slideRow(it.key);
+		slideRow(it.key, true);
 		try {
 			const saved = await tasksStore.remind(task.id, when);
 			const made = (saved.reminders ?? []).find((r) => new Date(r.remind_at).getTime() === when.getTime());
@@ -547,7 +584,7 @@
 					? {
 							label: 'Undo',
 							onClick: () => {
-								slideRow(it.key);
+								slideRow(it.key, true);
 								void tasksStore.unremind(task.id, made.id).catch((e) =>
 									toast.error("Your server couldn't bring that task back", { description: e instanceof Error ? e.message : undefined }),
 								);
@@ -605,16 +642,16 @@
 		}
 		if (it.change) {
 			const c = it.change;
-			const notNow: NextStep = { label: 'Not now', run: () => void suggestionsStore.setAside(c) };
+			const notNow: NextStep = { label: 'Not now', run: () => changeNotNow(c) };
 			// A question about a name is answered by choosing a person on its page.
 			if (c.kind === 'who') return [notNow];
-			return [{ label: c.kind === 'task' ? 'Add task' : 'Stop adding them', primary: true, run: () => void suggestionsStore.accept(c) }, notNow];
+			return [{ label: c.kind === 'task' ? 'Add task' : 'Stop adding them', primary: true, run: () => acceptChange(c) }, notNow];
 		}
 		if (it.suggestion) {
 			const p = it.suggestion;
 			return [
-				{ label: 'Start this project', primary: true, run: () => void projectSuggestionsStore.start(p) },
-				{ label: "Don't suggest this", run: () => void projectSuggestionsStore.setAside(p) },
+				{ label: 'Start this project', primary: true, run: () => startSuggested(p) },
+				{ label: "Don't suggest this", run: () => suggestedNotNow(p) },
 			];
 		}
 		const task = it.task;
@@ -625,7 +662,7 @@
 		if (it.asking) {
 			return [
 				{ label: 'Keep', primary: true, run: () => void keepAsking(task) },
-				{ label: 'Put away', icon: 'mynaui:archive', run: () => void putAwayTask(task) },
+				{ label: 'Put away', icon: 'mynaui:archive', run: () => putAway(task) },
 			];
 		}
 		const tomorrow = remindChoices(new Date()).find((c) => c.name === 'Tomorrow' || c.name === 'Sunday');
@@ -664,18 +701,41 @@
 	 * you answered it where your server cannot see.
 	 */
 	async function finish(it: InboxItem) {
-		if (it.waiting) return waitingStore.done(it.waiting);
+		if (it.waiting) {
+			slideRow(it.key);
+			return waitingStore.done(it.waiting);
+		}
 		const task = it.task;
 		if (!task) return;
-		await toggleTaskDone(task);
+		// Its check is drawn first, so you see it done before the row goes.
+		if (!isClosed(task) && !reducedMotion() && inList(it.key)) {
+			finishing = it.key;
+			await new Promise((r) => setTimeout(r, CHECK_MS));
+		}
+		slideRow(it.key);
+		try {
+			await toggleTaskDone(task);
+		} finally {
+			if (finishing === it.key) finishing = null;
+		}
 		if (task.recur_every || tasksStore.find(task.id)?.status !== 'done') return;
-		toast('Done', { description: task.title, action: { label: 'Undo', onClick: () => void toggleTaskDone({ ...task, status: 'done' }) } });
+		toast('Done', {
+			description: task.title,
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					slideRow(it.key);
+					void toggleTaskDone({ ...task, status: 'done' });
+				},
+			},
+		});
 	}
 	/**
 	 * Take a task out of Triage as it is, with no project and no day. It goes
 	 * to Later, or to "No project" when the list is by project.
 	 */
 	async function keepAsIs(task: Task) {
+		slideRow(`task:${task.id}`);
 		try {
 			await tasksStore.update(task.id, { is_triaged: true });
 		} catch (e) {
@@ -684,6 +744,7 @@
 	}
 	/** Bring a task set for later back: its reminders still to come are dropped, and it goes where its day puts it. */
 	async function bringBack(task: Task) {
+		slideRow(`task:${task.id}`);
 		try {
 			for (const r of reminderState(task, new Date()).upcoming) await tasksStore.unremind(task.id, r.id);
 		} catch (e) {
@@ -697,6 +758,7 @@
 	 */
 	async function bringToNow(task: Task) {
 		const top = Math.min(0, ...tasksStore.open.map((t) => t.sort_order)) - 1;
+		slideRow(`task:${task.id}`);
 		try {
 			await tasksStore.update(task.id, { sort_order: top });
 		} catch (e) {
@@ -739,14 +801,14 @@
 		if (it.suggestion) {
 			const s = it.suggestion;
 			return [
-				{ label: 'Start', run: () => void projectSuggestionsStore.start(s) },
-				{ label: 'Not now', run: () => void projectSuggestionsStore.setAside(s) },
+				{ label: 'Start', run: () => startSuggested(s) },
+				{ label: 'Not now', run: () => suggestedNotNow(s) },
 			];
 		}
 		if (it.change) {
 			const c = it.change;
-			const notNow = { label: 'Not now', run: () => void suggestionsStore.setAside(c) };
-			return c.kind === 'who' ? [notNow] : [{ label: c.kind === 'description' ? 'Stop' : 'Add', run: () => void suggestionsStore.accept(c) }, notNow];
+			const notNow = { label: 'Not now', run: () => changeNotNow(c) };
+			return c.kind === 'who' ? [notNow] : [{ label: c.kind === 'description' ? 'Stop' : 'Add', run: () => acceptChange(c) }, notNow];
 		}
 		if (it.attention) return [{ label: 'Open', run: () => openItem(it) }];
 		return [];
@@ -773,20 +835,20 @@
 		if (it.kind === 'task' && it.task && it.triage) menu.push({ id: 'keep', label: 'Keep as is', icon: 'mynaui:archive', shortcut: 'E', action: () => void keepAsIs(it.task!) });
 		if (it.kind === 'task' && it.task && it.task.status !== 'dismissed') {
 			const t = it.task;
-			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => void putAwayTask(t) });
+			menu.push({ id: 'away', label: 'Put away', description: "You won't do it. It leaves your lists.", icon: 'mynaui:archive', action: () => putAway(t) });
 		}
 		if (it.suggestion) {
 			const s = it.suggestion;
 			menu.push(
-				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => void projectSuggestionsStore.start(s) },
-				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => void projectSuggestionsStore.setAside(s) },
+				{ id: 'start', label: 'Start this project', icon: 'mynaui:layers-three', action: () => startSuggested(s) },
+				{ id: 'not-now', label: "Don't suggest this", icon: 'mynaui:x', action: () => suggestedNotNow(s) },
 				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => projectSuggestionsStore.remove(s) },
 			);
 		} else if (it.change) {
 			const c = it.change;
-			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => void suggestionsStore.accept(c) });
+			if (c.kind !== 'who') menu.push({ id: 'accept', label: c.kind === 'description' ? 'Stop adding them' : 'Add task', icon: 'mynaui:check', action: () => acceptChange(c) });
 			menu.push(
-				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => void suggestionsStore.setAside(c) },
+				{ id: 'not-now', label: 'Not now', icon: 'mynaui:x', action: () => changeNotNow(c) },
 				{ id: 'delete', label: 'Delete', icon: 'mynaui:trash', variant: 'destructive', dividerBefore: true, action: () => suggestionsStore.remove(c) },
 			);
 		} else if (!it.question && !it.waiting) menu.push({ id: 'open', label: 'Open on its own', icon: 'mynaui:arrow-up-right', shortcut: '↵', dividerBefore: menu.length > 0, action: () => openItem(it) });
@@ -1212,6 +1274,29 @@
 
 	/** The right side starts at the top for each thing. */
 	let readerEl = $state<HTMLElement | null>(null);
+	/**
+	 * The right side arrives with the highlight. When you move to another
+	 * row, what it shows comes in from the side you moved toward, on the
+	 * highlight's spring, so the list and the page read as one move. The
+	 * next-step chips and the command box stay put under it.
+	 */
+	let arrived: { key: string | null; at: number } = { key: null, at: -1 };
+	$effect(() => {
+		const key = current?.key ?? null;
+		const el = readerEl;
+		untrack(() => {
+			const at = key ? walked.findIndex((it) => it.key === key) : -1;
+			const from = arrived;
+			arrived = { key, at };
+			if (!el || !key || from.key === null || from.key === key || reducedMotion()) return;
+			const by = at < 0 || from.at < 0 ? 0 : Math.sign(at - from.at);
+			for (const part of el.children) {
+				if (part.classList.contains('command')) continue;
+				part.animate({ opacity: [0, 1] }, { duration: 140, easing: 'ease-out' });
+				if (by) part.animate({ transform: [`translateY(${by * 8}px)`, 'none'] }, { duration: SNAPPY.duration, easing: SNAPPY.easing });
+			}
+		});
+	});
 	const readerKey = $derived(current?.key ?? pickedProjectId ?? '');
 	$effect(() => {
 		void readerKey;
@@ -1412,10 +1497,10 @@
 		<QuestionDetail question={it.question} compact onAnswer={(a) => reply(it, a)} />
 	{:else if it.suggestion}
 		{@const s = it.suggestion}
-		<SuggestionDetail suggestion={s} compact onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
+		<SuggestionDetail suggestion={s} compact onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
 	{:else if it.change}
 		{@const c = it.change}
-		<ChangeDetail change={c} compact onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
+		<ChangeDetail change={c} compact onAccept={() => acceptChange(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => changeNotNow(c)} />
 	{:else if it.waiting}
 		<WaitingDetail waiting={it.waiting} compact onDone={() => void finish(it)} onLater={(when) => void laterAt(it, when)} />
 	{/if}
@@ -1615,6 +1700,7 @@
 						actsOf={at === 'inbox' ? actsOf : undefined}
 						bind:later
 						{sweeping}
+						{finishing}
 						{moving}
 						onDone={finish}
 						onMenu={rowMenu}
@@ -1679,12 +1765,12 @@
 				{:else if current?.suggestion}
 					{@const s = current.suggestion}
 					<div class="block">
-						<SuggestionDetail suggestion={s} docked={!!docked} onStart={() => void projectSuggestionsStore.start(s)} onNotNow={() => void projectSuggestionsStore.setAside(s)} />
+						<SuggestionDetail suggestion={s} docked={!!docked} onStart={() => startSuggested(s)} onNotNow={() => suggestedNotNow(s)} />
 					</div>
 				{:else if current?.change}
 					{@const c = current.change}
 					<div class="block">
-						<ChangeDetail change={c} docked={!!docked} onAccept={() => void suggestionsStore.accept(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => void suggestionsStore.setAside(c)} />
+						<ChangeDetail change={c} docked={!!docked} onAccept={() => acceptChange(c)} onAnswer={(p) => void suggestionsStore.answer(c, p)} onNotNow={() => changeNotNow(c)} />
 					</div>
 				{:else if current?.attention}
 					{@const a = current.attention}
