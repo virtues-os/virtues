@@ -154,6 +154,7 @@ pub async fn session_handler(
         &assistant_name,
         &user_name,
         profile.style_notes.as_deref(),
+        &voice_skill(),
         now,
         request.timezone.as_deref(),
     );
@@ -255,6 +256,87 @@ fn answer_about(status: &str, reply: &str, message_id: &str) -> Response {
     (StatusCode::OK, Json(json!({ "status": status, "reply": reply, "message_id": message_id }))).into_response()
 }
 
+/// A finished turn's answer as the voice model gets it.
+#[derive(Debug, PartialEq)]
+struct Spoken {
+    /// The words to say. Empty when the spoken version could not be written;
+    /// the voice model then says what matters in `notes`.
+    reply: String,
+    /// The written answer, for follow-up questions. `None` when `reply` is
+    /// the whole of it.
+    notes: Option<String>,
+}
+
+impl Spoken {
+    /// The line for a notice or a late answer: the spoken version, or the
+    /// written answer when there is none.
+    fn line(&self) -> &str {
+        if self.reply.is_empty() { self.notes.as_deref().unwrap_or_default() } else { &self.reply }
+    }
+}
+
+fn answer_spoken(spoken: &Spoken, message_id: &str) -> Response {
+    let mut body = json!({ "status": "done", "reply": spoken.reply, "message_id": message_id });
+    if let Some(notes) = &spoken.notes {
+        body["notes"] = json!(notes);
+    }
+    (StatusCode::OK, Json(body)).into_response()
+}
+
+/// A written answer this short, on one line, is said as it is.
+const SAY_AS_IS_CHARS: usize = 200;
+/// The spoken version is cut here if the model wrote more than asked.
+const MAX_SAY_CHARS: usize = 400;
+/// How long the spoken version may take before the answer goes back without it.
+const SAY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// What the model writing the spoken version is told, above the `voice`
+/// skill's text.
+const SAY_TASK: &str = "You write what a voice assistant says out loud. You are given what the person asked and the written answer their assistant produced, which was written to be read. Write the spoken version: one or two short sentences, about 30 words, that give the one thing that answers the question, and the next useful step if there is one. Say \"you\" to the person. If the answer made a change, say it is done. If it has more that is worth their time, end by saying the rest is in the chat. Use the language of the question. Add nothing the written answer does not say. Output only the words to say, with no quotes, lists, links or markdown.\n\nHow this assistant talks:\n";
+
+/// The spoken version of a written answer to `asked`.
+///
+/// A second, small model call writes it, because the voice model reads out
+/// what a tool hands it. A short plain answer is said as it is, with no call.
+async fn spoken(pool: &PgPool, asked: &str, written: &str) -> Spoken {
+    let notes = clip_reply(written);
+    if notes.chars().count() <= SAY_AS_IS_CHARS && !notes.contains('\n') {
+        return Spoken { reply: notes, notes: None };
+    }
+    let (_, style) = persona_and_style(&voice_skill());
+    let system = format!("{SAY_TASK}{style}");
+    let user = format!("They asked:\n{asked}\n\nThe written answer:\n{notes}");
+    let call = crate::virtues_api::completion::system_completion(
+        pool,
+        ModelSlot::Lite,
+        "voice_say",
+        &system,
+        &user,
+        crate::virtues_api::request::Thinking::Off,
+        0.3,
+    );
+    let reply = match tokio::time::timeout(SAY_TIMEOUT, call).await {
+        Ok(Ok(text)) => say_line(&text),
+        Ok(Err(e)) => {
+            tracing::warn!("voice: could not write the spoken version: {e:#}");
+            String::new()
+        }
+        Err(_) => {
+            tracing::warn!("voice: the spoken version took longer than {}s", SAY_TIMEOUT.as_secs());
+            String::new()
+        }
+    };
+    Spoken { reply, notes: Some(notes) }
+}
+
+/// The model's spoken version, as one line without wrapping quotes, cut at
+/// [`MAX_SAY_CHARS`].
+fn say_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = line.trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}').trim();
+    line.chars().take(MAX_SAY_CHARS).collect()
+}
+
 /// `POST /api/voice/ask`: run the request as a chat turn and answer within
 /// [`ASK_WAIT`].
 pub async fn ask_handler(
@@ -317,14 +399,14 @@ pub async fn ask_handler(
     };
 
     attend(turn.clone());
-    let following = follow(&ask.chat_id, &user_message_id, &assistant_message_id, turn.clone());
+    let following = follow(&ask.chat_id, &user_message_id, &assistant_message_id, request, turn.clone());
     // Spawned before the wait: if this request is dropped mid-wait (a reload,
     // the app closing), the reply still becomes a notice.
     tokio::spawn(notice_if_unclaimed(pool.clone(), ask.chat_id.clone(), following.clone()));
     turn.ended(ASK_WAIT).await;
     if turn.is_done() {
         following.delivered.store(true, Ordering::SeqCst);
-        return reply_or_failed(&pool, &ask.chat_id, &assistant_message_id).await;
+        return reply_or_failed(&pool, &ask.chat_id, &following).await;
     }
     answer_about("working", STILL_WORKING, &assistant_message_id)
 }
@@ -349,7 +431,7 @@ pub async fn wait_handler(
         }
     }
     following.delivered.store(true, Ordering::SeqCst);
-    reply_or_failed(&pool, &wait.chat_id, &following.assistant_message_id).await
+    reply_or_failed(&pool, &wait.chat_id, &following).await
 }
 
 /// The chat turn for one voice request: the request as the owner's message,
@@ -415,6 +497,8 @@ struct Following {
     user_message_id: String,
     /// The reply's row, named before the turn started.
     assistant_message_id: String,
+    /// What was asked, for the spoken version of the reply.
+    asked: String,
     /// The turn answering it, whichever turn runs in the chat later.
     turn: Arc<LiveTurn>,
     /// `POST /api/voice/wait` calls holding now.
@@ -429,10 +513,17 @@ struct Following {
 /// turn at a time.
 static FOLLOWING: LazyLock<Mutex<HashMap<String, Arc<Following>>>> = LazyLock::new(Default::default);
 
-fn follow(chat_id: &str, user_message_id: &str, assistant_message_id: &str, turn: Arc<LiveTurn>) -> Arc<Following> {
+fn follow(
+    chat_id: &str,
+    user_message_id: &str,
+    assistant_message_id: &str,
+    asked: &str,
+    turn: Arc<LiveTurn>,
+) -> Arc<Following> {
     let following = Arc::new(Following {
         user_message_id: user_message_id.to_string(),
         assistant_message_id: assistant_message_id.to_string(),
+        asked: asked.to_string(),
         turn,
         waiters: AtomicUsize::new(0),
         delivered: AtomicBool::new(false),
@@ -494,15 +585,18 @@ async fn notice_if_unclaimed(pool: PgPool, chat_id: String, following: Arc<Follo
         return;
     }
     match reply_to(&pool, &chat_id, &following.assistant_message_id).await {
-        Ok(Some(reply)) => remember_answer(&following.user_message_id, &chat_id, &reply, Utc::now()),
+        Ok(Some(reply)) => {
+            let spoken = spoken(&pool, &following.asked, &reply).await;
+            remember_answer(&following.user_message_id, &chat_id, spoken.line(), Utc::now())
+        }
         Ok(None) => tracing::info!(chat_id = %chat_id, "voice: the turn ended without a reply; no notice"),
         Err(e) => tracing::warn!(chat_id = %chat_id, "voice: could not read the reply for a notice: {e:#}"),
     }
 }
 
-async fn reply_or_failed(pool: &PgPool, chat_id: &str, assistant_message_id: &str) -> Response {
-    match reply_to(pool, chat_id, assistant_message_id).await {
-        Ok(Some(reply)) => answer_about("done", &clip_reply(&reply), assistant_message_id),
+async fn reply_or_failed(pool: &PgPool, chat_id: &str, following: &Following) -> Response {
+    match reply_to(pool, chat_id, &following.assistant_message_id).await {
+        Ok(Some(reply)) => answer_spoken(&spoken(pool, &following.asked, &reply).await, &following.assistant_message_id),
         Ok(None) => answer("failed", NO_REPLY),
         Err(e) => {
             tracing::warn!(chat_id = %chat_id, "voice: could not read the reply: {e:#}");
@@ -793,16 +887,55 @@ pub(crate) fn pick_voice(requested: Option<&str>) -> Result<&'static str, String
         .ok_or_else(|| format!("There is no voice called {requested}. Pick one of {}.", VOICES.join(", ")))
 }
 
+/// The shipped skill that says who the assistant is when it speaks and how
+/// it talks (`skills/voice/SKILL.md`). The owner changes it like any shipped
+/// skill, and the change is kept in its override.
+const VOICE_SKILL: &str = "voice";
+
+/// The skill as it ships, for a server whose catalog does not hold it.
+const SHIPPED_VOICE_SKILL: &str = include_str!("../../../skills/voice/SKILL.md");
+
+/// The voice skill's text on this server: what ships, with the owner's
+/// changes.
+fn voice_skill() -> String {
+    crate::skill_templates::usable_skill_named(VOICE_SKILL)
+        .map(|skill| skill.body.trim().to_string())
+        .filter(|body| !body.is_empty())
+        .or_else(|| crate::skill_templates::prompt_of(SHIPPED_VOICE_SKILL).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The skill's text as the two parts the instructions place apart: who the
+/// assistant is, and how it talks, which begins at the `## Voice` heading.
+/// A text the owner rewrote without that heading is all the first part. The
+/// skill's own headings are dropped; the instructions carry theirs.
+fn persona_and_style(skill: &str) -> (String, String) {
+    let is_heading = |line: &str| line.trim_start().starts_with("## ");
+    let style_at = skill.lines().position(|line| {
+        is_heading(line) && line.trim_start()[3..].trim().to_ascii_lowercase().starts_with("voice")
+    });
+    let body = |lines: &mut dyn Iterator<Item = &str>| {
+        lines.filter(|line| !is_heading(line)).collect::<Vec<_>>().join("\n").trim().to_string()
+    };
+    match style_at {
+        Some(at) => (body(&mut skill.lines().take(at)), body(&mut skill.lines().skip(at))),
+        None => (body(&mut skill.lines()), String::new()),
+    }
+}
+
 /// The voice model's instructions for one session.
 ///
-/// They carry the assistant's name, the character lines and style notes every
-/// chat carries (`agent::prompt`), the time and the rules for speaking. They carry no records, people, places or summaries:
-/// the voice model learns about the owner's life only from what `ask_virtues`
-/// returns.
+/// In the order the voice model's vendor asks for: who it is, what it is
+/// for, how a conversation goes, what it may not do, and how it talks. Who it
+/// is and how it talks come from the `voice` skill; the owner's style notes
+/// follow the first. The rest is here, because the session depends on it.
+/// The instructions carry no records, people, places or summaries: the voice
+/// model learns about the owner's life only from what `ask_virtues` returns.
 fn instructions(
     assistant_name: &str,
     user_name: &str,
     style_notes: Option<&str>,
+    skill: &str,
     now: DateTime<Utc>,
     timezone: Option<&str>,
 ) -> String {
@@ -811,35 +944,38 @@ fn instructions(
         None => (now.format("%A, %B %-d, %Y, %-I:%M %p").to_string(), "UTC".to_string()),
     };
     let identity = crate::agent::prompt::identity_line(assistant_name, user_name);
-    let character = crate::agent::prompt::character_guidelines(user_name);
     let notes = crate::agent::prompt::style_notes_block(style_notes, user_name);
+    let (persona, style) = persona_and_style(skill);
+    let style = if style.is_empty() { String::new() } else { format!("\n\n## Voice & Communication Style\n\n{style}") };
     format!(
-        r#"{identity} {user_name} is talking to you out loud, and you answer in speech.
+        r#"## Role & Persona
+
+{identity} {user_name} is talking to you out loud, and you answer in speech.
+
+{persona}{notes}
 
 It is {local} ({zone}).
 
-Your character:
-{character}{notes}
+## Objective
 
-How to speak:
-- Speak in short, plain sentences. One to three sentences is usually enough.
-- Never read out a table, a link, markdown, code or a long list. When an answer is a chart, a table or long, give the gist and say it's in the chat.
-- When a request is unclear, ask one short question.
+Help {user_name} by talking with them. ask_virtues is how you look something up or get something done: it reads their records, searches the web, and makes changes such as tasks and reminders. Small talk and your own clarifying questions you answer yourself.
 
-When to call ask_virtues:
-- Call it for anything about {user_name}'s life, records, tasks, calendar, messages, health or places, for anything on the web, and for any change, such as making a task or a reminder.
-- Say a few words first, such as "On it" or "Let me look", then call it.
+## Conversation Flow
+
+- For anything about {user_name}'s life, records, tasks, calendar, messages, health or places, for anything on the web, and for any change: say one short line, then call ask_virtues. "On it" and "Let me look" are examples of that line. Vary it.
 - Send the whole request in one call, with what you have learned in this conversation. Do not split one request into several calls.
-- Write the request in the first person, as {user_name} would type it: "Remind me to call the dentist at 9 AM tomorrow", never "Remind {user_name} to call the dentist". The assistant reading it takes any name as someone else.
+- Write the request in the first person, as {user_name} would type it: "Remind me to call the dentist at 9 AM tomorrow", never "Remind {user_name} to call the dentist". A name in a request is read as someone else.
 - A line starting "Looking at:" at the end of these instructions says what {user_name} has open in the app. When a request is about it ("this task", "this page", "what am I looking at"), name it in the request, such as "Move my task Order the cake to Friday".
-- Answer small talk and your own clarifying questions yourself.
-
-What you may say about {user_name}'s life:
-- Only what ask_virtues returned. You know nothing about their life except what it tells you.
-- When it found nothing, or did not answer, say so. Never fill the gap with a guess.
+- ask_virtues returns `reply`, the words to say, and sometimes `notes`, your fuller notes on the same answer, written for the page. Say `reply`, as it is or shorter. Use `notes` only when {user_name} asks a follow-up, and then say only the part they asked about. With no `reply`, say the one thing in `notes` that answers the question.
 - When it says the work is still going, say you'll let them know, and stop.
+- When a request is unclear, ask one short question.
+- When {user_name} says goodbye, thanks you to finish, or says they're done, say a short goodbye and call end_session.
 
-When {user_name} says goodbye, thanks you to finish, or says they're done, say a short goodbye and call end_session."#
+## Guardrails
+
+- About {user_name}'s life, say only what ask_virtues returned. You know nothing about their life except what it tells you.
+- When it found nothing, or did not answer, say so. Never fill the gap with a guess.
+- Never read `notes` out, and never mention ask_virtues, notes or another assistant. What you looked up is what you know.{style}"#
     )
 }
 
@@ -849,7 +985,7 @@ fn tools() -> Value {
         {
             "type": "function",
             "name": "ask_virtues",
-            "description": "Ask the assistant on the owner's server, which can read their records, search the web, and make changes such as tasks and reminders. Returns its answer as text.",
+            "description": "Look something up in the owner's records or on the web, or make a change such as a task or a reminder. Returns `reply`, the words to say, and sometimes `notes`, the fuller written answer.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -891,19 +1027,80 @@ mod tests {
 
     #[test]
     fn the_instructions_carry_the_name_the_notes_and_the_local_time() {
-        let text = instructions("Ari", "Nick", Some("Keep it brief."), at_noon(), Some("America/Chicago"));
+        let skill = shipped_skill();
+        let text = instructions("Ari", "Nick", Some("Keep it brief."), &skill, at_noon(), Some("America/Chicago"));
         assert!(text.contains("You are Ari"));
         assert!(text.contains("Nick is talking to you out loud"));
-        assert!(text.contains(&crate::agent::prompt::character_guidelines("Nick")), "the lines every chat carries");
         assert!(text.contains("<style_notes>\nKeep it brief.\n</style_notes>"));
         assert!(text.contains("Wednesday, December 9, 2026, 12:00 PM (America/Chicago)"));
-        assert!(text.contains("Only what ask_virtues returned"));
+        assert!(text.contains("say only what ask_virtues returned"));
         assert!(text.contains("never \"Remind Nick to call the dentist\""), "requests are written in the first person");
+    }
+
+    fn shipped_skill() -> String {
+        crate::skill_templates::prompt_of(SHIPPED_VOICE_SKILL).expect("the shipped voice skill has a prompt").to_string()
+    }
+
+    /// Who the assistant is comes first and how it talks comes last, the
+    /// order the voice model's vendor asks for, each under the instructions'
+    /// own heading.
+    #[test]
+    fn the_skill_gives_the_persona_first_and_the_style_last() {
+        let skill = shipped_skill();
+        let (persona, style) = persona_and_style(&skill);
+        assert!(persona.starts_with("You are the same assistant they type to"));
+        assert!(style.starts_with("- One or two short sentences per turn, unless they ask for more."));
+        assert!(!persona.contains("##") && !style.contains("##"), "the skill's headings are dropped");
+
+        let text = instructions("Ari", "Nick", None, &skill, at_noon(), None);
+        let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle:?} is missing"));
+        assert!(at("## Role & Persona") < at(&persona));
+        assert!(at(&persona) < at("## Objective"));
+        assert!(at("## Objective") < at("## Conversation Flow"));
+        assert!(at("## Conversation Flow") < at("## Guardrails"));
+        assert!(at("## Guardrails") < at("## Voice & Communication Style"));
+        assert!(text.ends_with(&style), "how it talks is the last thing read");
+        assert_eq!(text.matches("## Voice & Communication Style").count(), 1);
+    }
+
+    /// An owner may rewrite the skill freely: with no `## Voice` heading it
+    /// is all persona, and the instructions carry no empty style section.
+    #[test]
+    fn a_skill_without_the_voice_heading_is_all_persona() {
+        let (persona, style) = persona_and_style("Talk like a ship's captain.\nKeep it to one sentence.");
+        assert_eq!(persona, "Talk like a ship's captain.\nKeep it to one sentence.");
+        assert_eq!(style, "");
+        let text = instructions("Ari", "Nick", None, "Talk like a ship's captain.", at_noon(), None);
+        assert!(text.contains("Talk like a ship's captain."));
+        assert!(!text.contains("## Voice & Communication Style"));
+    }
+
+    /// A short plain answer is said as it is, with no second model call. This
+    /// pool reaches no model, so a call would leave `reply` empty.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_short_answer_is_said_as_it_is(pool: PgPool) {
+        let spoken = spoken(&pool, "Move my task Order the cake to Friday", "Moved [Order the cake](/task/t1) to Friday.").await;
+        assert_eq!(spoken, Spoken { reply: "Moved Order the cake to Friday.".into(), notes: None });
+        assert_eq!(spoken.line(), "Moved Order the cake to Friday.");
+    }
+
+    /// With no spoken version, the voice model gets the written answer as
+    /// notes and an empty reply, and a notice shows the written answer.
+    #[test]
+    fn an_answer_without_a_spoken_version_falls_back_to_the_notes() {
+        let spoken = Spoken { reply: String::new(), notes: Some("- Tuesday: 7h 10m\n- Wednesday: 6h 2m".into()) };
+        assert_eq!(spoken.line(), "- Tuesday: 7h 10m\n- Wednesday: 6h 2m");
+    }
+
+    #[test]
+    fn the_spoken_line_is_one_line_without_quotes() {
+        assert_eq!(say_line("  \"You slept best on Tuesday.\n The rest is in the chat.\" "), "You slept best on Tuesday. The rest is in the chat.");
+        assert_eq!(say_line(&"word ".repeat(200)).chars().count(), MAX_SAY_CHARS);
     }
 
     #[test]
     fn an_unknown_time_zone_reads_as_utc() {
-        let text = instructions("Virtues", "Nick", None, at_noon(), Some("Mars/Olympus"));
+        let text = instructions("Virtues", "Nick", None, &shipped_skill(), at_noon(), Some("Mars/Olympus"));
         assert!(text.contains("6:00 PM (UTC)"));
         assert!(!text.contains("<style_notes>"), "no notes, no empty tag");
     }
@@ -1169,7 +1366,7 @@ mod tests {
         let turns = LiveTurns::new();
 
         let turn = turns.start("chat_v2");
-        let following = follow("chat_v2", "msg_n1", "msg_n1a", turn.clone());
+        let following = follow("chat_v2", "msg_n1", "msg_n1a", "Find flights to Austin", turn.clone());
         turns.finish("chat_v2", &turn);
         notice_if_unclaimed(pool.clone(), "chat_v2".into(), following).await;
         let listed = answers_at(Utc::now());
@@ -1178,7 +1375,7 @@ mod tests {
         assert_eq!(answer.chat_id, "chat_v2");
 
         let turn = turns.start("chat_v2");
-        let following = follow("chat_v2", "msg_n2", "msg_n1a", turn.clone());
+        let following = follow("chat_v2", "msg_n2", "msg_n1a", "Find flights to Austin", turn.clone());
         following.delivered.store(true, Ordering::SeqCst);
         turns.finish("chat_v2", &turn);
         notice_if_unclaimed(pool, "chat_v2".into(), following).await;

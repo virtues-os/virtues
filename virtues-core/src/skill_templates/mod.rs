@@ -1196,6 +1196,13 @@ pub fn assistant_skills() -> Vec<UsableSkill> {
     usable_skills().into_iter().filter(|a| seen.insert(a.name.clone())).filter(|a| a.for_assistant).collect()
 }
 
+/// The prompt of a `SKILL.md` text: what follows its frontmatter. For a
+/// shipped skill's file compiled into the server, read when the catalog does
+/// not hold the skill.
+pub(crate) fn prompt_of(skill_md: &str) -> Option<&str> {
+    skill::split_frontmatter(skill_md).ok().map(|(_, body)| body.trim()).filter(|body| !body.is_empty())
+}
+
 /// The skill named `name` that has a prompt, shipped first.
 pub fn usable_skill_named(name: &str) -> Option<UsableSkill> {
     usable_skills().into_iter().find(|a| a.name == name)
@@ -2344,6 +2351,25 @@ auth = { kind = "via_proxy", start_path = "/google/start" }
             missing.is_empty(),
             "shipped skills with no description on the row: {missing:?}"
         );
+    }
+
+    /// The `voice` skill is a prompt the server reads for a voice session.
+    /// It loads, it is offered neither in `/` nor to the assistant, nothing
+    /// starts it, and an edit to its prompt is an override like any other.
+    #[test]
+    fn the_shipped_voice_skill_is_a_prompt_nothing_starts() {
+        let overrides = tempfile::tempdir().unwrap();
+        let scan = |overrides| scan_root(&shipped_root(), true, overrides).into_iter().find(|t| t.dir == "voice").expect("skills/voice loads");
+        let t = scan(None);
+        assert!(t.agent.as_deref().is_some_and(|a| a.contains("## Voice & Communication Style")));
+        assert!(!t.invoke_chat && !t.triggers.iter().any(|x| x == "tool"), "{:?}", t.triggers);
+        assert!(t.schedule.is_none() && t.command.is_none());
+
+        let text = std::fs::read_to_string(shipped_root().join("voice").join(SKILL_FILE)).unwrap();
+        let patch = serde_json::json!({ "agent": "Talk like a ship's captain." });
+        let over = edit_shipped(&text, None, patch.as_object().unwrap(), &shipped_root().join("voice"), "voice").unwrap().expect("an override");
+        std::fs::write(override_in(overrides.path(), "voice"), over).unwrap();
+        assert_eq!(scan(Some(overrides.path())).agent.as_deref(), Some("Talk like a ship's captain."));
     }
 
     /// A change to a shipped skill is an override: the catalog reads it on

@@ -1036,7 +1036,7 @@ fn display_name(name: &str) -> String {
 }
 
 /// The frontmatter between the opening and closing `---` lines, and the body.
-fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
+pub(super) fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let missing = || "SKILL.md must start with frontmatter between two `---` lines.".to_string();
     let rest = text

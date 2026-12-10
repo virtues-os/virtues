@@ -25,7 +25,10 @@ import { tellInstructions } from './wire';
 /** What `/api/voice/ask` and `/api/voice/wait` answer. */
 export interface VoiceReply {
 	status: 'done' | 'working' | 'failed';
+	/** The words to say. Empty when your server could not write them. */
 	reply: string;
+	/** The written answer, for follow-up questions. Never read out. */
+	notes?: string;
 	/** The reply's row in the chat, for `done` and `working`. */
 	message_id?: string;
 }
@@ -505,7 +508,7 @@ export function createVoiceController(deps: SessionDeps, onChange: (state: Voice
 			failures = 0;
 			if (reply.status === 'working') continue;
 			if (id !== current) return;
-			say(tellInstructions(reply.reply));
+			say(tellInstructions(reply.reply, reply.notes));
 			deps.onTurn?.(chatId, true);
 			break;
 		}
