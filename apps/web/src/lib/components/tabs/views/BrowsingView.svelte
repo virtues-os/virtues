@@ -12,6 +12,7 @@
 
 <script lang="ts">
 	import { Page } from '$lib';
+	import { copyText } from '$lib/utils/clipboard';
 	import Icon from '$lib/components/Icon.svelte';
 	import IconButton from '$lib/components/IconButton.svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
@@ -95,7 +96,7 @@
 				icon: 'mynaui:link',
 				action: async () => {
 					try {
-						await navigator.clipboard.writeText(`${location.origin}${browsingRoute(b.id)}`);
+						await copyText(`${location.origin}${browsingRoute(b.id)}`);
 						toast.success('Link copied');
 					} catch {
 						toast.error("Your browser didn't allow copying. Copy the address from the page bar instead.");

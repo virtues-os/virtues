@@ -19,6 +19,7 @@
 	import { COMPOSER_OVERLAY_ATTR } from "$lib/components/chat/state/composerReserve";
 	import { contextMenu, type ContextMenuItem } from "$lib/stores/contextMenu.svelte";
 	import { canDictate, canDictateOnPhone, startPhoneDictation, stopPhoneDictation } from "$lib/tauri/bridge";
+	import { playSound } from "$lib/utils/sounds";
 	import { toast } from "svelte-sonner";
 	import { beginDictation, endDictation } from "$lib/tauri/dictation";
 	import { canDictateInBrowser } from "$lib/dictation/browserSupport";
@@ -509,11 +510,16 @@
 		const failure = await startListening((text, final) => {
 			if (id !== session) return;
 			if (text !== null) editor?.setMarkdown(before + text);
-			if (final) listening = false;
+			if (final) {
+				listening = false;
+				playSound("close");
+			}
 		});
 		if (failure && id === session) {
 			listening = false;
 			toast.error(failure);
+		} else if (!failure && id === session && listening) {
+			playSound("open");
 		}
 	}
 	/** End a session without keeping what it hears after this point. */
@@ -522,6 +528,7 @@
 		session++;
 		listening = false;
 		stopListening();
+		playSound("close");
 	}
 
 	function handleWrapperClick(e: MouseEvent) {

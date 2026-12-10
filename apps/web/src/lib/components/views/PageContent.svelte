@@ -11,6 +11,7 @@
 	 * the server, which holds the page.
 	 */
 	import { Page } from "$lib";
+	import { copyText } from "$lib/utils/clipboard";
 	import Icon from "$lib/components/Icon.svelte";
 	import Button from "$lib/components/Button.svelte";
 	import IconPicker from "$lib/components/IconPicker.svelte";
@@ -821,7 +822,7 @@
 			// Never the API's `content`, which can trail the page by the 2s
 			// debounced save: the server's live copy of the page.
 			const { markdown } = await getPageMarkdown(pageId);
-			await navigator.clipboard.writeText(markdown);
+			await copyText(markdown);
 			copied = true;
 		} catch (err) {
 			console.error("Failed to copy markdown:", err);

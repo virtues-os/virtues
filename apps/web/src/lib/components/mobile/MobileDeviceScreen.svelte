@@ -16,6 +16,7 @@
 	 * bench's instruments, not settings; they sit under About now.
 	 */
 	import Icon from "$lib/components/Icon.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import Button from "$lib/components/Button.svelte";
 	import { mobileLayout } from "$lib/stores/mobileLayout.svelte";
 	import { confirmAction } from "$lib/stores/dialog.svelte";
@@ -303,7 +304,7 @@
 			} else if (typeof navigator.share === "function") {
 				await navigator.share({ title: name, text });
 			} else {
-				await navigator.clipboard.writeText(text);
+				await copyText(text);
 				shareNote = "Copied the log. Paste it into your message.";
 			}
 		} catch (e) {

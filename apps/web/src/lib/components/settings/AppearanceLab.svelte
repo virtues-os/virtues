@@ -42,6 +42,7 @@
 	import { pageDisplay, type FontMode, type HeadingFont, type TextSize } from '$lib/stores/pageDisplay.svelte';
 	import { glass } from '$lib/stores/glass.svelte';
 	import { motion } from '$lib/stores/motion.svelte';
+	import { sounds } from '$lib/stores/sounds.svelte';
 	import { background } from '$lib/stores/background.svelte';
 	import { DEFAULT_STYLE } from '$lib/backgrounds/builtin';
 	import { parseSetting } from '$lib/backgrounds/resolve';
@@ -407,6 +408,17 @@
 			</section>
 
 			<section>
+				<h2 class="label">Sound</h2>
+				<div class="row" id="setting-sounds" data-setting="sounds">
+					<span>{title('sounds')}</span>
+					<div class="ctl">
+						<Switch checked={sounds.on} label={title('sounds')} onchange={(on) => sounds.set(on)} />
+					</div>
+				</div>
+				<p class="help">A quiet cue when you copy, finish a task or delete, and when a reply finishes in a tab you aren't looking at.</p>
+			</section>
+
+			<section>
 				<h2 class="label">Accessibility</h2>
 				<div class="row" id="setting-reduce-motion" data-setting="reduce-motion">
 					<span>{title('reduce-motion')}</span>
@@ -422,7 +434,7 @@
 				{#if motionHelp}<p class="help">{motionHelp}</p>{/if}
 			</section>
 
-			<p class="help where">Your theme, accent, background and looks follow you to every device. Type, glass and motion stay on this one.</p>
+			<p class="help where">Your theme, accent, background and looks follow you to every device. Type, glass, motion and sounds stay on this one.</p>
 		</div>
 	</div>
 </div>

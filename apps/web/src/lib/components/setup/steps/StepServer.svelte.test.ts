@@ -529,8 +529,10 @@ describe('Finding the server', () => {
 		expect(target.querySelector('pre code')?.textContent).toBe('curl -sSL https://virtues.com/sh | sudo sh');
 		button('Copy')!.click();
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('curl -sSL https://virtues.com/sh | sudo sh'));
-		flushSync();
-		expect(button('Copied')).toBeDefined();
+		await vi.waitFor(() => {
+			flushSync();
+			expect(button('Copied')).toBeDefined();
+		});
 	});
 
 	it('links to the guide for choosing a mini computer, and opens it in the browser', () => {

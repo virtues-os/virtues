@@ -13,6 +13,7 @@ import { windowShellStore } from '$lib/stores/window-shell.svelte';
 import type { CheckpointMessage } from '$lib/types/chat';
 import { placeCheckpoint } from '$lib/components/chat/state/checkpoint';
 import { dropReplayedPartial } from '$lib/components/chat/state/rejoin';
+import { playSound } from '$lib/utils/sounds';
 
 // --- Streaming reactivity helpers (see replaceMessage override below) ---------
 //
@@ -348,6 +349,16 @@ class ChatInstanceStore {
                         );
                     }
                 }
+            },
+            // A reply that finished while this tab was hidden plays the
+            // ready cue, since you went elsewhere while it worked; one you
+            // watched finish stays silent. A reply that failed plays the
+            // error cue either way. Stopping it yourself, or a dropped
+            // connection that rejoins the stream, plays nothing.
+            onFinish: ({ isAbort, isError, isDisconnect }) => {
+                if (isAbort || isDisconnect) return;
+                if (isError) playSound('error');
+                else if (document.hidden) playSound('ready');
             },
             onError: (error) => {
                 console.error(`[ChatInstances] Error in chat ${conversationId}:`, error);

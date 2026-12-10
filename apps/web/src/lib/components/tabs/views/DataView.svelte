@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { usePageWidth } from "$lib/stores/pageWidth.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import type { Tab } from "$lib/tabs/types";
 	import Icon from "$lib/components/Icon.svelte";
 	import { getRecord, type TypedRecord } from "$lib/api/client";
@@ -101,7 +102,7 @@
 	let copied = $state(false);
 	async function copyJson() {
 		try {
-			await navigator.clipboard.writeText(JSON.stringify(Object.fromEntries(columns), null, 2));
+			await copyText(JSON.stringify(Object.fromEntries(columns), null, 2));
 			copied = true;
 			setTimeout(() => (copied = false), 1500);
 		} catch {

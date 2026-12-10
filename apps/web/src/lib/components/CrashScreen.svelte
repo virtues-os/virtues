@@ -11,6 +11,7 @@
 -->
 <script lang="ts">
 	import Button from "$lib/components/Button.svelte";
+	import { copyText } from "$lib/utils/clipboard";
 	import Card from "$lib/components/Card.svelte";
 	import TextAction from "$lib/components/TextAction.svelte";
 	import { reloadApp } from "$lib/reload";
@@ -36,7 +37,7 @@
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(details);
+			await copyText(details);
 			copied = true;
 			setTimeout(() => (copied = false), 1600);
 		} catch {

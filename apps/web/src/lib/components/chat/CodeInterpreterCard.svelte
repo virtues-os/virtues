@@ -6,6 +6,7 @@
 	 * Matches EditDiffCard design pattern.
 	 */
 	import { slide } from "$lib/utils/transitions";
+	import { copyText } from "$lib/utils/clipboard";
 	import Icon from "$lib/components/Icon.svelte";
 	import IconButton from "$lib/components/IconButton.svelte";
 	import { backendUrl } from "$lib/config/backend";
@@ -92,7 +93,7 @@
 		if (!text) return;
 
 		try {
-			await navigator.clipboard.writeText(text);
+			await copyText(text);
 			copySuccess = true;
 			setTimeout(() => {
 				copySuccess = false;

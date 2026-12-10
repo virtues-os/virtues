@@ -12,6 +12,7 @@ function post<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
 	return request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 }
 import { toast } from 'svelte-sonner';
+import { playSound } from '$lib/utils/sounds';
 import { pickTransport } from './pick';
 import {
 	VoiceError,
@@ -100,9 +101,28 @@ class Voice {
 		(next) => {
 			// Said once, as dictation says its failures.
 			if (next.error && next.error !== this.state.error) toast.error(next.error);
+			this.#cue(this.state.phase, next.phase);
 			this.state = next;
 		},
 	);
+
+	/** Set once a session has first listened, so its open cue plays once. */
+	#opened = false;
+
+	/**
+	 * The open cue when a session first listens, and the close cue when it
+	 * ends. They play with Sounds off too: they tell you the microphone is on
+	 * or off when your eyes may not be on the screen.
+	 */
+	#cue(before: VoiceState['phase'], after: VoiceState['phase']): void {
+		if (after === 'listening' && !this.#opened) {
+			this.#opened = true;
+			playSound('open', { always: true });
+		} else if ((after === 'ended' || after === 'idle') && before !== 'ended' && before !== 'idle') {
+			if (this.#opened) playSound('close', { always: true });
+			this.#opened = false;
+		}
+	}
 
 	/** Whether a session is starting or running in `chatId`. */
 	activeIn(chatId: string | null | undefined): boolean {
