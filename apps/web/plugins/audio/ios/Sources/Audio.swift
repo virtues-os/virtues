@@ -2123,12 +2123,13 @@ public final class AudioRecorder: NSObject {
     if restart { try? openChunk() }
 
     // Under half a second of sound above the floor: a door click. Wake and
-    // voice chunks keep their audio whatever the count says.
-    let silent = quiet && !urgent && !voice
+    // voice chunks keep their audio whatever the count says. `voice` is read
+    // under the sink lock before the quiet test uses it.
     sinkLock.lock()
     let voice = voiceInChunk || VoiceSession.shared.isActive
     voiceInChunk = false
     sinkLock.unlock()
+    let silent = quiet && !urgent && !voice
     q.async { [weak self] in
       guard let self = self else { return }
       let rc = self.finalizeAndEnqueue(
