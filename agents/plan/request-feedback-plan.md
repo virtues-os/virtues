@@ -99,9 +99,10 @@ Read from the code on 2026-12-08.
   is on the Home Screen and the Lock Screen. It says whether the phone is
   recording and how current your server is, from what the app writes into
   the App Group. It shows nothing your server did.
-- **Notifications.** `api/notices.rs` lists four kinds, the owner's choice on
-  2026-12-01: your server needing a look, a message that asks you something,
-  an invite you have not answered, and a reminder come due. The Mac app asks
+- **Notifications.** `api/notices.rs` lists your server needing a look, an
+  invite you have not answered, a reminder come due, and a spoken answer that
+  finished late. Texts left the list on 2026-12-09 (owner: "No pushes for
+  texts"). The Mac app asks
   every minute. The phone asks after each upload that delivered records and
   posts them as local notifications with the default sound
   (`NoticePoster.swift`). A notice can be five minutes late, fifteen on

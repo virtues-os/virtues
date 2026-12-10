@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_long_title_is_cut_at_a_word_and_a_long_key_sends_no_id() {
-        let long = notice(&format!("message:{}", "x".repeat(70)), &"word ".repeat(60));
+        let long = notice(&format!("reminder:{}", "x".repeat(70)), &"word ".repeat(60));
         let got = items(&[&long]);
         assert!(got[0].title.len() <= TITLE_MAX_BYTES && got[0].title.ends_with("word…"), "{}", got[0].title);
         assert_eq!(got[0].id, None);

@@ -256,9 +256,12 @@ final class VoiceSession: NSObject, URLSessionWebSocketDelegate {
       self.locked { self._headphones = on }
     }
 
-    if AudioRecorder.shared.recording,
-      AudioRecorder.shared.attachVoicePlayer(player, format: playFormat)
-    {
+    if AudioRecorder.shared.recording {
+      // A second engine on the microphone beside a running recorder fights
+      // it for the shared session, so a refused attach ends the session here.
+      guard AudioRecorder.shared.attachVoicePlayer(player, format: playFormat) else {
+        return "Talking couldn't use the microphone. Try again in a moment."
+      }
       AudioRecorder.shared.setTapSink("voice") { [weak self] buffer in self?.feed(buffer) }
       onRecorder = true
       return nil
