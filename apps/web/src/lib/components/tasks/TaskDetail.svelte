@@ -15,6 +15,7 @@
 	import type { Task, TaskPatch } from '$lib/api/client';
 	import { addTaskReminder, ApiError, getTask, removeTaskReminder, updateTask } from '$lib/api/client';
 	import { dueLabel, plannedDay } from '$lib/tasks/due';
+	import { playSound } from '$lib/utils/sounds';
 	import Icon from '$lib/components/Icon.svelte';
 	import PageParent from '$lib/components/tabs/PageParent.svelte';
 	import type { CrumbPath } from '$lib/tabs/crumbs';
@@ -184,7 +185,10 @@
 	async function toggle() {
 		if (!task) return;
 		if (tasksStore.find(task.id)) await toggleTaskDone(task);
-		else await save({ status: isClosed(task) ? 'open' : 'done' });
+		else {
+			if (!isClosed(task)) playSound('task-done');
+			await save({ status: isClosed(task) ? 'open' : 'done' });
+		}
 	}
 
 	/** Open a closed task again. */

@@ -6,6 +6,7 @@ import type { Task } from '$lib/api/client';
 import { tasksStore } from '$lib/stores/tasks.svelte';
 import { dueLabel } from '$lib/tasks/due';
 import { deleteWithUndo } from '$lib/utils/toasts';
+import { playSound } from '$lib/utils/sounds';
 
 export function isClosed(task: Pick<Task, 'status'>): boolean {
 	return task.status === 'done' || task.status === 'dismissed';
@@ -14,10 +15,12 @@ export function isClosed(task: Pick<Task, 'status'>): boolean {
 /**
  * Finish an open to-do, or reopen a closed one. Finishing one that recurs
  * opens the next occurrence on the server, so this says when that one is due
- * and offers the way back.
+ * and offers the way back. Finishing plays the task-done cue, here so that
+ * the check, the menu, the keyboard and a swipe all sound the same.
  */
 export async function toggleTaskDone(task: Task): Promise<void> {
 	const finishing = !isClosed(task);
+	if (finishing) playSound('task-done');
 	try {
 		await tasksStore.update(task.id, { status: finishing ? 'done' : 'open' });
 	} catch (e) {

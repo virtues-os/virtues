@@ -415,7 +415,7 @@
 						<Switch checked={sounds.on} label={title('sounds')} onchange={(on) => sounds.set(on)} />
 					</div>
 				</div>
-				<p class="help">A quiet cue when you copy, finish a task or delete, and when a reply finishes in a tab you aren't looking at.</p>
+				<p class="help">A quiet cue when you copy, finish a task or delete, and when a reply finishes while you're in another tab or app.</p>
 			</section>
 
 			<section>

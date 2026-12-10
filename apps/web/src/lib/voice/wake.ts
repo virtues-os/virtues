@@ -68,7 +68,7 @@ async function answer(id: number): Promise<void> {
 		console.error('[wake] claim failed:', e);
 		return;
 	}
-	await voice.start(`chat_${generateHex16()}`);
+	await voice.start(`chat_${generateHex16()}`, true);
 }
 
 /**

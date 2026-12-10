@@ -6,11 +6,7 @@
 	 * `glyph` draws it as a sidebar icon is drawn, a 16px ring on the
 	 * sidebar's 1.25px line, for a row whose other marks are icons (the
 	 * Inbox). It still takes clicks across the 18px it used to fill.
-	 *
-	 * Finishing a task plays the toggle cue; opening it again is silent.
 	 */
-	import { playSound } from "$lib/utils/sounds";
-
 	let {
 		done,
 		label,
@@ -40,7 +36,6 @@
 	onanimationend={() => (justDone = false)}
 	onclick={() => {
 		justDone = !done;
-		if (justDone) playSound("toggle");
 		onclick();
 	}}
 >

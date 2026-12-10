@@ -512,14 +512,14 @@
 			if (text !== null) editor?.setMarkdown(before + text);
 			if (final) {
 				listening = false;
-				playSound("close");
+				playSound("mic-off");
 			}
 		});
 		if (failure && id === session) {
 			listening = false;
 			toast.error(failure);
 		} else if (!failure && id === session && listening) {
-			playSound("open");
+			playSound("mic-on");
 		}
 	}
 	/** End a session without keeping what it hears after this point. */
@@ -528,7 +528,7 @@
 		session++;
 		listening = false;
 		stopListening();
-		playSound("close");
+		playSound("mic-off");
 	}
 
 	function handleWrapperClick(e: MouseEvent) {

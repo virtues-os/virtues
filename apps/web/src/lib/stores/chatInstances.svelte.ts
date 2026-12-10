@@ -350,15 +350,15 @@ class ChatInstanceStore {
                     }
                 }
             },
-            // A reply that finished while this tab was hidden plays the
-            // ready cue, since you went elsewhere while it worked; one you
+            // A reply that finished while you were in another tab or app
+            // plays a cue, since you went elsewhere while it worked; one you
             // watched finish stays silent. A reply that failed plays the
             // error cue either way. Stopping it yourself, or a dropped
             // connection that rejoins the stream, plays nothing.
             onFinish: ({ isAbort, isError, isDisconnect }) => {
                 if (isAbort || isDisconnect) return;
-                if (isError) playSound('error');
-                else if (document.hidden) playSound('ready');
+                if (isError) playSound('reply-failed');
+                else if (document.hidden || !document.hasFocus()) playSound('reply-ready');
             },
             onError: (error) => {
                 console.error(`[ChatInstances] Error in chat ${conversationId}:`, error);

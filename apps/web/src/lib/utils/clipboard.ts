@@ -8,5 +8,5 @@ import { playSound } from '$lib/utils/sounds';
 
 export async function copyText(text: string): Promise<void> {
 	await navigator.clipboard.writeText(text);
-	playSound('success', { emphasis: 'subtle' });
+	playSound('copied');
 }

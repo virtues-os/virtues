@@ -106,20 +106,24 @@ class Voice {
 		},
 	);
 
-	/** Set once a session has first listened, so its open cue plays once. */
+	/** Set once a session has first listened, so its mic-on cue plays once. */
 	#opened = false;
+	/** The session was opened by "Hey Virtues", which the phone already answered with its own tap. */
+	#byWake = false;
 
 	/**
-	 * The open cue when a session first listens, and the close cue when it
-	 * ends. They play with Sounds off too: they tell you the microphone is on
-	 * or off when your eyes may not be on the screen.
+	 * The mic-on cue when a session first listens, and mic-off when it ends.
+	 * They play with Sounds off too: they tell you the microphone is on or
+	 * off when your eyes may not be on the screen. A session opened by the
+	 * wake word skips mic-on, since the phone's tap and greeting already said
+	 * it is listening.
 	 */
 	#cue(before: VoiceState['phase'], after: VoiceState['phase']): void {
 		if (after === 'listening' && !this.#opened) {
 			this.#opened = true;
-			playSound('open', { always: true });
+			if (!this.#byWake) playSound('mic-on', { always: true });
 		} else if ((after === 'ended' || after === 'idle') && before !== 'ended' && before !== 'idle') {
-			if (this.#opened) playSound('close', { always: true });
+			if (this.#opened) playSound('mic-off', { always: true });
 			this.#opened = false;
 		}
 	}
@@ -129,7 +133,9 @@ class Voice {
 		return !!chatId && this.state.phase !== 'idle' && this.state.chatId === chatId;
 	}
 
-	start(chatId: string): Promise<void> {
+	/** Open a session in `chatId`. `byWake` when "Hey Virtues" opened it. */
+	start(chatId: string, byWake = false): Promise<void> {
+		this.#byWake = byWake;
 		return this.#controller.start(chatId, Intl.DateTimeFormat().resolvedOptions().timeZone);
 	}
 

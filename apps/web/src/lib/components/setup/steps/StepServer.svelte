@@ -553,7 +553,7 @@
 		// fingerprint, and Setup waits for them.
 		fingerprint = !fromInstall && !serverId ? (paired?.fingerprint ?? null) : null;
 		phase = "paired";
-		playSound("success", { emphasis: "strong" });
+		playSound("connected");
 		if (fingerprint) return;
 		// Long enough to read the name.
 		await new Promise((r) => setTimeout(r, 1500));
