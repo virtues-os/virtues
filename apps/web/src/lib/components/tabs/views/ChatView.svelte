@@ -2505,10 +2505,14 @@
 							     there, fixed or not, so the keyboard's rounded corners
 							     and its see-through glass showed the bare page. This
 							     copy hangs from <body> and shows only the part the keys
-							     cover. -->
-							<div class="home-scene under-keys" aria-hidden="true" use:portal transition:fade={{ duration: 500 }}>
-								<Background position="70% 100%" />
-							</div>
+							     cover. On <body> it would also lie over the menu, so it
+							     leaves while the menu is open: search there opens the
+							     keyboard over the menu, not over home. -->
+							{#if !mobileLayout.drawerOpen}
+								<div class="home-scene under-keys" aria-hidden="true" use:portal transition:fade={{ duration: 500 }}>
+									<Background position="70% 100%" />
+								</div>
+							{/if}
 						{/if}
 						<!-- A site of yours as the background fills the pane behind
 						     home and takes clicks wherever home has nothing of its
