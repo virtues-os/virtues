@@ -232,6 +232,9 @@ final class WakeTalk {
   /// A wake is being handed to the page; the silent path waits for the outcome.
   var handingOver: Bool { locked { _collecting } }
 
+  /// A wake is being checked or handed over. The recorder stays writing.
+  var holdsRecording: Bool { locked { _collecting || _measuring } }
+
   /// When the greeting stops sounding, for the session's echo gate.
   func greetingEnds() -> CFTimeInterval { locked { _greetingEnds } }
 

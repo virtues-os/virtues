@@ -20,6 +20,7 @@ class AudioPlugin: Plugin {
       "wakePhrase": WakePhrase.shared.isEnabled(),
       "wakeTalkBack": WakeTalk.shared.isEnabled(),
       "silentDropped": r.silentDroppedCount(),
+      "listeningSeconds": r.listeningSecondsToday(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,
       // Present on every build that has them: the Svelte editor keys on

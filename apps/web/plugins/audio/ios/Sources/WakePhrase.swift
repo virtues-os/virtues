@@ -65,6 +65,9 @@ final class WakePhrase {
   private var lastWake: Date?
   private var requestStart: Date?
   private var quietSince: Date?
+  /// Mirrored off the wake queue so the tap thread can read it.
+  private let openLock = NSLock()
+  private var _requestOpen = false
 
   private var tapSound: SystemSoundID = 0
   private var haptics: CHHapticEngine?
@@ -78,6 +81,19 @@ final class WakePhrase {
   }
 
   func isEnabled() -> Bool { cachedEnabled }
+
+  /// A spoken request is open. The recorder will not rest while this is set.
+  var requestOpen: Bool {
+    openLock.lock()
+    defer { openLock.unlock() }
+    return _requestOpen
+  }
+
+  private func setRequestOpen(_ on: Bool) {
+    openLock.lock()
+    _requestOpen = on
+    openLock.unlock()
+  }
 
   func setEnabled(_ on: Bool) {
     cachedEnabled = on
@@ -100,6 +116,7 @@ final class WakePhrase {
     q.async { [weak self] in
       self?.requestStart = nil
       self?.quietSince = nil
+      self?.setRequestOpen(false)
     }
   }
 
@@ -109,6 +126,7 @@ final class WakePhrase {
   }
 
   private func reset() {
+    setRequestOpen(false)
     pending.removeAll()
     history.removeAll()
     raw = [Float](repeating: 0, count: Self.rawLen)
@@ -165,6 +183,7 @@ final class WakePhrase {
     // A second wake inside an open request extends it.
     requestStart = now
     quietSince = nil
+    setRequestOpen(true)
   }
 
   private func trackRequest(_ c: [Float], now: Date) {
@@ -186,6 +205,7 @@ final class WakePhrase {
     if long >= Self.maxRequest || (long >= Self.minRequest && quietLongEnough) {
       requestStart = nil
       quietSince = nil
+      setRequestOpen(false)
       diag?(String(format: "wake: request ended after %.1fs", long))
       onRequestEnded?()
     }

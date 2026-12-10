@@ -41,6 +41,13 @@ private let isoMillis: ISO8601DateFormatter = {
 /// (swap the output file) at chunk boundaries — no stop, no gap, no background
 /// start. Each rotated file is a standalone `.m4a` → box pipeline unchanged.
 ///
+/// A quiet room leaves that graph armed and stops the rest. `SoundGate`
+/// watches the level of each buffer. After half a minute with nothing above
+/// the room's own noise floor, the tap keeps a few seconds in memory and
+/// does not convert, encode, or feed the wake phrase. Sound opens a new
+/// chunk that starts with those seconds. The quiet stretch is a
+/// metadata-only row on the silent path, without `muted_by`.
+///
 /// Session: `.playAndRecord` + [.mixWithOthers, .allowBluetoothA2DP], built-in mic
 /// pinned. The WWDC-lab coexistence recipe: A2DP is output-only so our mic uses the
 /// built-in mic while the user's music stays high-quality on their AirPods, and
@@ -683,8 +690,29 @@ public final class AudioRecorder: NSObject {
   private var framesInChunk: AVAudioFrameCount = 0
   private var sumSq: Double = 0
   private var sampleCount: Double = 0
-  private var peak: Float = 0
   private var tapInstalled = false
+
+  // SoundGate, the pre-roll, and the open listening span. The tap writes
+  // them and `q` reads the span when a stop flushes it, so they share a lock.
+  private let gateLock = NSLock()
+  private var gate = SoundGate()
+  private var gateNeedsReset = false
+  private struct Preroll {
+    var buffer: AVAudioPCMBuffer
+    var at: Date
+    var duration: TimeInterval
+    var active: Bool
+  }
+  private var preroll: [Preroll] = []
+  private var listenStart: Date?
+  private var listenPower: Double = 0
+  private var listenWindows = 0
+  /// One quiet row covers at most this long, so a killed app loses at most
+  /// one of them.
+  private let listenRowMax: TimeInterval = 30 * 60
+  private let listeningTodayKey = "virtues.audio.listeningToday"
+  private var listeningDay = ""
+  private var listeningSeconds: TimeInterval = 0
 
   // Liveness: `recording` can be true while the tap silently stops firing (iOS
   // 18.4+ interruption bug — start() succeeds but no buffers arrive). We stamp each
@@ -908,6 +936,9 @@ public final class AudioRecorder: NSObject {
       hwFormat = hw
       converter = conv
     }
+    // Re-arm, and a format change makes the held buffers unplayable. The
+    // next tap buffer drops the floor and the pre-roll.
+    requestGateReset()
     input.installTap(onBus: 0, bufferSize: 4096, format: hw) { [weak self] buf, _ in
       self?.process(buf)
       self?.feedSinks(buf)
@@ -1015,6 +1046,7 @@ public final class AudioRecorder: NSObject {
     pushRegions(places)
     reloadOverride(source: "launch")
     loadStretches()
+    loadListeningToday()
     mirrorEnabled()
     observeOverrideNote()
     let nc = NotificationCenter.default
@@ -1432,6 +1464,8 @@ public final class AudioRecorder: NSObject {
       }
       hwFormat = hw
       converter = conv
+      // Re-arm: the floor of the previous route does not apply.
+      requestGateReset()
       input.installTap(onBus: 0, bufferSize: 4096, format: hw) { [weak self] buf, _ in
         self?.process(buf)
         self?.feedSinks(buf)
@@ -1643,7 +1677,7 @@ public final class AudioRecorder: NSObject {
 
   // MARK: - Chunk file (rotate without stopping the engine)
 
-  private func openChunk() throws {
+  private func openChunk(at start: Date = Date()) throws {
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     let url = dir.appendingPathComponent("mic_\(UUID().uuidString).m4a")
     let settings: [String: Any] = [
@@ -1655,9 +1689,11 @@ public final class AudioRecorder: NSObject {
     outFile = try AVAudioFile(forWriting: url, settings: settings,
                               commonFormat: .pcmFormatFloat32, interleaved: false)
     excludeFromBackup(url)
-    chunkStart = Date()
+    chunkStart = start
     framesInChunk = 0
-    sumSq = 0; sampleCount = 0; peak = 0
+    sumSq = 0
+    sampleCount = 0
+    withGate { $0.beginChunk() }
   }
 
   /// Chunks outlive their enqueue by days when the outbox is at capacity
@@ -1689,6 +1725,7 @@ public final class AudioRecorder: NSObject {
       cachedLastGood = now.timeIntervalSince1970
       UserDefaults.standard.set(now.timeIntervalSince1970, forKey: lastGoodKey)
       groupDefaults?.set(now.timeIntervalSince1970, forKey: Self.heartbeatKey)
+      persistListening()
     }
     if nudgeFired {
       nudgeFired = false
@@ -1714,8 +1751,16 @@ public final class AudioRecorder: NSObject {
     // partial chunk finalizes once (outFile goes nil);
     // on exit the next buffer reopens a chunk and capture resumes seamlessly.
     let why = muteReason(at: now)
+    // Listening is kept time. A mute is the only stretch the strip draws faint,
+    // and a gap is only the absence of buffers. The heartbeat above already
+    // ran, so a quiet room still reads as healthy.
     noteStretch(kept: why == nil, at: now)
     if let why = why {
+      // The mute owns this stretch. Close a listening span so its row does
+      // not run through the hours the person turned off, and drop pre-roll
+      // from before the mute.
+      flushListening(at: now)
+      preroll.removeAll()
       if outFile != nil { WakePhrase.shared.streamBroke() }
       if let f = outFile {
         if sampleCount > 0 {
@@ -1735,7 +1780,167 @@ public final class AudioRecorder: NSObject {
       return
     }
     noteRecording(at: now)
+    // A route change or a re-arm drops the floor. This buffer is recorded
+    // from here; pre-roll from the old route is discarded.
+    _ = consumeGateReset(at: now)
+    let level = windowLevelDb(input)
+    let dur = input.format.sampleRate > 0
+      ? Double(input.frameLength) / input.format.sampleRate : 0
+    let hold = recordingHold()
+    let decision = withGate {
+      $0.observe(levelDb: level, at: now.timeIntervalSince1970, duration: dur, forceRecording: hold)
+    }
+    if decision.events.contains(.enterListening) {
+      enterListening()
+    }
+    if decision.events.contains(.leaveListening) {
+      pushPreroll(input, active: decision.active, duration: dur, at: now)
+      drainPreroll(at: now)
+      return
+    }
+    if withGate({ $0.state }) == .listening {
+      pushPreroll(input, active: decision.active, duration: dur, at: now)
+      noteListening(level: level, at: now)
+      addListening(dur, at: now)
+      return
+    }
     if outFile == nil { try? openChunk() }
+    writeConverted(input)
+    finishChunkIfDue()
+  }
+
+  /// RMS of the raw tap buffer, in dBFS, before conversion. The same measure
+  /// in both gate states, so a level means one thing. Non-finite when the
+  /// buffer is not float PCM: the gate then stays in recording.
+  private func windowLevelDb(_ buf: AVAudioPCMBuffer) -> Float {
+    guard let channels = buf.floatChannelData, buf.frameLength > 0 else { return .nan }
+    let n = Int(buf.frameLength)
+    let chs = Int(buf.format.channelCount)
+    guard n > 0, chs > 0 else { return .nan }
+    var sum = 0.0
+    for c in 0..<chs {
+      let p = channels[c]
+      for i in 0..<n {
+        let s = Double(p[i])
+        sum += s * s
+      }
+    }
+    let rms = sqrt(sum / Double(n * chs))
+    return rms > 0 ? 20 * log10(Float(rms)) : -160
+  }
+
+  /// Wake, voice, dictation, or any other tap reader. The gate stays in
+  /// recording while one of these is open. A schedule or place mute is
+  /// handled before the gate and never reaches here.
+  private func recordingHold() -> Bool {
+    if WakePhrase.shared.requestOpen { return true }
+    if WakeTalk.shared.holdsRecording { return true }
+    if VoiceSession.shared.isActive { return true }
+    sinkLock.lock()
+    let attached = !tapSinks.isEmpty
+    sinkLock.unlock()
+    return attached
+  }
+
+  private func withGate<T>(_ body: (inout SoundGate) -> T) -> T {
+    gateLock.lock()
+    defer { gateLock.unlock() }
+    return body(&gate)
+  }
+
+  /// A route change or a re-arm asked the gate to forget its floor. Runs on
+  /// the tap thread. True when it fired.
+  private func consumeGateReset(at now: Date) -> Bool {
+    let decision = withGate { g -> SoundGate.Decision? in
+      guard gateNeedsReset else { return nil }
+      gateNeedsReset = false
+      return g.reset()
+    }
+    guard let decision else { return false }
+    preroll.removeAll()
+    flushListening(at: now)
+    if decision.events.contains(.leaveListening) {
+      diag("gate: recording")
+    }
+    return true
+  }
+
+  private func requestGateReset() {
+    gateLock.lock()
+    gateNeedsReset = true
+    gateLock.unlock()
+  }
+
+  /// Close the open chunk and rest. The buffer that crossed the hold is not
+  /// in the file; it becomes the start of the pre-roll.
+  private func enterListening() {
+    if outFile != nil { WakePhrase.shared.streamBroke() }
+    if let f = outFile {
+      if sampleCount > 0 {
+        rotate(restart: false)
+      } else {
+        let url = f.url
+        outFile = nil
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+    let floor = withGate { $0.noiseFloorDb() }
+    if let floor {
+      diag(String(format: "gate: listening, floor %.0f dB", floor))
+    } else {
+      diag("gate: listening")
+    }
+    persistListening()
+  }
+
+  private func pushPreroll(_ input: AVAudioPCMBuffer, active: Bool, duration: TimeInterval, at now: Date) {
+    if let first = preroll.first, first.buffer.format != input.format {
+      preroll.removeAll()
+    }
+    guard let copy = copyBuffer(input) else { return }
+    preroll.append(Preroll(buffer: copy, at: now, duration: duration, active: active))
+    let limit = now.addingTimeInterval(-SoundGate.preroll)
+    while let first = preroll.first, first.at < limit {
+      preroll.removeFirst()
+    }
+  }
+
+  /// Open a chunk at the start of the pre-roll, write those buffers through
+  /// the converter, and count their active time on the new chunk.
+  private func drainPreroll(at now: Date) {
+    let start = preroll.first?.at ?? now
+    flushListening(at: start)
+    diag("gate: recording")
+    persistListening()
+    let batch = preroll
+    preroll.removeAll()
+    do {
+      try openChunk(at: start)
+    } catch {
+      diag("gate: chunk open failed: \(error.localizedDescription)")
+      return
+    }
+    var active = 0.0
+    for item in batch where item.active { active += item.duration }
+    withGate { $0.addChunkActive(active) }
+    for item in batch { writeConverted(item.buffer) }
+    finishChunkIfDue()
+  }
+
+  private func copyBuffer(_ buf: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    guard let out = AVAudioPCMBuffer(pcmFormat: buf.format, frameCapacity: buf.frameLength),
+      let src = buf.floatChannelData, let dst = out.floatChannelData
+    else { return nil }
+    out.frameLength = buf.frameLength
+    let n = Int(buf.frameLength)
+    for c in 0..<Int(buf.format.channelCount) {
+      dst[c].update(from: src[c], count: n)
+    }
+    return out
+  }
+
+  /// Convert one hardware buffer into the open chunk and the wake phrase.
+  private func writeConverted(_ input: AVAudioPCMBuffer) {
     guard let converter = converter else { return }
     let ratio = targetSampleRate / (hwFormat?.sampleRate ?? targetSampleRate)
     // A 0 Hz hwFormat would make this infinite and the AVAudioFrameCount cast
@@ -1752,14 +1957,11 @@ public final class AudioRecorder: NSObject {
     }
     if err != nil || out.frameLength == 0 { return }
 
-    // Meter (dBFS) from the 16 kHz mono float samples.
     if let ch = out.floatChannelData?[0] {
       let n = Int(out.frameLength)
       for i in 0..<n {
         let s = ch[i]
         sumSq += Double(s * s)
-        let a = abs(s)
-        if a > peak { peak = a }
       }
       sampleCount += Double(n)
     }
@@ -1767,7 +1969,9 @@ public final class AudioRecorder: NSObject {
     try? outFile?.write(from: out)
     framesInChunk += out.frameLength
     WakePhrase.shared.feed(out)
+  }
 
+  private func finishChunkIfDue() {
     if wakeCutPending {
       wakeCutPending = false
       rotate(restart: true, urgent: true)
@@ -1776,12 +1980,126 @@ public final class AudioRecorder: NSObject {
     }
   }
 
+  private func noteListening(level: Float, at now: Date) {
+    gateLock.lock()
+    if listenStart == nil {
+      listenStart = now
+      listenPower = 0
+      listenWindows = 0
+    }
+    if level.isFinite {
+      listenPower += pow(10, Double(level) / 10)
+      listenWindows += 1
+    }
+    let start = listenStart ?? now
+    let due = now.timeIntervalSince(start) >= listenRowMax
+    let avg = listenAvgLocked()
+    if due {
+      listenStart = now
+      listenPower = 0
+      listenWindows = 0
+    }
+    gateLock.unlock()
+    if due { enqueueQuiet(start: start, end: now, avgDb: avg) }
+  }
+
+  /// Close the open listening span. `end` is the chunk that follows when
+  /// sound returned, so the quiet row stops where the audio starts.
+  private func flushListening(at end: Date) {
+    gateLock.lock()
+    let start = listenStart
+    let avg = listenAvgLocked()
+    listenStart = nil
+    listenPower = 0
+    listenWindows = 0
+    gateLock.unlock()
+    guard let start else { return }
+    let rowEnd = min(end, start.addingTimeInterval(listenRowMax))
+    guard rowEnd.timeIntervalSince(start) >= 0.5 else { return }
+    enqueueQuiet(start: start, end: rowEnd, avgDb: avg)
+  }
+
+  private func listenAvgLocked() -> Float {
+    guard listenWindows > 0, listenPower > 0 else { return -160 }
+    return 10 * log10(Float(listenPower / Double(listenWindows)))
+  }
+
+  /// A quiet stretch on the silent path. No `muted_by`: that key is a
+  /// silence the person chose. No `audio_data`.
+  private func enqueueQuiet(start: Date, end: Date, avgDb: Float) {
+    let rec: [String: Any] = [
+      "id": UUID().uuidString,
+      "audio_format": "m4a",
+      "timestamp_start": isoMillis.string(from: start),
+      "timestamp_end": isoMillis.string(from: end),
+      "duration_seconds": end.timeIntervalSince(start),
+      "is_silent": true,
+      "average_db_level": Double(avgDb),
+    ]
+    q.async {
+      guard let json = try? JSONSerialization.data(withJSONObject: rec),
+            let str = String(data: json, encoding: .utf8) else { return }
+      let rc = "microphone".withCString { s in str.withCString { j in virtues_enqueue(s, j) } }
+      NSLog("[Audio] quiet %.0fs avg=%.0fdB rc=%d", end.timeIntervalSince(start), avgDb, rc)
+    }
+  }
+
+  private func dayStamp(_ date: Date) -> String {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+  }
+
+  private func loadListeningToday() {
+    let today = dayStamp(Date())
+    listeningDay = today
+    guard let raw = UserDefaults.standard.string(forKey: listeningTodayKey) else { return }
+    let parts = raw.split(separator: " ")
+    guard parts.count == 2, parts[0] == Substring(today), let seconds = Double(parts[1]) else { return }
+    listeningSeconds = seconds
+  }
+
+  private func addListening(_ seconds: TimeInterval, at now: Date) {
+    guard seconds.isFinite, seconds > 0 else { return }
+    gateLock.lock()
+    let day = dayStamp(now)
+    if day != listeningDay {
+      listeningDay = day
+      listeningSeconds = 0
+    }
+    listeningSeconds += seconds
+    gateLock.unlock()
+  }
+
+  private func persistListening() {
+    gateLock.lock()
+    let raw = "\(listeningDay) \(listeningSeconds)"
+    gateLock.unlock()
+    UserDefaults.standard.set(raw, forKey: listeningTodayKey)
+  }
+
+  /// Seconds the gate has spent listening today, for the Device screen's
+  /// audio status.
+  public func listeningSecondsToday() -> Int {
+    gateLock.lock()
+    let day = dayStamp(Date())
+    if day != listeningDay {
+      listeningDay = day
+      listeningSeconds = 0
+    }
+    let seconds = listeningSeconds
+    gateLock.unlock()
+    return Int(seconds.rounded())
+  }
+
   /// Close the current file (→ finalized on dealloc), enqueue it, open a fresh one.
   /// Runs on the tap thread at a boundary, or on `q` for stop/teardown.
   ///
   /// `urgent` is a spoken request the wake phrase just closed: the chunk is
   /// uploaded right after it is queued instead of at the next drain.
   private func rotate(restart: Bool, urgent: Bool = false) {
+    // A stop or a rest closes the listening span too. A mid-chunk rotate
+    // does not: that span is only open while no file is.
+    if !restart { flushListening(at: Date()) }
     guard outFile != nil, let start = chunkStart, sampleCount > 0 else {
       if restart { try? openChunk() }
       return
@@ -1790,7 +2108,8 @@ public final class AudioRecorder: NSObject {
     let end = Date()
     let rms = sqrt(sumSq / sampleCount)
     let avgDb = rms > 0 ? 20 * log10(Float(rms)) : -160
-    let peakDb = peak > 0 ? 20 * log10(peak) : -160
+    // Read before openChunk(), which starts a new count.
+    let quiet = withGate { $0.chunkIsQuiet() }
     // Drop the writer's ONLY strong reference so ARC deallocates it RIGHT NOW — its
     // destructor is what writes the `moov` atom (codec config + sample tables) that
     // makes the .m4a a valid, decodable file. CRITICAL: do NOT bind `let done =
@@ -1803,7 +2122,9 @@ public final class AudioRecorder: NSObject {
     outFile = nil
     if restart { try? openChunk() }
 
-    let silent = avgDb < -60 && peakDb < -50
+    // Under half a second of sound above the floor: a door click. Wake and
+    // voice chunks keep their audio whatever the count says.
+    let silent = quiet && !urgent && !voice
     sinkLock.lock()
     let voice = voiceInChunk || VoiceSession.shared.isActive
     voiceInChunk = false
@@ -1866,10 +2187,9 @@ public final class AudioRecorder: NSObject {
     if wake { rec["wake"] = true }
     // A live voice session ran during this chunk (`markVoice`).
     if voice { rec["voice"] = true }
-    // Silent chunks (avg < -60 dBFS AND peak < -50 — an empty room) ship
-    // metadata only: the timeline still shows the period was covered, but the
-    // ~900 KB of measured silence never rides the radio. The box inserts a NULL
-    // audio_url row and the transcriber skips it as before.
+    // A chunk the gate heard almost no sound in ships metadata only. The
+    // timeline still shows the period was covered. The box inserts a NULL
+    // audio_url row and the transcriber skips it.
     if silent {
       let dropped = UserDefaults.standard.integer(forKey: silentDroppedKey) + 1
       UserDefaults.standard.set(dropped, forKey: silentDroppedKey)
@@ -2021,6 +2341,8 @@ public final class AudioRecorder: NSObject {
     // log should show how often the session moved, and who moved it.
     let outs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: "+")
     diag("route change: \(routeChangeName(reason)), output \(outs.isEmpty ? "none" : outs)")
+    // The floor belongs to the route that was just measured.
+    requestGateReset()
     // CarPlay gate, before the reason switch. ENTER on any positive read, on
     // any reason: the car can arrive as newDeviceAvailable,
     // routeConfigurationChange or override depending on wired/wireless and on
@@ -2093,6 +2415,9 @@ public final class AudioRecorder: NSObject {
     q.async { [weak self] in
       guard let self = self else { return }
       if self.tapInstalled { self.engine.inputNode.removeTap(onBus: 0); self.tapInstalled = false }
+      self.flushListening(at: Date())
+      // The next buffer, if one arrives, drops the pre-roll with the floor.
+      self.requestGateReset()
       self.converter = nil
       self.recording = false
     }

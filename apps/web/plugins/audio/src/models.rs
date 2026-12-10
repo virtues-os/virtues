@@ -168,4 +168,9 @@ pub struct AudioStatus {
   /// When the override ends, in epoch milliseconds. Absent = open-ended.
   #[serde(default)]
   pub override_until: Option<f64>,
+  /// Seconds the phone has spent listening (mic open, nothing written)
+  /// since local midnight. Absent on a build that predates the gate, and
+  /// on desktop.
+  #[serde(default)]
+  pub listening_seconds: Option<i64>,
 }
