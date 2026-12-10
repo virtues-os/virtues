@@ -72,7 +72,7 @@ final class WakeTalk {
   private var cachedEnabled: Bool
 
   private init() {
-    UserDefaults.standard.register(defaults: [Self.enabledKey: false])
+    UserDefaults.standard.register(defaults: [Self.enabledKey: true])
     cachedEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
   }
 
@@ -96,8 +96,13 @@ final class WakeTalk {
   }
 
   /// The page's channel for wakes. A newer page replaces an older one.
+  /// Talk back is on by default, so the first page to listen asks for the
+  /// speech recognition the check needs.
   func listen(_ channel: Channel) {
     q.async { self.channel = channel }
+    if cachedEnabled, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+      SFSpeechRecognizer.requestAuthorization { _ in }
+    }
   }
 
   /// The version of the greetings stored on the phone, or nil.

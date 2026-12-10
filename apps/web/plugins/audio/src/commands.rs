@@ -107,7 +107,7 @@ pub(crate) async fn stop_dictation<R: Runtime>(app: AppHandle<R>) -> Result<()> 
   app.audio().stop_dictation()
 }
 
-/// Turn talk back after the wake phrase on or off (default off): a wake opens
+/// Turn talk back after the wake phrase on or off (default on): a wake opens
 /// a live voice session.
 #[command]
 pub(crate) async fn set_wake_talk_back<R: Runtime>(

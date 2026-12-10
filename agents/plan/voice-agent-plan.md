@@ -467,8 +467,9 @@ started from the composer talks in the open chat (`chat_id` on
 Written 2026-12-09. Command surface 28.
 
 - **The switch.** "Answer out loud" under "Listen for \"Hey Virtues\"" in the
-  phone's recording settings, off by default (decision 4). Turning it on asks
-  for speech recognition and copies the greetings to the phone.
+  phone's recording settings, on by default (decision 4). The first page to
+  listen for wakes asks for speech recognition and copies the greetings to
+  the phone.
 - **The hand-over** (`WakeTalk.swift`). On a wake, Apple's on-device
   recognizer reads the two seconds before it and must hear "Virtues" (gap 9).
   The phone then sends `{type: "wake", id}` on the channel the page
@@ -538,9 +539,8 @@ Each has a proposed answer.
 3. **Which chat a wake session writes into.** Proposed: a new chat each
    time, titled by your server like any chat. Alternative: continue the
    last voice chat if it is under ten minutes old.
-4. **Talk back on by default?** Proposed: a switch, "Talk back after 'Hey
-   Virtues'", off by default until slices 4 and 5 pass on a phone, then on
-   by default.
+4. **Talk back on by default?** Decided 2026-12-09: on by default, with a
+   switch, "Answer out loud", to turn it off. The owner: "On by default".
 5. **Speaker or headphones.** Proposed: answer on whatever the phone is
    playing to, the speaker included, with a second switch, "Only through
    headphones", for people who use the phone in shared spaces.
@@ -601,8 +601,8 @@ Each has a proposed answer.
    span, and transcription labels the assistant's voice so the day page does
    not quote it as yours.
 9. **False greetings.** Count spoken false greetings per hour of ordinary
-   audio with the on-device check in place, and agree a limit with the
-   owner before talk back is on by default.
+   audio with the on-device check in place. Talk back is on by default
+   (decision 4), so a high rate means tightening the check.
 10. **Native requests to your server.** Reach exposes no request and reply
     call to Swift today (`apps/web/plugins/reach/src/ffi.rs` has enqueue,
     drain, push address and notices). The wake path runs with the web view

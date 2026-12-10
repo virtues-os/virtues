@@ -90,7 +90,7 @@ class AudioPlugin: Plugin {
     invoke.resolve(AudioPlugin.fullStatus())
   }
 
-  /// Talk back after "Hey Virtues" (default off): a wake opens a live voice session.
+  /// Talk back after "Hey Virtues" (default on): a wake opens a live voice session.
   @objc public func setWakeTalkBack(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(NotifyArgs.self)
     WakeTalk.shared.setEnabled(args.enabled)
