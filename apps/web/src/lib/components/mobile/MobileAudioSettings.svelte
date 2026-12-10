@@ -382,8 +382,9 @@
 			<h2>How recording works</h2>
 			<div class="label">What it records</div>
 			<p class="about-text">
-				The microphone stays on while your phone is with you. It records the sound of your day,
-				including other people's voices.
+				The microphone stays on while your phone is with you. Virtues keeps a recording when
+				there is sound, and notes quiet time without keeping the audio. Other people's voices
+				are included.
 			</p>
 			<div class="label">Consent</div>
 			<p class="about-text">
