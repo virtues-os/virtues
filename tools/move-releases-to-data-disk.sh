@@ -357,8 +357,11 @@ phase_b() {
 
     say "Stopping the Virtues services and Postgres…"
     # Timers too: one could start a job, a backup say, while the data moves.
+    # Not virtues-firstboot: its unit stays active after it runs at boot
+    # (RemainAfterExit), so stopping it would mean starting it again at the
+    # end, and its script would run against the moved disk.
     STOPPED=$(systemctl list-units --type=service,timer --state=active --no-legend --plain 'virtues*' 'postgresql*' |
-        awk '{print $1}' | grep -vE "^(virtues-update|virtues-rollback|virtues-data-disk)" || true)
+        awk '{print $1}' | grep -vE "^(virtues-update|virtues-rollback|virtues-firstboot|virtues-data-disk)" || true)
     if [ -n "$STOPPED" ]; then
         # shellcheck disable=SC2086
         systemctl stop $STOPPED

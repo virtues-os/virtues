@@ -124,7 +124,8 @@ run_case() {
     guest reset || return 1
     case "$c" in
         from-terminal)
-            guest start-from-terminal && guest wait-job && guest expect new || return 1
+            guest start-from-terminal && guest wait-job && guest expect new &&
+                guest expect-firstboot-untouched || return 1
             say "  restarting the VM…"
             limactl stop "$VM" >/dev/null 2>&1
             limactl start --tty=false "$VM" >/dev/null 2>&1 || return 1
@@ -136,7 +137,8 @@ run_case() {
         term-*)
             p=${c#term-}
             guest arm pause "$(pattern_for "$p")" "$(skip_for "$p")" && guest start-from-terminal &&
-                guest wait-paused && guest signal-job TERM && guest wait-job && guest expect old
+                guest wait-paused && guest signal-job TERM && guest wait-job && guest expect old &&
+                guest expect-firstboot-untouched
             ;;
         power-* | flushed-power-*)
             p=${c#*power-}
@@ -148,7 +150,7 @@ run_case() {
             ;;
         step-fails)
             guest arm fail "umount --lazy /var/lib/virtues" && guest start-from-terminal && guest wait-job &&
-                guest expect old
+                guest expect old && guest expect-firstboot-untouched
             ;;
         *) say "  no such case: $c"; return 1 ;;
     esac
@@ -261,12 +263,15 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
+    # Like the real unit, it stays active after it runs. Each run adds a line
+    # to /var/log/vdd-firstboot-runs.
     cat > /etc/systemd/system/virtues-firstboot.service <<'EOF'
 [Unit]
 Description=stand-in for virtues-firstboot.service
 [Service]
 Type=oneshot
-ExecStart=/bin/true
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'date >> /var/log/vdd-firstboot-runs'
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -361,6 +366,9 @@ g_reset() {
     ln -sfn ../share/virtues/current/virtues /usr/local/bin/virtues
 
     systemctl enable -q virtues.service virtues-embed.service virtues-firstboot.service
+    # Active, as it is on a server after boot. Its runs are counted from here.
+    systemctl restart virtues-firstboot.service
+    : > /var/log/vdd-firstboot-runs
     systemctl start postgresql.service
     su postgres -c "psql -qc 'CREATE TABLE notes (id int); INSERT INTO notes SELECT generate_series(1, 1000);'" >/dev/null
     systemctl start virtues.service virtues-embed.service
@@ -500,6 +508,12 @@ g_expect() {
     return $fails
 }
 
+# Without a reboot in the case, nothing may run virtues-firstboot.
+g_expect_firstboot_untouched() {
+    check "virtues-firstboot didn't run during the move" '[ ! -s /var/log/vdd-firstboot-runs ]'
+    return $fails
+}
+
 g_run_again() {
     out=$(sh /repo/tools/move-releases-to-data-disk.sh 2>&1)
     echo "  second run: $out"
@@ -528,6 +542,7 @@ guest_main() {
         wait-boot) g_wait_boot ;;
         signal-job) g_signal_job "$@" ;;
         expect) g_expect "$@" ;;
+        expect-firstboot-untouched) g_expect_firstboot_untouched ;;
         run-again) g_run_again ;;
         dump) g_dump ;;
         *) echo "unknown guest command: $cmd" >&2; exit 2 ;;
