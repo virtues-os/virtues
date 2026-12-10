@@ -7,25 +7,30 @@ import Foundation
 /// the last five minutes, kept in 1 dB bins. A window is active when it
 /// sits at least `activeMarginDb` above the floor. Quiet for `quietHold`
 /// moves to listening; two active windows inside `confirmSpan` move back
-/// to recording. Until five minutes of history exist, after `reset()`, and
-/// on a non-finite level, the state stays recording.
+/// to recording. For the first five minutes of an unbroken run of levels,
+/// and on a non-finite level, the state stays recording. A run starts at
+/// `reset()` and after any gap longer than `maxGap`.
 ///
 /// Foundation only, so a Mac replay can compile this file by itself.
 public struct SoundGate {
-  // Starting values. The replay over stored recordings is what moves them.
-  public static let activeMarginDb: Float = 8
+  // Set by a replay over stored recordings. At 8 dB the gate rested through
+  // chunks of faint speech. Under 6 dB it stops resting, because the level
+  // of a steady room moves 3 to 4 dB between windows.
+  public static let activeMarginDb: Float = 6
   public static let quietHold: TimeInterval = 30
   public static let confirmCount = 2
   public static let confirmSpan: TimeInterval = 1
   public static let preroll: TimeInterval = 3
   public static let loudFloorDb: Float = -45
   public static let history: TimeInterval = 5 * 60
+  /// Levels further apart than this are two runs: the tap stopped, for a
+  /// mute or a stall, and the room may have changed. A late callback is
+  /// well under it.
+  public static let maxGap: TimeInterval = 2
   public static let binWidthDb: Float = 1
   public static let binMinDb: Float = -120
   public static let binMaxDb: Float = 0
   public static let floorPercentile: Double = 0.10
-  /// A closed chunk with less active time than this ships metadata only.
-  public static let quietChunk: TimeInterval = 0.5
 
   public enum State: Equatable {
     case recording
@@ -40,13 +45,9 @@ public struct SoundGate {
   public struct Decision: Equatable {
     public var state: State
     public var events: [Event]
-    /// This window cleared the margin over a known floor.
-    public var active: Bool
   }
 
   public private(set) var state: State = .recording
-  /// Active-window time since `beginChunk()`.
-  public private(set) var chunkActive: TimeInterval = 0
 
   private let capacity: Int
   private var times: [TimeInterval]
@@ -55,14 +56,14 @@ public struct SoundGate {
   private var count = 0
   private var histogram: [Int]
   private var lastTime: TimeInterval?
+  /// The first level of the current unbroken run.
+  private var runStart: TimeInterval?
   private var quietSince: TimeInterval?
   private var recentActive: [TimeInterval] = []
-  private var chunkAllTrusted = true
-  private var chunkSawLoud = false
 
   public init() {
     // 20 ms windows over the history, with a little slack. Faster taps
-    // drop the oldest bin; the span then falls under five minutes and
+    // drop the oldest bin; `push` then moves the run's start forward, so
     // the gate stays in recording.
     capacity = Int(Self.history / 0.02) + 16
     times = Array(repeating: 0, count: capacity)
@@ -78,76 +79,47 @@ public struct SoundGate {
     count = 0
     histogram = Array(repeating: 0, count: histogram.count)
     lastTime = nil
+    runStart = nil
     quietSince = nil
     recentActive.removeAll(keepingCapacity: true)
-    chunkAllTrusted = false
-    chunkSawLoud = false
-    return go(.recording, active: false)
+    return go(.recording)
   }
 
-  /// Start the active-time count for the chunk just opened.
-  public mutating func beginChunk() {
-    chunkActive = 0
-    chunkAllTrusted = true
-    chunkSawLoud = false
-  }
-
-  /// Add active time that was measured before this chunk was opened,
-  /// such as the pre-roll written into it.
-  public mutating func addChunkActive(_ seconds: TimeInterval) {
-    guard seconds.isFinite, seconds > 0 else { return }
-    chunkActive += seconds
-  }
-
-  /// The closed chunk had too little sound to keep, and the floor was
-  /// known for the whole chunk. A loud floor keeps the audio: speech over
-  /// a fan or a car may never clear the margin.
-  public func chunkIsQuiet() -> Bool {
-    chunkAllTrusted && !chunkSawLoud && chunkActive < Self.quietChunk
-  }
-
-  /// The current floor, once five minutes of levels are in hand.
+  /// The current floor, once the run is five minutes long.
   public func noiseFloorDb() -> Float? { currentFloor() }
 
-  /// One window. `duration` is the buffer's length in seconds and is what
-  /// counts toward `chunkActive`. `forceRecording` holds recording while a
-  /// wake, a voice session, a tap reader or a mute is open; the recorder
-  /// passes that, the gate does not know those states itself.
+  /// One window. `forceRecording` holds recording while a wake, a voice
+  /// session, a tap reader or a mute is open; the recorder passes that, the
+  /// gate does not know those states itself.
   public mutating func observe(
     levelDb: Float,
     at time: TimeInterval,
-    duration: TimeInterval,
     forceRecording: Bool = false
   ) -> Decision {
-    let dur = duration.isFinite && duration > 0 ? min(duration, 1) : 0
     if !levelDb.isFinite || !time.isFinite {
-      chunkAllTrusted = false
-      return go(.recording, active: false)
+      return go(.recording)
     }
-    if let prev = lastTime, time + 0.001 < prev {
+    // The clock went backwards, or the levels stopped and came back.
+    if let prev = lastTime, time + 0.001 < prev || time - prev > Self.maxGap {
       return reset()
     }
+    if runStart == nil { runStart = time }
     lastTime = time
     push(level: levelDb, at: time)
 
     guard let floor = currentFloor() else {
-      chunkAllTrusted = false
-      return go(.recording, active: false)
+      return go(.recording)
     }
 
-    let loud = floor > Self.loudFloorDb
-    if loud { chunkSawLoud = true }
-    let active = levelDb >= floor + Self.activeMarginDb
-
-    if forceRecording || loud {
-      if state == .recording { chunkActive += dur }
+    // A loud floor stays recording: speech over a fan or a car may never
+    // clear the margin.
+    if forceRecording || floor > Self.loudFloorDb {
       quietSince = nil
       recentActive.removeAll(keepingCapacity: true)
-      return go(.recording, active: active)
+      return go(.recording)
     }
 
-    if active {
-      if state == .recording { chunkActive += dur }
+    if levelDb >= floor + Self.activeMarginDb {
       quietSince = nil
       recentActive.append(time)
       recentActive.removeAll { time - $0 > Self.confirmSpan }
@@ -158,15 +130,15 @@ public struct SoundGate {
     if state == .listening {
       if recentActive.count >= Self.confirmCount {
         recentActive.removeAll(keepingCapacity: true)
-        return go(.recording, active: active)
+        return go(.recording)
       }
-      return Decision(state: state, events: [], active: active)
+      return Decision(state: state, events: [])
     }
 
     if let since = quietSince, time - since >= Self.quietHold {
-      return go(.listening, active: active)
+      return go(.listening)
     }
-    return Decision(state: state, events: [], active: active)
+    return Decision(state: state, events: [])
   }
 
   // MARK: - Floor
@@ -182,6 +154,7 @@ public struct SoundGate {
       histogram[bins[head]] -= 1
       head = (head + 1) % capacity
       count -= 1
+      runStart = times[head]
     }
     let i = (head + count) % capacity
     times[i] = time
@@ -191,12 +164,12 @@ public struct SoundGate {
   }
 
   private func currentFloor() -> Float? {
-    guard count >= 2 else { return nil }
-    let newest = times[(head + count - 1) % capacity]
-    let oldest = times[head]
-    // Expiry drops a sample once it is older than `history`, so a full
-    // window's newest and oldest sit one buffer short of five minutes.
-    guard newest - oldest >= Self.history - 0.25 else { return nil }
+    // Trust comes from the length of the run. The spread of the stored
+    // times cannot be used: one late callback leaves a hole in them that
+    // reaches the old end of the history five minutes later.
+    guard count > 0, let start = runStart, let last = lastTime,
+      last - start >= Self.history
+    else { return nil }
     let need = max(1, Int((Double(count) * Self.floorPercentile).rounded(.up)))
     var seen = 0
     for i in 0..<histogram.count where histogram[i] > 0 {
@@ -214,7 +187,7 @@ public struct SoundGate {
     return min(histogram.count - 1, max(0, i))
   }
 
-  private mutating func go(_ next: State, active: Bool) -> Decision {
+  private mutating func go(_ next: State) -> Decision {
     var events: [Event] = []
     if next != state {
       switch next {
@@ -228,6 +201,6 @@ public struct SoundGate {
       }
       state = next
     }
-    return Decision(state: state, events: events, active: active)
+    return Decision(state: state, events: events)
   }
 }

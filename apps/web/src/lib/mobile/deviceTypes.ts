@@ -69,8 +69,6 @@ export interface AudioStatus {
 	wakeTalkBack?: boolean;
 	/** The version of the greetings stored on the phone. Absent when none are. */
 	greetingsVersion?: string;
-	/** Chunks shipped metadata-only because they measured silent. */
-	silentDropped?: number;
 	/** Seconds the phone has spent listening since local midnight: the mic
 	 * was open and nothing was written. Absent on a build that predates it. */
 	listeningSeconds?: number;

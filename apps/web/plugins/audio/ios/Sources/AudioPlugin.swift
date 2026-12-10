@@ -19,7 +19,6 @@ class AudioPlugin: Plugin {
       "notify": r.notifyEnabled(),
       "wakePhrase": WakePhrase.shared.isEnabled(),
       "wakeTalkBack": WakeTalk.shared.isEnabled(),
-      "silentDropped": r.silentDroppedCount(),
       "listeningSeconds": r.listeningSecondsToday(),
       "quietStart": quiet.start,
       "quietEnd": quiet.end,

@@ -81,7 +81,6 @@ public final class AudioRecorder: NSObject {
   // down for a while (the cases the watchdog can't self-heal — app killed, exotic
   // takeovers). Default ON; user-toggleable. Suppressed during phone calls.
   private let notifyKey = "virtues.audio.notifyOnStop"        // user toggle (default true)
-  private let silentDroppedKey = "virtues.audio.silentDropped" // metadata-only chunk count
   private let lastGoodKey = "virtues.audio.lastGoodCapture"   // persisted across launches
   private let gapThreshold: TimeInterval = 300                // 5 min sustained gap
   private let nudgeId = "virtues.audio.gap"                   // fixed id → dedupe + auto-clear
@@ -700,8 +699,6 @@ public final class AudioRecorder: NSObject {
   private struct Preroll {
     var buffer: AVAudioPCMBuffer
     var at: Date
-    var duration: TimeInterval
-    var active: Bool
   }
   private var preroll: [Preroll] = []
   private var listenStart: Date?
@@ -1300,11 +1297,6 @@ public final class AudioRecorder: NSObject {
 
   // MARK: - Gap nudge
 
-  /// Chunks shipped metadata-only because they measured silent (battery stats).
-  public func silentDroppedCount() -> Int {
-    UserDefaults.standard.integer(forKey: silentDroppedKey)
-  }
-
   public func notifyEnabled() -> Bool {
     cachedNotify  // default-ON semantics live in the cache's init
   }
@@ -1693,7 +1685,6 @@ public final class AudioRecorder: NSObject {
     framesInChunk = 0
     sumSq = 0
     sampleCount = 0
-    withGate { $0.beginChunk() }
   }
 
   /// Chunks outlive their enqueue by days when the outbox is at capacity
@@ -1788,18 +1779,18 @@ public final class AudioRecorder: NSObject {
       ? Double(input.frameLength) / input.format.sampleRate : 0
     let hold = recordingHold()
     let decision = withGate {
-      $0.observe(levelDb: level, at: now.timeIntervalSince1970, duration: dur, forceRecording: hold)
+      $0.observe(levelDb: level, at: now.timeIntervalSince1970, forceRecording: hold)
     }
     if decision.events.contains(.enterListening) {
       enterListening()
     }
     if decision.events.contains(.leaveListening) {
-      pushPreroll(input, active: decision.active, duration: dur, at: now)
+      pushPreroll(input, at: now)
       drainPreroll(at: now)
       return
     }
     if withGate({ $0.state }) == .listening {
-      pushPreroll(input, active: decision.active, duration: dur, at: now)
+      pushPreroll(input, at: now)
       noteListening(level: level, at: now)
       addListening(dur, at: now)
       return
@@ -1893,20 +1884,20 @@ public final class AudioRecorder: NSObject {
     persistListening()
   }
 
-  private func pushPreroll(_ input: AVAudioPCMBuffer, active: Bool, duration: TimeInterval, at now: Date) {
+  private func pushPreroll(_ input: AVAudioPCMBuffer, at now: Date) {
     if let first = preroll.first, first.buffer.format != input.format {
       preroll.removeAll()
     }
     guard let copy = copyBuffer(input) else { return }
-    preroll.append(Preroll(buffer: copy, at: now, duration: duration, active: active))
+    preroll.append(Preroll(buffer: copy, at: now))
     let limit = now.addingTimeInterval(-SoundGate.preroll)
     while let first = preroll.first, first.at < limit {
       preroll.removeFirst()
     }
   }
 
-  /// Open a chunk at the start of the pre-roll, write those buffers through
-  /// the converter, and count their active time on the new chunk.
+  /// Open a chunk at the start of the pre-roll and write those buffers
+  /// through the converter.
   private func drainPreroll(at now: Date) {
     let start = preroll.first?.at ?? now
     flushListening(at: start)
@@ -1920,9 +1911,6 @@ public final class AudioRecorder: NSObject {
       diag("gate: chunk open failed: \(error.localizedDescription)")
       return
     }
-    var active = 0.0
-    for item in batch where item.active { active += item.duration }
-    withGate { $0.addChunkActive(active) }
     for item in batch { writeConverted(item.buffer) }
     finishChunkIfDue()
   }
@@ -2108,8 +2096,6 @@ public final class AudioRecorder: NSObject {
     let end = Date()
     let rms = sqrt(sumSq / sampleCount)
     let avgDb = rms > 0 ? 20 * log10(Float(rms)) : -160
-    // Read before openChunk(), which starts a new count.
-    let quiet = withGate { $0.chunkIsQuiet() }
     // Drop the writer's ONLY strong reference so ARC deallocates it RIGHT NOW — its
     // destructor is what writes the `moov` atom (codec config + sample tables) that
     // makes the .m4a a valid, decodable file. CRITICAL: do NOT bind `let done =
@@ -2122,18 +2108,17 @@ public final class AudioRecorder: NSObject {
     outFile = nil
     if restart { try? openChunk() }
 
-    // Under half a second of sound above the floor: a door click. Wake and
-    // voice chunks keep their audio whatever the count says. `voice` is read
-    // under the sink lock before the quiet test uses it.
+    // Every chunk the gate opened keeps its audio. A replay over stored
+    // recordings showed that dropping chunks with little sound above the
+    // floor dropped faint speech.
     sinkLock.lock()
     let voice = voiceInChunk || VoiceSession.shared.isActive
     voiceInChunk = false
     sinkLock.unlock()
-    let silent = quiet && !urgent && !voice
     q.async { [weak self] in
       guard let self = self else { return }
       let rc = self.finalizeAndEnqueue(
-        url: url, start: start, end: end, avgDb: avgDb, silent: silent, wake: urgent, voice: voice)
+        url: url, start: start, end: end, avgDb: avgDb, wake: urgent, voice: voice)
       if urgent && rc == 0 { self.uploadNow() }
     }
   }
@@ -2159,7 +2144,7 @@ public final class AudioRecorder: NSObject {
   /// serialization failed (file kept). rotate() ignores the value.
   @discardableResult
   private func finalizeAndEnqueue(
-    url: URL, start: Date, end: Date, avgDb: Float, silent: Bool, wake: Bool = false, voice: Bool = false
+    url: URL, start: Date, end: Date, avgDb: Float, wake: Bool = false, voice: Bool = false
   ) -> Int32 {
     // NO blanket `defer { removeItem }` here. Every other stream this app
     // collects re-reads a source that persists — chat.db, HealthKit, Contacts —
@@ -2180,23 +2165,15 @@ public final class AudioRecorder: NSObject {
       "timestamp_start": isoMillis.string(from: start),
       "timestamp_end": isoMillis.string(from: end),
       "duration_seconds": end.timeIntervalSince(start),
-      "is_silent": silent,
+      "is_silent": false,
       "average_db_level": Double(avgDb),
+      "audio_data": data.base64EncodedString(),
     ]
     // The wake phrase cut this chunk: it ends with a spoken request, so the
     // server transcribes it and reads it for requests at once.
     if wake { rec["wake"] = true }
     // A live voice session ran during this chunk (`markVoice`).
     if voice { rec["voice"] = true }
-    // A chunk the gate heard almost no sound in ships metadata only. The
-    // timeline still shows the period was covered. The box inserts a NULL
-    // audio_url row and the transcriber skips it.
-    if silent {
-      let dropped = UserDefaults.standard.integer(forKey: silentDroppedKey) + 1
-      UserDefaults.standard.set(dropped, forKey: silentDroppedKey)
-    } else {
-      rec["audio_data"] = data.base64EncodedString()
-    }
     guard let json = try? JSONSerialization.data(withJSONObject: rec),
           let str = String(data: json, encoding: .utf8) else {
       // Our own encoding bug, not the file's fault — keep the audio. The sweep
@@ -2205,8 +2182,7 @@ public final class AudioRecorder: NSObject {
       return -1
     }
     let rc = "microphone".withCString { s in str.withCString { j in virtues_enqueue(s, j) } }
-    NSLog("[Audio] enqueued chunk %d bytes, avg=%.0fdB silent=%@ rc=%d",
-          data.count, avgDb, silent ? "y (metadata-only)" : "n", rc)
+    NSLog("[Audio] enqueued chunk %d bytes, avg=%.0fdB rc=%d", data.count, avgDb, rc)
     guard rc == 0 else {
       // The outbox did NOT take it (capacity, uninitialized, disk full, SQLite
       // error). Keeping the file is the whole point: the outbox is durable once
@@ -2264,7 +2240,7 @@ public final class AudioRecorder: NSObject {
       // block. After a long outbox outage that is jetsam bait at exactly the
       // moment the background memory limit is tightest.
       let rc = autoreleasepool {
-        finalizeAndEnqueue(url: url, start: start, end: end, avgDb: -50, silent: false)
+        finalizeAndEnqueue(url: url, start: start, end: end, avgDb: -50)
       }
       // Capacity is a property of the queue, not the chunk: every later orphan
       // in this pass gets the same refusal, so stop paying the read + base64

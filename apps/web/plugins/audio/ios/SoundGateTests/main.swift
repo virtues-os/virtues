@@ -28,7 +28,7 @@ func run(
   var out: [Step] = []
   var t = from
   while t < to - 0.0001 {
-    let d = gate.observe(levelDb: level, at: t, duration: step, forceRecording: force)
+    let d = gate.observe(levelDb: level, at: t, forceRecording: force)
     out.append(Step(time: t, decision: d))
     t += step
   }
@@ -67,7 +67,7 @@ do {
   var g = SoundGate()
   _ = run(&g, level: -58, from: 0, to: 331)
   check(g.state == .listening, "click: listening before the click")
-  let click = g.observe(levelDb: -20, at: 331, duration: 0.1)
+  let click = g.observe(levelDb: -20, at: 331)
   check(click.events.isEmpty && g.state == .listening, "click: one window stays listening")
   let after = run(&g, level: -58, from: 331.1, to: 340)
   check(events(after).isEmpty && g.state == .listening, "click: still listening after it")
@@ -77,7 +77,7 @@ do {
   var g = SoundGate()
   _ = run(&g, level: -58, from: 0, to: 310)
   check(g.state == .recording, "click-hold: recording before the click")
-  _ = g.observe(levelDb: -20, at: 310, duration: 0.1)
+  _ = g.observe(levelDb: -20, at: 310)
   let early = run(&g, level: -58, from: 310.1, to: 339)
   check(events(early).isEmpty, "click-hold: the click restarts the 30 s")
   let later = run(&g, level: -58, from: 339, to: 345)
@@ -96,7 +96,7 @@ do {
   var left: TimeInterval?
   var t = 331.0
   while t < 333 {
-    let d = g.observe(levelDb: -20, at: t, duration: 0.1)
+    let d = g.observe(levelDb: -20, at: t)
     if d.events.contains(.leaveListening) {
       left = t
       break
@@ -119,7 +119,7 @@ do {
   var rose: TimeInterval?
   var t = 300.0
   while t < 700 {
-    let d = g.observe(levelDb: -55, at: t, duration: 0.1)
+    let d = g.observe(levelDb: -55, at: t)
     if d.events.contains(.enterListening) {
       rose = t
       break
@@ -136,13 +136,12 @@ do {
   check(g.noiseFloorDb() == -55, "rise: floor is the new tone")
 }
 
-// A loud steady floor never rests. Speech over it may not clear 8 dB.
+// A loud steady floor never rests. Speech over it may not clear the margin.
 do {
   var g = SoundGate()
   let steps = run(&g, level: -30, from: 0, to: 400)
   check(events(steps).isEmpty, "loud: never leaves recording")
   check(g.state == .recording, "loud: still recording")
-  check(g.chunkIsQuiet() == false, "loud: a chunk of it keeps its audio")
 }
 
 // Exactly -45 is not "above -45", so a steady room there can rest.
@@ -172,32 +171,48 @@ do {
   check(g.noiseFloorDb() == nil, "reset: the floor is gone")
 }
 
+// One late callback does not wake the recorder, then or when the hole it
+// left reaches the old end of the history five minutes on.
+do {
+  var g = SoundGate()
+  _ = run(&g, level: -58, from: 0, to: 400)
+  check(g.state == .listening, "late: listening before the late callback")
+  let after = run(&g, level: -58, from: 400.4, to: 1100)
+  check(events(after).isEmpty && g.state == .listening, "late: a callback 0.4 s late changes nothing")
+}
+
+// Levels that stop and come back start a new run. A mute or a stall may
+// end in a different room, so the gate records for five minutes again.
+do {
+  var g = SoundGate()
+  _ = run(&g, level: -58, from: 0, to: 340)
+  check(g.state == .listening, "gap: listening before the gap")
+  let back = g.observe(levelDb: -58, at: 350)
+  check(back.events == [.leaveListening] && g.state == .recording, "gap: ten seconds without levels returns to recording")
+  let warm = run(&g, level: -58, from: 350.1, to: 640)
+  check(events(warm).isEmpty && g.noiseFloorDb() == nil, "gap: no floor for the next five minutes")
+  let rest = run(&g, level: -58, from: 640, to: 700)
+  check(events(rest) == [.enterListening], "gap: rests once the new run is five minutes and a hold long")
+}
+
 // A non-finite level fails open, including out of listening.
 do {
   var g = SoundGate()
   _ = run(&g, level: -58, from: 0, to: 340)
-  let d = g.observe(levelDb: .nan, at: 340, duration: 0.1)
+  let d = g.observe(levelDb: .nan, at: 340)
   check(d.state == .recording && d.events == [.leaveListening], "nan: leaves listening")
-  check(g.chunkIsQuiet() == false, "nan: the open chunk keeps its audio")
 }
 
-// A chunk opened by two short windows is quiet. Two seconds of sound is not.
-// Wake and voice flags are the recorder's concern; the gate only counts time.
+// The margin is 6 dB over the floor. Sound 7 dB up wakes the recorder;
+// a room that moves 5 dB does not.
 do {
   var g = SoundGate()
-  _ = run(&g, level: -60, from: 0, to: 320)
-  check(g.noiseFloorDb() != nil, "chunk: floor is known")
-  g.beginChunk()
-  _ = g.observe(levelDb: -20, at: 320, duration: 0.08)
-  _ = g.observe(levelDb: -20, at: 320.1, duration: 0.08)
-  _ = run(&g, level: -60, from: 320.2, to: 325)
-  check(g.chunkActive < SoundGate.quietChunk, "chunk: two windows are under half a second (\(g.chunkActive))")
-  check(g.chunkIsQuiet(), "chunk: ships metadata only")
-
-  g.beginChunk()
-  _ = run(&g, level: -20, from: 325, to: 327)
-  check(g.chunkActive >= 1.5, "chunk: a two-second burst counts (\(g.chunkActive))")
-  check(!g.chunkIsQuiet(), "chunk: a burst keeps its audio")
+  _ = run(&g, level: -58, from: 0, to: 331)
+  check(g.state == .listening, "margin: listening before the sound")
+  let under = run(&g, level: -53, from: 331, to: 336)
+  check(events(under).isEmpty && g.state == .listening, "margin: 5 dB over the floor stays listening")
+  let over = run(&g, level: -51, from: 336, to: 337)
+  check(events(over) == [.leaveListening], "margin: 7 dB over the floor returns to recording")
 }
 
 // A hold (a wake, a voice session, a tap reader) cannot enter listening.
@@ -216,9 +231,9 @@ do {
 do {
   var g = SoundGate()
   _ = run(&g, level: -58, from: 0, to: 331)
-  _ = g.observe(levelDb: -20, at: 331, duration: 0.1)
+  _ = g.observe(levelDb: -20, at: 331)
   _ = run(&g, level: -58, from: 331.1, to: 332.5)
-  let second = g.observe(levelDb: -20, at: 332.5, duration: 0.1)
+  let second = g.observe(levelDb: -20, at: 332.5)
   check(second.events.isEmpty && g.state == .listening, "pair: windows 1.5 s apart stay listening")
 }
 
