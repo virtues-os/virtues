@@ -29,7 +29,7 @@ final class WakeTalk {
   /// How long the page has to claim a wake.
   private static let claimWindow: TimeInterval = 1.0
   /// Quiet this long after the wake means you paused for an answer.
-  private static let pauseToGreet: TimeInterval = 0.6
+  private static let pauseToGreet: TimeInterval = 0.4
   /// Louder than this after the wake is you talking (dBFS).
   private static let speechDb: Float = -38
   /// Audio this soon after the wake is the tap the phone plays (0.19 s) and

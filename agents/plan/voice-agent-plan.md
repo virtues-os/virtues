@@ -482,7 +482,7 @@ Written 2026-12-09. Command surface 28.
 - **Greetings.** The page copies your server's clips to the phone
   (`set_greetings`, stored under Application Support) when the stored
   version differs. The phone plays one, never one of the last two, after
-  0.6 seconds of quiet following the wake, once the page has claimed it.
+  0.4 seconds of quiet after the tap fades (about 0.8 seconds after the wake), once the page has claimed it.
   Speech above -38 dBFS after the name means no greeting.
 - **The span** (gap 8). A claimed wake is not cut and uploaded as a spoken
   request, and every chunk a voice session ran in carries `voice: true`,
