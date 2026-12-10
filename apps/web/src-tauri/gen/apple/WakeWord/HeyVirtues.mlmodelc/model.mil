@@ -1,0 +1,30 @@
+program(1.0)
+[buildInfo = dict<tensor<string, []>, tensor<string, []>>({{"coremlc-component-MIL", "3605.1.1"}, {"coremlc-version", "3600.25.1"}, {"coremltools-component-torch", "2.15.0"}, {"coremltools-source-dialect", "TorchScript"}, {"coremltools-version", "9.0"}})]
+{
+    func main<ios17>(tensor<fp32, [1, 16, 96]> input) {
+            tensor<fp32, [128]> node_linear_bias = const()[name = tensor<string, []>("node_linear_bias"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64)))];
+            tensor<fp32, [128, 1536]> node_linear_weight = const()[name = tensor<string, []>("node_linear_weight"), val = tensor<fp32, [128, 1536]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(640)))];
+            tensor<fp32, [128]> node_layer_norm_bias = const()[name = tensor<string, []>("node_layer_norm_bias"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(787136)))];
+            tensor<fp32, [128]> node_layer_norm_weight = const()[name = tensor<string, []>("node_layer_norm_weight"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(787712)))];
+            tensor<fp32, [128]> node_linear_1_bias = const()[name = tensor<string, []>("node_linear_1_bias"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(788288)))];
+            tensor<fp32, [128, 128]> node_linear_1_weight = const()[name = tensor<string, []>("node_linear_1_weight"), val = tensor<fp32, [128, 128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(788864)))];
+            tensor<fp32, [128]> node_layer_norm_1_bias = const()[name = tensor<string, []>("node_layer_norm_1_bias"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(854464)))];
+            tensor<fp32, [128]> node_layer_norm_1_weight = const()[name = tensor<string, []>("node_layer_norm_1_weight"), val = tensor<fp32, [128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(855040)))];
+            tensor<fp32, [1]> node_linear_2_bias = const()[name = tensor<string, []>("node_linear_2_bias"), val = tensor<fp32, [1]>([0x1.4af6c4p-4])];
+            tensor<fp32, [1, 128]> node_linear_2_weight = const()[name = tensor<string, []>("node_linear_2_weight"), val = tensor<fp32, [1, 128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(855616)))];
+            tensor<int32, [2]> var_15 = const()[name = tensor<string, []>("op_15"), val = tensor<int32, [2]>([-1, 1536])];
+            tensor<fp32, [1, 1536]> input_1 = reshape(shape = var_15, x = input)[name = tensor<string, []>("input_1")];
+            tensor<fp32, [1, 128]> input_3 = linear(bias = node_linear_bias, weight = node_linear_weight, x = input_1)[name = tensor<string, []>("linear_0")];
+            tensor<fp32, []> var_21 = const()[name = tensor<string, []>("op_21"), val = tensor<fp32, []>(0x1.4f8b58p-17)];
+            tensor<int32, [1]> input_5_axes_0 = const()[name = tensor<string, []>("input_5_axes_0"), val = tensor<int32, [1]>([-1])];
+            tensor<fp32, [1, 128]> input_5 = layer_norm(axes = input_5_axes_0, beta = node_layer_norm_bias, epsilon = var_21, gamma = node_layer_norm_weight, x = input_3)[name = tensor<string, []>("input_5")];
+            tensor<fp32, [1, 128]> input_7 = relu(x = input_5)[name = tensor<string, []>("input_7")];
+            tensor<fp32, [1, 128]> input_9 = linear(bias = node_linear_1_bias, weight = node_linear_1_weight, x = input_7)[name = tensor<string, []>("linear_1")];
+            tensor<fp32, []> var_32 = const()[name = tensor<string, []>("op_32"), val = tensor<fp32, []>(0x1.4f8b58p-17)];
+            tensor<int32, [1]> input_11_axes_0 = const()[name = tensor<string, []>("input_11_axes_0"), val = tensor<int32, [1]>([-1])];
+            tensor<fp32, [1, 128]> input_11 = layer_norm(axes = input_11_axes_0, beta = node_layer_norm_1_bias, epsilon = var_32, gamma = node_layer_norm_1_weight, x = input_9)[name = tensor<string, []>("input_11")];
+            tensor<fp32, [1, 128]> input_13 = relu(x = input_11)[name = tensor<string, []>("input_13")];
+            tensor<fp32, [1, 1]> input_1_1 = linear(bias = node_linear_2_bias, weight = node_linear_2_weight, x = input_13)[name = tensor<string, []>("linear_2")];
+            tensor<fp32, [1, 1]> output = sigmoid(x = input_1_1)[name = tensor<string, []>("op_42")];
+        } -> (output);
+}
