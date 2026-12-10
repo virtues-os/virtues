@@ -186,8 +186,8 @@
 		if (!task) return;
 		if (tasksStore.find(task.id)) await toggleTaskDone(task);
 		else {
-			if (!isClosed(task)) playSound('task-done');
-			await save({ status: isClosed(task) ? 'open' : 'done' });
+			const finishing = !isClosed(task);
+			if ((await save({ status: finishing ? 'done' : 'open' })) && finishing) playSound('task-done');
 		}
 	}
 

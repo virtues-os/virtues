@@ -15,12 +15,12 @@ export function isClosed(task: Pick<Task, 'status'>): boolean {
 /**
  * Finish an open to-do, or reopen a closed one. Finishing one that recurs
  * opens the next occurrence on the server, so this says when that one is due
- * and offers the way back. Finishing plays the task-done cue, here so that
- * the check, the menu, the keyboard and a swipe all sound the same.
+ * and offers the way back. Finishing plays the task-done cue once your
+ * server has it, here so that the check, the menu, the keyboard and a swipe
+ * all sound the same.
  */
 export async function toggleTaskDone(task: Task): Promise<void> {
 	const finishing = !isClosed(task);
-	if (finishing) playSound('task-done');
 	try {
 		await tasksStore.update(task.id, { status: finishing ? 'done' : 'open' });
 	} catch (e) {
@@ -29,6 +29,7 @@ export async function toggleTaskDone(task: Task): Promise<void> {
 		});
 		return;
 	}
+	if (finishing) playSound('task-done');
 	if (!finishing || !task.recur_every) return;
 	const next = tasksStore.open.find((t) => t.recurred_from_id === task.id);
 	if (!next?.due_on) return;

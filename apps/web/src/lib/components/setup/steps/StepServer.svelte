@@ -532,6 +532,7 @@
 				pairedName = nameFor(address.trim());
 				pairedNote = failure.text;
 				phase = "paired";
+				playSound("connected");
 				return;
 			}
 			if (fromInstall) {

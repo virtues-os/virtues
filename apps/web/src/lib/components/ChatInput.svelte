@@ -507,6 +507,8 @@
 		const id = ++session;
 		const before = docText.trim() ? `${docText.trimEnd()} ` : "";
 		listening = true;
+		// Before the microphone opens, so dictation doesn't write it down.
+		playSound("mic-on");
 		const failure = await startListening((text, final) => {
 			if (id !== session) return;
 			if (text !== null) editor?.setMarkdown(before + text);
@@ -518,8 +520,6 @@
 		if (failure && id === session) {
 			listening = false;
 			toast.error(failure);
-		} else if (!failure && id === session && listening) {
-			playSound("mic-on");
 		}
 	}
 	/** End a session without keeping what it hears after this point. */
