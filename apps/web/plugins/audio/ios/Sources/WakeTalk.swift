@@ -63,6 +63,8 @@ final class WakeTalk {
   private var loudFor: TimeInterval = 0
   private var lastLevelAt: Date?
   private var greeted = false
+  /// The session took the audio; the wake stays active only for the pause check.
+  private var opened = false
   private var greeter: AVAudioPlayer?
   private var lastGreetings: [Int] = []
 
@@ -70,6 +72,9 @@ final class WakeTalk {
 
   private let lock = NSLock()
   private var _collecting = false
+  /// Levels still go to the pause check after the session has taken the
+  /// audio: it often opens before you have paused long enough to tell.
+  private var _measuring = false
   private var _preroll: [AVAudioPCMBuffer] = []
   private var _prerollFrames: Double = 0
   private var _greetingEnds: CFTimeInterval = 0
@@ -154,6 +159,7 @@ final class WakeTalk {
       heardAt = now
       checked = false
       claimed = false
+      opened = false
       paused = nil
       quietFrom = nil
       loudFor = 0
@@ -163,6 +169,7 @@ final class WakeTalk {
         _preroll = []
         _prerollFrames = 0
         _collecting = true
+        _measuring = true
       }
       // Nothing is waiting on a wake that goes nowhere for long.
       q.asyncAfter(deadline: .now() + Self.prerollSeconds) { [weak self] in self?.drop(id, why: "nothing took it") }
@@ -176,14 +183,14 @@ final class WakeTalk {
   /// being handed over. Called on the tap thread.
   func collect(_ buf: AVAudioPCMBuffer) {
     lock.lock()
-    guard _collecting, buf.frameLength > 0 else { lock.unlock(); return }
+    guard _collecting || _measuring, buf.frameLength > 0 else { lock.unlock(); return }
     let underGreeting = CACurrentMediaTime() < _greetingEnds + Self.echoTail && !Self.headphones()
     lock.unlock()
 
     let level = Self.db(buf)
     let at = Date()
     q.async { [weak self] in self?.listenForPause(level: level, at: at) }
-    guard !underGreeting, let copy = Self.copy(buf) else { return }
+    guard !underGreeting, locked({ _collecting }), let copy = Self.copy(buf) else { return }
     locked {
       guard _collecting else { return }
       _preroll.append(copy)
@@ -218,7 +225,7 @@ final class WakeTalk {
       _prerollFrames = 0
       return out
     }
-    q.async { self.active = nil }
+    q.async { self.opened = true }
     return taken
   }
 
@@ -256,6 +263,7 @@ final class WakeTalk {
       quietFrom = nil
       if loudFor >= Self.speechFor {
         paused = false
+        locked { _measuring = false }
         diag?(String(format: "wake: you kept talking (%.0f dB), so no greeting", level))
       }
       return
@@ -263,6 +271,7 @@ final class WakeTalk {
     if quietFrom == nil { quietFrom = at }
     if let q0 = quietFrom, at.timeIntervalSince(q0) >= Self.pauseToGreet {
       paused = true
+      locked { _measuring = false }
       greetIfPaused()
     }
   }
@@ -299,10 +308,12 @@ final class WakeTalk {
     active = nil
     locked {
       _collecting = false
+      _measuring = false
       _preroll = []
       _prerollFrames = 0
     }
-    diag?("wake: no talk back (\(why))")
+    // A wake whose session opened is only being let go of here.
+    if !opened { diag?("wake: no talk back (\(why))") }
   }
 
   // MARK: The on-device check
