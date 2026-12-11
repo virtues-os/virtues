@@ -1,7 +1,7 @@
 # Mac browser plan
 
-**Status:** proposed 2026-12-11, nothing built. One decision is made, the
-vault, and five are open.
+**Status:** proposed 2026-12-11 and audited against the code the same day,
+nothing built. Four decisions are made and six are open.
 
 The Mac app's browser today is one `WKWebView`. It holds one page, has no
 tabs, no history of its own, no find, no downloads, no extensions and no
@@ -71,7 +71,10 @@ history beyond a local file.
 - **A Swift core inside the Mac app.** A Swift package, built as a static
   library and linked into `virtues-app` with `swift-rs`. It owns the pages,
   the extension host, autofill and downloads, and sends events to the web UI.
-  It replaces the single view in `browser_host.rs`. The code that lets the
+  It replaces the single view in `browser_host.rs`. The app has no Swift
+  today, so `release-mac.yml` gains a Swift build step, and DuckDuckGo's
+  packages are pinned by version from their public repository (the spike
+  read them from a local checkout). The code that lets the
   assistant drive that view goes when box browser slice 2 ships, as that
   plan already says. Swift, because DuckDuckGo's packages are Swift and
   WebKit's newer APIs (`interactionState`, `WKWebExtension`) are easier from
@@ -81,17 +84,25 @@ history beyond a local file.
   history are Svelte. Anything that must sit over the page uses one of the
   spike's three methods: snapshot and hide, a transparent overlay view, or a
   native popover or panel.
-- **History goes where Safari's already goes.** Each visit is written to
-  `data_activity_web_browsing` through the path the Mac source uses
-  (`skills/mac-ingest`, `browser_history`), with `browser = "virtues"`.
-  `sessionize::browsing` then cuts it into runs like any other browser's, so
-  a page the person read in Virtues shows in their day and in search with no
-  new table. A visit is queued on the Mac while the server is unreachable.
-- **A clip is a saved link with a piece and a reason.** The bookmark record
-  (`data_content_bookmark`, [record/bookmarks.md](../record/bookmarks.md))
-  gains what was kept: a time range for video or audio, a text selection,
-  or a region of the page as a picture. It also gains the sentence the
-  person typed about why. The project it belongs to is a link through
+- **History goes where Safari's already goes.** The Swift core writes each
+  visit to a small history file of its own in the app's Application Support
+  folder. The collector that ships inside the Mac app
+  (`binaries/virtues-collector`, built from `apps/mac-source`) reads it as one
+  more browser in `BrowserMonitor`, with `browser = "virtues"`, and sends it
+  through its queue to the `mac_ingest` skill, which writes
+  `data_activity_web_browsing`. `sessionize::browsing` cuts those visits into
+  runs like any other browser's, so a page read in Virtues shows in the day
+  and in search with no new table, no new route and no Full Disk Access. The
+  collector already queues while the server is unreachable. The app itself
+  has no route to `mac_ingest`; the collector authenticates with its own
+  device key.
+- **A clip is a saved link with a piece and a reason.** It is a bookmark
+  record (`data_content_bookmark`, [record/bookmarks.md](../record/bookmarks.md)).
+  The sentence about why goes in the existing `note` column, which the
+  bookmark page already edits (`update_bookmark_note_handler`). What was
+  kept is new: a time range for video or audio, a text selection, or a
+  region of the page as a picture. It goes in `metadata` first, and in
+  columns once its shape settles. The project it belongs to is a link through
   `wiki_refs`, made by the person or proposed by `semantic-resolution` as
   for any record. The exact shape waits on decision 3.
 - **Quiet tabs release their memory.** A tab not looked at for a while is
@@ -111,8 +122,9 @@ history beyond a local file.
 
 ## Security
 
-- Passwords reach the Mac only after Touch ID, through the reveal route and
-  its owner proof. The Mac keeps no copy; it fetches, fills and drops the
+- Passwords reach the Mac only after Touch ID, through the reveal route
+  (`GET /api/passwords/:id/secret`) and its owner proof. Each fill writes a
+  `password_revealed` row, as opening a login in Passwords does. The Mac keeps no copy; it fetches, fills and drops the
   value.
 - The fill script runs in an isolated content world. The page cannot call
   it, read its message channel or see the values before they are typed into
@@ -132,9 +144,11 @@ history beyond a local file.
    tabs, back and forward, find, downloads, permission prompts and popups.
    Replaces the single view for the person's own browsing. Done when the
    spike's 23 checks pass in the app.
-2. **History.** Visits through the `browser_history` path, a history list in
-   the browser, and Clear history, which removes rows through
-   `api::deletions`.
+2. **History.** The history file, the collector reading it as one more
+   browser, a history list in the browser, and Clear history, which deletes
+   the visits through `api::deletions`; the runs are re-cut from what is
+   left. Clear history also empties the local file before the collector
+   reads it again.
 3. **Passwords.** Save and fill against the server's `login` rows, Touch ID
    before fill, sign-in popups as small windows. Done when the spike's 18
    sign-in checks and 5 Touch ID checks pass against a dev server.
@@ -170,3 +184,7 @@ Open:
 5. **Extensions in the first release, or later.** They work in the spike.
    They add a review step for each extension's permissions and a dependency
    on DuckDuckGo's package.
+6. **The word for a kept piece.** "Clip" is the working word in this plan
+   and is not in [ontology.md](../build/ontology.md). The app calls saved
+   links Bookmarks. A clip could be a kind of bookmark, or its own word.
+   The owner names it before any UI copy is written.
