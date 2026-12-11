@@ -2,23 +2,42 @@ import AVFoundation
 import Foundation
 import Speech
 import Tauri
+import UIKit
+
+// The reach plugin's connection to your server (`virtues_reach_warm` in its
+// lib.rs). The whole app links one static lib, so this resolves by name.
+@_silgen_name("virtues_reach_warm")
+private func virtues_reach_warm()
 
 /// Talk back after "Hey Virtues": hands a wake to the page so it opens a live
 /// voice session (`voice/wake.ts`, `VoiceSession.swift`).
 ///
 /// On a wake, with talk back on:
-/// 1. Apple's on-device recognizer reads the two seconds before the wake and
-///    must hear "Virtues". A false wake then stays a buzz instead of a voice
-///    speaking to nobody.
+/// 1. Apple's on-device recognizer reads the two seconds before the wake.
+///    The wake is dropped only when it heard other speech: three words or
+///    more, none of them sounding like the name. That is the false wake in
+///    the middle of talk or a broadcast, which stays a buzz instead of a
+///    voice speaking to nobody. From a locked phone lying away from you the
+///    recognizer too often mishears the name alone, or hears nothing, so a
+///    short or empty transcript does not overrule the wake model.
 /// 2. The page is told over the channel it registered (`wake_listen`) and
 ///    claims the wake (`wake_claim`) before it asks your server for a session.
-///    A page that does not claim within a second is asleep, as on a locked
-///    phone, and the wake stays on the silent path: buzz, cut, upload.
-/// 3. If you paused after the name, a greeting your server wrote plays while
-///    the session connects. If you kept talking, there is no greeting.
+///    A page that does not claim within `claimWindow` is not running, and
+///    the wake stays on the silent path: buzz, cut, upload.
+/// 3. If you paused after the name, a greeting your server wrote plays. With
+///    the app open it plays as soon as the page has claimed the wake, while
+///    the session connects. With the app in the background it waits for the
+///    session to open. The page is kept running there for the hand-over
+///    (`PageAwake`), but a greeting with no session behind it is a voice
+///    speaking to nobody, so it waits for the proof. If you kept talking,
+///    there is no greeting.
 /// 4. The audio from the wake on is kept and handed to the session when it
 ///    opens (`takePreroll`), so words said before the socket was ready reach
 ///    the model. Audio under a greeting played on the speaker is left out.
+/// 5. A wake no session takes within `handOverSeconds` goes back to the
+///    silent path, so what you said is still uploaded as a spoken request.
+///    If you were led to expect a voice, by a greeting or by the app being
+///    open, the close sound (`VoiceCue`) plays then.
 ///
 /// Nothing here leaves the phone. The recognizer runs on the device.
 final class WakeTalk {
@@ -26,24 +45,45 @@ final class WakeTalk {
 
   private static let enabledKey = "virtues.wakeTalkBack.enabled"
   private static let greetingsVersionKey = "virtues.wakeTalkBack.greetingsVersion"
-  /// How long the page has to claim a wake.
-  private static let claimWindow: TimeInterval = 1.0
+  /// How long the page has to claim a wake. A running page claims within
+  /// a tenth of a second. One that iOS shut down while the phone was locked
+  /// is loading again, and is told about the wake when it listens (`listen`),
+  /// which takes a few seconds.
+  private static let claimWindow: TimeInterval = 3.0
+  /// A session request to your server takes about a second. A page with
+  /// less than this left before the wake is let go is not told about it.
+  private static let leastToAsk: TimeInterval = 1.2
   /// Quiet this long after the wake means you paused for an answer.
   private static let pauseToGreet: TimeInterval = 0.4
-  /// Louder than this after the wake is you talking (dBFS).
+  /// Louder than this after the wake can be you talking (dBFS). The level
+  /// used for one wake is `talkDb`, which is under this only when the name
+  /// itself was about this quiet.
   private static let speechDb: Float = -38
+  /// Talking after the name is within this many dB of the name itself.
+  private static let belowName: Float = 12
+  /// Talking is at least this many dB over the room before the wake.
+  private static let overRoom: Float = 6
   /// Audio this soon after the wake is the tap the phone plays (0.19 s) and
   /// its echo in the room, so it says nothing about whether you kept talking.
   private static let tapTail: TimeInterval = 0.4
   /// Speech has to stay above `speechDb` this long in total to count; one
   /// loud buffer is a knock or a cough.
   private static let speechFor: TimeInterval = 0.25
-  /// Audio kept from the wake on, at most.
-  private static let prerollSeconds: Double = 10
-  /// The recognizer gets this long before it counts as a failed check.
+  /// A session has this long to open after the wake. The page is told how
+  /// much of it is left (`tell`) and gives up on its own request by then
+  /// (`voice/wake.ts`), so a session never opens on a wake that was let go
+  /// of here.
+  private static let handOverSeconds: Double = 6
+  /// The recognizer gets this long. With no answer by then the wake goes ahead.
   private static let checkTimeout: TimeInterval = 1.5
-  /// On the speaker, the room's echo of a greeting is left out this long after it ends.
-  private static let echoTail: CFTimeInterval = 0.3
+  /// On the speaker, the microphone stays shut this long after a greeting's
+  /// sound ends. It covers the speaker's output delay and the room's echo of
+  /// the last word. A person answering a question starts about this soon, so
+  /// a longer wait cuts off the start of a quick answer.
+  private static let greetingTail: CFTimeInterval = 0.2
+  /// A greeting's sound has ended at its last sample louder than this
+  /// (-40 dBFS). A rendered line ends in a few tenths of a second of silence.
+  private static let soundFloor: Float = 0.01
 
   private let q = DispatchQueue(label: "com.virtues.waketalk", qos: .userInteractive)
   var diag: ((String) -> Void)?
@@ -61,17 +101,27 @@ final class WakeTalk {
   private var paused: Bool?
   private var quietFrom: Date?
   private var loudFor: TimeInterval = 0
+  /// Louder than this after this wake is you talking. A fixed level reads a
+  /// room with sound in it as talking, and then no greeting ever plays there.
+  private var talkDb: Float = WakeTalk.speechDb
   private var lastLevelAt: Date?
   private var greeted = false
   /// The session took the audio; the wake stays active only for the pause check.
   private var opened = false
+  /// The app was in the background when the wake came.
+  private var wokeInBackground = false
   private var greeter: AVAudioPlayer?
   private var lastGreetings: [Int] = []
+  /// Where each stored greeting's sound ends, in seconds, by file name.
+  private var soundEnds: [String: TimeInterval] = [:]
 
   // MARK: State the tap thread reads
 
   private let lock = NSLock()
+  private var _inBackground = false
   private var _collecting = false
+  /// The spoken request waits for the outcome: a session, or the silent path.
+  private var _holding = false
   /// Levels still go to the pause check after the session has taken the
   /// audio: it often opens before you have paused long enough to tell.
   private var _measuring = false
@@ -84,12 +134,27 @@ final class WakeTalk {
   private init() {
     UserDefaults.standard.register(defaults: [Self.enabledKey: true])
     cachedEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+    let nc = NotificationCenter.default
+    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.setInBackground(true)
+    }
+    nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.setInBackground(false)
+    }
+    // The app can be started in the background, with no notification to say so.
+    DispatchQueue.main.async { [weak self] in
+      self?.setInBackground(UIApplication.shared.applicationState == .background)
+    }
   }
 
   private func locked<T>(_ body: () -> T) -> T {
     lock.lock()
     defer { lock.unlock() }
     return body()
+  }
+
+  private func setInBackground(_ on: Bool) {
+    locked { _inBackground = on }
   }
 
   // MARK: Settings
@@ -105,11 +170,18 @@ final class WakeTalk {
     }
   }
 
-  /// The page's channel for wakes. A newer page replaces an older one.
-  /// Talk back is on by default, so the first page to listen asks for the
-  /// speech recognition the check needs.
+  /// The page's channel for wakes. A newer page replaces an older one, and
+  /// is told about a wake the older one never claimed: iOS shuts the page
+  /// down on a phone locked for a long time, and the wake is what brings it
+  /// back. Talk back is on by default, so the first page to listen asks for
+  /// the speech recognition the check needs.
   func listen(_ channel: Channel) {
-    q.async { self.channel = channel }
+    q.async { [self] in
+      self.channel = channel
+      if let id = active, checked, !claimed, tell(id) {
+        diag?("wake: the page came back and was told about the wake")
+      }
+    }
     if cachedEnabled, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
       SFSpeechRecognizer.requestAuthorization { _ in }
     }
@@ -136,7 +208,10 @@ final class WakeTalk {
       return "The phone couldn't store the greetings."
     }
     UserDefaults.standard.set(version, forKey: Self.greetingsVersionKey)
-    q.async { self.lastGreetings = [] }
+    q.async {
+      self.lastGreetings = []
+      self.soundEnds = [:]
+    }
     return nil
   }
 
@@ -152,7 +227,12 @@ final class WakeTalk {
   func heard(before: [Float], at now: Date) {
     guard cachedEnabled else { return }
     q.async { [self] in
-      guard channel != nil, !VoiceSession.shared.isActive else { return }
+      // A second wake while the first is being handed over is the same
+      // request said again. Starting over would drop the audio kept so far.
+      guard channel != nil, active == nil, !VoiceSession.shared.isActive else { return }
+      // In the background the connection to your server is down between
+      // uploads. It is dialed now, so it is up when the page asks for a session.
+      virtues_reach_warm()
       wakeId += 1
       let id = wakeId
       active = id
@@ -165,14 +245,17 @@ final class WakeTalk {
       loudFor = 0
       lastLevelAt = nil
       greeted = false
-      locked {
+      talkDb = Self.talkLevel(after: before)
+      wokeInBackground = locked {
         _preroll = []
         _prerollFrames = 0
         _collecting = true
         _measuring = true
+        _holding = true
+        return _inBackground
       }
       // Nothing is waiting on a wake that goes nowhere for long.
-      q.asyncAfter(deadline: .now() + Self.prerollSeconds) { [weak self] in self?.drop(id, why: "nothing took it") }
+      q.asyncAfter(deadline: .now() + Self.handOverSeconds) { [weak self] in self?.drop(id, why: "nothing took it") }
       check(before) { [weak self] heard in
         self?.q.async { self?.checked(id, heard: heard) }
       }
@@ -184,7 +267,7 @@ final class WakeTalk {
   func collect(_ buf: AVAudioPCMBuffer) {
     lock.lock()
     guard _collecting || _measuring, buf.frameLength > 0 else { lock.unlock(); return }
-    let underGreeting = CACurrentMediaTime() < _greetingEnds + Self.echoTail && !Self.headphones()
+    let underGreeting = CACurrentMediaTime() < _greetingEnds + Self.greetingTail && !Self.headphones()
     lock.unlock()
 
     let level = Self.db(buf)
@@ -195,7 +278,7 @@ final class WakeTalk {
       guard _collecting else { return }
       _preroll.append(copy)
       _prerollFrames += Double(copy.frameLength)
-      let cap = Self.prerollSeconds * copy.format.sampleRate
+      let cap = Self.handOverSeconds * copy.format.sampleRate
       while _prerollFrames > cap, let first = _preroll.first {
         _preroll.removeFirst()
         _prerollFrames -= Double(first.frameLength)
@@ -208,14 +291,14 @@ final class WakeTalk {
     q.async { [self] in
       guard active == id, checked else { return }
       claimed = true
-      WakePhrase.shared.handedOver()
-      AudioRecorder.shared.markVoice()
       diag?("wake: the page took the wake")
       greetIfPaused()
     }
   }
 
-  /// The session opened: the audio since the wake, to send first. Ends the hand-over.
+  /// A session opened: the audio since the wake, to send first. For a wake
+  /// the page claimed, the request is a voice session from here on, so it is
+  /// not cut and uploaded as a spoken request.
   func takePreroll() -> [AVAudioPCMBuffer] {
     let taken: [AVAudioPCMBuffer] = locked {
       guard _collecting else { return [] }
@@ -225,34 +308,78 @@ final class WakeTalk {
       _prerollFrames = 0
       return out
     }
-    q.async { self.opened = true }
+    q.async { [self] in
+      guard active != nil, claimed, !opened else { return }
+      opened = true
+      WakePhrase.shared.handedOver()
+      diag?("wake: the session opened")
+      greetIfPaused()
+    }
     return taken
   }
 
-  /// A wake is being handed to the page; the silent path waits for the outcome.
-  var handingOver: Bool { locked { _collecting } }
+  /// The session has been open for a moment and your server has heard
+  /// nobody, so the greeting plays even though you seemed to keep talking.
+  func nobodySpoke() {
+    q.async { [self] in
+      guard active != nil, claimed, opened, !greeted else { return }
+      paused = true
+      locked { _measuring = false }
+      diag?("wake: nobody spoke after the wake, so the greeting plays now")
+      greetIfPaused()
+    }
+  }
+
+  /// A wake is waiting for a session; the silent path waits for the outcome.
+  var handingOver: Bool { locked { _holding } }
 
   /// A wake is being checked or handed over. The recorder stays writing.
   var holdsRecording: Bool { locked { _collecting || _measuring } }
 
-  /// When the greeting stops sounding, for the session's echo gate.
-  func greetingEnds() -> CFTimeInterval { locked { _greetingEnds } }
+  /// When the microphone opens again after a greeting on the speaker, for
+  /// the session's echo gate.
+  func greetingGateEnds() -> CFTimeInterval { locked { _greetingEnds } + Self.greetingTail }
+
+  /// The page could not start a session for the wake it claimed. The
+  /// greeting said the assistant was listening, so the close sound says it
+  /// is not. Does nothing once a session has opened, which ends with its
+  /// own close sound.
+  func gaveUp() {
+    q.async { [self] in
+      guard let id = active, claimed, !opened else { return }
+      drop(id, why: "the page could not start a session")
+    }
+  }
 
   // MARK: On `q`
 
   private func checked(_ id: Int, heard: Bool) {
     guard active == id else { return }
     guard heard else {
-      drop(id, why: "the check did not hear \"Virtues\"")
+      drop(id, why: "the check heard other speech")
       return
     }
     checked = true
-    let event: JsonObject = ["type": "wake", "id": id]
-    channel?.send(event)
+    // The page has a request to your server to make, in the background too.
+    PageAwake.hold("wake")
+    tell(id)
     q.asyncAfter(deadline: .now() + Self.claimWindow) { [weak self] in
       guard let self, self.active == id, !self.claimed else { return }
       self.drop(id, why: "the page did not take the wake")
     }
+  }
+
+  /// Tell the page about the wake, with how long it has to get a session
+  /// (`ms`): the time left before the wake is let go, less half a second for
+  /// the page to hand the session over. False when too little is left.
+  @discardableResult
+  private func tell(_ id: Int) -> Bool {
+    guard let channel, let heardAt else { return false }
+    let left = Self.handOverSeconds - Date().timeIntervalSince(heardAt) - 0.5
+    guard left >= Self.leastToAsk else { return false }
+    let event: JsonObject = ["type": "wake", "id": id, "ms": Int(left * 1000)]
+    channel.send(event)
+    return true
   }
 
   private func listenForPause(level: Float, at: Date) {
@@ -261,13 +388,13 @@ final class WakeTalk {
     let step = lastLevelAt.map { at.timeIntervalSince($0) } ?? 0
     lastLevelAt = at
     guard since > Self.tapTail else { return }
-    if level > Self.speechDb {
+    if level > talkDb {
       loudFor += step
       quietFrom = nil
       if loudFor >= Self.speechFor {
         paused = false
         locked { _measuring = false }
-        diag?(String(format: "wake: you kept talking (%.0f dB), so no greeting", level))
+        diag?(String(format: "wake: you kept talking (%.0f dB, over %.0f dB), so no greeting", level, talkDb))
       }
       return
     }
@@ -280,7 +407,7 @@ final class WakeTalk {
   }
 
   private func greetIfPaused() {
-    guard claimed, paused == true, !greeted else { return }
+    guard claimed, paused == true, !greeted, opened || !wokeInBackground else { return }
     greeted = true
     let dir = Self.greetingsDir()
     let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
@@ -294,13 +421,26 @@ final class WakeTalk {
     let pick = (fresh.isEmpty ? Array(files.indices) : fresh).randomElement()!
     lastGreetings = Array((lastGreetings + [pick]).suffix(2))
     do {
-      let player = try AVAudioPlayer(contentsOf: dir.appendingPathComponent(files[pick]))
+      let url = dir.appendingPathComponent(files[pick])
+      let player = try AVAudioPlayer(contentsOf: url)
       player.prepareToPlay()
-      let ends = CACurrentMediaTime() + player.duration
+      // The gate follows the sound, not the file: the silence a clip ends in
+      // would keep the microphone shut while you answer.
+      let sound = soundEnds[files[pick]] ?? Self.soundEnd(of: url) ?? player.duration
+      soundEnds[files[pick]] = sound
+      let ends = CACurrentMediaTime() + min(sound, player.duration)
       locked { _greetingEnds = ends }
-      player.play()
+      let moved = VoiceCue.toSpeaker()
+      var played = player.play()
+      if !played {
+        // A session iOS has set aside refuses to play; ask for it back once.
+        try? AVAudioSession.sharedInstance().setActive(true)
+        played = player.play()
+      }
       greeter = player
-      diag?("wake: greeting played")
+      diag?(
+        "wake: greeting \(played ? "played" : "refused by the audio session") (\(VoiceCue.outputNote())"
+          + (moved ? ", moved off the earpiece)" : ")"))
     } catch {
       diag?("wake: the greeting did not play: \(error.localizedDescription)")
     }
@@ -309,14 +449,20 @@ final class WakeTalk {
   private func drop(_ id: Int, why: String) {
     guard active == id else { return }
     active = nil
+    // A session that opened holds the page itself.
+    PageAwake.release("wake")
     locked {
       _collecting = false
       _measuring = false
+      _holding = false
       _preroll = []
       _prerollFrames = 0
     }
     // A wake whose session opened is only being let go of here.
-    if !opened { diag?("wake: no talk back (\(why))") }
+    guard !opened else { return }
+    diag?("wake: no talk back (\(why))")
+    // You were led to expect a voice, and none is coming.
+    if greeted || (claimed && !wokeInBackground) { VoiceCue.playClose() }
   }
 
   // MARK: The on-device check
@@ -349,23 +495,42 @@ final class WakeTalk {
       self?.q.async {
         guard !finished else { return }
         finished = true
-        self?.diag?("wake: the check heard \"\(text)\"")
+        self?.diag?("wake: the check heard \(text)")
         done(heard)
       }
     }
     let task = recognizer.recognitionTask(with: request) { result, error in
       if let result, result.isFinal {
-        let texts = [result.bestTranscription.formattedString]
-          + result.transcriptions.map { $0.formattedString }
-        finish(texts.contains(where: Self.saysVirtues), result.bestTranscription.formattedString)
+        let best = result.bestTranscription.formattedString
+        let texts = [best] + result.transcriptions.map { $0.formattedString }
+        if texts.contains(where: Self.saysVirtues) {
+          finish(true, "\"\(best)\"")
+        } else if texts.contains(where: Self.endsLikeVirtues) {
+          finish(true, "\"\(best)\", close enough to \"Virtues\"")
+        } else if Self.words(in: best).count < Self.otherSpeechWords {
+          finish(true, "\"\(best)\", too short to be other speech")
+        } else {
+          finish(false, "\"\(best)\"")
+        }
       } else if error != nil {
-        finish(false, "")
+        // The recognizer found no words, which is what it does with a quiet
+        // voice as well as with noise.
+        finish(true, "no words")
       }
     }
     q.asyncAfter(deadline: .now() + Self.checkTimeout) {
       task.cancel()
-      finish(false, "(no answer in time)")
+      finish(true, "no answer in time")
     }
+  }
+
+  /// A transcript of this many words or more, with nothing in it like the
+  /// name, is other speech. Two seconds of talk is four words or more, and
+  /// the name misheard is one or two.
+  private static let otherSpeechWords = 3
+
+  static func words(in text: String) -> [String] {
+    text.lowercased().split { !$0.isLetter }.map(String.init)
   }
 
   /// "Virtues" as the recognizer tends to spell it.
@@ -374,11 +539,140 @@ final class WakeTalk {
     return ["virtu", "vertu", "virchu", "vurtu"].contains { t.contains($0) }
   }
 
+  /// Whether the text ends in something that sounds like "Virtues".
+  ///
+  /// The recognizer gets a second of audio holding a rare word. From a
+  /// phone lying on a desk it often writes a common word with the same
+  /// consonants in its place, or one that matches only the end of the name.
+  /// The wake model has already matched the sound, so the check only has to
+  /// tell a near miss from different speech. The last word, and the last two
+  /// words run together, are reduced to their consonant sounds. One passes
+  /// when it differs from the sounds of "virtues" by one, or when it is the
+  /// last two or three of them.
+  static func endsLikeVirtues(_ text: String) -> Bool {
+    let words = words(in: text)
+    guard let last = words.last else { return false }
+    var ends = [last]
+    if words.count > 1 { ends.append(words[words.count - 2] + last) }
+    let target = sounds(of: "virtues")
+    return ends.contains {
+      let heard = sounds(of: $0)
+      return distance(heard, target) <= 1 || (heard.count >= 2 && target.suffix(heard.count) == heard[...])
+    }
+  }
+
+  /// The consonant sounds of a word, one letter a sound: F for f and v, T
+  /// for t, d, j and ch, S for s, z and a soft c, and so on. Vowels, h, w
+  /// and y are left out, and a repeated sound is written once.
+  static func sounds(of word: String) -> [Character] {
+    let letters = Array(word)
+    var out: [Character] = []
+    var i = 0
+    while i < letters.count {
+      let c = letters[i]
+      let next: Character? = i + 1 < letters.count ? letters[i + 1] : nil
+      var sound: [Character] = []
+      switch c {
+      case "c":
+        if next == "h" {
+          sound = ["T"]
+          i += 1
+        } else if let next, "eiy".contains(next) {
+          sound = ["S"]
+        } else {
+          sound = ["K"]
+        }
+      case "p":
+        if next == "h" {
+          sound = ["F"]
+          i += 1
+        } else {
+          sound = ["P"]
+        }
+      case "f", "v": sound = ["F"]
+      case "d":
+        // "dg" is the j sound, as in "bridge".
+        sound = ["T"]
+        if next == "g" { i += 1 }
+      case "t", "j": sound = ["T"]
+      case "s", "z": sound = ["S"]
+      case "x": sound = ["K", "S"]
+      case "b": sound = ["P"]
+      case "k", "q", "g": sound = ["K"]
+      case "m", "n": sound = ["N"]
+      case "l": sound = ["L"]
+      case "r": sound = ["R"]
+      default: break
+      }
+      for s in sound where out.last != s { out.append(s) }
+      i += 1
+    }
+    return out
+  }
+
+  /// How many sounds must be added, removed or changed to turn `a` into `b`.
+  static func distance(_ a: [Character], _ b: [Character]) -> Int {
+    var row = Array(0...b.count)
+    for (i, x) in a.enumerated() {
+      var above = row[0]
+      row[0] = i + 1
+      for (j, y) in b.enumerated() {
+        let next = min(row[j] + 1, row[j + 1] + 1, above + (x == y ? 0 : 1))
+        above = row[j + 1]
+        row[j + 1] = next
+      }
+    }
+    return row[b.count]
+  }
+
   // MARK: Helpers
 
   private static func headphones() -> Bool {
     let ports: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
     return AVAudioSession.sharedInstance().currentRoute.outputs.contains { ports.contains($0.portType) }
+  }
+
+  /// The time in a clip after which nothing is louder than `soundFloor`, or
+  /// nil when the file cannot be read.
+  private static func soundEnd(of url: URL) -> TimeInterval? {
+    guard let file = try? AVAudioFile(forReading: url) else { return nil }
+    let format = file.processingFormat
+    // A greeting is a second or so. A file far longer is not read whole.
+    guard format.sampleRate > 0, file.length > 0, Double(file.length) < format.sampleRate * 30,
+      let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)),
+      (try? file.read(into: buf)) != nil, let ch = buf.floatChannelData, buf.frameLength > 0
+    else { return nil }
+    var last = -1
+    for c in 0..<Int(format.channelCount) {
+      var i = Int(buf.frameLength) - 1
+      while i > last, abs(ch[c][i]) < soundFloor { i -= 1 }
+      last = max(last, i)
+    }
+    return last < 0 ? nil : Double(last + 1) / format.sampleRate
+  }
+
+  /// The level that counts as talking after a wake, from the two seconds
+  /// before it (16 kHz). The loudest 0.3 s of the last 1.2 s is the name, and
+  /// the quietest 0.3 s of the whole is the room. Talking is near the name
+  /// and clear of the room, and the name at its own level always counts.
+  static func talkLevel(after before: [Float]) -> Float {
+    let window = 4800
+    let hop = 1600
+    guard before.count >= window else { return speechDb }
+    var name: Float = -160
+    var room: Float = 0
+    let nameFrom = max(0, before.count - 19200)
+    var start = 0
+    while start + window <= before.count {
+      var sum: Float = 0
+      for i in start..<(start + window) { sum += before[i] * before[i] }
+      let rms = (sum / Float(window)).squareRoot()
+      let level: Float = rms > 0 ? 20 * log10(rms) : -160
+      room = min(room, level)
+      if start >= nameFrom { name = max(name, level) }
+      start += hop
+    }
+    return min(max(speechDb, name - belowName, room + overRoom), name - 3)
   }
 
   private static func db(_ buf: AVAudioPCMBuffer) -> Float {

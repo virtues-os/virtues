@@ -146,6 +146,9 @@ struct PendingRecording {
     /// The phone cut this chunk when the owner said the wake phrase ("Hey
     /// Virtues"): it ends with a spoken request someone is waiting on.
     wake: bool,
+    /// A live voice session ran during this chunk, so it holds both sides
+    /// of a conversation the assistant already answered.
+    voice: bool,
 }
 
 /// Resolve `audio_url` against both the lake and the legacy layout.
@@ -185,6 +188,7 @@ fn decode_pending(row: &sqlx::postgres::PgRow) -> Result<PendingRecording> {
         audio_format: row.try_get("audio_format")?,
         is_silent: row.try_get("is_silent")?,
         wake: row.try_get("wake")?,
+        voice: row.try_get("voice")?,
     })
 }
 
@@ -221,7 +225,8 @@ pub async fn drain(db: &PgPool, batch_size: i64) -> Result<(usize, usize, usize)
         r#"
         SELECT r.source_stream_id, r.started_at, r.ended_at, r.duration_seconds,
                r.audio_url, r.audio_format, r.is_silent,
-               COALESCE((r.metadata->>'wake')::boolean, false) AS wake
+               COALESCE((r.metadata->>'wake')::boolean, false) AS wake,
+               COALESCE((r.metadata->>'voice')::boolean, false) AS voice
         FROM data_audio_recording r
         LEFT JOIN data_communication_transcription t
             ON t.source_stream_id = r.source_stream_id
@@ -668,6 +673,12 @@ async fn insert_transcription(
     // transcripts for requests treat it as very likely holding one.
     if rec.wake {
         metadata_json["wake"] = serde_json::Value::Bool(true);
+    }
+    // A live voice session ran during this recording. What was asked in it
+    // was answered there, so skills that read transcripts for requests skip
+    // the row (`skills/spoken-requests`).
+    if rec.voice {
+        metadata_json["voice"] = serde_json::Value::Bool(true);
     }
 
     sqlx::query(

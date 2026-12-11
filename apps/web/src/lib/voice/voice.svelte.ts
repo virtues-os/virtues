@@ -5,14 +5,20 @@
  */
 
 import { untrack } from 'svelte';
-import { apiSend, request } from '$lib/api/client';
+import { request } from '$lib/api/client';
 
-/** A JSON POST that ends when `signal` aborts (`apiSend` takes no signal). */
-function post<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+/**
+ * A JSON POST of one of a session's requests, which ends when `signal`
+ * aborts. The iPhone app sends it itself where it can, because the page's
+ * own requests stop getting answers soon after the phone is locked.
+ */
+async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+	if (await phoneSendsVoiceRequests()) return postViaPhone<T>(path, body, signal);
 	return request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 }
 import { toast } from 'svelte-sonner';
 import { playSound } from '$lib/utils/sounds';
+import { phonePlaysCloseSound, phoneSendsVoiceRequests, postViaPhone } from './native';
 import { pickTransport } from './pick';
 import {
 	VoiceError,
@@ -81,14 +87,14 @@ class Voice {
 	#controller = createVoiceController(
 		{
 			async start(body) {
-				const answer = await apiSend<VoiceSession & { error?: string }>('POST', '/voice/session', body);
+				const answer = await post<VoiceSession & { error?: string }>('/voice/session', body);
 				if (!answer?.token) throw new VoiceError(answer?.error || "Voice didn't start. Try again in a moment.");
 				return answer;
 			},
 			ask: (body, signal) => post<VoiceReply>('/voice/ask', body, signal),
 			wait: (body, signal) => post<VoiceReply>('/voice/wait', body, signal),
-			steps: (body) => apiSend<{ steps: VoiceStep[]; done: boolean }>('POST', '/voice/steps', body),
-			transcript: (body) => apiSend('POST', '/voice/transcript', body),
+			steps: (body) => post<{ steps: VoiceStep[]; done: boolean }>('/voice/steps', body),
+			transcript: (body) => post('/voice/transcript', body),
 			transport: pickTransport,
 			onLevel: (mic, out) => {
 				levels.mic = mic;
@@ -108,17 +114,26 @@ class Voice {
 
 	/** Set once a session has listened, so mic-off plays only for one that did. */
 	#opened = false;
+	/** The iPhone app plays the close sound itself, for every end. */
+	#phoneCloses = false;
+
+	constructor() {
+		if (typeof window !== 'undefined') {
+			void phonePlaysCloseSound().then((plays) => (this.#phoneCloses = plays));
+		}
+	}
 
 	/**
 	 * mic-off when a session that listened ends. It plays with Sounds off
 	 * too, as mic-on does (`start`): the two tell you the microphone is on or
-	 * off when your eyes may not be on the screen.
+	 * off when your eyes may not be on the screen. Where the phone plays its
+	 * own close sound, the page plays none.
 	 */
 	#cue(before: VoiceState['phase'], after: VoiceState['phase']): void {
 		if (after === 'listening') {
 			this.#opened = true;
 		} else if ((after === 'ended' || after === 'idle') && before !== 'ended' && before !== 'idle') {
-			if (this.#opened) playSound('mic-off', { always: true });
+			if (this.#opened && !this.#phoneCloses) playSound('mic-off', { always: true });
 			this.#opened = false;
 		}
 	}
@@ -132,11 +147,12 @@ class Voice {
 	 * Open a session in `chatId`. mic-on plays here, before the microphone
 	 * opens, so the voice model never hears it as you talking. A session
 	 * opened by "Hey Virtues" (`byWake`) skips it, since the phone's own tap
-	 * and greeting already said it is listening.
+	 * and greeting already said it is listening. `within` is how long the
+	 * wake waits for its session, in milliseconds.
 	 */
-	start(chatId: string, byWake = false): Promise<void> {
+	start(chatId: string, byWake = false, within?: number): Promise<void> {
 		if (!byWake) playSound('mic-on', { always: true });
-		return this.#controller.start(chatId, Intl.DateTimeFormat().resolvedOptions().timeZone);
+		return this.#controller.start(chatId, Intl.DateTimeFormat().resolvedOptions().timeZone, undefined, within);
 	}
 
 	end(): void {

@@ -257,6 +257,11 @@ pub struct ChatRequest {
     /// token counts, no content, no chat id.
     #[serde(default)]
     pub temporary: bool,
+    /// The request was said out loud in a live voice session. Set only by
+    /// `api::voice`, never read from a client's request, so the turn's tools
+    /// that send or delete wait for a yes (`tools::spoken_yes`).
+    #[serde(skip)]
+    pub spoken: bool,
 }
 
 /// A ghost chat's history, as the client sent it. The box stores nothing for
@@ -2400,6 +2405,7 @@ fn create_agent_stream(
             turn: Some(turn_key),
             console: false,
             owner_confirmed: false,
+            spoken: request.spoken,
         };
 
         // Less what the owner turned off in Settings (api::capabilities). If

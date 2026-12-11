@@ -11,6 +11,7 @@
 	import { ContextMenuProvider } from "$lib/components/contextMenu";
 	import { listenForWebLinks } from "$lib/utils/webLinks";
 	import { listenForWake } from "$lib/voice/wake";
+	import { voice } from "$lib/voice/voice.svelte";
 	import SearchModal from "$lib/components/sidebar/SearchModal.svelte";
 	import { search } from "$lib/stores/search.svelte";
 	import Background from "$lib/components/Background.svelte";
@@ -141,6 +142,7 @@
 		return reloadLosesNothing({
 			temporaryChat: tabs.some((t) => isTemporaryRoute(t.route)),
 			replying: chatInstances.debug().some((c) => c.status === "streaming" || c.status === "submitted"),
+			talking: voice.state.phase !== "idle" && voice.state.phase !== "ended",
 			focused: document.activeElement,
 		});
 	}

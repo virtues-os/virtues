@@ -196,8 +196,64 @@ pub(crate) fn nudge_drain() {
   DRAIN_NUDGE.notify_one();
 }
 
+/// Until when something other than an upload needs the endpoint: a wake that
+/// is about to ask for a voice session, or the session itself. Parking is for
+/// a backgrounded app that nobody is using, and a conversation on a locked
+/// phone is someone using it.
+static ENDPOINT_HELD_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Keep the endpoint up for `span` from now, in the background too. A hold
+/// that already ends later stays.
+pub fn hold_endpoint(span: std::time::Duration) {
+  let until = std::time::Instant::now() + span;
+  if let Ok(mut held) = ENDPOINT_HELD_UNTIL.lock() {
+    if held.map_or(true, |h| h < until) {
+      *held = Some(until);
+    }
+  }
+}
+
+/// End a hold early, and park the endpoint if the app is in the background.
+pub async fn release_endpoint() {
+  if let Ok(mut held) = ENDPOINT_HELD_UNTIL.lock() {
+    *held = None;
+  }
+  if cfg!(target_os = "ios") && app_backgrounded() {
+    park_endpoint("voice ended").await;
+  }
+}
+
+fn endpoint_held() -> bool {
+  ENDPOINT_HELD_UNTIL
+    .lock()
+    .ok()
+    .and_then(|held| *held)
+    .is_some_and(|until| std::time::Instant::now() < until)
+}
+
+/// How long a heard wake phrase holds the endpoint. The session request that
+/// follows takes a hold of its own.
+const WAKE_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The phone heard the wake phrase (`WakeTalk.swift`). The page is about to
+/// ask your server for a voice session, and in the background the endpoint is
+/// parked, so the dial starts now and the request does not wait for it.
+/// Returns at once.
+#[no_mangle]
+pub extern "C" fn virtues_reach_warm() {
+  hold_endpoint(WAKE_HOLD);
+  tauri::async_runtime::spawn(async {
+    // An unpaired phone, or a pairing that cannot be read, has nowhere to dial.
+    let Some(rec) = FileStore::new().load().ok().flatten() else { return };
+    let _ = ensure_client(&rec).await;
+  });
+}
+
 /// Tear down the warm endpoint so nothing pings between background drains.
 pub(crate) async fn park_endpoint(reason: &str) {
+  if endpoint_held() {
+    return;
+  }
   let old = WARM_CLIENT.lock().ok().and_then(|mut g| g.take());
   if let Some(c) = old {
     // Bound the graceful close: a slow QUIC teardown on flaky cellular must
@@ -210,8 +266,16 @@ pub(crate) async fn park_endpoint(reason: &str) {
   }
 }
 
+/// One dial at a time. A wake and the drain loop can both find the endpoint
+/// parked, and two endpoints with this phone's key must not be up together.
+static DIALING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The warm client, or a fresh cold-built one (stashed as the new warm client).
 pub(crate) async fn ensure_client(rec: &PairedBox) -> Option<Arc<VirtuesIrohClient>> {
+  if let Some(c) = warm_client() {
+    return Some(c);
+  }
+  let _one = DIALING.lock().await;
   if let Some(c) = warm_client() {
     return Some(c);
   }
@@ -559,6 +623,15 @@ impl ReachState {
   /// so a network-change rebuild is reflected here too.
   pub async fn client(&self) -> Option<Arc<VirtuesIrohClient>> {
     warm_client()
+  }
+
+  /// The connection to your server for a request the app sends itself. In
+  /// the background the endpoint is parked between uploads, so this builds it
+  /// when it is down, as "Sync now" does.
+  pub async fn client_now(&self) -> Option<Arc<VirtuesIrohClient>> {
+    // An unpaired phone, or a pairing that cannot be read, has no server.
+    let rec = self.store.load().ok().flatten()?;
+    ensure_client(&rec).await
   }
 
   /// Bind the loopback and start splicing to the box over iroh. Idempotent.

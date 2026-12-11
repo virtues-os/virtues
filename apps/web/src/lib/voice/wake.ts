@@ -3,8 +3,13 @@
  * name, checks it with Apple's on-device recognizer, and tells this page over
  * a channel (`WakeTalk.swift`). The page claims the wake and opens a live
  * voice session in a new chat, the same session the composer's voice button
- * opens. A page that is asleep, as on a locked phone, does not claim it, and
- * the wake stays a buzz with the request uploaded for spoken requests.
+ * opens. A page that is not running does not claim it, and the wake stays a
+ * buzz with the request uploaded for spoken requests. A page iOS shut down on
+ * a locked phone is loaded again by the wake, and the phone tells it about
+ * the wake when it listens. With the app in the
+ * background the page can claim a wake and then be suspended before its
+ * request to your server goes out, so the phone waits a few seconds for the
+ * session and then sends the request the same way.
  *
  * The greetings the phone plays when you pause after the name are written by
  * your server (`GET /api/voice/greetings`) and copied to the phone here.
@@ -20,9 +25,22 @@ import { voice } from './voice.svelte';
 /** The surface that added `plugin:audio|wake_listen` and its siblings. */
 export const WAKE_TALK_SURFACE = 28;
 
+/**
+ * How long a wake waits for its session when the phone does not say. The
+ * phone lets go of the wake at 6 seconds from when it heard the name
+ * (`handOverSeconds` in `WakeTalk.swift`) and says in `ms` how much of that
+ * is left, so the page stops first. A request that comes back later, as when
+ * a suspended page wakes up minutes afterwards, must not open a microphone
+ * nobody is expecting. An app older than `ms` tells the page up to 1.5
+ * seconds after the name, which is what this allows for.
+ */
+export const WAKE_SESSION_MS = 4_000;
+
 interface WakeEvent {
 	type: 'wake';
 	id: number;
+	/** How long the page has to get a session, in milliseconds. */
+	ms?: number;
 }
 
 interface Greetings {
@@ -49,7 +67,7 @@ export function listenForWake(): () => void {
 		const { Channel } = await import('@tauri-apps/api/core');
 		const onEvent = new Channel<WakeEvent>();
 		onEvent.onmessage = (event) => {
-			if (!stopped && event.type === 'wake') void answer(event.id);
+			if (!stopped && event.type === 'wake') void answer(event.id, event.ms ?? WAKE_SESSION_MS);
 		};
 		await invoke('wake_listen', { onEvent });
 		await syncGreetings();
@@ -60,7 +78,7 @@ export function listenForWake(): () => void {
 }
 
 /** Claim the wake at once, then open a session in a new chat. */
-async function answer(id: number): Promise<void> {
+async function answer(id: number, within: number): Promise<void> {
 	if (voice.state.phase !== 'idle') return;
 	try {
 		await invoke('wake_claim', { id });
@@ -68,7 +86,7 @@ async function answer(id: number): Promise<void> {
 		console.error('[wake] claim failed:', e);
 		return;
 	}
-	await voice.start(`chat_${generateHex16()}`, true);
+	await voice.start(`chat_${generateHex16()}`, true, within);
 }
 
 /**

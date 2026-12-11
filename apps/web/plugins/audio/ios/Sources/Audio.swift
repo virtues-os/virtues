@@ -1624,11 +1624,21 @@ public final class AudioRecorder: NSObject {
     // AirPods setting "Connect to This iPhone → When Last Connected to This iPhone".
     // We deliberately do NOT register MPNowPlayingInfoCenter (a second tug trigger).
     // Pin the built-in mic BEFORE activating (belt-and-suspenders).
-    do {
-      try session.setCategory(
-        .playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothA2DP])
-    } catch {
-      throw SessionStepError(step: "category", underlying: error)
+    //
+    // Setting the category clears the speaker override below, even when the
+    // category does not change, so it is set only when it differs. A re-arm
+    // must not move the route: each move stops the engine that was just
+    // started, which asks for another re-arm, and that loop runs twice a
+    // second with the microphone restarting each time.
+    let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP]
+    if session.category != .playAndRecord || session.mode != .default
+      || session.categoryOptions != options
+    {
+      do {
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+      } catch {
+        throw SessionStepError(step: "category", underlying: error)
+      }
     }
     // Largest IO buffer iOS grants (~93ms / 4096 frames vs the ~23ms default):
     // ~4× fewer audio-thread wakeups, which matters for a 24/7 capture graph.
@@ -1662,9 +1672,14 @@ public final class AudioRecorder: NSObject {
     // When AirPods/headphones are active we override to `.none` (leave their route
     // untouched) — never seizing it, so we never hit `.cannotInterruptOthers`. This
     // only affects OTHER apps' output; our capture is unaffected, so `try?` is safe.
+    // Output already on the speaker is left alone, so a re-arm moves nothing.
     let outs = session.currentRoute.outputs.map { $0.portType }
     let hasExternal = outs.contains { $0 != .builtInReceiver && $0 != .builtInSpeaker }
-    try? session.overrideOutputAudioPort(hasExternal ? .none : .speaker)
+    if hasExternal {
+      try? session.overrideOutputAudioPort(.none)
+    } else if outs != [.builtInSpeaker] {
+      try? session.overrideOutputAudioPort(.speaker)
+    }
   }
 
   // MARK: - Chunk file (rotate without stopping the engine)
@@ -2112,8 +2127,11 @@ public final class AudioRecorder: NSObject {
     // recordings showed that dropping chunks with little sound above the
     // floor dropped faint speech.
     sinkLock.lock()
-    let voice = voiceInChunk || VoiceSession.shared.isActive
-    voiceInChunk = false
+    // A session still running at the cut is in the next chunk as well, even
+    // if it ends before that chunk does.
+    let live = VoiceSession.shared.isActive
+    let voice = voiceInChunk || live
+    voiceInChunk = live
     sinkLock.unlock()
     q.async { [weak self] in
       guard let self = self else { return }

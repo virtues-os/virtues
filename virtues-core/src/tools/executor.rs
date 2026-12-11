@@ -122,6 +122,11 @@ pub struct ToolContext {
     /// `confirmed`, and this is its worker. A connection tool that declares
     /// itself destructive runs only with it (`tools/connection.rs`).
     pub owner_confirmed: bool,
+    /// The turn's request was said out loud in a live voice session
+    /// (`api::voice`). The words came through speech recognition, and a
+    /// session the wake phrase opened may hold anyone in the room, so a call
+    /// that sends or deletes waits for a yes (`tools::spoken_yes`).
+    pub spoken: bool,
 }
 
 impl ToolContext {
@@ -170,6 +175,7 @@ impl Default for ToolContext {
             turn: None,
             console: false,
             owner_confirmed: false,
+            spoken: false,
         }
     }
 }
@@ -479,6 +485,15 @@ impl ToolExecutor {
         // "I allow" from the user before they run (see PERMISSION_REQUIRED).
         if let Some(prompt) = self.check_tool_permission(tool_name, &arguments, context).await? {
             return Ok(prompt);
+        }
+
+        // A request made out loud is read back before it sends or deletes.
+        if context.spoken {
+            let chat = context.chat_id.as_deref().unwrap_or_default();
+            let turn = context.turn.as_deref().unwrap_or_default();
+            if let Some(ask) = super::spoken_yes::check(chat, turn, tool_name, &arguments) {
+                return Ok(ToolResult::error(ask));
+            }
         }
 
         match tool_name {

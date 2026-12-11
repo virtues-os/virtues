@@ -176,6 +176,13 @@ final class WakePhrase {
   }
 
   private func wake(score: Float, at now: Date) {
+    // During a voice session the phrase is part of the conversation, or the
+    // assistant's own voice from the speaker. A tap, a buzz and a spoken
+    // request cut from the middle of it would act on words already answered.
+    guard !VoiceSession.shared.isActive else {
+      diag?("wake: heard the phrase during a voice session, left alone")
+      return
+    }
     playTap()
     playBuzz()
     diag?(String(format: "wake: heard the phrase (%.2f)", score))

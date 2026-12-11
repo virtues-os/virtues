@@ -22,6 +22,16 @@ tap.wav, the sound the phone plays when it hears "Hey Virtues"
   Modified: Yes. Rendered offline to a 186 ms file through cuelume's own
             renderRecipe, then trimmed and normalized.
 
+close.wav, the sound the phone plays when a voice conversation ends
+  Source:   Our own recipe, rendered with cuelume 0.2.10
+            (https://cuelume.dev, https://github.com/danielwh2/cuelume).
+            It is the click of the Press theme's "close" cue, then two
+            notes in that theme's voice, G4 and then C4. The theme's own
+            "close" cue sits below what a phone speaker plays.
+  License:  MIT, below, for cuelume and the click taken from its recipe
+  Modified: Yes. Rendered offline through cuelume's own renderRecipe, then
+            trimmed and set to a level a little under the tap's.
+
 MIT License
 
 Copyright (c) 2026 Daniel Belyi

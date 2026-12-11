@@ -2896,6 +2896,7 @@ mod skill_stderr_tests {
             ("tr_e", 10, "stream_ios_microphone", "charger. Okay."),
             ("tr_f", 5, "stream_fathom", "Remind me to send the deck after this call, please."),
             ("tr_g", 1, "stream_ios_microphone", " \n "),
+            ("tr_h", 3, "stream_ios_microphone", "Remind me to book the ferry for Saturday. Okay, I'll add that."),
         ];
         for (id, minutes_ago, table, words) in said {
             sqlx::query(
@@ -2910,6 +2911,11 @@ mod skill_stderr_tests {
             .await
             .unwrap();
         }
+        // A live voice session ran during h, and the assistant answered it there.
+        sqlx::query("UPDATE data_communication_transcription SET metadata = '{\"voice\": true}' WHERE id = 'tr_h'")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO app_projects (id, name, sort_order) VALUES ('proj_house', 'House', 0), ('proj_old', 'Old', 1)")
             .execute(&pool)
             .await
@@ -2931,7 +2937,7 @@ mod skill_stderr_tests {
                 "/record/communication_transcription/tr_d",
                 "/record/communication_transcription/tr_e",
             ],
-            "f is not from the phone, and g is silence"
+            "f is not from the phone, g is silence, and h was a conversation already answered"
         );
         let e = r.rows.iter().find(|row| row["source"] == "/record/communication_transcription/tr_e").unwrap();
         assert!(e["end_of_previous"].as_str().unwrap().ends_with("don’t let me forget the"), "{e:?}");
