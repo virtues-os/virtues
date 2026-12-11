@@ -5,12 +5,8 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@tiptap/core@3.32.0':
-    hash: a0cb0b535436c4c82fef270b1af68d4d36bb0f817a3a1e90aeee6fbfe33cf1a2
-    path: patches/@tiptap__core@3.32.0.patch
-  '@tiptap/y-tiptap@3.0.9':
-    hash: 826fefc999509b3bca229a21ef88ad196764227b8ff432ceeaf8212b36458367
-    path: patches/@tiptap__y-tiptap@3.0.9.patch
+  '@tiptap/core@3.32.0': a0cb0b535436c4c82fef270b1af68d4d36bb0f817a3a1e90aeee6fbfe33cf1a2
+  '@tiptap/y-tiptap@3.0.9': 826fefc999509b3bca229a21ef88ad196764227b8ff432ceeaf8212b36458367
 
 importers:
 
@@ -18,7 +14,7 @@ importers:
     dependencies:
       '@ai-sdk/svelte':
         specifier: 5.0.16
-        version: 5.0.16(svelte@5.57.0)(zod@4.4.3)
+        version: 5.0.16(svelte@5.57.0)(zod@4.6.7)
       '@floating-ui/dom':
         specifier: ^1.8.0
         version: 1.8.0
@@ -132,7 +128,7 @@ importers:
         version: 6.0.0
       ai:
         specifier: 7.0.16
-        version: 7.0.16(zod@4.4.3)
+        version: 7.0.16(zod@4.6.7)
       cuelume:
         specifier: 0.2.10
         version: 0.2.10
@@ -2355,37 +2351,37 @@ packages:
   zimmerframe@1.1.5:
     resolution: {integrity: sha512-msJxIvYDYcoNL+PJsu+7qmpDWsYmAxTY+2TNYXXF0hzBzBk0BMecOqDOG/EckUoKCuKwObfbugIl8QpqHDXeFA==}
 
-  zod@4.4.3:
-    resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
 
-  '@ai-sdk/gateway@4.0.12(zod@4.4.3)':
+  '@ai-sdk/gateway@4.0.12(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.2
-      '@ai-sdk/provider-utils': 5.0.5(zod@4.4.3)
+      '@ai-sdk/provider-utils': 5.0.5(zod@4.6.7)
       '@vercel/oidc': 3.2.0
-      zod: 4.4.3
+      zod: 4.6.7
 
-  '@ai-sdk/provider-utils@5.0.5(zod@4.4.3)':
+  '@ai-sdk/provider-utils@5.0.5(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.2
       '@standard-schema/spec': 1.1.0
       '@workflow/serde': 4.1.0
       eventsource-parser: 3.1.1
-      zod: 4.4.3
+      zod: 4.6.7
 
   '@ai-sdk/provider@4.0.2':
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/svelte@5.0.16(svelte@5.57.0)(zod@4.4.3)':
+  '@ai-sdk/svelte@5.0.16(svelte@5.57.0)(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/provider-utils': 5.0.5(zod@4.4.3)
-      ai: 7.0.16(zod@4.4.3)
+      '@ai-sdk/provider-utils': 5.0.5(zod@4.6.7)
+      ai: 7.0.16(zod@4.6.7)
       svelte: 5.57.0
     transitivePeerDependencies:
       - zod
@@ -3236,12 +3232,12 @@ snapshots:
 
   acorn@8.18.0: {}
 
-  ai@7.0.16(zod@4.4.3):
+  ai@7.0.16(zod@4.6.7):
     dependencies:
-      '@ai-sdk/gateway': 4.0.12(zod@4.4.3)
+      '@ai-sdk/gateway': 4.0.12(zod@4.6.7)
       '@ai-sdk/provider': 4.0.2
-      '@ai-sdk/provider-utils': 5.0.5(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.5(zod@4.6.7)
+      zod: 4.6.7
 
   aria-query@5.3.1: {}
 
@@ -4314,6 +4310,6 @@ snapshots:
 
   zimmerframe@1.1.5: {}
 
-  zod@4.4.3: {}
+  zod@4.6.7: {}
 
   zwitch@2.0.4: {}
